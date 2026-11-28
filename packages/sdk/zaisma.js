@@ -3060,9 +3060,30 @@
     window.parent.postMessage({ type: "zaisma:leave" }, config.site);
     return Promise.resolve();
   }
+  /*
+   * The game view (zaisma.d.ts: Zaisma.page.setGameView): what Zaisma does so play feels like an app, each on until the game turns it off. The frame's
+   * own (zoom, text selection, the browser's menu, page scrolling, shortcuts, dragging) are Zaisma's game-view.js in this same frame, told by the zaisma:game-view event; the page's (full
+   * screen, the keyboard held for the game, the screen kept awake, the leave check) by the page. Off Zaisma there's nothing to turn off, so it resolves and does nothing.
+   */
+  var GAME_VIEW_NAMES = ["fullScreenEnabled", "screenAwakeEnabled", "leaveCheckEnabled", "zoomEnabled", "textSelectionEnabled", "browserMenuEnabled", "pageScrollEnabled", "browserShortcutsEnabled", "dragEnabled", "keyboardFocusEnabled"];
+  function setGameView(changes) {
+    var unknown = changes === undefined || changes === null ? codedError("unknown_option", "setGameView takes an object, like { zoomEnabled: true }. It takes: " + GAME_VIEW_NAMES.join(", ") + ".") : unknownOption(changes, GAME_VIEW_NAMES, "setGameView");
+    if (unknown) return Promise.reject(unknown);
+    var view = {};
+    var names = Object.keys(changes);
+    for (var i = 0; i < names.length; i++) {
+      if (typeof changes[names[i]] !== "boolean") return Promise.reject(codedError("bad_game_view", names[i] + " is " + JSON.stringify(changes[names[i]]) + ". Give true or false."));
+      view[names[i]] = changes[names[i]];
+    }
+    if (!config.site || window.parent === window) return Promise.resolve();
+    window.dispatchEvent(new CustomEvent("zaisma:game-view", { detail: view }));
+    window.parent.postMessage({ type: "zaisma:game-view", gameView: view }, config.site);
+    return Promise.resolve();
+  }
   var zaismaPage = {
     openPlayerCard: openPlayerCard,
     leave: leave,
+    setGameView: setGameView,
     on: function (event, listener) {
       pageEvents.on(event, listener);
       return zaismaPage;

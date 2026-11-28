@@ -1,0 +1,131 @@
+/*
+ * The game view, inside every game's frame: while a game plays, it gets every input, as an app or a console game would. The browser keeps only the
+ * player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture). Anything a website does with a press, a scroll or a
+ * gesture that a game wouldn't is turned off here: zoom, highlighting text, the browser's menus, scrolling the page, its shortcuts (find, save, print,
+ * bookmark, zoom, help), a mouse's side buttons going Back, middle-click autoscroll, dragging pictures and links, dropping a file to open it, iOS's
+ * editing gestures, and keyboard focus (Tab hopping between the game's buttons and out of the game, focus rings, a text cursor over its words). Text fields keep all of theirs, a list or log the game scrolls itself still scrolls, and a game's own CSS and handlers always win
+ * (these are the weakest rules on the page). Zaisma's page around the frame does the rest (apps/site/src/game-view.ts): full screen, the keyboard
+ * held for the game, the screen kept awake, the leave check.
+ *
+ * A game turns any of these back on with Zaisma.page.setGameView (the SDK), which this hears as the zaisma:game-view event on the frame's own window.
+ * The first press in the game tells the page (zaisma:first-press), so a game started without a press (a room link) still goes full screen on its first.
+ * Plain JavaScript, no dependencies, MIT licensed.
+ */
+(function () {
+  "use strict";
+  var site = typeof __ZAISMA_GAME_VIEW__ === "object" && __ZAISMA_GAME_VIEW__ ? __ZAISMA_GAME_VIEW__.site : "";
+  if (window.parent === window || window.__zaismaGameViewSet) return;
+  window.__zaismaGameViewSet = true;
+  var gameView = { zoomEnabled: false, textSelectionEnabled: false, browserMenuEnabled: false, pageScrollEnabled: false, browserShortcutsEnabled: false, dragEnabled: false, keyboardFocusEnabled: false };
+  var TEXT_FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+  var CONTROLS = TEXT_FIELDS + ", button, a[href], summary, [role='button']";
+  var isIn = function (target, selector) { return Boolean(target && target.closest && target.closest(selector)); };
+  var isTextField = function (target) { return isIn(target, TEXT_FIELDS); };
+
+  // :where() weighs nothing, so any rule of the game's own wins.
+  var style = document.createElement("style");
+  style.setAttribute("data-zaisma", "game-view");
+  var draw = function () {
+    var rules = [":where(html, body) { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }"];
+    if (!gameView.zoomEnabled) rules.push(":where(html) { touch-action: pan-x pan-y; }");
+    if (!gameView.textSelectionEnabled) rules.push(":where(html) { -webkit-user-select: none; user-select: none; cursor: default; }");
+    if (!gameView.keyboardFocusEnabled) rules.push(":where(:focus-visible) { outline: none; }");
+    if (!gameView.browserMenuEnabled) rules.push(":where(html) { -webkit-touch-callout: none; }");
+    if (!gameView.dragEnabled) rules.push(":where(img, a, svg, video, canvas) { -webkit-user-drag: none; }");
+    rules.push(":where(" + TEXT_FIELDS + ") { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; cursor: auto; }");
+    style.textContent = rules.join("\n");
+  };
+  draw();
+  (document.head || document.documentElement).appendChild(style);
+
+  // A list, a log or a menu the game scrolls itself: what's under the pointer or the focus that can still move that way.
+  var canScrollInside = function (target, deltaX, deltaY) {
+    for (var node = target && target.nodeType === 1 ? target : target && target.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      var computed = getComputedStyle(node);
+      if (deltaY && /(auto|scroll)/.test(computed.overflowY) && node.scrollHeight > node.clientHeight) return true;
+      if (deltaX && /(auto|scroll)/.test(computed.overflowX) && node.scrollWidth > node.clientWidth) return true;
+    }
+    return false;
+  };
+  var stop = function (event) { if (event.cancelable) event.preventDefault(); };
+
+  // Zoom: Safari's own gestures, and a trackpad's pinch, which is a wheel with Ctrl held.
+  var stopZoom = function (event) { if (!gameView.zoomEnabled) stop(event); };
+  document.addEventListener("gesturestart", stopZoom, { passive: false });
+  document.addEventListener("gesturechange", stopZoom, { passive: false });
+  // The wheel and a trackpad's two fingers scroll the game's page, and sideways swipe a Mac's Back: only what the game scrolls itself moves.
+  window.addEventListener("wheel", function (event) {
+    if (event.ctrlKey) return stopZoom(event);
+    if (!gameView.pageScrollEnabled && !canScrollInside(event.target, event.deltaX, event.deltaY)) stop(event);
+  }, { passive: false });
+
+  // Keys: the ones that scroll the page, and the browser's shortcuts. The game hears every one of them first; only the browser's own use is stopped.
+  var SCROLL_KEYS = [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
+  var HELP_KEYS = ["F1", "F3", "F7"];
+  // With Ctrl or Cmd: find, save, print, bookmark and zoom.
+  var SHORTCUT_KEYS = ["f", "g", "s", "p", "d", "+", "=", "-", "_", "0"];
+  window.addEventListener("keydown", function (event) {
+    var target = event.target;
+    // Tab is the game's, never a hop between its buttons or out of it. Shift Tab is the player's way to Zaisma: from wherever the game's focus is,
+    // it leaves the game for the Z before it.
+    if (event.key === "Tab" && !gameView.keyboardFocusEnabled && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (!event.shiftKey) return stop(event);
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
+    }
+    if (!gameView.pageScrollEnabled && SCROLL_KEYS.indexOf(event.key) !== -1 && !isIn(target, CONTROLS) && !canScrollInside(target, 1, 1)) stop(event);
+    if (gameView.browserShortcutsEnabled) return;
+    if (HELP_KEYS.indexOf(event.key) !== -1) return stop(event);
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && SHORTCUT_KEYS.indexOf(event.key.toLowerCase()) !== -1) return stop(event);
+    if (isTextField(target)) return;
+    // Firefox's quick find, and Alt alone showing its menu bar on Windows.
+    if (event.key === "/" || event.key === "'" || event.key === "Alt") stop(event);
+  });
+  window.addEventListener("keyup", function (event) { if (!gameView.browserShortcutsEnabled && event.key === "Alt" && !isTextField(event.target)) stop(event); });
+
+  // The mouse: its side buttons are the game's, never Back and Forward, and its middle button never starts autoscroll.
+  var stopMouse = function (event) {
+    if (!gameView.browserShortcutsEnabled && (event.button === 3 || event.button === 4)) stop(event);
+    else if (!gameView.pageScrollEnabled && event.button === 1 && event.type === "mousedown" && !isTextField(event.target)) stop(event);
+  };
+  window.addEventListener("mousedown", stopMouse);
+  window.addEventListener("mouseup", stopMouse);
+  window.addEventListener("auxclick", stopMouse);
+  // The browser's own menu: a game's right click is the game's, and a game that draws its own menu has stopped this already.
+  window.addEventListener("contextmenu", function (event) { if (!gameView.browserMenuEnabled && !isTextField(event.target)) stop(event); });
+
+  // Text: a double tap and hold, and iOS's three-finger editing gestures (undo, copy, paste), never start editing outside a text field.
+  document.addEventListener("selectstart", function (event) { if (!gameView.textSelectionEnabled && !isTextField(event.target)) stop(event); });
+  window.addEventListener("touchstart", function (event) { if (!gameView.textSelectionEnabled && event.touches.length >= 3) stop(event); }, { passive: false });
+
+  // Dragging: a picture or a link never lifts out of the game, and a file dropped on it never opens in its place, unless the game takes them itself.
+  window.addEventListener("dragstart", function (event) {
+    if (!gameView.dragEnabled && !isIn(event.target, "[draggable='true']") && !isTextField(event.target)) stop(event);
+  });
+  window.addEventListener("dragover", function (event) {
+    if (gameView.dragEnabled || event.defaultPrevented) return;
+    stop(event);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+  });
+  window.addEventListener("drop", function (event) { if (!gameView.dragEnabled && !event.defaultPrevented) stop(event); });
+
+  // A controller is the game's, not the browser's pointer: Edge on Xbox, where the page asks for it.
+  try { if ("gamepadInputEmulation" in navigator) navigator.gamepadInputEmulation = "gamepad"; } catch (error) {}
+
+  window.addEventListener("zaisma:game-view", function (event) {
+    var changes = event.detail;
+    if (!changes || typeof changes !== "object") return;
+    Object.keys(gameView).forEach(function (name) { if (typeof changes[name] === "boolean") gameView[name] = changes[name]; });
+    draw();
+  });
+
+  // The first press in the game (a tap or a click ends, a key goes down: what browsers count as a press): the page goes full screen on it if Play
+  // had no press of its own. The press is the frame's, and a frame's press counts for the page around it.
+  if (!site) return;
+  var tellFirstPress = function () {
+    window.removeEventListener("pointerup", tellFirstPress, true);
+    window.removeEventListener("keydown", tellFirstPress, true);
+    window.parent.postMessage({ type: "zaisma:first-press" }, site);
+  };
+  window.addEventListener("pointerup", tellFirstPress, true);
+  window.addEventListener("keydown", tellFirstPress, true);
+})();

@@ -3,7 +3,12 @@
  * over all of the game's audio, whatever the game does with its own settings, and voices (the SDK's room.voice) at a volume of their own. The
  * player sets them in the guide's Settings, beside the game, and the Zaisma game page hands them over (zaisma:sound); nothing leaves the frame.
  * Web Audio: whatever the game connects to a context's speakers goes through one gain of Zaisma's on its way. Audio and video elements: the volume
- * a game sets is kept as its own, and the element plays at that times Zaisma's. Plain JavaScript, no dependencies, MIT licensed.
+ * a game sets is kept as its own, and the element plays at that times Zaisma's.
+ *
+ * Sound starts on the player's first press in the game. Where the press on Play doesn't count inside the game's frame (Safari, Firefox, Brave), a
+ * game that made its sound while the browser held it back would stay silent: so on the first press (and each after, while any wait), every sound
+ * context the game plays through is woken, unless the game paused it itself, and every play() the browser refused is tried again, unless the game
+ * paused it since. Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
   "use strict";
@@ -45,10 +50,19 @@
     };
   }
 
+  // A context the game suspended itself stays as the game left it.
+  var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (AudioContextClass && AudioContextClass.prototype.suspend && AudioContextClass.prototype.resume) {
+    var suspend = AudioContextClass.prototype.suspend, resume = AudioContextClass.prototype.resume;
+    AudioContextClass.prototype.suspend = function () { this.__zaismaSuspendedByGame = true; return suspend.apply(this, arguments); };
+    AudioContextClass.prototype.resume = function () { this.__zaismaSuspendedByGame = false; return resume.apply(this, arguments); };
+  }
+
   /* ---- Audio and video elements ---- */
 
   var Media = window.HTMLMediaElement;
   var elements = [];
+  var refused = [];
   var volume = Media && Object.getOwnPropertyDescriptor(Media.prototype, "volume");
   if (volume && volume.get && volume.set) {
     var own = function (element) { return typeof element.__zaismaVolume === "number" ? element.__zaismaVolume : 1; };
@@ -60,8 +74,17 @@
       get: function () { return own(this); },
       set: function (volumeLevel) { this.__zaismaVolume = Math.max(0, Math.min(1, Number(volumeLevel))); keep(this); apply(this); },
     });
-    var play = Media.prototype.play;
-    Media.prototype.play = function () { keep(this); apply(this); return play.apply(this, arguments); };
+    var play = Media.prototype.play, pause = Media.prototype.pause;
+    Media.prototype.play = function () {
+      var element = this;
+      keep(element); apply(element);
+      element.__zaismaRefused = false;
+      var playing = play.apply(element, arguments);
+      // Refused for want of a press: tried again on the first one.
+      if (playing && playing.catch) playing.catch(function (error) { if (error && error.name === "NotAllowedError") { element.__zaismaRefused = true; refused.push(new WeakRef(element)); } });
+      return playing;
+    };
+    Media.prototype.pause = function () { this.__zaismaRefused = false; return pause.apply(this, arguments); };
     document.addEventListener("play", function (event) { if (event.target instanceof Media) { keep(event.target); apply(event.target); } }, true);
   }
 
@@ -79,6 +102,21 @@
     sound = { gameVolumePct: pct(told.gameVolumePct, 100), isGameSoundOn: told.isGameSoundOn !== false, voiceVolumePct: pct(told.voiceVolumePct, 100) };
     applyAll();
   });
+  // The player's press: what the browser held back (suspended, or Safari's interrupted) starts now, inside the press. The press is the frame's own, so it counts here in every browser.
+  var wake = function () {
+    gains.forEach(function (each) {
+      var audioContext = each.audioContext;
+      if ((audioContext.state === "suspended" || audioContext.state === "interrupted") && !audioContext.__zaismaSuspendedByGame && resume) try { resume.call(audioContext).catch(function () {}); } catch (error) {}
+    });
+    var waiting = refused;
+    refused = [];
+    waiting.forEach(function (held) {
+      var element = held.deref();
+      if (element && element.__zaismaRefused && element.paused && !element.ended) element.play().catch(function () {});
+    });
+  };
+  ["pointerup", "keydown", "touchend"].forEach(function (type) { window.addEventListener(type, wake, true); });
+
   // Asked for as the game starts, so a game that plays at once plays at the player's volume.
   window.parent.postMessage({ type: "zaisma:sound-request" }, site);
 })();

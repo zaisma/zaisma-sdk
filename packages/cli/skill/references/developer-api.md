@@ -1423,6 +1423,40 @@ cardButton.onclick = () => Zaisma.page.openPlayerCard(player.id);
 quitConfirm.onclick = () => Zaisma.page.leave();
 ```
 
+### Play that feels like an app
+
+On Zaisma's page, a game plays like an app or a console game, not a web page: while it plays it gets every input, and the browser keeps only the player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture).
+
+- **Full screen on Play** on phones, tablets and Xbox, and on computers in Chrome and Edge, where the keyboard is held for the game too: Esc and the browser's shortcuts reach your game, and holding Esc leaves full screen. Safari and Firefox on computers would give Esc back to the browser, so there the game fills the window and Full screen stays in the guide's menu. An iPhone's browser has no full screen; the guide shows the way to the Home Screen. A phone is held to the game's `screen_orientation` where it allows.
+- **The screen stays awake.**
+- **Back asks first:** a swipe, a phone's Back, a mouse's or a controller's, and closing the tab ask "Leave the game?".
+- **Nothing a website does with a press, a scroll or a gesture:** no pinch or double-tap zoom, no highlighted text or iOS editing gestures, no long-press or right-click menu, no page scrolling (the wheel, a trackpad, the arrows, Space, Page Up and Down, middle-click autoscroll, a Mac's two-finger swipe Back), no browser shortcuts (find, save, print, bookmark, zoom, help, Firefox's quick find), no mouse side buttons going Back, no pictures or links dragged out or files dropped in to open, and no keyboard focus hopping (Tab stays in the game, with no focus rings or text cursor over its words; Shift Tab always reaches Zaisma). Your game still hears every key and press first. Text fields keep all of theirs, a list or log your game scrolls itself still scrolls, your own draggable elements and drops work, and your own CSS and handlers always win (Zaisma's rules are the weakest on the page).
+- **The controller drives the game,** on Edge on Xbox too, not the browser's pointer.
+
+A room link starts the game without a press, so full screen and the Back check come with the player's first press in it.
+
+`Zaisma.page.setGameView(changes)` turns any of it back, for the whole game or for one screen of it; only the names given change:
+
+| Name | Default | What `true` means |
+| --- | --- | --- |
+| `fullScreenEnabled` | `true` | Play takes the whole screen where it can. `false` leaves full screen now. |
+| `screenAwakeEnabled` | `true` | The screen stays awake while the game plays. |
+| `leaveCheckEnabled` | `true` | Back and closing the tab ask "Leave the game?" first. |
+| `zoomEnabled` | `false` | A pinch or a double tap zooms, as on a web page. |
+| `textSelectionEnabled` | `false` | A press or a drag highlights text, and iOS's editing gestures work. |
+| `browserMenuEnabled` | `false` | A right click or a long press opens the browser's own menu. |
+| `pageScrollEnabled` | `false` | The wheel, a trackpad and the keys scroll the game's page, and the middle button autoscrolls. |
+| `browserShortcutsEnabled` | `false` | The browser's shortcuts and a mouse's side buttons work, and full screen doesn't hold the keyboard. |
+| `dragEnabled` | `false` | Pictures and links drag out, and a file dropped on the game opens in its place. |
+| `keyboardFocusEnabled` | `false` | Tab moves between the game's buttons and fields, with focus rings. Shift Tab still reaches Zaisma. |
+
+It fails with `unknown_option` for a name it doesn't take and `bad_game_view` for a value that isn't `true` or `false`. Off Zaisma's page there's nothing to turn off: it resolves and does nothing. To let a phone turn, set `screen_orientation` to `either`.
+
+```js
+// A game with a code the player copies out of it.
+await Zaisma.page.setGameView({ textSelectionEnabled: true });
+```
+
 ### Zaisma's own sound
 
 The player sets one volume and a mute for every game in the guide's Settings, and a volume of their own for voices (`room.voice`), kept on their account. Zaisma applies them to the game's audio itself, Web Audio and audio and video elements alike, on top of the game's own settings: a game needs to do nothing, and a game's own volume slider keeps working within Zaisma's.

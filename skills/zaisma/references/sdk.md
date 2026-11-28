@@ -761,7 +761,7 @@ interface ItemForSale {
 ### Page
 
 ```ts
-/** Whether Zaisma's page covers the game ({@link page}), and the game's two calls on it. */
+/** Whether Zaisma's page covers the game ({@link page}), the game's two calls on it, and its game view. */
 interface Page {
   /** "sheet", "card" or null: what of Zaisma's is over the game now. Read-only. */
   readonly coveredBy: CoveredBy;
@@ -781,9 +781,56 @@ interface Page {
    * quitConfirm.onclick = () => Zaisma.page.leave();
    */
   leave(): Promise<void>;
+  /**
+   * Turns off what Zaisma does so play feels like an app, for a game that needs the browser's own way back. Zaisma's own (full screen, the screen
+   * awake, the leave check) are true until the game says false; the browser's habits (zoom, text selection, its menu, page scrolling, its shortcuts,
+   * dragging, keyboard focus) are false until the game says true ({@link GameView}). Only the names given change; call it as often as you need,
+   * for one screen of the game or for all of it. Off Zaisma's page there's nothing to turn off: it resolves and does nothing.
+   * Fails with error.code "unknown_option" for a name it doesn't take, and "bad_game_view" for a value that isn't true or false.
+   * @example
+   * // A game with a code the player copies out of it.
+   * await Zaisma.page.setGameView({ textSelectionEnabled: true });
+   */
+  setGameView(changes: Partial<GameView>): Promise<void>;
   /** Listen for "coveredBy": called with the new value each time it changes. A wrong name fails with error.code "unknown_event". */
   on(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
   off(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
+}
+```
+
+### GameView
+
+```ts
+/**
+ * The game view ({@link Page.setGameView}): while a game plays it gets every input, as an app or a console game would. The browser keeps only the
+ * player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture). The game's screen_orientation holds a phone
+ * to it where the phone allows, and turns off with "either".
+ */
+interface GameView {
+  /**
+   * Play takes the whole screen on phones, tablets and Xbox, and on computers in Chrome and Edge, where the keyboard is held for the game too (Esc and
+   * the browser's shortcuts reach it; holding Esc leaves full screen). Safari and Firefox on computers fill the window; an iPhone has no full screen.
+   * false leaves it, now and on Play. Default true.
+   */
+  fullScreenEnabled: boolean;
+  /** The screen stays awake while the game plays. Default true. */
+  screenAwakeEnabled: boolean;
+  /** Back (a swipe, a phone's Back, a mouse's or a controller's) and closing the tab ask "Leave the game?" first. Default true. */
+  leaveCheckEnabled: boolean;
+  /** A pinch or a double tap zooms, as on a web page. Default false. */
+  zoomEnabled: boolean;
+  /** A press or a drag highlights text, and iOS's editing gestures work, as on a web page. Text fields always can. Default false. */
+  textSelectionEnabled: boolean;
+  /** A right click or a long press opens the browser's own menu. Text fields always do. Default false. */
+  browserMenuEnabled: boolean;
+  /** The wheel, a trackpad, the arrows, Space and Page Up and Down scroll the game's page, and the middle button autoscrolls. What the game scrolls itself always does. Default false. */
+  pageScrollEnabled: boolean;
+  /** The browser's shortcuts (find, save, print, bookmark, zoom, help, Firefox's quick find) and a mouse's side buttons going Back and Forward, and in full screen the keyboard isn't held. Default false. */
+  browserShortcutsEnabled: boolean;
+  /** Pictures and links drag out of the game, and a file dropped on it opens in its place. A game's own draggable elements and drops always work. Default false. */
+  dragEnabled: boolean;
+  /** Tab moves between the game's buttons and fields (and out of the game at the end), with focus rings, as on a web page. Shift Tab always reaches Zaisma. Default false. */
+  keyboardFocusEnabled: boolean;
 }
 ```
 
@@ -2287,6 +2334,7 @@ type RequestErrorCode =
  * - no_online_play_in_preview: no player pass, because the game is a preview of a version players don't have yet, so a test build never
  *   reaches live rooms. Test online play with `npx @zaisma/cli play-locally`, or publish the version and play it through a tester link.
  * - unknown_option, unknown_event: a call the SDK doesn't take; the message lists what it does.
+ * - bad_game_view: {@link Page.setGameView} was given something other than true or false.
  * - slow_down: too many calls; try again in a minute.
  * - zaisma_rooms_not_used: the game doesn't use Zaisma rooms.
  * - bad_report: a report whose reason isn't a {@link ReportReason}, or whose player ID isn't one.
@@ -2335,6 +2383,7 @@ type ErrorCode =
   | "unchecked"
   | "no_online_play_in_preview"
   | "unknown_option"
+  | "bad_game_view"
   | "unknown_event"
   | "slow_down"
   | "zaisma_rooms_not_used"

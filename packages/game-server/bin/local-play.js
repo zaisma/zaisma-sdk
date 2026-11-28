@@ -38,14 +38,14 @@ export const LOCAL_VERSION_ID = "version_local";
 /** The folder in the game's folder that held what the bench keeps, before it moved out (benchFolderOf): still never served, watched or uploaded, and moved out on the next start. */
 export const LOCAL_FOLDER = ".zaisma-local";
 /** Every _zaisma/ file the games Worker serves, split by whether it works here or only loads and does nothing (test/node/local-play-parity.test.ts holds this to apps/games/src/index.ts). */
-export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/saves.js", "_zaisma/restore"];
+export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
 /** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder. */
 export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js"];
 export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;
-const SCRIPTS_VERSION_NUMBER = 7;
+const SCRIPTS_VERSION_NUMBER = 8;
 const SLOW_RESTART_MS = 150;
 const RUNNER_START_TIMEOUT_MS = 15_000;
 /** Memory restarts in MEMORY_RESTART_WINDOW_MS the bench makes before it waits for a fix, so one that goes over as soon as it starts doesn't restart for good. */
@@ -1348,6 +1348,7 @@ export async function startLocalPlay(givenOptions) {
         if (path === "_zaisma/relay.js") return send(200, js, withSetup("__ZAISMA_RELAY__", { rooms: originFor(request, ports.rooms), game: gameSlug, site: benchOrigin, ownRelayHosts: [], fetchEarly: false }, sdkText("relay.js")));
         if (path === "_zaisma/picture.js") return send(200, js, withSetup("__ZAISMA_PICTURE__", { site: benchOrigin }, sdkText("picture.js")));
         if (path === "_zaisma/sound.js") return send(200, js, withSetup("__ZAISMA_SOUND__", { site: benchOrigin }, sdkText("sound.js")));
+        if (path === "_zaisma/game-view.js") return send(200, js, withSetup("__ZAISMA_GAME_VIEW__", { site: benchOrigin }, sdkText("game-view.js")));
         if (path === "_zaisma/saves.js") {
           const versionId = url.searchParams.get("version_id");
           return send(200, js, withSetup("__ZAISMA_SAVES__", { site: benchOrigin, saveLimitBytes: SAVE_LIMIT_BYTES, versionId: versionId === LOCAL_VERSION_ID ? versionId : null }, sdkText("saves.js")));
@@ -1372,7 +1373,7 @@ export async function startLocalPlay(givenOptions) {
       const contentType = TYPES[extname(target).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(target);
       if (contentType.startsWith("text/html")) {
-        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`]);
+        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`]);
         return send(200, contentType, injected);
       }
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");

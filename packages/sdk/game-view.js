@@ -10,6 +10,7 @@
  * A game turns any of these back on with Zaisma.page.setGameView (the SDK), which this hears as the zaisma:game-view event on the frame's own window.
  * The first press in the game tells the page (zaisma:first-press), so a game started without a press (a room link) still goes full screen on its first.
  * F8 marks a moment for feedback (zaisma:mark-key to the page), unless the game turns it off (markMomentEnabled).
+ * Its pulse (zaisma:pulse) tells the page the game's page still runs, so a game that hangs never holds the player's keys.
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -136,4 +137,8 @@
   };
   window.addEventListener("pointerup", tellFirstPress, true);
   window.addEventListener("keydown", tellFirstPress, true);
+
+  // The game's pulse: while its page runs, it says so four times a second. A page that stops (a hang, a long freeze) stops it, and Zaisma's page,
+  // which runs on beside it, gives the player the keys back (zaisma:pulse in apps/site/src/game-view.ts): the way out never waits on the game.
+  setInterval(function () { window.parent.postMessage({ type: "zaisma:pulse" }, site); }, 250);
 })();

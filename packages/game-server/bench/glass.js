@@ -28522,7 +28522,7 @@ html.is-leaving body > main > :not(.zaisma-button, .playing-card, .playing-check
   opacity: 0; transform: translateX(24px); transition: opacity var(--motion-state) ease, transform var(--motion-arrive) var(--ease-glide); }
 .zaisma-hint-slot.is-hinting { opacity: 1; transform: none; }
 .zaisma-hint { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: var(--type-note); font-weight: 500; color: var(--ink); }
-.zaisma-hint > kbd { font: inherit; padding: 1px 6px; background: var(--well); box-shadow: var(--well-shade); }
+:where(.zaisma-hint, .notice-strip-note) > kbd { font: inherit; padding: 1px 6px; background: var(--well); box-shadow: var(--well-shade); }
 .zaisma-hint-slot > .zaisma-hint { padding: 4px 8px; background: var(--glass-over-game); text-shadow: 0 1px 2px rgb(0 0 0 / 0.4); }
 .zaisma-hint-slot > .zaisma-hint:last-child { display: none; }
 @media (pointer: coarse) { .zaisma-hint-slot > .zaisma-hint:first-child { display: none; } .zaisma-hint-slot > .zaisma-hint:last-child { display: inline-flex; } }
@@ -66371,6 +66371,14 @@ var accountAskSheet = gallerySheet({
     buttons: [primaryButton("Make an account", { href: options.joinHref }), secondaryButton(action("signIn"), { href: options.signInHref })]
   })
 });
+var gameStalledCard = (isInPlace = false) => notice({
+  placement: "over-everything",
+  id: "game-stalled",
+  isInPlace,
+  title: "The game isn't responding",
+  text: "Esc leaves full screen. Shift Tab opens Zaisma.",
+  strip: { words: html`The game isn't responding <span class="notice-strip-note" data-game-stalled-keys><span data-game-stalled-escape>Esc leaves full screen · </span><kbd>⇧</kbd><kbd>Tab</kbd> for Zaisma</span>` }
+});
 var rentedShareCard = (signInHref, isShown = false) => notice({
   placement: "over-game",
   id: "rented-share",
@@ -66435,6 +66443,16 @@ var GAME_GUIDE_SCRIPT = pageScript(
   opener.addEventListener("focus", () => { if (isPlaying() && isFocusInGame) { isFocusInGame = false; openGuide(); } });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Tab" && event.shiftKey && isPlaying() && !document.querySelector("dialog.sheet[open]")) { event.preventDefault(); openGuide(); }
+  });
+  // The game stopped (game-view.ts): the urgent strip says what works now, and goes as the game runs again. Without a keyboard it's the Z alone.
+  const stalled = $("game-stalled");
+  addEventListener("zaisma:game-stalled", (event) => {
+    if (!stalled) return;
+    if (!event.detail || !event.detail.isStalled) { zaismaLayers.leave(stalled); return; }
+    const keys = stalled.querySelector("[data-game-stalled-keys]");
+    if (keys && !POINTER.matches) keys.textContent = "Tap the Z for Zaisma";
+    else if (keys) keys.querySelector("[data-game-stalled-escape]").hidden = !document.fullscreenElement;
+    zaismaLayers.show(stalled);
   });
   // A row that went to the bell marks the Z until the guide opens.
   addEventListener("zaisma:notice-to-bell", () => { if (!guide.open) corner.classList.add("has-folded"); });
@@ -67127,7 +67145,7 @@ var GAME_VIEW_SCRIPT = pageScript(
   const canHoldKeyboard = Boolean(navigator.keyboard && navigator.keyboard.lock) && !isFramed;
   const isFullScreenOnPlay = !isFramed && (matchMedia("(pointer: coarse)").matches || /Xbox/.test(navigator.userAgent) || canHoldKeyboard);
   const hasPress = () => !navigator.userActivation || navigator.userActivation.isActive;
-  let isPlaying = false, isFullScreenOwed = false, isTrapOwed = false, isTrapSet = false, isLeavingOnPurpose = false;
+  let isPlaying = false, isGameStalled = false, isFullScreenOwed = false, isTrapOwed = false, isTrapSet = false, isLeavingOnPurpose = false;
   let wakeLock = null, trappedHref = null, leaving = null, lastPressAtMs = 0, isPressedSinceTrap = false;
 
   // Full screen, and the game's orientation held where the browser allows it (Android, in full screen; never an iPhone).
@@ -67140,10 +67158,13 @@ var GAME_VIEW_SCRIPT = pageScript(
     if (!hasPress()) { isFullScreenOwed = true; return; }
     document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
   };
-  // In full screen the keyboard is the game's: Esc and the browser's shortcuts reach it, and holding Esc leaves.
+  // In full screen the keyboard is the game's: Esc and the browser's shortcuts reach it, and holding Esc leaves. Every key but Tab, so Alt Tab still
+  // switches windows (and Ctrl Tab tabs) whatever the game does; the game still hears Tab itself. A game that has stopped holds nothing.
+  const HELD_KEY_CODES = ["Escape", "Backquote", "Minus", "Equal", "Backspace", "BracketLeft", "BracketRight", "Backslash", "CapsLock", "Semicolon", "Quote", "Enter", "ShiftLeft", "ShiftRight", "Comma", "Period", "Slash", "IntlBackslash", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight", "ContextMenu", "Space", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PrintScreen", "ScrollLock", "Pause", "NumLock", "NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadEnter", "NumpadDecimal", "BrowserBack", "BrowserForward", "BrowserRefresh", "BrowserSearch", "BrowserHome", "BrowserFavorites", "BrowserStop",
+    ...Array.from({ length: 12 }, (unused, i) => "F" + (i + 1)), ...Array.from({ length: 10 }, (unused, i) => "Digit" + i), ...Array.from({ length: 10 }, (unused, i) => "Numpad" + i), ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((letter) => "Key" + letter)];
   const holdKeyboard = () => {
     if (!canHoldKeyboard || !document.fullscreenElement) return;
-    if (isPlaying && !gameView.browserShortcutsEnabled) navigator.keyboard.lock().catch(() => {});
+    if (isPlaying && !gameView.browserShortcutsEnabled && !isGameStalled) navigator.keyboard.lock(HELD_KEY_CODES).catch(() => {});
     else navigator.keyboard.unlock();
   };
   document.addEventListener("fullscreenchange", () => { if (isPlaying && document.fullscreenElement) { holdOrientation(); holdKeyboard(); } });
@@ -67223,11 +67244,43 @@ var GAME_VIEW_SCRIPT = pageScript(
     event.returnValue = "";
   });
 
-  // A game's frame: its first press, and the game turning any of this off.
+  // The game's pulse (packages/sdk/game-view.js): its page says it runs four times a second. Keys pressed while the game's frame has the focus go to
+  // the game's page and wait there while it's stuck, so a stuck game would swallow Shift Tab, and with the keyboard held, Esc and Alt Tab too. This page
+  // runs on beside it, so when the pulse stops it takes the keys back itself: the keyboard leaves the game's hold (Esc lets the pointer go and leaves
+  // full screen) and the focus leaves the frame for this page, where Shift Tab opens the guide. As the pulse comes back, so do the hold and the focus,
+  // if the player hasn't moved it. Only once a pulse has come (a frame without Zaisma's script has none to stop), and only while this page runs and
+  // shows: a hidden page's timers are slowed, and a page that was itself stopped (the Mac asleep) can't tell how long the game was.
+  const GAME_STALL_MS = 3000, PULSE_CHECK_INTERVAL_MS = 500;
+  let lastPulseAtMs = 0, lastPulseCheckAtMs = performance.now();
+  const tellStall = () => dispatchEvent(new CustomEvent("zaisma:game-stalled", { detail: { isStalled: isGameStalled } }));
+  setInterval(() => {
+    const nowMs = performance.now(), wasPageStopped = nowMs - lastPulseCheckAtMs > PULSE_CHECK_INTERVAL_MS * 3;
+    lastPulseCheckAtMs = nowMs;
+    if (!isPlaying || !lastPulseAtMs || isGameStalled) return;
+    if (wasPageStopped || document.visibilityState !== "visible") { lastPulseAtMs = nowMs; return; }
+    if (nowMs - lastPulseAtMs < GAME_STALL_MS) return;
+    isGameStalled = true;
+    holdKeyboard();
+    const frame = document.getElementById("game");
+    if (frame && document.activeElement === frame) frame.blur();
+    tellStall();
+  }, PULSE_CHECK_INTERVAL_MS);
+  const hearPulse = () => {
+    lastPulseAtMs = performance.now();
+    if (!isGameStalled) return;
+    isGameStalled = false;
+    holdKeyboard();
+    const frame = document.getElementById("game");
+    if (frame && (document.activeElement === document.body || !document.activeElement) && !document.querySelector("dialog[open]")) frame.focus();
+    tellStall();
+  };
+
+  // A game's frame: its pulse, its first press, and the game turning any of this off.
   addEventListener("message", (event) => {
     const frame = document.getElementById("game"), message = event.data;
     if (!isPlaying || !frame || event.source !== frame.contentWindow || event.origin !== GAME_ORIGIN || !message) return;
-    if (message.type === "zaisma:first-press") {
+    if (message.type === "zaisma:pulse") hearPulse();
+    else if (message.type === "zaisma:first-press") {
       if (isFullScreenOwed) fullScreen();
       if (isTrapOwed) setTrap(true);
     } else if (message.type === "zaisma:game-view" && message.gameView && typeof message.gameView === "object") {
@@ -68386,6 +68439,7 @@ ${saves ? keepProgressCard({ title: game.title, joinHref: joinHere, signInHref: 
 ${saves ? signedOutCard(signinHere) : ""}
 ${signInAskCard({ title: game.title, joinHref: joinHere, signInHref: signinHere })}
 ${rentedShareCard(signinHere)}
+${gameStalledCard()}
 ${isClosed ? "" : friendRequestParts({ gameOrigin, slug: game.slug })}
 ${multiplayer ? stillThereCard() : ""}
 ${leavingCard(game.title)}

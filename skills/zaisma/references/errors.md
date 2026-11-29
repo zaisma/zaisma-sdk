@@ -178,6 +178,14 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `no_tester_link` (HTTP 404): The game has no tester link on with that ID. Fix: Call get_game for the game's tester link IDs, then call again with one of them. https://zaisma.com/developers/errors/no_tester_link
 - `bad_version_choice` (HTTP 400): version_choice isn't live, newest_passed or picked, or picked_version_id doesn't go with it. Fix: Give version_choice as live, newest_passed or picked, and picked_version_id only with picked. https://zaisma.com/developers/errors/bad_version_choice
 
+## Game invites
+
+- `username_not_found` (HTTP 404): No account has that username. Fix: Check the spelling of the username, which is 3 to 20 letters, numbers and underscores, with or without the @. https://zaisma.com/developers/errors/username_not_found
+- `game_not_private` (HTTP 409): Only a private or draft game takes invites: a listed or unlisted one opens to everyone already. Fix: Make the game private with update_game (visibility private) first, or share its page_url. https://zaisma.com/developers/errors/game_not_private
+- `too_many_game_invites` (HTTP 403): The game has 200 invited accounts already. Fix: Remove an invite you don't need with remove_game_invite first, or make tester links for groups (add_tester_link). https://zaisma.com/developers/errors/too_many_game_invites
+- `no_game_invite` (HTTP 404): The game has no invite with that ID. Fix: Call get_game for the game's game_invites with their IDs, then call again with one of them. https://zaisma.com/developers/errors/no_game_invite
+- `cannot_invite_self` (HTTP 400): The game's own developer can't be invited: they open it already. Fix: Invite another player's username. https://zaisma.com/developers/errors/cannot_invite_self
+
 ## Sign in with Zaisma
 
 - `bad_redirect_urls` (HTTP 400): redirect_urls isn't a list of 1 to 10 https URLs (http only for localhost) without #fragments. Fix: Give redirect_urls as 1 to 10 https addresses without #fragments, or http only for localhost. https://zaisma.com/developers/errors/bad_redirect_urls

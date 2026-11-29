@@ -154,6 +154,7 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `admin_change` (a change the admin's AI asked for, waiting for the admin's passkey tap; never shown outside Zaisma) | `admin_change_…` |
 | `inbox_notice` (a notice in an account's inbox: from Zaisma, or a game the account follows) | `inbox_notice_…` |
 | `room_invite` (a friend's invite into the room they're in, waiting in the other's bell for a day) | `room_invite_…` |
+| `game_invite` (a developer's invite of a player's account to their private or draft game) | `game_invite_…` |
 | `piece` (a piece on the developer marketplace; calls take its name, `piece_name`) | `piece_…` |
 | `piece_version` (one version of a piece, by its number in calls: `piece_version`, like `1.2.0`) | `piece_version_…` |
 | `piece_image` (a cover or gallery picture of a piece's listing; `image_id` in its calls) | `piece_image_…` |

@@ -11,6 +11,7 @@ export const GAME_FILE_EXTENSIONS = [
   "html", "htm", "js", "mjs", "css", "json", "map", "txt", "md", "xml", "csv", "wasm", "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp",
   "mp3", "ogg", "oga", "opus", "wav", "m4a", "aac", "flac", "mp4", "webm", "woff", "woff2", "ttf", "otf", "glb", "gltf", "obj", "mtl", "ktx2", "basis", "hdr",
   "bin", "data", "dat", "pck", "atlas", "fnt", "tmx", "tsx", "tmj", "ldtk",
+  "glsl", "vert", "frag", "vs", "fs", "comp", "wgsl", "hlsl",
 ];
 
 /** The upload limits the API refuses past (FILE_LIMITS in packages/core/src/uploads.ts, and a path's length in ZIP_LIMITS). */

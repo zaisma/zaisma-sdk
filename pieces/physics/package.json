@@ -1,0 +1,57 @@
+{
+  "name": "@zaisma/physics",
+  "version": "1.0.0",
+  "description": "Physics that works as it's added, alone and online: one world of bodies and characters that walk, jump, push, grab, carry and throw, with its feel a setting (realistic, cartoony or floppy). Online it's a world on the online core: each player's push answers at once, several players carry one thing together, and a body at rest costs nothing.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/physics"
+  },
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "physics",
+    "multiplayer",
+    "rapier"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./server": {
+      "types": "./server.d.ts",
+      "default": "./server.js"
+    },
+    "./world": {
+      "types": "./index.d.ts",
+      "default": "./world.js"
+    },
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "declare.js",
+    "engine.js",
+    "feel.js",
+    "index.d.ts",
+    "index.js",
+    "piece.json",
+    "piece.json.js",
+    "rapier/LICENSE.txt",
+    "rapier/rapier.js",
+    "rapier/rapier.wasm",
+    "server.d.ts",
+    "server.js",
+    "simulation.js",
+    "sync.js",
+    "world.js"
+  ]
+}

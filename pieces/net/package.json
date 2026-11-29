@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/net",
-  "version": "1.0.0",
-  "description": "The online core: kinds of sync for characters, objects, events and turns, sharing one room. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
+  "version": "2.0.0",
+  "description": "The online core: one room carries every kind of sync a game uses, characters, objects, events, turns and worlds of bodies many players act on at once. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
   "repository": {
@@ -31,6 +31,7 @@
   "files": [
     "LICENSE.txt",
     "README.md",
+    "bits.js",
     "core.js",
     "index.d.ts",
     "index.js",
@@ -39,11 +40,14 @@
     "kinds/events.js",
     "kinds/objects.js",
     "kinds/turns.js",
+    "kinds/world.js",
     "piece.json",
     "piece.json.js",
     "server.d.ts",
     "server.js",
     "shape.js",
+    "simulation.js",
+    "sync.js",
     "timing.js",
     "wire.js"
   ]

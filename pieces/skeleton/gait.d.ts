@@ -1,0 +1,186 @@
+/**
+ * The Zaisma gait: how a character on the skeleton stands, walks, jogs, runs, jumps, falls and lands, worked out
+ * from a few settings instead of recorded. Give it how fast the character moves and it answers a pose: the feet
+ * are placed where they touch the ground and the legs solved from them, so a planted foot never slides, at any
+ * speed and on legs of any length. No engine, no dependencies.
+ *
+ *   import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
+ *
+ *   const mover = createMover();
+ *   // each frame:
+ *   const pose = mover.update(deltaSec, { speedMPerSec, isOnGround, riseSpeedMPerSec });
+ *   // pose.hipsPositionM and pose.rotations[boneName]: set them on your rig's bones
+ *
+ * The body piece (@zaisma/body) does this for you: body.playMovement({ speedMPerSec, isOnGround, riseSpeedMPerSec }).
+ *
+ * Errors are SkeletonErrors (index.js). Codes: "unknown_setting", "bad_setting", "bad_measures", "unknown_animation".
+ */
+import type { AnimationName, BoneName, Point, Rotation } from "./index.js";
+
+/** The gait's settings: the walk's and the run's come in pairs, and between the two speeds the body jogs on a mix of both. GAIT_SETTINGS says what each is and how far it goes. */
+export type GaitSettingName =
+  | "walkSpeedMPerSec" | "walkStepLengthM" | "walkGroundSharePct" | "walkBouncePct" | "walkArmSwingDeg" | "walkLeanDeg" | "walkFootLiftM" | "walkHeelStrikeDeg"
+  | "walkPushOffDeg" | "walkHipsDropM" | "walkHipTurnDeg" | "walkHipTiltDeg" | "walkHipSwayM" | "walkShoulderTurnDeg" | "walkElbowBendDeg" | "walkStepWidthPct"
+  | "runSpeedMPerSec" | "runStepLengthM" | "runGroundSharePct" | "runBouncePct" | "runArmSwingDeg" | "runLeanDeg" | "runFootLiftM" | "runHeelStrikeDeg"
+  | "runPushOffDeg" | "runHipsDropM" | "runHipTurnDeg" | "runHipTiltDeg" | "runHipSwayM" | "runShoulderTurnDeg" | "runElbowBendDeg" | "runStepWidthPct"
+  | "headSteadyPct" | "idleBreathDeg" | "idleSwayDeg";
+
+/** A whole gait: a value for every setting. Make one with readGait. */
+export type Gait = Readonly<Record<GaitSettingName, number>>;
+
+export interface GaitSetting {
+  name: GaitSettingName;
+  /** The least and the most the setting may be. */
+  minimum: number;
+  maximum: number;
+  /** What it is, in a sentence. */
+  about: string;
+}
+
+/** Every setting of the gait, in order. */
+export declare const GAIT_SETTINGS: readonly GaitSetting[];
+export declare const GAIT_SETTING_NAMES: readonly GaitSettingName[];
+/** The standard's gait: what every character walks and runs by unless given another. */
+export declare const STANDARD_GAIT: Gait;
+/**
+ * A whole gait from some of its settings: the standard's values with the given ones over them, each checked.
+ * Throws "unknown_setting" for a name GAIT_SETTINGS doesn't list, "bad_setting" for a value outside its range.
+ */
+export declare function readGait(values?: Partial<Record<GaitSettingName, number>>): Gait;
+/** The fastest speed a gait's poses are made for, on the default body, in metres a second: a faster character plays the run at this. */
+export declare function fastestSpeedMPerSec(gait?: Gait): number;
+/** A speed on the default body as the speed that looks the same on other legs: a taller body covers more ground at the same walk. */
+export declare function speedOnLegsMPerSec(speedMPerSec: number, measures?: GaitMeasures): number;
+
+/** The legs and feet a gait is solved for. Make one with gaitMeasures; its fields are read-only. */
+export interface GaitMeasures {
+  /** Each standard bone's joint, measured from its parent's, in metres, in the standard's rest pose (hips: its place above the ground). */
+  readonly offsetsM: Readonly<Record<BoneName, Point>>;
+  readonly upperLegLengthM: number;
+  readonly lowerLegLengthM: number;
+  readonly legLengthM: number;
+  /** How long the legs are beside the standard skeleton's: 100 for the default body. */
+  readonly legSizePct: number;
+  readonly hipWidthM: number;
+  readonly hipJointM: Point;
+  /** How high the foot's joint sits with the sole flat on the ground. */
+  readonly ankleHeightM: number;
+  /** Where each foot's joint stands when the body stands still: this far out from the middle, this far forward. */
+  readonly stanceAcrossM: number;
+  readonly stanceForwardM: number;
+  readonly hipsForwardM: number;
+  /** How high the hips are, standing still. */
+  readonly standingHipsHeightM: number;
+  /** The foot: how far behind its joint the heel touches the ground, how far ahead it pivots as it pushes off, and how far ahead its tip is. */
+  readonly footHeelBackM: number;
+  readonly footPivotForwardM: number;
+  readonly footTipForwardM: number;
+}
+
+/**
+ * The measures a gait is solved for, from a rig's own bones: offsetsM is each standard bone's joint, measured
+ * from its parent's joint, in metres, with the rig standing in the standard's rest pose (hips: its joint's place
+ * above the ground between the feet). Leave it out for the standard skeleton. settings.ankleHeightM is how high
+ * the foot's joint sits with the sole flat on the ground, when the offsets don't add up to it. A body with longer
+ * or shorter legs steps to its own legs, and counts as moving slower or faster for its size. Throws "bad_measures".
+ */
+export declare function gaitMeasures(offsetsM?: Readonly<Record<BoneName, Point>>, settings?: { ankleHeightM?: number }): GaitMeasures;
+/** The standard skeleton's measures. */
+export declare const STANDARD_MEASURES: GaitMeasures;
+
+/** A pose of the skeleton: where the hips are, in metres, and each bone's own rotation. */
+export interface GaitPose {
+  hipsPositionM: Point;
+  rotations: Record<BoneName, Rotation>;
+}
+
+/** Where every bone's joint is in a pose, and how each bone is turned in the world. measures are the rig's, the standard skeleton's when left out. */
+export declare function poseJoints(pose: GaitPose, measures?: GaitMeasures): Record<BoneName, { positionM: Point; rotation: Rotation }>;
+/** A pose part of the way from one to another: blendPct 0 is from, 100 is to. */
+export declare function blendPoses(from: GaitPose, to: GaitPose, blendPct: number): GaitPose;
+
+/** How long one cycle of two steps takes at a speed, in seconds: advance stridePct by 100 times deltaSec over this. */
+export declare function cycleDurationSec(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures): number;
+
+export interface GaitTiming {
+  cycleDurationSec: number;
+  /** How much of the cycle each foot is planted, 0 to 100: the left from stridePct 0, the right from 50. */
+  groundPct: number;
+  /** How much of the gait is the run's: 0 walking, 100 running, between them jogging. */
+  runPct: number;
+  /** How much the body is moving at all: 0 standing, 100 from a slow walk up. */
+  movePct: number;
+}
+/** How a speed is moved at. */
+export declare function gaitTiming(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures): GaitTiming;
+
+export interface MovingPoseGiven {
+  /** How fast the character moves along the ground, in metres a second. Default 0: it stands. */
+  speedMPerSec?: number;
+  /** Where the stride is, 0 to 100 (more wraps round): 0 is the left foot landing, 50 the right. Default 0. */
+  stridePct?: number;
+  /** Where it is in its standing and breathing, 0 to 100. Default 0. */
+  idlePct?: number;
+  /** How far it has sunk into a landing, 0 to 100. Default 0. */
+  dipPct?: number;
+  settings?: Gait;
+  measures?: GaitMeasures;
+}
+/** The pose of a character moving along the ground at a speed, stridePct of the way through its stride. At speed 0 it stands, breathing. */
+export declare function movingPose(given?: MovingPoseGiven): GaitPose;
+
+export interface AirPoseGiven {
+  /** How fast the character is going up, in metres a second: below zero, coming down. Default 0. */
+  riseSpeedMPerSec?: number;
+  /** How much of a run's split legs it keeps, 0 to 100. Default 0. */
+  splitPct?: number;
+  /** Whether the left leg is the one ahead. Default true. */
+  isLeftAhead?: boolean;
+  /** Where it is in its drifting while it hangs, 0 to 100, round and round. Default 0. */
+  driftPct?: number;
+  settings?: Gait;
+  measures?: GaitMeasures;
+}
+/** The pose of a character in the air: it stretches as it rises and gathers its legs as it falls. */
+export declare function airPose(given?: AirPoseGiven): GaitPose;
+/** Pushing off the ground: from a crouch (pushPct 0) to a full stretch (pushPct 100). */
+export declare function jumpPose(given?: { pushPct?: number; measures?: GaitMeasures }): GaitPose;
+/** How far a landing has sunk (0 to 100), landingPct of the way through it (0 to 100): quickly down, then slowly back up. */
+export declare function landingDipPct(landingPct: number): number;
+
+/** How the character is moving, as a game knows it. */
+export interface Movement {
+  /** How fast it moves along the ground, in metres a second. Default 0. */
+  speedMPerSec?: number;
+  /** Whether it stands on something. Default true. */
+  isOnGround?: boolean;
+  /** How fast it's going up, in metres a second: below zero while it falls. Default 0. */
+  riseSpeedMPerSec?: number;
+}
+
+/** What the body is doing: standing, walking, jogging, running, or in the air. */
+export type MovementName = "stand" | "walk" | "jog" | "run" | "air";
+
+export interface Mover {
+  /** The gait it plays. Set it to change the gait. */
+  settings: Gait;
+  /** The legs it's solved for. Set it when the rig's legs change. */
+  measures: GaitMeasures;
+  /** Where the stride is, 0 to 100: 0 as the left foot lands, 50 as the right does. */
+  stridePct: number;
+  /** The speed the stride is playing at, following the speed given. */
+  speedMPerSec: number;
+  readonly movementName: MovementName;
+  readonly isOnGround: boolean;
+  /**
+   * Call every frame with the seconds since the last one and how the character is moving. Answers the pose:
+   * standing, walking, jogging or running at the speed, in the air when it leaves the ground, and sinking into
+   * the landing when it comes back down, harder the faster it fell.
+   */
+  update(deltaSec: number, movement?: Movement): GaitPose;
+}
+/** Plays the gait frame by frame. given.settings: a gait from readGait, the standard's when left out. given.measures: the rig's, from gaitMeasures. */
+export declare function createMover(given?: { settings?: Gait; measures?: GaitMeasures }): Mover;
+
+/** A standard animation's pose, playedPct of the way through it (0 to 100), as the gait makes it: what skeleton.glb's six animations are baked from. Throws "unknown_animation". */
+export declare function standardAnimationPose(animationName: AnimationName, playedPct: number, settings?: Gait, measures?: GaitMeasures): GaitPose;

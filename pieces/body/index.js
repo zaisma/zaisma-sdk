@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { openPiece } from "../piece/index.js";
 import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
+import { createMover, gaitMeasures } from "../skeleton/gait.js";
 import statement from "./piece.json.js";
 import { FACE_NAMES, LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
 
@@ -24,6 +25,7 @@ export const DEFAULT_HAIR_PART_URL = new URL("./parts/fighter-hair/part.json", i
 const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "bodyFile", "skeletonFile"];
 const CHARACTER_ARGUMENTS = ["boneMap", "skeletonFile"];
 const PLAY_SETTINGS = ["crossFadeDurationSec", "speedPct", "isRestarting"];
+const MOVEMENT_FIELDS = ["speedMPerSec", "isOnGround", "riseSpeedMPerSec"];
 const boneIndexOf = Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, boneIndex]));
 // The pose the body was made in: where each joint is there, and the turn that takes each bone back from it.
 const bindJoints = BONES.map((bone) => STANDARD.bind_pose.joints_m[bone.name]);
@@ -64,7 +66,18 @@ function standardAnimations(skeletonFile) {
 // ---- Animations: what a body and a bound character share ----
 
 class Animator {
-  constructor(root, { crossFadeDurationSec, onStarted, onFinished }) {
+  /**
+   * writePose(pose, blendPct) turns the bones toward a pose of the gait: 100 sets it whole, less blends it
+   * over what the mixer left there, which is how the movement and a game's own animations fade into each other.
+   */
+  constructor(root, { crossFadeDurationSec, onStarted, onFinished, writePose }) {
+    this.mover = createMover();
+    this.writePose = writePose;
+    this.movement = { speedMPerSec: 0, isOnGround: true, riseSpeedMPerSec: 0 };
+    this.isMoving = false;
+    this.movementPct = 0;
+    this.movementFadeSec = 0;
+    this.fadingAction = null;
     this.mixer = new THREE.AnimationMixer(root);
     this.clips = {};
     this.actions = {};
@@ -93,7 +106,16 @@ class Animator {
     if (!action) refuseHere("unknown_animation", `There's no animation "${animationName}".`, "animationName", `Play one of: ${Object.keys(this.actions).join(", ")}; or add your own with addAnimation.`);
     action.timeScale = speedPct / 100;
     if (this.currentAnimationName === animationName && !isRestarting) return action;
-    const earlier = this.currentAnimationName ? this.actions[this.currentAnimationName] : null;
+    let earlier = this.currentAnimationName ? this.actions[this.currentAnimationName] : null;
+    if (this.isMoving) {
+      // From the movement: the animation starts whole underneath, and the movement fades away over it.
+      this.isMoving = false;
+      this.movementFadeSec = crossFadeDurationSec;
+      if (this.fadingAction && this.fadingAction !== action) this.fadingAction.stop();
+      this.fadingAction = null;
+      earlier = null;
+      if (crossFadeDurationSec <= 0) this.movementPct = 0;
+    }
     action.reset();
     action.timeScale = speedPct / 100;
     if (earlier && earlier !== action && crossFadeDurationSec > 0) {
@@ -106,9 +128,37 @@ class Animator {
     return action;
   }
 
+  playMovement(movement = {}, settings = {}) {
+    for (const key of Object.keys(movement)) if (!MOVEMENT_FIELDS.includes(key)) refuseHere("unknown_argument", `playMovement takes no "${key}".`, key, `Give: ${MOVEMENT_FIELDS.join(", ")}.`);
+    for (const key of Object.keys(settings)) if (key !== "crossFadeDurationSec") refuseHere("unknown_argument", `playMovement has no setting "${key}".`, key, "Use: crossFadeDurationSec.");
+    const { speedMPerSec = 0, isOnGround = true, riseSpeedMPerSec = 0 } = movement;
+    if (!Number.isFinite(speedMPerSec) || speedMPerSec < 0) refuseHere("bad_movement", `speedMPerSec is ${speedMPerSec}.`, "speedMPerSec", "Give how fast the character moves along the ground, in metres a second: 0 or more.");
+    if (!Number.isFinite(riseSpeedMPerSec)) refuseHere("bad_movement", `riseSpeedMPerSec is ${riseSpeedMPerSec}.`, "riseSpeedMPerSec", "Give how fast the character is going up, in metres a second: below zero while it falls.");
+    if (typeof isOnGround !== "boolean") refuseHere("bad_movement", `isOnGround is ${isOnGround}.`, "isOnGround", "Give true while the character stands on something, false while it's in the air.");
+    this.movement = { speedMPerSec, isOnGround, riseSpeedMPerSec };
+    if (this.isMoving) return;
+    // From an animation: it keeps playing whole underneath while the movement fades in over it, then stops.
+    this.isMoving = true;
+    this.fadingAction = this.currentAnimationName ? this.actions[this.currentAnimationName] : null;
+    this.movementFadeSec = settings.crossFadeDurationSec ?? this.crossFadeDurationSec();
+    if (!this.fadingAction || this.movementFadeSec <= 0) this.movementPct = 100;
+    this.currentAnimationName = null;
+  }
+
   update(deltaSec) {
     for (const listener of this.beforeUpdate) listener(deltaSec);
     this.mixer.update(deltaSec);
+    // How much of the pose is the movement's, 0 to 100: it fades in over an animation and out under one.
+    const wantedPct = this.isMoving ? 100 : 0;
+    if (this.movementPct !== wantedPct) {
+      const stepPct = this.movementFadeSec > 0 ? (100 * deltaSec) / this.movementFadeSec : 100;
+      this.movementPct = wantedPct ? Math.min(100, this.movementPct + stepPct) : Math.max(0, this.movementPct - stepPct);
+    }
+    if (this.movementPct === 100 && this.fadingAction) {
+      this.fadingAction.stop();
+      this.fadingAction = null;
+    }
+    if (this.movementPct > 0) this.writePose(this.mover.update(deltaSec, this.movement), (this.movementPct * this.movementPct * (300 - 2 * this.movementPct)) / 10000);
     for (const listener of this.afterUpdate) listener(deltaSec);
   }
 
@@ -123,6 +173,7 @@ function animatorInterface(animator) {
     mixer: animator.mixer,
     clips: animator.clips,
     playAnimation: (animationName, settings) => animator.playAnimation(animationName, settings),
+    playMovement: (movement, settings) => animator.playMovement(movement, settings),
     update: (deltaSec) => animator.update(deltaSec),
     onBeforeUpdate: (listener) => animator.listen(animator.beforeUpdate, listener),
     onAfterUpdate: (listener) => animator.listen(animator.afterUpdate, listener),
@@ -333,9 +384,17 @@ export async function createBody(given = {}) {
     const hipsHeightM = frame.joints[0][1];
     for (const { track, madeValues } of hipsTracks) for (let index = 0; index < madeValues.length; index += 1) track.values[index] = (madeValues[index] * hipsHeightM) / bindJoints[0][1];
     for (const holder of landmarkObjects.values()) placeLandmark(holder);
+    // The movement steps to the legs the body has now: their own lengths, and feet as big as they now are.
+    animator.mover.measures = gaitMeasures(Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, frame.steps[boneIndex]])), { ankleHeightM: frame.joints[BONE_NAMES.indexOf("left_foot")][1] });
   };
 
-  const animator = new Animator(object, { crossFadeDurationSec: () => settings.get("crossFadeDurationSec"), onStarted: (animationName) => tell("animationStarted", animationName), onFinished: (animationName) => tell("animationFinished", animationName) });
+  const poseRotation = new THREE.Quaternion();
+  const posePosition = new THREE.Vector3();
+  const writePose = (pose, blendPct) => {
+    for (const boneName of BONE_NAMES) bones[boneName].quaternion.slerp(poseRotation.fromArray(pose.rotations[boneName]), blendPct / 100);
+    bones.hips.position.lerp(posePosition.fromArray(pose.hipsPositionM), blendPct / 100);
+  };
+  const animator = new Animator(object, { crossFadeDurationSec: () => settings.get("crossFadeDurationSec"), onStarted: (animationName) => tell("animationStarted", animationName), onFinished: (animationName) => tell("animationFinished", animationName), writePose });
   const addAnimation = (clip, clipSettings) => {
     for (const track of clip.tracks) if (track instanceof THREE.VectorKeyframeTrack && (track.name === `${bones.hips.uuid}.position` || track.name === "hips.position")) hipsTracks.push({ track, madeValues: Float32Array.from(track.values) });
     const action = animator.addAnimation(clip, clipSettings);
@@ -435,6 +494,9 @@ export async function createBody(given = {}) {
     addAnimation,
     get currentAnimationName() {
       return animator.currentAnimationName;
+    },
+    get movementName() {
+      return animator.isMoving ? animator.mover.movementName : null;
     },
     /** Where each joint is with the body standing still under its shape now, by bone name, in metres from the body's own feet: a copy. */
     get standingJointPositionsM() {
@@ -537,7 +599,21 @@ export async function bindCharacter(character, given = {}) {
   const hipsRestHeightM = new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld).applyMatrix4(fromWorld).y;
   const intoHipsParent = new THREE.Matrix4().multiplyMatrices(fromWorld, hips.parent.matrixWorld).invert();
 
-  const animator = new Animator(character, { crossFadeDurationSec: () => 0.15, onStarted: () => {}, onFinished: () => {} });
+  // The movement is solved for the rig's own legs, measured in metres as it stands in the world, and written
+  // through each bone's own rest: the same turn the standard's animations get.
+  const worldScaleNumber = character.getWorldScale(new THREE.Vector3()).y || 1;
+  const jointM = (boneName) => new THREE.Vector3().setFromMatrixPosition(rigBoneOf[boneName].matrixWorld).applyMatrix4(fromWorld).multiplyScalar(worldScaleNumber);
+  const jointsM = Object.fromEntries(BONE_NAMES.map((boneName) => [boneName, jointM(boneName)]));
+  const offsetsM = Object.fromEntries(BONES.map((bone) => [bone.name, (bone.parentName ? jointsM[bone.name].clone().sub(jointsM[bone.parentName]) : jointsM[bone.name]).toArray()]));
+  const rests = Object.fromEntries(BONE_NAMES.map((boneName) => [boneName, { rest: restRotation(rigBoneOf[boneName]), parentRest: restRotation(rigBoneOf[boneName].parent) }]));
+  const poseRotation = new THREE.Quaternion();
+  const posePosition = new THREE.Vector3();
+  const writePose = (pose, blendPct) => {
+    for (const boneName of BONE_NAMES) rigBoneOf[boneName].quaternion.slerp(poseRotation.fromArray(retargetRotation(pose.rotations[boneName], rests[boneName].rest, rests[boneName].parentRest)), blendPct / 100);
+    hips.position.lerp(posePosition.fromArray(pose.hipsPositionM).divideScalar(worldScaleNumber).applyMatrix4(intoHipsParent), blendPct / 100);
+  };
+  const animator = new Animator(character, { crossFadeDurationSec: () => 0.15, onStarted: () => {}, onFinished: () => {}, writePose });
+  animator.mover.measures = gaitMeasures(offsetsM, { ankleHeightM: Math.max((jointsM.left_foot.y + jointsM.right_foot.y) / 2, 0.01) });
   for (const animation of animations) {
     const tracks = [];
     for (const track of animation.tracks) {
@@ -568,6 +644,9 @@ export async function bindCharacter(character, given = {}) {
     addAnimation: (clip, clipSettings) => animator.addAnimation(clip, clipSettings),
     get currentAnimationName() {
       return animator.currentAnimationName;
+    },
+    get movementName() {
+      return animator.isMoving ? animator.mover.movementName : null;
     },
   };
   bound.playAnimation("idle", { crossFadeDurationSec: 0 });

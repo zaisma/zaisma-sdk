@@ -1,6 +1,6 @@
 # @zaisma/body
 
-The default body on the Zaisma skeleton, for three.js: the shared low-poly fighter, about 1.5 m tall with its hair. Its skin and clothes are painted on, a face is laid on its head, its hair is a part, and it plays every standard animation. A game that wants its own look puts its own character on the skeleton and keeps the animations.
+The default body on the Zaisma skeleton, for three.js: the shared low-poly fighter, about 1.5 m tall with its hair. Its skin and clothes are painted on, a face is laid on its head, its hair is a part, and it moves by itself: tell it how fast it's going and it stands, walks, jogs or runs, its feet never sliding. A game that wants its own look puts its own character on the skeleton and keeps the movement and the animations.
 
 ```
 npx @zaisma/cli pieces add @zaisma/body
@@ -12,21 +12,27 @@ import { createBody } from "./pieces/@zaisma/body/index.js";
 const body = await createBody({ settings: { faceName: "face_05", hairColor: "#7a3b23" } });
 scene.add(body.object);
 
-// each frame:
-body.playAnimation(isMoving ? "walk" : "idle");
+// each frame: how the character is moving, as your game knows it
+body.playMovement({ speedMPerSec, isOnGround, riseSpeedMPerSec });
 body.update(deltaSec);
 
 body.settings.set({ skinColor: "#a8683f", shapeTallPct: 40 });   // while playing
 body.handAttachment("right").add(sword);
 ```
 
-Your own character on the skeleton, with every standard animation:
+Your own character on the skeleton, moving the same way on its own legs:
 
 ```js
 import { bindCharacter } from "./pieces/@zaisma/body/index.js";
 const character = await bindCharacter(knight);   // a rigged model in a T-pose, Mixamo or VRM names
-character.playAnimation("run");
+character.playMovement({ speedMPerSec: 2.8 });
 ```
+
+## Moving
+
+`playMovement` takes what a game already knows each frame: `speedMPerSec`, how fast the character moves along the ground; `isOnGround`, whether it stands on something; and `riseSpeedMPerSec`, how fast it's going up (below zero while it falls). The body stands at 0, walks at about 1.35 m/s, runs at about 2.8, and jogs between; any speed keeps its feet planted, and every body shape steps to its own legs. Off the ground it stretches as it rises and gathers its legs as it falls, and it sinks into the landing, deeper the faster it fell. `body.movementName` says which it's doing: `"stand"`, `"walk"`, `"jog"`, `"run"` or `"air"`.
+
+A game's own animation (an attack, an emote) plays over it with `playAnimation` and fades back when `playMovement` is called again. The six standard animations are still there by name (`playAnimation("walk")`), for a game that wants to play one itself.
 
 ## The character standard
 

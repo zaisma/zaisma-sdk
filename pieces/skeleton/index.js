@@ -3,6 +3,8 @@
 // No engine, no dependencies: skeleton.json, animations.json and skeleton.glb hold the same standard as files
 // any engine loads. MIT licensed.
 
+import { STANDARD_GAIT_VALUES } from "./gait-standard.js";
+
 /** The standard's name, as pieces built on it give it in piece.json. */
 export const SKELETON_STANDARD = "@zaisma/skeleton";
 
@@ -50,14 +52,19 @@ export const IDLE_ARM_OUT_DEG = 17;
 /** The bones' names, in the standard's order. */
 export const BONE_NAMES = BONES.map((bone) => bone.name);
 
+/** How long a cycle of two steps takes, to the millisecond: twice a step's length over the speed. */
+const cycleSec = (stepLengthM, speedMPerSec) => Math.round(((2 * stepLengthM) / speedMPerSec) * 1000) / 1000;
+
 /**
  * The standard animations. Each plays in place: a game moves the character itself, at speedMPerSec for the
- * feet not to slide. A looping one ends where it starts; the others hold their last pose.
+ * feet not to slide. A looping one ends where it starts; the others hold their last pose. The walk's and the
+ * run's speeds and lengths are the standard gait's (gait.js), which makes all six; a game that moves at any
+ * other speed plays the gait itself (createMover there, or the body piece's playMovement).
  */
 export const ANIMATIONS = [
   { name: "idle", isLooping: true, durationSec: 3, speedMPerSec: 0, about: "Standing, breathing, arms at the sides." },
-  { name: "walk", isLooping: true, durationSec: 0.54, speedMPerSec: 1.35, about: "A walk cycle of two steps, starting as the left foot lands: brisk, with a long stride for its legs." },
-  { name: "run", isLooping: true, durationSec: 0.5, speedMPerSec: 2.8, about: "A run cycle of two steps, starting as the left foot lands: a level run, twice the walk's speed." },
+  { name: "walk", isLooping: true, durationSec: cycleSec(STANDARD_GAIT_VALUES.walkStepLengthM, STANDARD_GAIT_VALUES.walkSpeedMPerSec), speedMPerSec: STANDARD_GAIT_VALUES.walkSpeedMPerSec, about: "A walk cycle of two steps, starting as the left foot lands: brisk, with a long stride for its legs." },
+  { name: "run", isLooping: true, durationSec: cycleSec(STANDARD_GAIT_VALUES.runStepLengthM, STANDARD_GAIT_VALUES.runSpeedMPerSec), speedMPerSec: STANDARD_GAIT_VALUES.runSpeedMPerSec, about: "A run cycle of two steps, starting as the left foot lands: a level run, twice the walk's speed." },
   { name: "jump", isLooping: false, durationSec: 0.3, speedMPerSec: 0, about: "Pushing off the ground: play it as the jump starts, then fall." },
   { name: "fall", isLooping: true, durationSec: 0.8, speedMPerSec: 0, about: "In the air, rising or falling." },
   { name: "land", isLooping: false, durationSec: 0.3, speedMPerSec: 0, about: "Taking the landing, back to standing: play it as the feet touch down." },

@@ -1,0 +1,40 @@
+{
+  "name": "@zaisma/skeleton",
+  "version": "1.0.0",
+  "description": "The shared skeleton: 19 bones and six standard animations (idle, walk, run, jump, fall, land) that any character on it plays, as files any engine loads.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/skeleton"
+  },
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "skeleton",
+    "animation",
+    "character"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "animations.json",
+    "index.d.ts",
+    "index.js",
+    "piece.json",
+    "skeleton.glb",
+    "skeleton.json"
+  ]
+}

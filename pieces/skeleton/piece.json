@@ -1,0 +1,16 @@
+{
+  "statement_version_number": 1,
+  "name": "@zaisma/skeleton",
+  "piece_version": "1.0.0",
+  "kind": "foundation",
+  "standard": "@zaisma/skeleton",
+  "summary": "The shared skeleton: 19 bones and six standard animations (idle, walk, run, jump, fall, land) that any character on it plays, as files any engine loads.",
+  "license": "MIT",
+  "entry_path": "index.js",
+  "server_entry_path": null,
+  "file_paths": ["index.js", "index.d.ts", "skeleton.json", "animations.json", "skeleton.glb", "README.md", "LICENSE.txt"],
+  "server_file_paths": [],
+  "needs": [],
+  "settings": [],
+  "hooks": []
+}

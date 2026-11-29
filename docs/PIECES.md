@@ -195,7 +195,7 @@ Every field is there every time, and an unknown one is refused, so a typo never 
 | --- | --- |
 | `statement_version_number` | The format this file is written in: `1`. A command that meets a higher number says to run the newest command instead of guessing. |
 | `name` | The piece's name, as npm takes them. |
-| `piece_version` | Its version: three numbers, like `1.0.0`. Follow semver: a change that breaks games raises the first number. |
+| `piece_version` | Its version: three numbers, like `1.0.0`. Follow semver: a change that breaks games raises the first number, and Zaisma's marketplace refuses one that takes something away without it ([A version tells the truth](#a-version-tells-the-truth)). |
 | `kind` | `foundation`, `extension`, `game_system`, `template`, `pack`, `preset`, `skill` or `tool` ([The kinds](#the-kinds)). |
 | `standard` | The standard it's built on, by its name on npm ([Standards](#standards)); `null` only for a pack, preset, skill or tool built on none. |
 | `summary` | A sentence or two on what it gives a game, up to 400 characters. |
@@ -338,6 +338,19 @@ Every version passes Zaisma's fixed checks before anyone can fetch it, the same 
 
 A finding that refuses a version comes with its fix: `file_mislabeled`, `skill_file_not_text`, or one of the fixed checks' own codes (`crypto_miner`, `disguised_code` and the rest). `needs_review` and `scan_failed` hold a version for a person at Zaisma.
 
+### A version tells the truth
+
+A version that keeps the first number of the one before it (the first two below `1.0.0`: `^0.2.0` takes only `0.2.x`) says nothing a game uses broke, so every game and piece built on a range like `^1.2.0` takes it. So publishing compares it with the version just below it, and refuses one that takes away or changes what games use (`piece_version_breaks`), naming each change and the version it should carry:
+
+- **Its kind or standard** changed.
+- **A setting** is gone, takes another kind of value, takes a narrower range (a higher `minimum_number`, a lower `maximum_number`, a shorter `maximum_character_count`) or loses a choice.
+- **A hook** is gone or is now the other kind.
+- **Its entry files** no longer export a name they did, read from the file a game imports and from a game server's, following the piece's own files they pass on whole (`export * from "./parts.js"`). Where that can't be known for sure (an entry that passes on another piece or library whole, or a file it can't read), exports are left out of the comparison.
+- **A need** takes fewer versions than it did, is another kind, or is an engine it didn't need before. A new piece or library it needs is fine: adding brings it.
+- **A pack's or preset's file** is gone, since a game loads them by path.
+
+Adding a setting, a hook, an export, a choice or a wider range keeps the line, and so does a fix, a speed-up or a new default. A template is the game's own once copied, and a skill or a tool is never in a game, so they're not compared. It's a fixed check, read once when a version is published: the same two versions always get the same answer. It can't see a change in what a piece does under the same names.
+
 ### Fetching, and what an AI may fetch
 
 A piece from another developer is a stranger's files, and a skill is a stranger's instructions to an AI. So every key and connected AI app says whether what holds it may fetch other developers' pieces, chosen when it's made (zaisma.com/dashboard/settings):
@@ -364,6 +377,7 @@ The command's errors, each with a `fix`:
 | `piece_not_addable` | `pieces add`: the piece is a skill or a tool, which a game never holds: `pieces get` fetches it. |
 | `piece_folder_not_empty` | `pieces get`: the folder already holds files that aren't a copy of the piece. |
 | `piece_not_ready` | `pieces publish`: the piece's own check found something that refuses it, so nothing was sent. |
+| `piece_version_breaks` | `pieces publish`: the version keeps the first number of the one below it but takes away or changes something games use; the error names what, and the version it should carry. |
 | `piece_file_changed` | A file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed. |
 | `piece_already_added` | `pieces add`: the game already has this piece at another version; a piece moves to another version only with `pieces update`. |
 | `piece_not_added` | `pieces update`, `pieces remove`: the game has no such piece. |

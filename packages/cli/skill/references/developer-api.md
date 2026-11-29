@@ -863,7 +863,7 @@ Everything a game runs on Zaisma's servers is on one meter per game, shown as a 
 `hosting_use_this_month`, in `GET /games/:slug/stats` and `GET /games/:slug/database`:
 
 - `free_used_pct`: how much of the month's free hosting is used, 0 to 100. `resets_on_date` is when it starts again.
-- `shares`: what used it, each `{"kind", "share_pct"}` adding to 100, biggest first: `rooms`, `game_server`, `relayed_data`, `voice` (voice Cloudflare's media server sent your players, `room.voice`), `database`, `requests`, `ai_reviews` (AI reviews of its versions from before the fixed checks became the review; nothing new is charged), `page_previews` (Chrome drawing your AI's preview pictures, `preview_game_page`). `[]` before any use.
+- `shares`: what used it, each `{"kind", "share_pct"}` adding to 100, biggest first: `rooms`, `game_server`, `relayed_data`, `voice` (voice Cloudflare's media server sent your players, `room.voice`), `database`, `requests`, `page_previews` (Chrome drawing your AI's preview pictures, `preview_game_page`). `[]` before any use.
 - `second_free_allowance_month_start_date`: the month the game had its second free allowance, the first time it filled its free hosting, or `null` until then. It comes once; that month `free_used_pct` counts both.
 - `is_paused`, `paused_reason` (`free_used`, `budget_used`, `credit_used`, `no_real_players`, `free_hosting_ended` or `null`) and `paused_at`.
 - `free_rooms_stopped_at`: when Zaisma's free room time for the month ran out across all games, for a game with no budget with credit; `null` otherwise. See the stop below.

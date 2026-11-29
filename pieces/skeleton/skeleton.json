@@ -1,0 +1,184 @@
+{
+  "standard": "@zaisma/skeleton",
+  "piece_version": "1.0.0",
+  "about": "At rest the body stands on the ground in a T-pose facing +Z, +Y up, its left arm along +X, its legs straight down and its feet pointing forward, and every bone's own axes line up with the world's. Positions are each joint's place in metres on the default body, about 1.5 m tall with its hair. stance says how the standard animations stand when a body stands still: its hips that high, each foot's joint that far out from the middle and that far forward, its toes turned that far out.",
+  "stance": {
+    "hips_height_m": 0.5,
+    "foot_across_m": 0.15,
+    "foot_forward_m": -0.003,
+    "toe_out_deg": 15
+  },
+  "bones": [
+    {
+      "name": "hips",
+      "parent_name": null,
+      "rest_position_m": [
+        0,
+        0.506,
+        0.015
+      ]
+    },
+    {
+      "name": "spine",
+      "parent_name": "hips",
+      "rest_position_m": [
+        0,
+        0.596,
+        0.015
+      ]
+    },
+    {
+      "name": "chest",
+      "parent_name": "spine",
+      "rest_position_m": [
+        0,
+        0.706,
+        0.015
+      ]
+    },
+    {
+      "name": "neck",
+      "parent_name": "chest",
+      "rest_position_m": [
+        0,
+        0.931,
+        0
+      ]
+    },
+    {
+      "name": "head",
+      "parent_name": "neck",
+      "rest_position_m": [
+        0,
+        0.971,
+        0
+      ]
+    },
+    {
+      "name": "left_shoulder",
+      "parent_name": "chest",
+      "rest_position_m": [
+        0.05,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "left_upper_arm",
+      "parent_name": "left_shoulder",
+      "rest_position_m": [
+        0.16,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "left_lower_arm",
+      "parent_name": "left_upper_arm",
+      "rest_position_m": [
+        0.315,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "left_hand",
+      "parent_name": "left_lower_arm",
+      "rest_position_m": [
+        0.455,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "right_shoulder",
+      "parent_name": "chest",
+      "rest_position_m": [
+        -0.05,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "right_upper_arm",
+      "parent_name": "right_shoulder",
+      "rest_position_m": [
+        -0.16,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "right_lower_arm",
+      "parent_name": "right_upper_arm",
+      "rest_position_m": [
+        -0.315,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "right_hand",
+      "parent_name": "right_lower_arm",
+      "rest_position_m": [
+        -0.455,
+        0.874,
+        0.005
+      ]
+    },
+    {
+      "name": "left_upper_leg",
+      "parent_name": "hips",
+      "rest_position_m": [
+        0.085,
+        0.476,
+        0.012
+      ]
+    },
+    {
+      "name": "left_lower_leg",
+      "parent_name": "left_upper_leg",
+      "rest_position_m": [
+        0.085,
+        0.2879,
+        0.012
+      ]
+    },
+    {
+      "name": "left_foot",
+      "parent_name": "left_lower_leg",
+      "rest_position_m": [
+        0.085,
+        0.0951,
+        0.012
+      ]
+    },
+    {
+      "name": "right_upper_leg",
+      "parent_name": "hips",
+      "rest_position_m": [
+        -0.085,
+        0.476,
+        0.012
+      ]
+    },
+    {
+      "name": "right_lower_leg",
+      "parent_name": "right_upper_leg",
+      "rest_position_m": [
+        -0.085,
+        0.2879,
+        0.012
+      ]
+    },
+    {
+      "name": "right_foot",
+      "parent_name": "right_lower_leg",
+      "rest_position_m": [
+        -0.085,
+        0.0951,
+        0.012
+      ]
+    }
+  ]
+}

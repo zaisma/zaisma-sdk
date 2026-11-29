@@ -1,0 +1,71 @@
+{
+  "name": "@zaisma/body",
+  "version": "1.0.0",
+  "description": "The default body on the Zaisma skeleton, for three.js: a low-poly fighter with a face laid on, hair and other parts fitted to it, body shapes and every standard animation; with the character standard (regions, shells, landmarks) that parts are made to. Or put your own character on the skeleton and keep the animations.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/body"
+  },
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "three",
+    "character",
+    "avatar",
+    "skeleton"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./standard": {
+      "types": "./standard.d.ts",
+      "default": "./standard.js"
+    },
+    "./piece.json": "./piece.json",
+    "./standard.json": "./standard.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "body.glb",
+    "faces/face-01.png",
+    "faces/face-02.png",
+    "faces/face-03.png",
+    "faces/face-04.png",
+    "faces/face-05.png",
+    "faces/face-06.png",
+    "faces/face-07.png",
+    "faces/face-08.png",
+    "faces/face-09.png",
+    "faces/face-10.png",
+    "faces/face-11.png",
+    "faces/face-12.png",
+    "faces/face-13.png",
+    "faces/face-14.png",
+    "faces/face-15.png",
+    "faces/face-16.png",
+    "index.d.ts",
+    "index.js",
+    "paint-layout.json",
+    "paint-template.png",
+    "parts/fighter-hair/hair.glb",
+    "parts/fighter-hair/part.json",
+    "piece.json",
+    "piece.json.js",
+    "skin-mask.png",
+    "standard-data.js",
+    "standard-maths.js",
+    "standard.d.ts",
+    "standard.js",
+    "standard.json"
+  ]
+}

@@ -1,0 +1,272 @@
+// The character standard's maths, with no engine: how a point is tied to the default body, how a body shape
+// moves it, and how far it is from the skin. Everything here works on plain data (standard.json's), so a tool
+// that makes parts, a checker and the body's own code all get the same answers. standard.js gives these calls
+// already holding the body's data.
+
+import { invertRotation, multiplyRotations, rotatePoint } from "../skeleton/index.js";
+
+const subtract = (first, second) => [first[0] - second[0], first[1] - second[1], first[2] - second[2]];
+const add = (first, second) => [first[0] + second[0], first[1] + second[1], first[2] + second[2]];
+const scale = (vector, factor) => [vector[0] * factor, vector[1] * factor, vector[2] * factor];
+const dot = (first, second) => first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
+const cross = (first, second) => [first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2], first[0] * second[1] - first[1] * second[0]];
+const lengthOf = (vector) => Math.hypot(vector[0], vector[1], vector[2]);
+const AXES = [0, 1, 2];
+const totalOf = (numbers) => numbers.reduce((first, second) => first + second, 0);
+
+/** The spot on the line from one point to another nearest a point, as the two ends' shares of it. */
+function sharesOnEdge(pointM, fromM, toM) {
+  const edge = subtract(toM, fromM);
+  const edgeLengthM = lengthOf(edge);
+  if (!edgeLengthM) return [1, 0];
+  const alongM = Math.min(edgeLengthM, Math.max(0, dot(subtract(pointM, fromM), edge) / edgeLengthM));
+  return [1 - alongM / edgeLengthM, alongM / edgeLengthM];
+}
+
+/**
+ * The spot on a triangle nearest a point: { pointM, shares, distanceM }. shares are the three corners' shares
+ * of that spot (they sum to 1).
+ */
+export function nearestOnTriangle(pointM, firstCorner, secondCorner, thirdCorner) {
+  const corners = [firstCorner, secondCorner, thirdCorner];
+  const spotAt = (shares) => AXES.map((axisIndex) => firstCorner[axisIndex] * shares[0] + secondCorner[axisIndex] * shares[1] + thirdCorner[axisIndex] * shares[2]);
+  // Straight down onto the triangle's own flat: the spot is inside when every corner's share of it is at least none.
+  const normal = cross(subtract(secondCorner, firstCorner), subtract(thirdCorner, firstCorner));
+  let shares = null;
+  if (dot(normal, normal) > 0) {
+    const towards = corners.map((corner) => subtract(corner, pointM));
+    const flatShares = [cross(towards[1], towards[2]), cross(towards[2], towards[0]), cross(towards[0], towards[1])].map((turned) => dot(normal, turned) / dot(normal, normal));
+    if (Math.min(...flatShares) >= 0) shares = flatShares;
+  }
+  // Otherwise the nearest spot is on an edge: the nearest of the three edges' nearest.
+  if (!shares) {
+    let leastDistanceM = Infinity;
+    for (const fromIndex of AXES) {
+      const toIndex = (fromIndex + 1) % 3;
+      const edgeShares = sharesOnEdge(pointM, corners[fromIndex], corners[toIndex]);
+      const candidate = [0, 0, 0];
+      candidate[fromIndex] = edgeShares[0];
+      candidate[toIndex] = edgeShares[1];
+      const candidateDistanceM = lengthOf(subtract(pointM, spotAt(candidate)));
+      if (candidateDistanceM < leastDistanceM) {
+        leastDistanceM = candidateDistanceM;
+        shares = candidate;
+      }
+    }
+  }
+  const nearest = spotAt(shares);
+  return { pointM: nearest, shares, distanceM: lengthOf(subtract(pointM, nearest)) };
+}
+
+/**
+ * The standard's calls over one body's data (standard.json as an object) and its skeleton's bones
+ * ([{ name, parentName, restPositionM }], parents first).
+ */
+export function makeStandard(standardData, bones) {
+  const boneIndexOf = Object.fromEntries(bones.map((bone, boneIndex) => [bone.name, boneIndex]));
+  // Each bone's step from its parent at rest, in its parent's own directions; and the pose the body was made in:
+  // where each joint is there, and how each bone is turned.
+  const restSteps = bones.map((bone) => (bone.parentName === null ? bone.restPositionM : subtract(bone.restPositionM, bones[boneIndexOf[bone.parentName]].restPositionM)));
+  const bindJoints = bones.map((bone) => standardData.bind_pose.joints_m[bone.name]);
+  const bindRotations = bones.map((bone) => standardData.bind_pose.rotations[bone.name] ?? [0, 0, 0, 1]);
+  const bindRotationsBack = bindRotations.map(invertRotation);
+  const stretched = (vector, stretch) => AXES.map((axisIndex) => vector[axisIndex] * stretch[axisIndex]);
+  const shapeByName = Object.fromEntries(standardData.shapes.map((shape) => [shape.name, shape]));
+  const shellByName = Object.fromEntries(standardData.shells.map((shell) => [shell.name, shell]));
+  const landmarkByName = Object.fromEntries(standardData.landmarks.map((landmark) => [landmark.name, landmark]));
+  const regionOfTriangle = [];
+  for (const region of standardData.regions) for (let triangleIndex = region.first_triangle_index; triangleIndex < region.first_triangle_index + region.triangle_count; triangleIndex += 1) regionOfTriangle[triangleIndex] = region.name;
+  const vertexWeights = standardData.vertices_m.map((point, vertexIndex) => ({ boneNames: standardData.vertex_bone_names[vertexIndex], weights: standardData.vertex_bone_weights[vertexIndex] }));
+
+  const refuse = (code, message, field, fix) => {
+    const error = new Error(message);
+    Object.assign(error, { name: "PieceError", pieceName: standardData.piece_name, code, field, fix });
+    throw error;
+  };
+
+  function checkedShares(shapeShares = {}) {
+    for (const [shapeName, share] of Object.entries(shapeShares)) {
+      if (!shapeByName[shapeName]) refuse("unknown_shape", `There's no body shape "${shapeName}".`, shapeName, `Use: ${standardData.shapes.map((shape) => shape.name).join(", ")}.`);
+      if (typeof share !== "number" || !(share >= 0 && share <= 1)) refuse("bad_shape_share", `The share of "${shapeName}" is ${share}; a share runs from 0 (none of it) to 1 (all of it).`, shapeName, "Give a number from 0 to 1.");
+    }
+    return shapeShares;
+  }
+
+  /** How much each bone's part is stretched under a mix of shapes: a list in the bones' order of [x, y, z], 1 being as made. */
+  function boneScales(shapeShares = {}) {
+    checkedShares(shapeShares);
+    return bones.map((bone) => {
+      const stretch = [1, 1, 1];
+      for (const [shapeName, share] of Object.entries(shapeShares)) {
+        const shapeScale = shapeByName[shapeName].bone_scales[bone.name];
+        if (shapeScale) for (const axisIndex of AXES) stretch[axisIndex] += share * (shapeScale[axisIndex] - 1);
+      }
+      return stretch;
+    });
+  }
+
+  /** Where every joint is under a mix of shapes, in the pose the body was made in, before it's set back on the ground: the bones' order. */
+  function unsettledJoints(scales) {
+    const joints = [];
+    bones.forEach((bone, boneIndex) => {
+      if (bone.parentName === null) joints.push([...bindJoints[boneIndex]]);
+      else {
+        const parentIndex = boneIndexOf[bone.parentName];
+        joints.push(add(joints[parentIndex], rotatePoint(bindRotations[parentIndex], stretched(restSteps[boneIndex], scales[parentIndex]))));
+      }
+    });
+    return joints;
+  }
+
+  // A point follows each of its bones: into the bone's own space, stretched there, and back out at the bone's new joint.
+  const movedPoint = (pointM, weights, scales, joints) => {
+    const moved = [0, 0, 0];
+    weights.boneNames.forEach((boneName, slotIndex) => {
+      const boneIndex = boneIndexOf[boneName];
+      const inBone = stretched(rotatePoint(bindRotationsBack[boneIndex], subtract(pointM, bindJoints[boneIndex])), scales[boneIndex]);
+      const followed = add(joints[boneIndex], rotatePoint(bindRotations[boneIndex], inBone));
+      for (const axisIndex of AXES) moved[axisIndex] += weights.weights[slotIndex] * followed[axisIndex];
+    });
+    return moved;
+  };
+
+  /**
+   * A mix of shapes worked out once: each bone's stretch (scales), each joint's place in the pose the body was
+   * made in, set back so its soles stay on the ground (joints), and each bone's step from its parent in its
+   * parent's own directions (steps; the root's is its place), which is where a rig puts its bones.
+   */
+  function shapeFrame(shapeShares = {}) {
+    const scales = boneScales(shapeShares);
+    const joints = unsettledJoints(scales);
+    let lowestM = Infinity;
+    standardData.vertices_m.forEach((pointM, vertexIndex) => {
+      lowestM = Math.min(lowestM, movedPoint(pointM, vertexWeights[vertexIndex], scales, joints)[1]);
+    });
+    const settled = joints.map((jointM) => [jointM[0], jointM[1] - lowestM, jointM[2]]);
+    return { scales, joints: settled, steps: bones.map((bone, boneIndex) => (bone.parentName === null ? settled[boneIndex] : stretched(restSteps[boneIndex], scales[boneIndexOf[bone.parentName]]))) };
+  }
+
+  /** Points under a mix of shapes, in the pose the body was made in: each point follows the bones in its weights, as the body's own skin does. */
+  function pointsOnShape(pointsM, weights, shapeShares = {}) {
+    const frame = shapeFrame(shapeShares);
+    return pointsM.map((pointM, pointIndex) => movedPoint(pointM, weights[pointIndex], frame.scales, frame.joints));
+  }
+
+  /**
+   * Points in a pose of the skeleton, under a mix of shapes: where the bones carry them. The pose gives each
+   * bone's own rotation by name ([x, y, z, w]; a bone left out isn't turned) and may give the hips' place
+   * (hipsPositionM; left out, the hips stay where they stand). It's how the body's skin, and any part with the
+   * skin's weights, lies in a frame of an animation.
+   */
+  function pointsInPose(pointsM, weights, pose, shapeShares = {}) {
+    const frame = shapeFrame(shapeShares);
+    const turns = [];
+    const places = [];
+    bones.forEach((bone, boneIndex) => {
+      const own = pose.rotations?.[bone.name] ?? [0, 0, 0, 1];
+      if (bone.parentName === null) {
+        turns.push(own);
+        places.push(pose.hipsPositionM ?? frame.steps[boneIndex]);
+      } else {
+        const parentIndex = boneIndexOf[bone.parentName];
+        turns.push(multiplyRotations(turns[parentIndex], own));
+        places.push(add(places[parentIndex], rotatePoint(turns[parentIndex], frame.steps[boneIndex])));
+      }
+    });
+    return pointsM.map((pointM, pointIndex) => {
+      const posed = [0, 0, 0];
+      weights[pointIndex].boneNames.forEach((boneName, slotIndex) => {
+        const boneIndex = boneIndexOf[boneName];
+        const inBone = stretched(rotatePoint(bindRotationsBack[boneIndex], subtract(pointM, bindJoints[boneIndex])), frame.scales[boneIndex]);
+        const carried = add(places[boneIndex], rotatePoint(turns[boneIndex], inBone));
+        for (const axisIndex of AXES) posed[axisIndex] += weights[pointIndex].weights[slotIndex] * carried[axisIndex];
+      });
+      return posed;
+    });
+  }
+
+  /** The body's own points in a pose of the skeleton, under a mix of shapes. */
+  const bodyPointsInPose = (pose, shapeShares = {}) => pointsInPose(standardData.vertices_m, vertexWeights, pose, shapeShares);
+
+  /** The body's own points under a mix of shapes, standing as it was made. */
+  const bodyPoints = (shapeShares = {}) => pointsOnShape(standardData.vertices_m, vertexWeights, shapeShares);
+
+  /** Each joint's place under a mix of shapes, in the pose the body was made in, by bone name. */
+  function jointPositions(shapeShares = {}) {
+    const frame = shapeFrame(shapeShares);
+    return Object.fromEntries(bones.map((bone, boneIndex) => [bone.name, frame.joints[boneIndex]]));
+  }
+
+  /** The nearest spot on the body's skin to a point, as made: its triangle, the corners' shares, and how far out the point is (negative inside the body). */
+  function nearestOnBody(pointM) {
+    let best = null;
+    standardData.triangles.forEach((triangle, triangleIndex) => {
+      const found = nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]);
+      if (!best || found.distanceM < best.distanceM) best = { ...found, triangleIndex };
+    });
+    const triangle = standardData.triangles[best.triangleIndex];
+    // Outward at that spot: the corners' own outward directions, blended, so the answer holds on an edge or a corner too.
+    const outward = AXES.map((axisIndex) => standardData.vertex_shell_directions[triangle[0]][axisIndex] * best.shares[0] + standardData.vertex_shell_directions[triangle[1]][axisIndex] * best.shares[1] + standardData.vertex_shell_directions[triangle[2]][axisIndex] * best.shares[2]);
+    const isInside = dot(subtract(pointM, best.pointM), outward) < 0;
+    return { triangleIndex: best.triangleIndex, shares: best.shares, nearestPointM: best.pointM, distanceM: isInside ? -best.distanceM : best.distanceM, regionName: regionOfTriangle[best.triangleIndex] };
+  }
+
+  /** Ties each point of a part to the body: the triangle of skin nearest it, the corners' shares of that spot, how far out it lies, and the body region it's over. */
+  const bindPointsToBody = (pointsM) => pointsM.map(nearestOnBody);
+
+  /** The bones that move each bound point and how much, blended from the skin it's tied to: at most four a point, heaviest first, summing to 1. */
+  function skinWeightsFor(bindings) {
+    return bindings.map((binding) => {
+      const weightOfBone = {};
+      standardData.triangles[binding.triangleIndex].forEach((vertexIndex, cornerIndex) => {
+        vertexWeights[vertexIndex].boneNames.forEach((boneName, slotIndex) => {
+          weightOfBone[boneName] = (weightOfBone[boneName] ?? 0) + vertexWeights[vertexIndex].weights[slotIndex] * binding.shares[cornerIndex];
+        });
+      });
+      const ranked = Object.entries(weightOfBone).filter((entry) => entry[1] > 0.0005).sort((first, second) => second[1] - first[1] || (first[0] < second[0] ? -1 : 1)).slice(0, 4);
+      const kept = ranked.map((entry) => entry[1]);
+      return { boneNames: ranked.map((entry) => entry[0]), weights: kept.map((weight) => weight / totalOf(kept)) };
+    });
+  }
+
+  const shellNamed = (shellName) => shellByName[shellName] ?? refuse("unknown_shell", `There's no shell "${shellName}".`, "shellName", `Use: ${standardData.shells.map((shell) => shell.name).join(", ")}.`);
+
+  /** A shell's points, one for each of the body's, under a mix of shapes: the skin pushed out until it lies the shell's distance from the body. */
+  function shellPoints(shellName, shapeShares = {}) {
+    const shell = shellNamed(shellName);
+    const pushed = standardData.vertices_m.map((pointM, vertexIndex) => add(pointM, scale(standardData.vertex_shell_directions[vertexIndex], shell.vertex_reaches_m[vertexIndex])));
+    return pointsOnShape(pushed, vertexWeights, shapeShares);
+  }
+
+  /** How far a point is from the body's skin as made, in metres: negative inside the body. */
+  const distanceFromBodyM = (pointM) => nearestOnBody(pointM).distanceM;
+
+  /** Whether every point lies at least as far out as a shell: so a part on that layer never pokes into what's under it. toleranceM forgives that much. */
+  function fitsShell(pointsM, shellName, toleranceM = 0.001) {
+    const shell = shellNamed(shellName);
+    return pointsM.every((pointM) => distanceFromBodyM(pointM) >= shell.distance_m - toleranceM);
+  }
+
+  /** Whether every point stays within the outline: the room a sculpted piece has round the body, with more of it round the head, for hair and hats. */
+  function fitsOutline(pointsM) {
+    const head = standardData.regions.find((region) => region.name === "head");
+    return pointsM.every((pointM) => {
+      if (nearestOnBody(pointM).distanceM <= standardData.outline_margins_m.body) return true;
+      // Past the body's margin a point still fits within the head's wider one, measured from the head's own skin.
+      for (let triangleIndex = head.first_triangle_index; triangleIndex < head.first_triangle_index + head.triangle_count; triangleIndex += 1) {
+        const triangle = standardData.triangles[triangleIndex];
+        if (nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]).distanceM <= standardData.outline_margins_m.head) return true;
+      }
+      return false;
+    });
+  }
+
+  /** A landmark by name, under a mix of shapes: { name, kind, boneName, pointsM, summary }. */
+  function landmark(landmarkName, shapeShares = {}) {
+    const found = landmarkByName[landmarkName] ?? refuse("unknown_landmark", `There's no landmark "${landmarkName}".`, "landmarkName", `Use: ${standardData.landmarks.map((entry) => entry.name).join(", ")}.`);
+    const weights = found.points_m.map(() => ({ boneNames: [found.bone_name], weights: [1] }));
+    return { name: found.name, kind: found.kind, boneName: found.bone_name, pointsM: pointsOnShape(found.points_m, weights, shapeShares), summary: found.summary };
+  }
+
+  return { boneScales, shapeFrame, jointPositions, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
+}

@@ -133,8 +133,27 @@ A kept setting is kept only once it differs from what the game made the piece wi
 | [`@zaisma/save`](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/save) | `foundation`, `@zaisma/standard` | Save and load: a game's progress and what each of its pieces keeps of its own, written shortly after a change and at once as the game closes, older saves upgraded, and never written over when it changed elsewhere. Kept in the browser (on Zaisma it follows a signed-in player to every device) or on the game's own game server, the same on Zaisma's rooms and on your own server, with the later of two devices' progress winning. | `@zaisma/piece` |
 | [`@zaisma/lighting`](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/lighting) | `foundation`, `@zaisma/standard` | Lighting and sky for three.js: a sky with sun, moon, stars and clouds, sunlight whose shadows follow the player, fill light, reflections and fog that match it (glowing warm toward a low sun, and pooling low as ground fog), all set by the time of day, which can run on its own. Night stays playable, every colour can be changed while playing, and its quality fits the device, stepping down while frames run slow. The sky's numbers have no engine, for another engine to follow. | `@zaisma/piece`, the library `three` |
 | [`@zaisma/lighting-effects`](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/lighting-effects) | `extension` of the lighting, `@zaisma/standard` | Camera effects: bloom on bright things, colour grading with named moods (vivid, warm, cool, faded, moody, noir, dreamy, or a game's own), sun rays, and soft shade in corners on PCs only. Each is off until a game turns it on and has its own level per device; auto levels follow the lighting's quality and drop on slow frames, so a phone keeps its frame rate. | `@zaisma/lighting`, `@zaisma/piece`, the library `three` |
+| [`@zaisma/skeleton`](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/skeleton) | `foundation`, its own small standard `@zaisma/skeleton` | The shared skeleton: 19 bones and six standard animations (idle, walk, run, jump, fall, land) that any character on it plays, with no engine, as files any engine loads. Bone maps from Mixamo and VRM names, and the maths that plays the animations on a rig with other rest orientations. | nothing |
+| [`@zaisma/body`](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/body) | `foundation`, `@zaisma/standard` | The default body on the skeleton, for three.js: a low-poly fighter whose skin and clothes are painted on, with a face laid on its head, its hair as a part, body shapes, and every standard animation; or a game's own character on the skeleton with the same animations. With it, the character standard that parts are made to: the body's regions, the shells round it, its landmarks, and a part's statement. | `@zaisma/skeleton`, `@zaisma/piece`, the library `three` |
 
 Zaisma's foundations are built on the standard `@zaisma/standard`; the skeleton and its animation names are a small standard of their own, `@zaisma/skeleton`, so another maker's standard can build on just that.
+
+### The skeleton, for another engine
+
+`skeleton.json` gives each bone's name, its parent and where its joint rests in metres; `animations.json` each animation's name, whether it loops, its length and the speed that keeps its feet from sliding; `skeleton.glb` holds the bones with the animations as glTF. At rest the body stands in a T-pose facing +Z, +Y up, its left arm along +X, its legs straight down and its feet forward, and every bone's own axes line up with the world's, so a bone's rest rotation is none in any engine. An animation moves the hips and turns the bones, and plays in place: the game moves the character.
+
+### The character standard
+
+Parts (hair, hats, clothes, armor) fit the default body because they're made to one standard that doesn't change under them. It's data, `standard.json` in the body piece, with calls over it in `standard.js` that need no engine; [the body's README](https://github.com/zaisma/zaisma-sdk/blob/main/pieces/body/README.md) and `standard.d.ts` are its reference.
+
+| | What it is |
+| --- | --- |
+| The skin | The body's points and triangles in metres: facing +Z, +Y up, the left arm along +X, feet on the ground, standing as it was made (its `bind_pose`: arms out, legs slanting out to feet set apart). |
+| Regions | Every triangle is in one: `head`, `neck`, `chest`, `waist`, `hips`, and on each side `upper_arm`, `lower_arm`, `hand`, `upper_leg`, `lower_leg`, `foot`. A part names the ones it hides. |
+| Shells | The skin pushed out to set distances, layer on layer: `skin`, `under`, `clothes`, `outer`, `armor`. A part names the one it lies on and never pokes under it. |
+| Landmarks | Named points, lines and rings on the skin, each moving with a bone: the hairline, brow, eye line, ears, neck, shoulders, wrists, waist, ankles and more. |
+| Body shapes | `tall`, `small`, `bulky`, `slim`, `big_head`: each stretches the bones' parts, and everything tied to the bones follows. |
+| A part | A folder with a `part.json` (what kind it is, the bone or skin it holds on to, its shell, the regions it hides) and a `.glb` in the standard's space. |
 
 ## Making a piece
 

@@ -1,0 +1,63 @@
+// The character standard, for anything that makes or checks a part for the default body: no engine, no
+// dependencies but the skeleton. The body's skin, its regions, shells, landmarks and body shapes are data
+// (standard.json; here as STANDARD), and these calls answer where a part's points sit on that body, which
+// bones move them, and where they go under any body shape. The body's own code uses the same calls.
+import { BONES } from "../skeleton/index.js";
+import STANDARD from "./standard-data.js";
+import { makeStandard, nearestOnTriangle } from "./standard-maths.js";
+
+export { STANDARD, nearestOnTriangle };
+
+const standard = makeStandard(STANDARD, BONES);
+
+export const { boneScales, shapeFrame, jointPositions, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
+
+/** The names a part, a tool or a game may use: the body's regions, shells, landmarks, body shapes and faces. */
+export const REGION_NAMES = STANDARD.regions.map((region) => region.name);
+export const SHELL_NAMES = STANDARD.shells.map((shell) => shell.name);
+export const LANDMARK_NAMES = STANDARD.landmarks.map((entry) => entry.name);
+export const SHAPE_NAMES = STANDARD.shapes.map((shape) => shape.name);
+export const FACE_NAMES = STANDARD.faces.map((face) => face.name);
+
+/** The kinds of part there are, and the two ways a part holds on: to one bone, moving with it whole, or to the skin, bending with the body. */
+export const PART_KINDS = ["hair", "hat", "face_wear", "top", "bottom", "shoes", "gloves", "armor", "accessory"];
+export const ATTACH_KINDS = ["bone", "skin"];
+export const COLOR_KINDS = ["hair", "own"];
+
+const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "standard", "summary", "model_path", "attach_kind", "attach_bone_name", "shell_name", "hidden_region_names", "color_kind"];
+
+function refuse(code, message, field, fix) {
+  const error = new Error(message);
+  Object.assign(error, { name: "PieceError", pieceName: STANDARD.piece_name, code, field, fix });
+  throw error;
+}
+
+/**
+ * Reads a part's statement (its part.json, already parsed): every field there every time, an unknown one
+ * refused, each name one the standard has. Answers the statement. Throws an error with code "bad_part_statement"
+ * (field names the field at fault) or "part_statement_newer".
+ */
+export function readPart(statement) {
+  const bad = (field, message, fix) => refuse("bad_part_statement", message, field, fix);
+  if (typeof statement !== "object" || statement === null || Array.isArray(statement)) bad(null, "A part's statement is an object.", "Give the part.json's contents, parsed.");
+  if (Number.isInteger(statement.part_statement_version_number) && statement.part_statement_version_number > 1) refuse("part_statement_newer", `This part's statement is written in format ${statement.part_statement_version_number}; this body reads format 1.`, "part_statement_version_number", "Move the game to a newer @zaisma/body.");
+  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field)) bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}.`);
+  for (const field of PART_FIELDS) if (!(field in statement)) bad(field, `The part's statement lacks "${field}".`, `Every field is there every time: ${PART_FIELDS.join(", ")}.`);
+  const oneOf = (field, choices) => {
+    if (!choices.includes(statement[field])) bad(field, `${field} is ${JSON.stringify(statement[field])}.`, `Use one of: ${choices.join(", ")}.`);
+  };
+  if (statement.part_statement_version_number !== 1) bad("part_statement_version_number", "part_statement_version_number is the format the statement is written in: 1.", "Give 1.");
+  if (typeof statement.name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(statement.name)) bad("name", "A part's name is lowercase words joined by underscores, up to 64 characters.", 'Like "fighter_hair".');
+  oneOf("part_kind", PART_KINDS);
+  if (typeof statement.standard !== "string" || !statement.standard) bad("standard", "standard is the standard the part is made for, by its name on npm.", `For this body: "${STANDARD.standard}".`);
+  if (typeof statement.summary !== "string" || statement.summary.length > 400) bad("summary", "summary is a sentence or two on what the part is, up to 400 characters.", "Give a short text.");
+  if (typeof statement.model_path !== "string" || !/^[^/.][^\\]*\.glb$/.test(statement.model_path) || statement.model_path.split("/").some((step) => step === ".." || step.startsWith("."))) bad("model_path", "model_path is the part's .glb, by its path beside the statement.", 'Like "hair.glb".');
+  oneOf("attach_kind", ATTACH_KINDS);
+  if (statement.attach_kind === "bone") oneOf("attach_bone_name", BONES.map((bone) => bone.name));
+  else if (statement.attach_bone_name !== null) bad("attach_bone_name", 'A part that holds on to the skin names no bone.', "Give null.");
+  oneOf("shell_name", SHELL_NAMES);
+  if (!Array.isArray(statement.hidden_region_names) || new Set(statement.hidden_region_names).size !== statement.hidden_region_names.length) bad("hidden_region_names", "hidden_region_names lists the body's regions the part covers whole, each once.", `Use any of: ${REGION_NAMES.join(", ")}; or an empty list.`);
+  for (const regionName of statement.hidden_region_names) if (!REGION_NAMES.includes(regionName)) bad("hidden_region_names", `There's no region "${regionName}".`, `Use any of: ${REGION_NAMES.join(", ")}.`);
+  oneOf("color_kind", COLOR_KINDS);
+  return statement;
+}

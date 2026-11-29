@@ -1,0 +1,576 @@
+// The default body on the Zaisma skeleton, for three.js: the shared low-poly fighter, with its face laid on,
+// its hair as a part, its body shapes, and every standard animation. A game that wants its own look puts its
+// own character on the skeleton with bindCharacter and keeps the animations. Everything a game would change is
+// a setting or a hook: never edit the piece's files. MIT licensed.
+import * as THREE from "three";
+import { openPiece } from "../piece/index.js";
+import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
+import statement from "./piece.json.js";
+import { FACE_NAMES, LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
+
+export * from "./standard.js";
+export { ANIMATIONS };
+
+/** How tall the default body stands, in metres: bare-headed, and with its own hair. */
+export const BODY_HEIGHT_M = STANDARD.body_height_m;
+export const BODY_HEIGHT_WITH_HAIR_M = STANDARD.height_with_hair_m;
+
+/** Where this piece's files are, beside this file. */
+export const BODY_FILE_URL = new URL("./body.glb", import.meta.url).href;
+export const SKIN_MASK_FILE_URL = new URL("./skin-mask.png", import.meta.url).href;
+/** The default hair's statement: the first part on the standard. */
+export const DEFAULT_HAIR_PART_URL = new URL("./parts/fighter-hair/part.json", import.meta.url).href;
+
+const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "bodyFile", "skeletonFile"];
+const CHARACTER_ARGUMENTS = ["boneMap", "skeletonFile"];
+const PLAY_SETTINGS = ["crossFadeDurationSec", "speedPct", "isRestarting"];
+const boneIndexOf = Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, boneIndex]));
+// The pose the body was made in: where each joint is there, and the turn that takes each bone back from it.
+const bindJoints = BONES.map((bone) => STANDARD.bind_pose.joints_m[bone.name]);
+const bindTurnsBack = BONES.map((bone) => new THREE.Quaternion(...(STANDARD.bind_pose.rotations[bone.name] ?? [0, 0, 0, 1])).invert());
+const turnMatrix = new THREE.Matrix4();
+const stepMatrix = new THREE.Matrix4();
+/** The matrix that takes a point of the body as made into a bone's own space, stretched there by the body's shape. */
+const intoBone = (target, boneIndex, stretch) => target.makeScale(...stretch).multiply(turnMatrix.makeRotationFromQuaternion(bindTurnsBack[boneIndex])).multiply(stepMatrix.makeTranslation(-bindJoints[boneIndex][0], -bindJoints[boneIndex][1], -bindJoints[boneIndex][2]));
+
+/** An error in the shape every piece's errors have, for the calls that have no opened piece to refuse through. */
+function refuseHere(code, message, field, fix) {
+  const error = new Error(message);
+  Object.assign(error, { name: "PieceError", pieceName: statement.name, code, field, fix });
+  throw error;
+}
+
+async function fileBytes(file, defaultUrl) {
+  if (file instanceof ArrayBuffer) return file;
+  const url = file ?? defaultUrl;
+  let response;
+  try {
+    response = await fetch(url);
+  } catch {
+    response = null;
+  }
+  if (!response?.ok) refuseHere("file_unreachable", `${url} couldn't be loaded.`, null, "Keep the piece's files together as they were added, or give the file's own address or bytes.");
+  return response.arrayBuffer();
+}
+
+const loadedAnimations = new Map();
+/** The standard animations, read once for each file. */
+function standardAnimations(skeletonFile) {
+  const key = skeletonFile ?? SKELETON_FILE_URL;
+  if (!loadedAnimations.has(key)) loadedAnimations.set(key, fileBytes(skeletonFile, SKELETON_FILE_URL).then(readAnimations));
+  return loadedAnimations.get(key);
+}
+
+// ---- Animations: what a body and a bound character share ----
+
+class Animator {
+  constructor(root, { crossFadeDurationSec, onStarted, onFinished }) {
+    this.mixer = new THREE.AnimationMixer(root);
+    this.clips = {};
+    this.actions = {};
+    this.currentAnimationName = null;
+    this.crossFadeDurationSec = crossFadeDurationSec;
+    this.onStarted = onStarted;
+    this.beforeUpdate = new Set();
+    this.afterUpdate = new Set();
+    this.mixer.addEventListener("finished", (event) => onFinished(event.action.getClip().name));
+  }
+
+  addAnimation(clip, { isLooping = true } = {}) {
+    if (this.actions[clip.name]) this.mixer.uncacheClip(this.clips[clip.name]);
+    this.clips[clip.name] = clip;
+    const action = this.mixer.clipAction(clip);
+    action.setLoop(isLooping ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    action.clampWhenFinished = !isLooping;
+    this.actions[clip.name] = action;
+    return action;
+  }
+
+  playAnimation(animationName, settings = {}) {
+    for (const key of Object.keys(settings)) if (!PLAY_SETTINGS.includes(key)) refuseHere("unknown_argument", `playAnimation has no setting "${key}".`, key, `Use: ${PLAY_SETTINGS.join(", ")}.`);
+    const { crossFadeDurationSec = this.crossFadeDurationSec(), speedPct = 100, isRestarting = false } = settings;
+    const action = this.actions[animationName];
+    if (!action) refuseHere("unknown_animation", `There's no animation "${animationName}".`, "animationName", `Play one of: ${Object.keys(this.actions).join(", ")}; or add your own with addAnimation.`);
+    action.timeScale = speedPct / 100;
+    if (this.currentAnimationName === animationName && !isRestarting) return action;
+    const earlier = this.currentAnimationName ? this.actions[this.currentAnimationName] : null;
+    action.reset();
+    action.timeScale = speedPct / 100;
+    if (earlier && earlier !== action && crossFadeDurationSec > 0) {
+      earlier.fadeOut(crossFadeDurationSec);
+      action.fadeIn(crossFadeDurationSec);
+    } else if (earlier && earlier !== action) earlier.stop();
+    action.play();
+    this.currentAnimationName = animationName;
+    this.onStarted(animationName);
+    return action;
+  }
+
+  update(deltaSec) {
+    for (const listener of this.beforeUpdate) listener(deltaSec);
+    this.mixer.update(deltaSec);
+    for (const listener of this.afterUpdate) listener(deltaSec);
+  }
+
+  listen(listeners, listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+}
+
+function animatorInterface(animator) {
+  return {
+    mixer: animator.mixer,
+    clips: animator.clips,
+    playAnimation: (animationName, settings) => animator.playAnimation(animationName, settings),
+    update: (deltaSec) => animator.update(deltaSec),
+    onBeforeUpdate: (listener) => animator.listen(animator.beforeUpdate, listener),
+    onAfterUpdate: (listener) => animator.listen(animator.afterUpdate, listener),
+  };
+}
+
+// ---- The body ----
+
+function buildBones() {
+  const bones = {};
+  for (const entry of BONES) {
+    const bone = new THREE.Bone();
+    bone.name = entry.name;
+    const parent = entry.parentName ? BONES.find((other) => other.name === entry.parentName) : null;
+    bone.position.set(...entry.restPositionM.map((restM, axisIndex) => restM - (parent ? parent.restPositionM[axisIndex] : 0)));
+    if (parent) bones[parent.name].add(bone);
+    bones[entry.name] = bone;
+  }
+  return bones;
+}
+
+function glbGeometry(glb, primitive) {
+  const geometry = new THREE.BufferGeometry();
+  const attribute = (name, itemSize) => new THREE.BufferAttribute(glb.accessorValues(primitive.attributes[name]), itemSize);
+  geometry.setAttribute("position", attribute("POSITION", 3));
+  geometry.setAttribute("normal", attribute("NORMAL", 3));
+  if (primitive.attributes.TEXCOORD_0 !== undefined) geometry.setAttribute("uv", attribute("TEXCOORD_0", 2));
+  if (primitive.attributes.COLOR_0 !== undefined) geometry.setAttribute("color", attribute("COLOR_0", 4));
+  if (primitive.attributes.JOINTS_0 !== undefined) {
+    geometry.setAttribute("skinIndex", new THREE.BufferAttribute(Uint16Array.from(glb.accessorValues(primitive.attributes.JOINTS_0)), 4));
+    geometry.setAttribute("skinWeight", attribute("WEIGHTS_0", 4));
+  }
+  geometry.setIndex(new THREE.BufferAttribute(glb.accessorValues(primitive.indices), 1));
+  return geometry;
+}
+
+/** Gives a geometry its bones from the standard: one bone moving it whole, or the skin's own bones at each of its points. */
+function attachGeometry(geometry, part) {
+  const positions = geometry.getAttribute("position");
+  const skinIndex = new Uint16Array(positions.count * 4);
+  const skinWeight = new Float32Array(positions.count * 4);
+  if (part.attach_kind === "bone") {
+    for (let index = 0; index < positions.count; index += 1) {
+      skinIndex[index * 4] = boneIndexOf[part.attach_bone_name];
+      skinWeight[index * 4] = 1;
+    }
+  } else {
+    const pointsM = Array.from({ length: positions.count }, (unused, index) => [positions.getX(index), positions.getY(index), positions.getZ(index)]);
+    skinWeightsFor(bindPointsToBody(pointsM)).forEach((weights, index) => {
+      weights.boneNames.forEach((boneName, slotIndex) => {
+        skinIndex[index * 4 + slotIndex] = boneIndexOf[boneName];
+        skinWeight[index * 4 + slotIndex] = weights.weights[slotIndex];
+      });
+    });
+  }
+  geometry.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndex, 4));
+  geometry.setAttribute("skinWeight", new THREE.BufferAttribute(skinWeight, 4));
+}
+
+async function loadPicture(picture, field) {
+  if (typeof picture !== "string") return picture;
+  try {
+    const response = await fetch(picture);
+    if (!response.ok) throw new Error("not found");
+    return await createImageBitmap(await response.blob());
+  } catch {
+    return refuseHere("picture_unreachable", `The picture ${picture} couldn't be loaded.`, field, "Give the address of a PNG, JPEG or WebP picture the game can load, or a picture already loaded.");
+  }
+}
+
+const colorBytes = (color) => [parseInt(color.slice(1, 3), 16), parseInt(color.slice(3, 5), 16), parseInt(color.slice(5, 7), 16)];
+
+/**
+ * Makes a default body. Add body.object to the scene (its feet are at the object's own position and it faces
+ * +Z) and call body.update(deltaSec) every frame.
+ */
+export async function createBody(given = {}) {
+  const { settings, hooks, tell, refuse } = openPiece(statement, { settings: given.settings, hooks: given.hooks });
+  for (const field of Object.keys(given)) {
+    if (!BODY_ARGUMENTS.includes(field)) refuse("unknown_argument", { message: `createBody has no argument "${field}".`, field, fix: `Give only: ${BODY_ARGUMENTS.join(", ")}. A setting goes inside settings.` });
+  }
+  const hairPartUrl = given.hairPartUrl === undefined ? DEFAULT_HAIR_PART_URL : given.hairPartUrl;
+  if (hairPartUrl !== null && typeof hairPartUrl !== "string") refuse("bad_hair", { message: "hairPartUrl is a part statement's address, or null for no hair.", field: "hairPartUrl", fix: "Leave it out for the fighter's own hair, give null for a bare head, or give the address of a hair part's part.json." });
+
+  const [bodyBytes, animations, maskPicture] = await Promise.all([fileBytes(given.bodyFile, BODY_FILE_URL), standardAnimations(given.skeletonFile), loadPicture(SKIN_MASK_FILE_URL, null)]);
+  const glb = readGlb(bodyBytes);
+  const primitiveNamed = (meshName) => glb.gltf.meshes.find((mesh) => mesh.name === meshName).primitives[0];
+  const paintPicture = await createImageBitmap(new Blob([glb.viewBytes(glb.gltf.images[0].bufferView)], { type: "image/png" }));
+
+  const object = new THREE.Group();
+  object.name = "zaisma_body";
+  const bones = buildBones();
+  object.add(bones.hips);
+  object.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(BONE_NAMES.map((boneName) => bones[boneName]), BONES.map((bone, boneIndex) => intoBone(new THREE.Matrix4(), boneIndex, [1, 1, 1])));
+  const skinnedMeshes = new Set();
+  const addSkinned = (geometry, material, name) => {
+    const mesh = new THREE.SkinnedMesh(geometry, material);
+    mesh.name = name;
+    mesh.castShadow = settings.get("shadowsEnabled");
+    mesh.receiveShadow = true;
+    // The bones move it far from where its points were made, and a body shape reshapes it: it's always drawn.
+    mesh.frustumCulled = false;
+    object.add(mesh);
+    mesh.bind(skeleton, new THREE.Matrix4());
+    skinnedMeshes.add(mesh);
+    return mesh;
+  };
+
+  // The body's picture is painted on a canvas: its own paint, the skin's colour, then any painted layers.
+  const pictureSizePx = paintPicture.width;
+  const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(pictureSizePx, pictureSizePx) : Object.assign(document.createElement("canvas"), { width: pictureSizePx, height: pictureSizePx });
+  const paintContext = canvas.getContext("2d", { willReadFrequently: true });
+  paintContext.drawImage(maskPicture, 0, 0, pictureSizePx, pictureSizePx);
+  const skinMask = paintContext.getImageData(0, 0, pictureSizePx, pictureSizePx).data.filter((byte, index) => index % 4 === 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  let paintLayers = [];
+  const paint = () => {
+    paintContext.globalCompositeOperation = "copy";
+    paintContext.drawImage(paintPicture, 0, 0);
+    paintContext.globalCompositeOperation = "source-over";
+    const skinColor = settings.get("skinColor");
+    if (skinColor !== STANDARD.skin_color) {
+      // Skin keeps its own shading: each skin pixel is turned by as much as the new colour differs from the body's own.
+      const [made, wanted] = [colorBytes(STANDARD.skin_color), colorBytes(skinColor)];
+      const image = paintContext.getImageData(0, 0, pictureSizePx, pictureSizePx);
+      skinMask.forEach((skinByte, pixelIndex) => {
+        if (!skinByte) return;
+        for (const channelIndex of [0, 1, 2]) {
+          const paintedByte = image.data[pixelIndex * 4 + channelIndex];
+          image.data[pixelIndex * 4 + channelIndex] = paintedByte + ((Math.min(255, (paintedByte * wanted[channelIndex]) / made[channelIndex]) - paintedByte) * skinByte) / 255;
+        }
+      });
+      paintContext.putImageData(image, 0, 0);
+    }
+    for (const layer of paintLayers) paintContext.drawImage(layer, 0, 0, pictureSizePx, pictureSizePx);
+    texture.needsUpdate = true;
+  };
+
+  const bodyGeometry = glbGeometry(glb, primitiveNamed("body"));
+  const allIndexes = bodyGeometry.getIndex().array;
+  const mesh = addSkinned(bodyGeometry, new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9, metalness: 0 }), "body");
+
+  // The face: its own thin skin on the front of the head, lit like the skin but for the share that pops.
+  const faceMaterial = new THREE.MeshStandardMaterial({ transparent: true, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.9, metalness: 0 });
+  const faceMesh = addSkinned(glbGeometry(glb, primitiveNamed("face")), faceMaterial, "face");
+  faceMesh.castShadow = false;
+  faceMesh.receiveShadow = false;
+  faceMesh.renderOrder = 1;
+  const faceTextures = new Map();
+  let ownFacePicture = null;
+  const setFacePop = () => {
+    const popPct = settings.get("facePopPct");
+    faceMaterial.color.setScalar(1 - popPct / 100);
+    faceMaterial.emissive.setScalar(popPct / 100);
+  };
+  const showFace = async () => {
+    const faceName = settings.get("faceName");
+    if (!ownFacePicture && faceName === "none") {
+      faceMesh.visible = false;
+      return;
+    }
+    let faceTexture;
+    if (ownFacePicture) faceTexture = ownFacePicture;
+    else {
+      if (!faceTextures.has(faceName)) {
+        const path = STANDARD.faces.find((face) => face.name === faceName).path;
+        const made = new THREE.Texture(await loadPicture(new URL(`./${path}`, import.meta.url).href, "faceName"));
+        made.flipY = false;
+        made.colorSpace = THREE.SRGBColorSpace;
+        made.anisotropy = 8;
+        made.needsUpdate = true;
+        faceTextures.set(faceName, made);
+      }
+      if (settings.get("faceName") !== faceName) return;
+      faceTexture = faceTextures.get(faceName);
+    }
+    faceMaterial.map = faceTexture;
+    faceMaterial.emissiveMap = faceTexture;
+    faceMaterial.needsUpdate = true;
+    faceMesh.visible = true;
+  };
+
+  // Body shapes: each bone's part is stretched in the bone's own space, and the joints move apart to match, so the
+  // body, the face, every part and everything held all follow without a change of their own.
+  const hipsTracks = [];
+  const landmarkObjects = new Map();
+  let frame = shapeFrame({});
+  // A landmark's holder sits inside a frame on its bone: the frame carries the bone's stretch, the holder the turn back from the pose the body was made in, so what's added to the holder lies as it does on the body as made.
+  const placeLandmark = (holder) => {
+    const boneIndex = boneIndexOf[holder.userData.boneName];
+    const [made, stretch, spot] = [bindJoints[boneIndex], frame.scales[boneIndex], holder.userData.restPointM];
+    const inBone = new THREE.Vector3(spot[0] - made[0], spot[1] - made[1], spot[2] - made[2]).applyQuaternion(bindTurnsBack[boneIndex]);
+    holder.parent.position.set(inBone.x * stretch[0], inBone.y * stretch[1], inBone.z * stretch[2]);
+    holder.parent.scale.set(...stretch);
+    holder.quaternion.copy(bindTurnsBack[boneIndex]);
+  };
+  const applyShapes = () => {
+    frame = shapeFrame(Object.fromEntries(SHAPE_NAMES.map((shapeName) => [shapeName, settings.get(`shape${shapeName.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join("")}Pct`) / 100])));
+    BONES.forEach((bone, boneIndex) => {
+      intoBone(skeleton.boneInverses[boneIndex], boneIndex, frame.scales[boneIndex]);
+      bones[bone.name].position.set(...frame.steps[boneIndex]);
+    });
+    // The hips' own movement in every animation is sized to how high the hips now stand.
+    const hipsHeightM = frame.joints[0][1];
+    for (const { track, madeValues } of hipsTracks) for (let index = 0; index < madeValues.length; index += 1) track.values[index] = (madeValues[index] * hipsHeightM) / bindJoints[0][1];
+    for (const holder of landmarkObjects.values()) placeLandmark(holder);
+  };
+
+  const animator = new Animator(object, { crossFadeDurationSec: () => settings.get("crossFadeDurationSec"), onStarted: (animationName) => tell("animationStarted", animationName), onFinished: (animationName) => tell("animationFinished", animationName) });
+  const addAnimation = (clip, clipSettings) => {
+    for (const track of clip.tracks) if (track instanceof THREE.VectorKeyframeTrack && (track.name === `${bones.hips.uuid}.position` || track.name === "hips.position")) hipsTracks.push({ track, madeValues: Float32Array.from(track.values) });
+    const action = animator.addAnimation(clip, clipSettings);
+    applyShapes();
+    return action;
+  };
+  for (const animation of animations) {
+    const tracks = animation.tracks.map((track) =>
+      track.property === "rotation" ? new THREE.QuaternionKeyframeTrack(`${bones[track.boneName].uuid}.quaternion`, track.timesSec, track.values) : new THREE.VectorKeyframeTrack(`${bones[track.boneName].uuid}.position`, track.timesSec, Float32Array.from(track.values)),
+    );
+    addAnimation(new THREE.AnimationClip(animation.name, animation.durationSec, tracks), { isLooping: animation.isLooping });
+  }
+
+  // Parts: each a skinned mesh on the same bones.
+  const parts = new Map();
+  const hiddenRegionNames = () => new Set([...parts.values()].flatMap((part) => part.statement.hidden_region_names));
+  const showRegions = () => {
+    const hidden = hiddenRegionNames();
+    const kept = STANDARD.regions.filter((region) => !hidden.has(region.name)).flatMap((region) => Array.from(allIndexes.subarray(region.first_triangle_index * 3, (region.first_triangle_index + region.triangle_count) * 3)));
+    bodyGeometry.setIndex(kept);
+  };
+  const hairMaterials = new Set();
+  const addPart = async (partUrl) => {
+    if (typeof partUrl !== "string") refuse("bad_part", { message: "addPart takes the address of a part's part.json.", field: "partUrl", fix: "Give the address of the part's statement, like DEFAULT_HAIR_PART_URL." });
+    let partStatement;
+    try {
+      partStatement = readPart(JSON.parse(new TextDecoder().decode(await fileBytes(partUrl, partUrl))));
+    } catch (error) {
+      if (error.name === "PieceError") throw error;
+      refuse("bad_part_statement", { message: `${partUrl} isn't a part's statement: it isn't JSON.`, field: "partUrl", fix: "Give the address of a part.json." });
+    }
+    if (partStatement.standard !== STANDARD.standard) refuse("part_of_another_standard", { message: `The part "${partStatement.name}" is made for ${partStatement.standard}; this body is ${STANDARD.standard}.`, field: "partUrl", fix: "Use a part made for this body's standard." });
+    if (parts.has(partStatement.name)) refuse("part_already_added", { message: `The part "${partStatement.name}" is already on the body.`, field: "partUrl", fix: "Remove it first with removePart, or leave it." });
+    const partGlb = readGlb(await fileBytes(new URL(partStatement.model_path, new URL(partUrl, import.meta.url)).href, null));
+    const geometry = glbGeometry(partGlb, partGlb.gltf.meshes[0].primitives[0]);
+    attachGeometry(geometry, partStatement);
+    // A part may be a thin flap (a lock of hair, a cape), seen from both sides.
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+    if (partStatement.color_kind === "hair") {
+      material.color.set(settings.get("hairColor"));
+      hairMaterials.add(material);
+    }
+    const partMesh = addSkinned(geometry, material, partStatement.name);
+    const part = { statement: partStatement, mesh: partMesh };
+    parts.set(partStatement.name, part);
+    showRegions();
+    return part;
+  };
+  const removePart = (partName) => {
+    const part = parts.get(partName);
+    if (!part) refuse("part_not_added", { message: `There's no part "${partName}" on the body.`, field: "partName", fix: `On it now: ${[...parts.keys()].join(", ") || "nothing"}.` });
+    part.mesh.removeFromParent();
+    part.mesh.geometry.dispose();
+    hairMaterials.delete(part.mesh.material);
+    part.mesh.material.dispose();
+    skinnedMeshes.delete(part.mesh);
+    parts.delete(partName);
+    showRegions();
+  };
+  let hairPartName = null;
+
+  const landmarkObject = (landmarkName) => {
+    if (!landmarkObjects.has(landmarkName)) {
+      const found = landmark(landmarkName);
+      const holder = new THREE.Object3D();
+      holder.name = `${landmarkName}_landmark`;
+      holder.userData.boneName = found.boneName;
+      const holderFrame = new THREE.Object3D();
+      holderFrame.add(holder);
+      // A ring or a line is held at its middle.
+      holder.userData.restPointM = [0, 1, 2].map((axisIndex) => found.pointsM.reduce((totalM, point) => totalM + point[axisIndex], 0) / found.pointsM.length);
+      bones[found.boneName].add(holderFrame);
+      placeLandmark(holder);
+      landmarkObjects.set(landmarkName, holder);
+    }
+    return landmarkObjects.get(landmarkName);
+  };
+
+  const stopListening = settings.onChange(({ name }) => {
+    if (name === "skinColor") paint();
+    else if (name === "hairColor") for (const material of hairMaterials) material.color.set(settings.get("hairColor"));
+    else if (name === "faceName") showFace();
+    else if (name === "facePopPct") setFacePop();
+    else if (name === "shadowsEnabled") {
+      for (const skinned of skinnedMeshes) if (skinned !== faceMesh) skinned.castShadow = settings.get("shadowsEnabled");
+    } else if (name.startsWith("shape")) applyShapes();
+  });
+
+  const body = {
+    object,
+    mesh,
+    skeleton,
+    bones,
+    settings,
+    hooks,
+    ...animatorInterface(animator),
+    addAnimation,
+    get currentAnimationName() {
+      return animator.currentAnimationName;
+    },
+    /** Where each joint is with the body standing still under its shape now, by bone name, in metres from the body's own feet: a copy. */
+    get standingJointPositionsM() {
+      return Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, [...frame.joints[boneIndex]]]));
+    },
+    /** The parts on the body now, by name: each { statement, mesh }. */
+    get parts() {
+      return Object.fromEntries(parts);
+    },
+    addPart,
+    removePart,
+    /** Puts hair on the head from a hair part's statement, in place of what's there; null for a bare head. Resolves to the part, or null. */
+    async setHair(partUrl) {
+      if (hairPartName) removePart(hairPartName);
+      hairPartName = null;
+      if (partUrl === null) return null;
+      const part = await addPart(partUrl);
+      hairPartName = part.statement.name;
+      return part;
+    },
+    /** Lays a face picture of the game's own on the head, in place of the setting's face: a picture FACE_PICTURE_HEIGHT_PCT as tall as it's wide, see-through but for the eyes, brows and mouth. null goes back to the setting's. */
+    async setFacePicture(picture) {
+      if (ownFacePicture) ownFacePicture.dispose();
+      ownFacePicture = null;
+      if (picture !== null) {
+        ownFacePicture = new THREE.Texture(await loadPicture(picture, "picture"));
+        ownFacePicture.flipY = false;
+        ownFacePicture.colorSpace = THREE.SRGBColorSpace;
+        ownFacePicture.needsUpdate = true;
+      }
+      await showFace();
+    },
+    /** Paints pictures over the body's own, in order: each the size of the whole paint layout, see-through wherever it paints nothing. An empty list takes them off. */
+    async setPaintLayers(pictures) {
+      if (!Array.isArray(pictures)) refuse("bad_paint_layers", { message: "setPaintLayers takes a list of pictures.", field: "pictures", fix: "Give a list of picture addresses or loaded pictures; an empty list takes the paint off." });
+      paintLayers = await Promise.all(pictures.map((picture) => loadPicture(picture, "pictures")));
+      paint();
+    },
+    /** A spot that moves with a landmark's bone and follows the body's shape: add a hat, a shoulder plate or a marker to it. A ring or a line gives its middle. */
+    landmarkObject,
+    /** A spot at the tip of a hand to hold things at: add a sword or a tool to it. side is "left" or "right". */
+    handAttachment(side) {
+      if (side !== "left" && side !== "right") refuse("bad_side", { message: 'side is "left" or "right".', field: "side", fix: 'Give "left" or "right".' });
+      return landmarkObject(`${side}_hand_tip`);
+    },
+    /** Frees what the body holds on the graphics card. Remove body.object from the scene yourself. */
+    dispose() {
+      stopListening();
+      animator.mixer.stopAllAction();
+      for (const skinned of skinnedMeshes) {
+        skinned.geometry.dispose();
+        skinned.material.dispose();
+      }
+      texture.dispose();
+      for (const faceTexture of faceTextures.values()) faceTexture.dispose();
+      if (ownFacePicture) ownFacePicture.dispose();
+      skeleton.dispose();
+    },
+  };
+  paint();
+  setFacePop();
+  applyShapes();
+  await Promise.all([showFace(), body.setHair(hairPartUrl)]);
+  body.playAnimation("idle", { crossFadeDurationSec: 0 });
+  body.update(0);
+  return body;
+}
+
+/** A face picture's height beside its width: 120, a fifth taller than wide. */
+export const FACE_PICTURE_HEIGHT_PCT = Math.round((100 * STANDARD.face_frame.height_m) / STANDARD.face_frame.width_m);
+
+
+// ---- A game's own character on the skeleton ----
+
+/**
+ * Puts a character of your own on the Zaisma skeleton, so it plays every standard animation: a rigged model
+ * already loaded (with three's GLTFLoader, say), standing in a T-pose as Mixamo and VRM rigs do. Its own
+ * bones, proportions and extra bones (fingers, a cape) stay as they are. Answers the same animation calls a
+ * body has.
+ */
+export async function bindCharacter(character, given = {}) {
+  for (const field of Object.keys(given)) if (!CHARACTER_ARGUMENTS.includes(field)) refuseHere("unknown_argument", `bindCharacter has no argument "${field}".`, field, `Give only: ${CHARACTER_ARGUMENTS.join(", ")}.`);
+  const rigBones = [];
+  character.traverse((child) => {
+    if (child.isBone || child.type === "Bone") rigBones.push(child);
+  });
+  if (!rigBones.length) character.traverse((child) => rigBones.push(child));
+  const matched = matchBones(rigBones.map((rigBone) => rigBone.name), given.boneMap ?? BONE_MAPS.mixamo);
+  const rigBoneOf = Object.fromEntries(BONE_NAMES.map((boneName) => [boneName, rigBones.find((rigBone) => rigBone.name === matched[boneName])]));
+  const animations = await standardAnimations(given.skeletonFile);
+
+  character.updateMatrixWorld(true);
+  const fromWorld = new THREE.Matrix4().copy(character.matrixWorld).invert();
+  const rootRotation = character.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const restRotation = (node) => {
+    const rotation = node.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootRotation);
+    return [rotation.x, rotation.y, rotation.z, rotation.w];
+  };
+  const hips = rigBoneOf.hips;
+  const hipsRestHeightM = new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld).applyMatrix4(fromWorld).y;
+  const intoHipsParent = new THREE.Matrix4().multiplyMatrices(fromWorld, hips.parent.matrixWorld).invert();
+
+  const animator = new Animator(character, { crossFadeDurationSec: () => 0.15, onStarted: () => {}, onFinished: () => {} });
+  for (const animation of animations) {
+    const tracks = [];
+    for (const track of animation.tracks) {
+      const rigBone = rigBoneOf[track.boneName];
+      if (!rigBone) continue;
+      if (track.property === "rotation") {
+        const rest = restRotation(rigBone);
+        const parentRest = restRotation(rigBone.parent);
+        const values = new Float32Array(track.values.length);
+        for (let index = 0; index < track.values.length; index += 4) values.set(retargetRotation([track.values[index], track.values[index + 1], track.values[index + 2], track.values[index + 3]], rest, parentRest), index);
+        tracks.push(new THREE.QuaternionKeyframeTrack(`${rigBone.uuid}.quaternion`, track.timesSec, values));
+      } else if (track.boneName === "hips") {
+        const values = new Float32Array(track.values.length);
+        const spot = new THREE.Vector3();
+        for (let index = 0; index < track.values.length; index += 3) {
+          spot.set(...retargetHipsPosition([track.values[index], track.values[index + 1], track.values[index + 2]], hipsRestHeightM)).applyMatrix4(intoHipsParent);
+          values.set([spot.x, spot.y, spot.z], index);
+        }
+        tracks.push(new THREE.VectorKeyframeTrack(`${rigBone.uuid}.position`, track.timesSec, values));
+      }
+    }
+    animator.addAnimation(new THREE.AnimationClip(animation.name, animation.durationSec, tracks), { isLooping: animation.isLooping });
+  }
+  const bound = {
+    object: character,
+    bones: rigBoneOf,
+    ...animatorInterface(animator),
+    addAnimation: (clip, clipSettings) => animator.addAnimation(clip, clipSettings),
+    get currentAnimationName() {
+      return animator.currentAnimationName;
+    },
+  };
+  bound.playAnimation("idle", { crossFadeDurationSec: 0 });
+  bound.update(0);
+  return bound;
+}

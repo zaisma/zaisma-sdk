@@ -1,0 +1,49 @@
+{
+  "standard": "@zaisma/skeleton",
+  "piece_version": "1.0.0",
+  "about": "Each animation plays in place; a game moves the character itself, at speed_m_per_sec for the feet not to slide. A looping animation ends where it starts; the others hold their last pose.",
+  "animations": [
+    {
+      "name": "idle",
+      "is_looping": true,
+      "duration_sec": 3,
+      "speed_m_per_sec": 0,
+      "about": "Standing, breathing, arms at the sides."
+    },
+    {
+      "name": "walk",
+      "is_looping": true,
+      "duration_sec": 0.54,
+      "speed_m_per_sec": 1.35,
+      "about": "A walk cycle of two steps, starting as the left foot lands: brisk, with a long stride for its legs."
+    },
+    {
+      "name": "run",
+      "is_looping": true,
+      "duration_sec": 0.5,
+      "speed_m_per_sec": 2.8,
+      "about": "A run cycle of two steps, starting as the left foot lands: a level run, twice the walk's speed."
+    },
+    {
+      "name": "jump",
+      "is_looping": false,
+      "duration_sec": 0.3,
+      "speed_m_per_sec": 0,
+      "about": "Pushing off the ground: play it as the jump starts, then fall."
+    },
+    {
+      "name": "fall",
+      "is_looping": true,
+      "duration_sec": 0.8,
+      "speed_m_per_sec": 0,
+      "about": "In the air, rising or falling."
+    },
+    {
+      "name": "land",
+      "is_looping": false,
+      "duration_sec": 0.3,
+      "speed_m_per_sec": 0,
+      "about": "Taking the landing, back to standing: play it as the feet touch down."
+    }
+  ]
+}

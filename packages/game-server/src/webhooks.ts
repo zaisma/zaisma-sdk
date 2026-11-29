@@ -30,6 +30,7 @@ export type WebhookEventKind =
   | "security_alert"
   | "purchase_completed"
   | "purchase_refunded"
+  | "feedback_sent"
   | "test";
 
 /** Who deleted their Zaisma account, on an account_deleted event. */
@@ -72,6 +73,8 @@ export interface WebhookEvent {
   security_event: Record<string, unknown> | null;
   /** The purchase as get_purchase answers it, with its receipt and game_account_id; null unless kind is purchase_completed or purchase_refunded. */
   purchase: Record<string, unknown> | null;
+  /** What a player told the developer from inside the game, as get_feedback lists it; null unless kind is feedback_sent. */
+  feedback: Record<string, unknown> | null;
 }
 
 export const WEBHOOK_LIMITS = {

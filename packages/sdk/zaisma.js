@@ -3065,7 +3065,7 @@
    * own (zoom, text selection, the browser's menu, page scrolling, shortcuts, dragging) are Zaisma's game-view.js in this same frame, told by the zaisma:game-view event; the page's (full
    * screen, the keyboard held for the game, the screen kept awake, the leave check) by the page. Off Zaisma there's nothing to turn off, so it resolves and does nothing.
    */
-  var GAME_VIEW_NAMES = ["fullScreenEnabled", "screenAwakeEnabled", "leaveCheckEnabled", "zoomEnabled", "textSelectionEnabled", "browserMenuEnabled", "pageScrollEnabled", "browserShortcutsEnabled", "dragEnabled", "keyboardFocusEnabled"];
+  var GAME_VIEW_NAMES = ["fullScreenEnabled", "screenAwakeEnabled", "leaveCheckEnabled", "zoomEnabled", "textSelectionEnabled", "browserMenuEnabled", "pageScrollEnabled", "browserShortcutsEnabled", "dragEnabled", "keyboardFocusEnabled", "markMomentEnabled"];
   function setGameView(changes) {
     var unknown = changes === undefined || changes === null ? codedError("unknown_option", "setGameView takes an object, like { zoomEnabled: true }. It takes: " + GAME_VIEW_NAMES.join(", ") + ".") : unknownOption(changes, GAME_VIEW_NAMES, "setGameView");
     if (unknown) return Promise.reject(unknown);
@@ -3080,10 +3080,67 @@
     window.parent.postMessage({ type: "zaisma:game-view", gameView: view }, config.site);
     return Promise.resolve();
   }
+  /*
+   * Feedback from inside the game (zaisma.d.ts: Zaisma.page.openFeedback, Zaisma.page.setFeedbackContext). A game's own menu opens Zaisma's feedback
+   * sheet beside the game, right after the player's own press, and says where the player is: up to 8 short facts, kept until changed. The game never
+   * reads what the player sent or who they are; it hears only whether they sent it.
+   */
+  var FEEDBACK_CONTEXT_LIMITS = { maximumFactCount: 8, maximumNameCharacterCount: 40, maximumValueCharacterCount: 100 };
+  var feedbackWaiting = null;
+  function feedbackContextProblem(gameContext, callName) {
+    if (gameContext === undefined) return null;
+    if (gameContext === null || typeof gameContext !== "object" || Array.isArray(gameContext)) return codedError("bad_game_context", callName + " takes gameContext as an object of short facts, like { level: \"3\", area: \"Docks\" }.");
+    var names = Object.keys(gameContext);
+    if (names.length > FEEDBACK_CONTEXT_LIMITS.maximumFactCount) return codedError("bad_game_context", "gameContext has " + names.length + " facts; it takes up to " + FEEDBACK_CONTEXT_LIMITS.maximumFactCount + ".");
+    for (var i = 0; i < names.length; i++) {
+      var factValue = gameContext[names[i]];
+      if (!names[i] || names[i].length > FEEDBACK_CONTEXT_LIMITS.maximumNameCharacterCount) return codedError("bad_game_context", "A gameContext name is 1 to " + FEEDBACK_CONTEXT_LIMITS.maximumNameCharacterCount + " characters.");
+      if (typeof factValue !== "string" && typeof factValue !== "number" && typeof factValue !== "boolean") return codedError("bad_game_context", "gameContext." + names[i] + " is " + JSON.stringify(factValue) + ". Give a string, number or true or false.");
+      if (String(factValue).length > FEEDBACK_CONTEXT_LIMITS.maximumValueCharacterCount) return codedError("bad_game_context", "gameContext." + names[i] + " is longer than " + FEEDBACK_CONTEXT_LIMITS.maximumValueCharacterCount + " characters.");
+    }
+    return null;
+  }
+  function setFeedbackContext(gameContext) {
+    var problem = gameContext === undefined ? codedError("bad_game_context", "setFeedbackContext takes an object of short facts, like { level: \"3\" }; {} clears them.") : feedbackContextProblem(gameContext, "setFeedbackContext");
+    if (problem) return Promise.reject(problem);
+    if (!config.site || window.parent === window) return Promise.resolve();
+    window.parent.postMessage({ type: "zaisma:feedback-context", gameContext: gameContext }, config.site);
+    return Promise.resolve();
+  }
+  function openFeedback(options) {
+    var unknown = options === undefined ? null : options === null || typeof options !== "object" ? codedError("unknown_option", "openFeedback takes an object, like { gameContext: { level: \"3\" } }, or nothing.") : unknownOption(options, ["gameContext"], "openFeedback");
+    if (unknown) return Promise.reject(unknown);
+    var problem = feedbackContextProblem(options && options.gameContext, "openFeedback");
+    if (problem) return Promise.reject(problem);
+    if (!config.site || window.parent === window) return Promise.reject(notOnZaisma("Zaisma's feedback sheet opens when the game is played on its zaisma.com page."));
+    if (feedbackWaiting) feedbackWaiting.reject(codedError("feedback_not_sent", "Another openFeedback took its place."));
+    return new Promise(function (resolve, reject) {
+      var waiting = { resolve: resolve, reject: reject, isOpened: false };
+      feedbackWaiting = waiting;
+      // The page opens it only right after the player's own press: without one it says nothing, and this gives up.
+      setTimeout(function () {
+        if (feedbackWaiting === waiting && !waiting.isOpened) { feedbackWaiting = null; reject(codedError("feedback_not_opened", "Zaisma opens the feedback sheet only right after the player's own press: call openFeedback from your menu's click or key handler.")); }
+      }, 1500);
+      window.parent.postMessage({ type: "zaisma:open-feedback", gameContext: options && options.gameContext }, config.site);
+    });
+  }
+  if (config.site && window.parent !== window) {
+    window.addEventListener("message", function (event) {
+      if (event.origin !== config.site || event.source !== window.parent || !event.data || !feedbackWaiting) return;
+      if (event.data.type === "zaisma:feedback-opened") feedbackWaiting.isOpened = true;
+      if (event.data.type !== "zaisma:feedback-done") return;
+      var waiting = feedbackWaiting;
+      feedbackWaiting = null;
+      if (event.data.isSent === true) waiting.resolve();
+      else waiting.reject(codedError("feedback_not_sent", "The player closed the feedback sheet without sending it."));
+    });
+  }
   var zaismaPage = {
     openPlayerCard: openPlayerCard,
     leave: leave,
     setGameView: setGameView,
+    openFeedback: openFeedback,
+    setFeedbackContext: setFeedbackContext,
     on: function (event, listener) {
       pageEvents.on(event, listener);
       return zaismaPage;

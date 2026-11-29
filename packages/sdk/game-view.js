@@ -9,6 +9,7 @@
  *
  * A game turns any of these back on with Zaisma.page.setGameView (the SDK), which this hears as the zaisma:game-view event on the frame's own window.
  * The first press in the game tells the page (zaisma:first-press), so a game started without a press (a room link) still goes full screen on its first.
+ * F8 marks a moment for feedback (zaisma:mark-key to the page), unless the game turns it off (markMomentEnabled).
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -16,7 +17,7 @@
   var site = typeof __ZAISMA_GAME_VIEW__ === "object" && __ZAISMA_GAME_VIEW__ ? __ZAISMA_GAME_VIEW__.site : "";
   if (window.parent === window || window.__zaismaGameViewSet) return;
   window.__zaismaGameViewSet = true;
-  var gameView = { zoomEnabled: false, textSelectionEnabled: false, browserMenuEnabled: false, pageScrollEnabled: false, browserShortcutsEnabled: false, dragEnabled: false, keyboardFocusEnabled: false };
+  var gameView = { zoomEnabled: false, textSelectionEnabled: false, browserMenuEnabled: false, pageScrollEnabled: false, browserShortcutsEnabled: false, dragEnabled: false, keyboardFocusEnabled: false, markMomentEnabled: true };
   var TEXT_FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
   var CONTROLS = TEXT_FIELDS + ", button, a[href], summary, [role='button']";
   var isIn = function (target, selector) { return Boolean(target && target.closest && target.closest(selector)); };
@@ -79,6 +80,13 @@
     if (isTextField(target)) return;
     // Firefox's quick find, and Alt alone showing its menu bar on Windows.
     if (event.key === "/" || event.key === "'" || event.key === "Alt") stop(event);
+  });
+  // F8 marks a moment for the player's feedback (apps/site/src/feedback.ts): the page takes the picture and says Marked. Nothing opens. A game that
+  // needs F8 for itself turns it off (markMomentEnabled: false), and holding the Z still marks on a touch screen.
+  window.addEventListener("keydown", function (event) {
+    if (event.key !== "F8" || !gameView.markMomentEnabled || event.repeat || !site || isTextField(event.target)) return;
+    stop(event);
+    window.parent.postMessage({ type: "zaisma:mark-key" }, site);
   });
   window.addEventListener("keyup", function (event) { if (!gameView.browserShortcutsEnabled && event.key === "Alt" && !isTextField(event.target)) stop(event); });
 

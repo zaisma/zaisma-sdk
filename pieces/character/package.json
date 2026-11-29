@@ -1,0 +1,55 @@
+{
+  "name": "@zaisma/character",
+  "version": "1.0.0",
+  "description": "A third-person character that feels good to play: snappy movement with a forgiving jump, a camera that turns freely, locks over the shoulder and zooms into first person, abilities that are cast, cool down and hit, and online play where your own moves answer at once. On the body, input and the online core; or with a game's own character.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/character"
+  },
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "three",
+    "character",
+    "character-controller",
+    "third-person",
+    "camera",
+    "multiplayer"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./server.js": {
+      "types": "./server.d.ts",
+      "default": "./server.js"
+    },
+    "./define.js": {
+      "types": "./index.d.ts",
+      "default": "./define.js"
+    },
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "MOVEMENT.md",
+    "README.md",
+    "collide.js",
+    "define.js",
+    "index.d.ts",
+    "index.js",
+    "level.js",
+    "piece.json",
+    "piece.json.js",
+    "server.d.ts",
+    "server.js"
+  ]
+}

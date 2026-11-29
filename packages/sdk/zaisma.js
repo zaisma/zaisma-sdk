@@ -1547,17 +1547,18 @@
     this._say({ type: "room", room: { name: nameAndLabels.name, labels: nameAndLabels.labels } });
   };
   /**
-   * The game server sent this player to another room: { roomCode, follow(), join(joinOptions) }.
-   * follow() moves this room object there. join takes joinRoom's options and joins it as a new room
-   * object instead, on the same server as this one (leave this one first).
+   * The game server sent this player to another room, or the player picked one on Zaisma's page (isAskedByPlayer):
+   * { roomCode, isAskedByPlayer, follow(), join(joinOptions) }. follow() moves this room object there. join takes
+   * joinRoom's options and joins it as a new room object instead, on the same server as this one (leave this one first).
    */
-  Room.prototype._move = function (message) {
+  Room.prototype._move = function (message, isAskedByPlayer) {
     var serverUrl = this._serverUrl;
     var transport = this._fastLaneUrl ? "webtransport" : undefined;
     var room = this;
     return {
       roomCode: message.roomCode,
-      follow: function () { room._follow(message.roomCode); },
+      isAskedByPlayer: isAskedByPlayer === true,
+      follow: function () { room._follow(message.roomCode, isAskedByPlayer); },
       join: function (joinOptions) {
         var refused = unknownOption(joinOptions, MOVE_JOIN_OPTIONS, "move.join");
         if (refused) return Promise.reject(refused);
@@ -1566,7 +1567,7 @@
     };
   };
   /** Move this room object to another room of the game: the old connection closes, the new one opens. */
-  Room.prototype._follow = function (roomCode) {
+  Room.prototype._follow = function (roomCode, isAskedByPlayer) {
     if (this._done || !ROOM_CODE.test(roomCode) || roomCode === this.roomCode) return;
     var old = this._ws;
     if (old) {
@@ -1598,7 +1599,7 @@
     this._clearOutboxTimer();
     this._sayRoomToPage();
     this._setConnectionStatus("connecting");
-    this._emit("moved", { roomCode: roomCode, fromRoomCode: fromRoomCode });
+    this._emit("moved", { roomCode: roomCode, fromRoomCode: fromRoomCode, isAskedByPlayer: isAskedByPlayer === true });
     this._connect();
   };
   Room.prototype._settle = function (settings) {
@@ -3252,6 +3253,32 @@
   };
 
   var joined = [];
+
+  /*
+   * Another room of this game the player picked on Zaisma's page while playing (a friend's Join, an invite): the page asks here first, so
+   * the game switches rooms without reloading. The game takes it when its one live room handles moves ("move" or "moved" listeners), on
+   * the same server and as the same kind of player; otherwise the page reloads the game into that room, as before.
+   */
+  function takePageJoin(asked) {
+    if (!ROOM_CODE.test(asked.roomCode || "")) return false;
+    var live = joined.filter(function (room) { return !room._done; });
+    if (live.length !== 1) return false;
+    var room = live[0];
+    var serverUrl = typeof asked.serverUrl === "string" ? asked.serverUrl.replace(/\/+$/, "") : null;
+    if ((room._serverUrl || null) !== serverUrl || room.isSpectator !== (asked.isSpectator === true)) return false;
+    if (asked.roomCode === room.roomCode) return true;
+    if ((room._on.move || []).length) room._emit("move", room._move({ roomCode: asked.roomCode }, true));
+    else if ((room._on.moved || []).length) room._follow(asked.roomCode, true);
+    else return false;
+    return true;
+  }
+  if (config.site && window.parent !== window) {
+    window.addEventListener("message", function (event) {
+      var asked = event.data;
+      if (event.origin !== config.site || event.source !== window.parent || !asked || asked.type !== "zaisma:join-room" || typeof asked.requestNumber !== "number") return;
+      window.parent.postMessage({ type: "zaisma:join-room", requestNumber: asked.requestNumber, isTaken: takePageJoin(asked) }, config.site);
+    });
+  }
 
   // The room this tab last left and when it joined it, for its own room lists, and for the Zaisma page's (zaisma:left).
   var recent = null;

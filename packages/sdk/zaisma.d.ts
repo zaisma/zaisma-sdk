@@ -1466,6 +1466,12 @@ declare namespace Zaisma {
      * The game server is sending the player to another room (its room.reserve or room.moveTo). Without
      * a listener the room follows by itself; with one, call move.follow() when your game is ready, or
      * leave and move.join() it as a new room object.
+     *
+     * It also comes when the player, already playing, picks another room of this game on Zaisma's page
+     * (a friend's Join, an invite), with isAskedByPlayer true: the game switches rooms in place instead
+     * of reloading. Without a "move" listener, a room with a "moved" listener follows by itself; a room
+     * with neither, or a player switching between playing and watching, gets the game reloaded into the
+     * new room, as on a first visit.
      */
     move: (move: Move) => void;
     /** This room object moved to another room: same object, new code. A "players" event with the new list follows. */
@@ -1658,6 +1664,8 @@ declare namespace Zaisma {
     roomCode: string;
     /** The room it left. */
     fromRoomCode: string;
+    /** True when the player picked the room on Zaisma's page (a friend's Join, an invite), false when the game server moved them. */
+    isAskedByPlayer: boolean;
   }
 
   /** The "Still there?" question (the room's "idle" event). */
@@ -1809,6 +1817,11 @@ declare namespace Zaisma {
   interface Move {
     /** The room they're being sent to. */
     roomCode: string;
+    /**
+     * True when the player picked this room on Zaisma's page while playing (a friend's Join, an invite), false when the game
+     * server sent them. Ignoring a player's move leaves them where they are, so follow it unless the game can't leave now.
+     */
+    isAskedByPlayer: boolean;
     /** Move this room object there: the old connection closes and the new one opens. */
     follow(): void;
     /** Join it as a new room object instead, on the same server as this one: leave this one first. */

@@ -1329,6 +1329,14 @@ async function fixUpload(givenFiles) {
   return { files: [...filesByPath.values()], changes, temporaryFolder };
 }
 
+/** Before a publish with --match-update-mode now: what it does to live matches, and how many players are in a room right now (on stderr, so --json stays clean). */
+async function sayMatchUpdateNow(slug) {
+  const answer = await api("GET", `/games/${slug}`).catch(() => null);
+  const count = typeof answer?.in_room_player_count === "number" ? answer.in_room_player_count : null;
+  const who = count === null ? "" : count === 0 ? " Nobody is in a room right now." : ` ${count} ${count === 1 ? "player is" : "players are"} in a room right now.`;
+  console.error(`Updating running games now: every live room saves, its players drop for a few seconds and their games reload. Matches go on from their last save, so one your game server can't read in onRestored is lost.${who} Smoother: leave --match-update-mode out (matches finish on their version), and switch at a natural break with onVersionUpdate or Zaisma.versions.`);
+}
+
 function sha256(file) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
@@ -1410,6 +1418,7 @@ async function sendVersion(slug, fixedFiles, flags) {
   );
   if (todo.length && !isJson) process.stdout.write("\n");
 
+  if (flags["publish-when-approved"] === true && flags["match-update-mode"] === "now") await sayMatchUpdateNow(slug);
   let answer = await api("POST", `/games/${slug}/versions`, { files: list, patch_notes: flags["patch-notes"] ?? "", publish_when_approved: flags["publish-when-approved"] === true, ...(flags["match-update-mode"] !== undefined ? { match_update_mode: flags["match-update-mode"] } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}) });
   const versionId = answer.version.id;
   say(`Version ${versionId} is being scanned. This usually takes under a minute…`);
@@ -2443,6 +2452,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
     const scheduledPublishAt = flags["scheduled-publish-at"] === undefined ? undefined : checkPublishTime(flags["scheduled-publish-at"]);
     const matchUpdateMode = flags["match-update-mode"];
     const publishBody = { ...(scheduledPublishAt ? { scheduled_publish_at: scheduledPublishAt } : {}), ...(matchUpdateMode !== undefined ? { match_update_mode: matchUpdateMode } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}), ...(flags["patch-notes"] !== undefined ? { patch_notes: flags["patch-notes"] } : {}) };
+    if (matchUpdateMode === "now") await sayMatchUpdateNow(slug);
     const answer = await api("POST", `/games/${slug}/versions/${versionId}/publish`, Object.keys(publishBody).length ? publishBody : undefined);
     if (isJson) return printAnswer(answer);
     const { game, version } = answer;

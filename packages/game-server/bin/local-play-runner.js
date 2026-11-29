@@ -1,16 +1,23 @@
 // The game server of the local bench (local-play.js), as a process of its own: a change to the game server's files
 // stops this process (every room saves first) and starts a new one, so the new code is read from scratch.
 // Not a command: local-play.js starts it with one JSON argument and hears ZAISMA_LOCAL_RUNNER_READY when it listens.
+//
+// The game server runs here as a copy of it runs on Zaisma's rooms (like-zaisma.js), and a copy can start again as one does
+// there, when it goes over its memory or the bench is asked to: the rooms and their players stay, what the copy kept in
+// its own variables is gone, and each room carries on from its state (a real-time room's as of its last copy, taken
+// every STATE_COPY_INTERVAL_MS), with no onRestored.
 import { createServer } from "node:net";
-import { pathToFileURL } from "node:url";
 import { GAME_SERVER_LIMITS, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay } from "../src/internal.ts";
-import { dirname } from "node:path";
-import { loadWasmAsModules, localDatabase, preloadDataFiles } from "./node-parts.js";
+import { localDatabase, preloadDataFiles } from "./node-parts.js";
 import { startServer } from "./node.js";
-import { COPY_STARTED_AGAIN_EXIT_CODE, countWebAssemblyMemories, heldToZaismaLimits, memoryBaselineBytes, memorySizeBytes, refuseOutsideModules } from "./like-zaisma.js";
+import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZaismaLimits, loadCopy, memoryBaselineBytes, memorySizeBytes } from "./like-zaisma.js";
 
-// How startServer hands this runner its way to send room messages as the developer (node.js).
+// How startServer hands this runner its way to send room messages as the developer, and its rooms (node.js).
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
+const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
+/** Copies started again for memory in MEMORY_RESTART_WINDOW_MS before the runner stops and waits for a fix, so one that goes over as soon as it starts doesn't start again for good. */
+const MEMORY_RESTART_COUNT = 3;
+const MEMORY_RESTART_WINDOW_MS = 60_000;
 
 const config = JSON.parse(process.argv[2] ?? "{}");
 try {
@@ -21,34 +28,108 @@ try {
     probe.listen(config.port, () => probe.close(resolve));
   });
   let gameServer = relay;
-  // The game server as a copy of it runs on Zaisma's rooms: its own modules only, its data files read whole as it starts,
-  // its handlers' CPU and its memory measured (like-zaisma.js). Everything the runner holds before it doesn't count.
   let checkMemory = () => {};
+  let copyAgain = async () => ({ roomCount: 0 });
+  let numbersNow = () => null;
+  let copyStates = () => {};
+  let running = null;
   if (config.entry) {
-    loadWasmAsModules(dirname(config.entry));
-    refuseOutsideModules(config.entry);
     countWebAssemblyMemories();
-    const baselineBytes = memoryBaselineBytes();
-    preloadDataFiles(config.dataFolder);
+    // What the runner holds that isn't the copy's: what it held before the first copy loaded, and then what each copy that
+    // started again left behind. Node keeps a module's code and variables for as long as the process runs, however it was loaded,
+    // so an old copy's memory stays here, where on Zaisma it's gone: each copy is measured from where it started.
+    let baselineBytes = memoryBaselineBytes();
+    const dataFileSizeBytes = preloadDataFiles(config.dataFolder);
+    const print = (level, text) => (level === "error" ? console.error(text) : console.warn(text));
     // Said as Zaisma's rooms say a game server that fails to load.
-    const loaded = await import(pathToFileURL(config.entry).href).then(
-      (module) => module.default,
-      (error) => {
+    const load = () =>
+      loadCopy(config.entry).catch((error) => {
         throw new Error(`Zaisma: the game server didn't start: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-      },
-    );
-    let isCopyStartingAgain = false;
-    checkMemory = () => {
-      if (isCopyStartingAgain) return;
-      const sizeBytes = memorySizeBytes(baselineBytes);
-      if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) return;
-      isCopyStartingAgain = true;
-      console.error(copyStartedAgainText(sizeBytes));
-      void stop(COPY_STARTED_AGAIN_EXIT_CODE);
-    };
-    gameServer = loaded && typeof loaded === "object" ? heldToZaismaLimits(loaded, { print: (level, text) => (level === "error" ? console.error(text) : console.warn(text)), onStart: () => setImmediate(checkMemory) }) : loaded;
+      });
+    let first = await load();
+    if (!first || typeof first !== "object") gameServer = first;
+    else {
+      const isRealTime = first.ticksPerSec !== undefined;
+      // The copy running now: its game server held to Zaisma's limits, its number and when it started.
+      let copy = null;
+      let copyCount = 0;
+      const startCopy = (loaded) => {
+        copy = { held: heldToZaismaLimits(loaded, { print, onStart: () => setImmediate(() => checkMemory()) }), copyNumber: ++copyCount, startedAt: new Date().toISOString(), isStartingAgain: false };
+      };
+      startCopy(first);
+      // The rooms' calls reach whichever copy runs now, through handlers that stay the same for the rooms.
+      gameServer = Object.fromEntries(Object.entries(first).map(([name, given]) => [name, typeof given === "function" ? (...handlerArguments) => copy.held[name](...handlerArguments) : given]));
+      // Held by nothing from here, so a copy that starts again frees the first one's memory.
+      first = null;
+      // A real-time room's last copy of its state, as JSON, by room code; and each room's calls in copies that started again since.
+      const lastCopies = new Map();
+      const earlierNumbers = new Map();
+      const keptCopyBytes = () => [...lastCopies.values()].reduce((sum, text) => sum + text.length, 0);
+      const roomsNow = () => running?.[LOCAL_BENCH_ROOMS] ?? new Map();
+      const stateText = (state) => {
+        try {
+          return JSON.stringify(state);
+        } catch {
+          return undefined;
+        }
+      };
+      copyStates = () => {
+        if (!isRealTime) return;
+        const rooms = roomsNow();
+        for (const code of lastCopies.keys()) if (!rooms.has(code)) lastCopies.delete(code);
+        for (const [code, room] of rooms) {
+          const text = stateText(room.core.state);
+          if (text !== undefined) lastCopies.set(code, text);
+        }
+      };
+      numbersNow = () => {
+        const places = new Map([...earlierNumbers].map(([key, numbers]) => [key, { ...numbers }]));
+        for (const [key, numbers] of copy.held[NUMBERS]()) places.set(key, addNumbers(places.get(key) ?? emptyNumbers(), numbers));
+        return { copyNumber: copy.copyNumber, startedAt: copy.startedAt, memorySizeBytes: memorySizeBytes(baselineBytes + keptCopyBytes()), maximumMemorySizeBytes: GAME_SERVER_LIMITS.maximumMemorySizeBytes, copyNumbers: Object.fromEntries(copy.held[NUMBERS]()), places: Object.fromEntries(places) };
+      };
+      /** Starts the copy again, as Zaisma's rooms do: line is what its logs say. Answers how many rooms carried on. */
+      copyAgain = async (line, level) => {
+        const oldCopyBytes = memorySizeBytes(baselineBytes + keptCopyBytes());
+        const loaded = await load();
+        const rooms = roomsNow();
+        for (const [code, room] of rooms) {
+          // A real-time room goes back to its last copy (the room's state as it starts, when it has none yet); a turn-based
+          // room's state comes with each call on Zaisma, so it keeps it. Either way it comes as data, as it crosses there.
+          const text = isRealTime ? (lastCopies.get(code) ?? stateText(room.core.state)) : stateText(room.core.state);
+          if (text !== undefined) room.core.state = JSON.parse(text);
+        }
+        for (const [key, numbers] of copy.held[NUMBERS]()) earlierNumbers.set(key, addNumbers(earlierNumbers.get(key) ?? emptyNumbers(), numbers));
+        startCopy(loaded);
+        if (isRealTime) for (const room of rooms.values()) copy.held[MARK_STARTING](room.core.state);
+        print(level, line);
+        globalThis.gc?.();
+        // The old copy stays in Node's memory: what it held beyond the rooms' states and the data files (which the new copy has too) joins the baseline.
+        const stateBytes = [...rooms.values()].reduce((sum, room) => sum + (stateText(room.core.state)?.length ?? 0), 0);
+        baselineBytes += Math.max(0, oldCopyBytes - stateBytes - dataFileSizeBytes);
+        return { roomCount: rooms.size };
+      };
+      let memoryRestartsAtMs = [];
+      checkMemory = () => {
+        if (copy.isStartingAgain) return;
+        const sizeBytes = memorySizeBytes(baselineBytes + keptCopyBytes());
+        if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) return;
+        copy.isStartingAgain = true;
+        const nowMs = Date.now();
+        memoryRestartsAtMs = [...memoryRestartsAtMs.filter((atMs) => nowMs - atMs < MEMORY_RESTART_WINDOW_MS), nowMs];
+        if (memoryRestartsAtMs.length > MEMORY_RESTART_COUNT) {
+          console.error(copyStartedAgainText(sizeBytes));
+          console.error(`Your game server went over its memory ${memoryRestartsAtMs.length} times in a minute, so the bench stopped it. Fix it and save a game server file to start it again.`);
+          void stop(1);
+          return;
+        }
+        void copyAgain(copyStartedAgainText(sizeBytes), "error").catch((error) => {
+          console.error(error instanceof Error ? error.message : String(error));
+          void stop(1);
+        });
+      };
+    }
   }
-  const running = startServer({
+  running = startServer({
     gameServer,
     gameSlug: config.gameSlug,
     port: config.port,
@@ -64,11 +145,25 @@ try {
   });
   let stopping = null;
   const stop = (exitCode = 0) => (stopping ??= running.close().then(() => process.exit(exitCode)));
-  setInterval(() => checkMemory(), STATE_COPY_INTERVAL_MS).unref();
+  setInterval(() => {
+    copyStates();
+    checkMemory();
+  }, STATE_COPY_INTERVAL_MS).unref();
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => stop());
   // The bench holds this pipe open while it runs: when it ends, however it ended, this game server stops too (rooms save first).
   process.stdin.once("close", () => stop());
-  // The bench's sends to rooms come as JSON lines on the same pipe, { askNumber, message, roomCode }, each answered on a line of its own.
+  // The bench's asks come as JSON lines on the same pipe, { askNumber, askKind, message, roomCode }, each answered on a line of its own:
+  // a room message (askKind room_message), the copy starting again (copy_restart), or how the game server's calls went (numbers).
+  const answers = {
+    room_message: (asked) => {
+      const checked = checkRoomData(asked?.message, ROOM_MESSAGE_LIMITS.maximumRoomMessageSizeBytes);
+      const roomCode = typeof asked?.roomCode === "string" && isRoomCode(asked.roomCode) ? asked.roomCode : null;
+      if (!checked.isValid || asked.message === null) throw new Error("message isn't plain JSON of up to 16 KB.");
+      return running[LOCAL_BENCH_ROOM_MESSAGE](checked.checkedData, roomCode);
+    },
+    copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
+    numbers: () => ({ numbers: numbersNow() }),
+  };
   let rest = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
@@ -82,11 +177,9 @@ try {
       } catch {
         continue;
       }
-      const checked = checkRoomData(asked?.message, ROOM_MESSAGE_LIMITS.maximumRoomMessageSizeBytes);
-      const roomCode = typeof asked?.roomCode === "string" && isRoomCode(asked.roomCode) ? asked.roomCode : null;
-      const sending = checked.isValid && asked.message !== null ? Promise.resolve().then(() => running[LOCAL_BENCH_ROOM_MESSAGE](checked.checkedData, roomCode)) : Promise.reject(new Error("message isn't plain JSON of up to 16 KB."));
-      void sending.then(
-        (answer) => console.log(`ZAISMA_LOCAL_RUNNER_ANSWER ${JSON.stringify({ askNumber: asked.askNumber, ...answer })}`),
+      const answer = Object.hasOwn(answers, asked?.askKind) ? answers[asked.askKind] : () => { throw new Error("No such ask."); };
+      void Promise.resolve().then(() => answer(asked)).then(
+        (answered) => console.log(`ZAISMA_LOCAL_RUNNER_ANSWER ${JSON.stringify({ askNumber: asked.askNumber, ...answered })}`),
         (error) => console.log(`ZAISMA_LOCAL_RUNNER_ANSWER ${JSON.stringify({ askNumber: asked.askNumber, errorMessage: error instanceof Error ? error.message : String(error) })}`),
       );
     }
@@ -98,4 +191,17 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
+}
+
+/** Two counts of a place's calls as one. */
+function addNumbers(first, second) {
+  const isSecondSlower = second.slowestCallCpuDurationMs > first.slowestCallCpuDurationMs;
+  return {
+    callCount: first.callCount + second.callCount,
+    cpuDurationMs: first.cpuDurationMs + second.cpuDurationMs,
+    slowestCallCpuDurationMs: isSecondSlower ? second.slowestCallCpuDurationMs : first.slowestCallCpuDurationMs,
+    slowestCallHandlerName: isSecondSlower ? second.slowestCallHandlerName : first.slowestCallHandlerName,
+    overCpuCallCount: first.overCpuCallCount + second.overCpuCallCount,
+    stoppedCount: first.stoppedCount + second.stoppedCount,
+  };
 }

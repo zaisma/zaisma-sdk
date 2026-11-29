@@ -2,7 +2,7 @@
 // @zaisma/game-server 1.x ships it, built JavaScript with its types. The repository runs the same
 // code from TypeScript source; only this folder is published, by the Publish game server workflow.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +17,9 @@ mkdirSync(join(distDir, "bin"), { recursive: true });
 const tsc = join(repositoryDir, "node_modules/typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", join(packageDir, "tsconfig.build.json")], { cwd: packageDir, stdio: "inherit" });
 
-// The runner and its parts import the source by its TypeScript file names; built, those are JavaScript.
-for (const file of ["node.js", "node-parts.js", "fast-lane.js", "node.d.ts", "local-play.js", "local-play-bench.js", "local-play-runner.js", "local-play-certificate.js", "like-zaisma.js", "local-play.d.ts", "local-play-bench.d.ts", "like-zaisma.d.ts"]) {
+// The runner and its parts import the source by its TypeScript file names; built, those are JavaScript. Every file of bin/
+// goes, so a part one of them imports is never left out (1.54.0 shipped without the bench's clip recorder, and the bench didn't start).
+for (const file of readdirSync(join(packageDir, "bin")).filter((name) => name.endsWith(".js") || name.endsWith(".d.ts"))) {
   const text = readFileSync(join(packageDir, "bin", file), "utf8");
   writeFileSync(join(distDir, "bin", file), text.replace(/(\.\.\/src\/[a-z-]+)\.ts"/g, '$1.js"'));
 }

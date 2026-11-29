@@ -10,8 +10,8 @@
  *
  *   const body = await createBody({ settings: { faceName: "face_05", hairColor: "#7a3b23" } });
  *   scene.add(body.object);
- *   // each frame:
- *   body.playAnimation(isMoving ? "walk" : "idle");
+ *   // each frame: how the character is moving, as the game knows it
+ *   body.playMovement({ speedMPerSec, isOnGround, riseSpeedMPerSec });
  *   body.update(deltaSec);
  *
  *   body.settings.set({ skinColor: "#a8683f", shapeTallPct: 40 });      // while playing
@@ -26,7 +26,7 @@
  * shadowsEnabled. Hooks: animationStarted(name), animationFinished(name).
  *
  * Errors are PieceErrors (@zaisma/piece): pieceName "@zaisma/body", a stable code, the field at fault and a fix.
- * Codes: "unknown_argument", "file_unreachable", "picture_unreachable", "unknown_animation", "bad_hair", "bad_side",
+ * Codes: "unknown_argument", "file_unreachable", "picture_unreachable", "unknown_animation", "bad_movement", "bad_hair", "bad_side",
  * "bad_part", "bad_part_statement", "part_statement_newer", "part_of_another_standard", "part_already_added",
  * "part_not_added", "bad_paint_layers", "unknown_shape", "bad_shape_share", "unknown_shell", "unknown_landmark", and
  * the frame's "unknown_setting", "bad_setting", "unknown_hook", "bad_hook".
@@ -34,6 +34,7 @@
 import type { AnimationAction, AnimationClip, AnimationMixer, Bone, Group, Object3D, Skeleton, SkinnedMesh } from "three";
 import type { Hooks, Settings } from "../piece/index.js";
 import type { AnimationName, BoneMap, BoneName, StandardAnimation } from "../skeleton/index.js";
+import type { Movement, MovementName } from "../skeleton/gait.js";
 import type { LandmarkName, PartStatement, Point } from "./standard.js";
 
 export * from "./standard.js";
@@ -96,8 +97,20 @@ export interface Animated {
   mixer: AnimationMixer;
   /** Every animation it can play, by name: the six standard ones and any the game added. */
   clips: Record<string, AnimationClip>;
-  /** The animation playing now. */
+  /** The animation playing now: null while the movement plays. */
   readonly currentAnimationName: string | null;
+  /** What the movement is doing now, "stand", "walk", "jog", "run" or "air": null while an animation plays. */
+  readonly movementName: MovementName | null;
+  /**
+   * Moves the character as the game says it's moving: call it every frame with how fast it goes along the ground
+   * (speedMPerSec), whether it stands on something (isOnGround, default true) and how fast it's going up
+   * (riseSpeedMPerSec, below zero while it falls). It stands, walks, jogs or runs to match, its feet never sliding,
+   * on the legs it has; off the ground it stretches as it rises and gathers its legs as it falls, and it sinks
+   * into the landing, deeper the faster it fell. A speed past the fastest run plays the fastest run. An animation
+   * that was playing fades into it over settings.crossFadeDurationSec (default the crossFadeDurationSec setting),
+   * and playAnimation fades back out of it. Throws "unknown_argument", "bad_movement".
+   */
+  playMovement(movement?: Movement, settings?: { crossFadeDurationSec?: number }): void;
   /** Plays an animation by name, blending from the one playing. Calling it every frame with the same name does nothing new. Throws "unknown_animation". */
   playAnimation(animationName: AnimationName | (string & {}), settings?: PlaySettings): AnimationAction;
   /** Adds an animation of the game's own (an attack, an emote), or replaces one of the same name. Its tracks name bones as three does. */
@@ -169,15 +182,15 @@ export interface BoundCharacter extends Animated {
 }
 
 /**
- * Puts a character of your own on the Zaisma skeleton, so it plays every standard animation: a rigged model
- * already loaded, standing in a T-pose as Mixamo and VRM rigs do. Its own proportions and extra bones (fingers,
- * a cape) stay as they are. Throws "unknown_argument", or the skeleton's "bone_not_found" when the rig lacks a
+ * Puts a character of your own on the Zaisma skeleton, so it plays every standard animation and moves by the
+ * same gait, stepping to its own legs: a rigged model already loaded, standing in a T-pose as Mixamo and VRM
+ * rigs do. Its own proportions and extra bones (fingers, a cape) stay as they are. Throws "unknown_argument", or the skeleton's "bone_not_found" when the rig lacks a
  * standard bone.
  *
  * @example
  * const { scene: knight } = await new GLTFLoader().loadAsync("knight.glb");
  * const character = await bindCharacter(knight);
- * character.playAnimation("run");
+ * character.playMovement({ speedMPerSec: 2.8 });
  */
 export declare function bindCharacter(character: Object3D, given?: CharacterGiven): Promise<BoundCharacter>;
 

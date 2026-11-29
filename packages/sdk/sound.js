@@ -5,8 +5,9 @@
  * Web Audio: whatever the game connects to a context's speakers goes through one gain of Zaisma's on its way. Audio and video elements: the volume
  * a game sets is kept as its own, and the element plays at that times Zaisma's.
  *
- * Sound starts on the player's first press in the game. Where the press on Play doesn't count inside the game's frame (Safari, Firefox, Brave), a
- * game that made its sound while the browser held it back would stay silent: so on the first press (and each after, while any wait), every sound
+ * Sound starts with the press on Play, which lands inside the game's frame (start.js). Where a game starts without one there (a room link, Play
+ * pressed on another page, a tester link), a game that made its sound while the browser held it back would stay silent: so on the first press in
+ * the game (and each after, while any wait), every sound
  * context the game plays through is woken, unless the game paused it itself, and every play() the browser refused is tried again, unless the game
  * paused it since. Plain JavaScript, no dependencies, MIT licensed.
  */

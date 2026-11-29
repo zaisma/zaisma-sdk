@@ -700,8 +700,11 @@
     // The game starts at its root, with the query the game page passed (like ?room=ABC234).
     var query = decodeURIComponent(location.hash.slice(1));
     var target = new URL("../" + (/^\?[\w=&%+.*~-]*$/.test(query) ? query : ""), location.href).href;
+    // Opened from the game's start (start.js), the game opens in this same page, keeping the player's press on Play for its sound.
     var go = function () {
-      location.replace(target);
+      clearTimeout(timer);
+      if (typeof window.__zaismaOpenInPlace === "function") window.__zaismaOpenInPlace(target);
+      else location.replace(target);
     };
     // If the game page never answers, play anyway.
     var timer = setTimeout(go, 8000);

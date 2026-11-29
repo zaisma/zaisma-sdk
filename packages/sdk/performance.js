@@ -194,8 +194,10 @@
     if (sizeBytes > peakMemorySizeBytes) peakMemorySizeBytes = sizeBytes;
   }
 
+  // When the game started loading: as the page opened, or, for a game opened in place from its start (start.js), as Play was pressed.
+  var openedAtMs = typeof window.__zaismaOpenedAtMs === "number" ? window.__zaismaOpenedAtMs : performance.timeOrigin;
   function loadingDurationSec() {
-    return drawn.firstDrawAtMs === null ? null : Math.round(Math.max(0, drawn.firstDrawAtMs - performance.timeOrigin) / 100) / 10;
+    return drawn.firstDrawAtMs === null ? null : Math.round(Math.max(0, drawn.firstDrawAtMs - openedAtMs) / 100) / 10;
   }
 
   function send(message) {
@@ -219,7 +221,7 @@
       graphics_family: graphicsFamily,
       loading_duration_sec: loadingSec,
       // Final once it drew, crashed, or waited as long as the Chrome check does: the page reports the play then.
-      is_settled: loadingSec !== null || hasCrashed || performance.now() >= limits.loadingGivenUpAfterSec * 1000,
+      is_settled: loadingSec !== null || hasCrashed || performance.timeOrigin + performance.now() - openedAtMs >= limits.loadingGivenUpAfterSec * 1000,
       frame_rate_seconds: frameRateSeconds.map(function (seconds) { return Math.round(seconds); }),
       long_frame_count: longFrameCount,
       measured_duration_sec: Math.round(measuredDurationMs / 1000),

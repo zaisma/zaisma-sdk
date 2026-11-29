@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
 
@@ -173,7 +173,8 @@ const COMMAND_ERROR_CODES = {
   piece_version_clash: "pieces: two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out.",
   piece_need_unmet: "pieces: something a piece needs wasn't found, so nothing was changed.",
   piece_edited: "pieces update, pieces remove: the piece's files in the game were changed by hand; --discard-edits loses the edits.",
-  piece_source_needed: "pieces update: the piece came from a folder or a .tgz, so --from must say where the new version is.",
+  piece_source_needed: "pieces update: the piece came from a folder or a .tgz, so --from must say where the new version is, or --from <its name> moves it to where it's published.",
+  piece_files_differ: "pieces update --from: the same version from that source isn't the same files as the game's copy; --discard-edits takes that source's files.",
   piece_not_updatable: "pieces update: a template is copied once and is the game's own.",
   piece_not_removable: "pieces remove: a template's files are the game's own.",
   piece_still_needed: "pieces remove: another of the game's pieces needs this one, so nothing was changed.",
@@ -421,12 +422,12 @@ const COMMANDS = {
     flags: { folder: GAME_FOLDER, "dry-run": DRY_RUN },
   },
   "pieces update": {
-    about: "Move one of a game's pieces to another version: only the one you name, and only when everything else in the game accepts it",
+    about: "Move one of a game's pieces to another version: only the one you name, and only when everything else in the game accepts it. With --from at the version it has, move it to that source instead (a folder's copy to Zaisma's marketplace), with what it brought, once their files match",
     arguments: [{ name: "name" }],
     flags: {
       folder: GAME_FOLDER,
       version: { hasValue: true, placeholder: "<range>", about: 'The version to move to, or a range to take the newest of, like "^1.2"; the newest if left out' },
-      from: { hasValue: true, placeholder: "<source>", about: "Where the new version is, for a piece that came from a folder or a .tgz" },
+      from: { hasValue: true, placeholder: "<source>", about: "Where to take it from: a folder, a .tgz, or a name on Zaisma's marketplace or npm. Needed for a piece that came from a folder or a .tgz; at the same version, it moves the piece there" },
       "discard-edits": { hasValue: false, about: "Replace the piece's files even though they were changed by hand" },
       "dry-run": DRY_RUN,
     },
@@ -437,7 +438,7 @@ const COMMANDS = {
     flags: { folder: GAME_FOLDER, "discard-edits": { hasValue: false, about: "Remove the piece's files even though they were changed by hand" }, "dry-run": DRY_RUN },
   },
   "pieces newer": {
-    about: "Which of a game's pieces have a newer version on npm, the newest the rest of the game accepts, and what holds it back. It changes nothing: a version moves only with pieces update",
+    about: "Which of a game's pieces have a newer version where each came from (Zaisma's marketplace or npm), the newest the rest of the game accepts, and what holds it back. It changes nothing: a version moves only with pieces update",
     arguments: [],
     flags: { folder: GAME_FOLDER },
   },
@@ -2798,9 +2799,16 @@ async function pieces(command, values, flags) {
     console.log(isDryRun ? `\n${dryRunLine}` : "\nEach piece's index.d.ts and README say how to use it. Change a piece through its settings and hooks, never its files.");
   } else if (command === "pieces update") {
     const [updated, earlierVersion] = answer.updated_piece ? [answer.updated_piece.piece_version, answer.earlier_piece_version] : [answer.updated_library?.library_version, answer.earlier_library_version];
-    if (!updated) console.log(`${answer.name} is already at ${answer.earlier_piece_version ?? answer.earlier_library_version}: nothing to do.`);
+    const sourceKind = answer.updated_piece?.source_kind ?? answer.updated_library?.source_kind;
+    const unmovedWhy = { not_found: () => "it isn't there at the version the game has", files_differ: () => "its files there aren't the game's copy", edited: (name) => `its files in the game were changed by hand (zaisma pieces update ${name} --from <its source> --discard-edits)` };
+    if (!updated) console.log(`${answer.name} is already at ${answer.earlier_piece_version ?? answer.earlier_library_version}${answer.earlier_source_kind ? ` from ${placeName(answer.earlier_source_kind)}` : ""}: nothing to do.`);
     else {
-      console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} from ${earlierVersion} to ${updated}.`);
+      if (updated !== earlierVersion) console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} from ${earlierVersion} to ${updated}${sourceKind !== answer.earlier_source_kind ? `, now from ${placeName(sourceKind)}` : ""}.`);
+      else if (sourceKind === answer.earlier_source_kind) console.log(`${isDryRun ? "Would replace" : "Replaced"} ${answer.name} ${updated}'s files with that source's.`);
+      else console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} ${updated} from ${placeName(answer.earlier_source_kind)} to ${placeName(sourceKind)}: its files are that source's own.`);
+      for (const moved of answer.moved_sources.filter((entry) => entry.name !== answer.name)) console.log(`${isDryRun ? "Would move" : "Moved"} ${moved.name} with it, from ${placeName(moved.earlier_source_kind)} to ${placeName(moved.source_kind)}.`);
+      for (const left of answer.unmoved_sources) console.log(`Left ${left.name} from ${placeName(left.source_kind)}: ${unmovedWhy[left.unmoved_reason](left.name)}.`);
+      if (answer.moved_sources.some((entry) => entry.source_kind === "npm" || entry.source_kind === "marketplace")) console.log(`zaisma pieces newer now looks for newer versions of ${answer.moved_sources.length === 1 ? "it" : "them"} there.`);
       sayBrought(answer, isDryRun ? "Would add" : "Added");
       sayImportMap(answer.import_map);
       if (isDryRun) console.log(dryRunLine);
@@ -2814,10 +2822,23 @@ async function pieces(command, values, flags) {
       if (newestAccepted === newest) return `${name} ${current} → ${newest}: zaisma pieces update ${name}`;
       return `${name} ${current} → ${newest}, held back by ${heldBackByNames.join(" and ")}${newestAccepted ? `; the newest they accept is ${newestAccepted}: zaisma pieces update ${name} --version ${newestAccepted}` : ""}`;
     };
-    for (const shown of answer.newer_pieces) console.log(newerLine(shown.name, shown.piece_version, shown.newest_piece_version, shown.newest_accepted_piece_version, shown.held_back_by_names));
-    for (const shown of answer.newer_libraries) console.log(newerLine(shown.name, shown.library_version, shown.newest_library_version, shown.newest_accepted_library_version, shown.held_back_by_names));
-    if (!answer.newer_pieces.length && !answer.newer_libraries.length) console.log("Nothing newer on npm.");
-    if (answer.unchecked_names.length) console.log(`Not on npm, so not looked up: ${answer.unchecked_names.join(", ")}.`);
+    for (const shown of answer.newer_pieces) console.log(`${newerLine(shown.name, shown.piece_version, shown.newest_piece_version, shown.newest_accepted_piece_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
+    for (const shown of answer.newer_libraries) console.log(`${newerLine(shown.name, shown.library_version, shown.newest_library_version, shown.newest_accepted_library_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
+    // One line per place looked in, and one per reason a piece wasn't looked up.
+    for (const sourceKind of ["marketplace", "npm"]) {
+      const names = answer.up_to_date_pieces.filter((entry) => entry.source_kind === sourceKind).map((entry) => entry.name);
+      if (names.length) console.log(`Nothing newer on ${placeName(sourceKind)}: ${names.join(", ")}.`);
+    }
+    const uncheckedNames = (reason, sourceKind = null) => answer.unchecked_pieces.filter((entry) => entry.unchecked_reason === reason && (sourceKind === null || entry.source_kind === sourceKind)).map((entry) => entry.name);
+    for (const sourceKind of ["folder", "tarball"]) {
+      const names = uncheckedNames("not_published", sourceKind);
+      if (names.length) console.log(`From ${placeName(sourceKind)}, so not looked up: ${names.join(", ")}. To get updates, move each piece to its published copy, and the libraries it brought go with it: zaisma pieces update <name> --from <name>.`);
+    }
+    if (uncheckedNames("key_needed").length) console.log(`From Zaisma's marketplace, which is asked only with ZAISMA_KEY set, so not looked up: ${uncheckedNames("key_needed").join(", ")}.`);
+    for (const sourceKind of ["marketplace", "npm"]) {
+      const names = uncheckedNames("not_found", sourceKind);
+      if (names.length) console.log(`Not found on ${placeName(sourceKind)}, where ${names.length === 1 ? "it" : "they"} came from: ${names.join(", ")}.`);
+    }
   } else {
     for (const problem of answer.problems) console.log(`${problem.problem_kind === "refused" ? "✗" : "·"} ${problem.path ? `${problem.path}: ` : ""}${problem.message} ${problem.fix} (${problem.code})`);
     console.log(answer.is_ready ? `${answer.name} ${answer.piece_version} is ready: add it to a game with zaisma pieces add ${values.folder}, or publish it with npm publish.` : "Fix what's marked ✗, then check again.");

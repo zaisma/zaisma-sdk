@@ -369,10 +369,13 @@ async function libraryFrom(readFileAt, name, sourceKind) {
   const entryPath = parseVersion(packageJson.version) ? browserEntryOf(packageJson) : null;
   const files = entryPath ? await reachedFiles(entryPath, readFileAt) : {};
   if (!entryPath || !files[entryPath]) refuse("piece_need_unmet", { message: `${name} ${packageJson.version} has no file a browser can import.`, field: name, fix: `Add ${name} to the game yourself, with a bundler or an import map, then run this again.` });
-  // A game holds no file without an extension, so a licence travels as LICENSE.txt.
+  // A game holds no file without an extension, so a licence travels as LICENSE.txt. Only the first found: a disk
+  // that ignores case (a Mac's) answers "license" with LICENSE too, and a second copy would differ from npm's.
   for (const path of ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "license", "license.md", "license.txt"]) {
     const bytes = await readFileAt(path);
-    if (bytes) files[path.includes(".") ? path : `${path}.txt`] = bytes;
+    if (!bytes) continue;
+    files[path.includes(".") ? path : `${path}.txt`] = bytes;
+    break;
   }
   const license = typeof packageJson.license === "string" && packageJson.license.length <= 100 ? packageJson.license : null;
   const library = { name, library_version: packageJson.version, summary: String(packageJson.description ?? "").slice(0, PIECE_LIMITS.maximumSummaryCharacterCount), license, entry_path: entryPath, file_paths: Object.keys(files).sort() };
@@ -500,15 +503,20 @@ const foldersOf = (unit) => (unit.kind === "template" ? [] : [`${PIECES_FOLDER}/
 /** The hash of a unit's files as it was read from its source. */
 const sourceHash = (unit) => filesHash(Object.fromEntries(placesOf(unit).map((place) => [place.hashKey, unit.files[place.filePath]])));
 
-/** Whether a unit's files in the game are still the ones that were added. A template's are the game's own, so never. */
-async function isEdited(gameFolder, unit) {
-  if (unit.recorded.files_sha256 === null) return false;
+/** The hash of the files a game holds where a unit's go. */
+async function gameHashAt(gameFolder, unit) {
   const files = {};
   for (const place of placesOf(unit)) {
     const bytes = await readFile(join(gameFolder, ...place.path.split("/"))).catch(() => null);
     if (bytes) files[place.hashKey] = bytes;
   }
-  return filesHash(files) !== unit.recorded.files_sha256;
+  return filesHash(files);
+}
+
+/** Whether a unit's files in the game are still the ones that were added. A template's are the game's own, so never. */
+async function isEdited(gameFolder, unit) {
+  if (unit.recorded.files_sha256 === null) return false;
+  return (await gameHashAt(gameFolder, unit)) !== unit.recorded.files_sha256;
 }
 
 async function writeUnit(gameFolder, unit) {
@@ -731,7 +739,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
     const archive = await npm.archiveOf(name, [versionRange]);
     next = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm") : null;
   } else if (current.sourceKind === "npm" || current.sourceKind === "marketplace") next = await readSource(`${name}@${versionRange}`, { sources });
-  else refuse("piece_source_needed", { message: `${name} was added from a ${current.sourceKind}, so there's nowhere to look for another version.`, field: "from", fix: `Say where the new version is: zaisma pieces update ${name} --from <folder or .tgz>.` });
+  else refuse("piece_source_needed", { message: `${name} was added from a ${current.sourceKind}, so there's nowhere to look for another version.`, field: "from", fix: `Say where the new version is: zaisma pieces update ${name} --from <folder or .tgz>. If it's published on Zaisma's marketplace or npm, --from ${name} moves it there at the version it has, and updates come from there after.` });
   if (!next) refuse("piece_not_found", { message: `npm has no ${name} at ${versionRange}.`, field: "version", fix: "Check the version." });
   if (next.name !== name) refuse("bad_piece_source", { message: `That's ${next.name}, not ${name}.`, field: "from", fix: `Give a source of ${name}.` });
   if (!satisfies(next.version, versionRange)) refuse("piece_not_found", { message: `That source holds ${named(next)}, outside ${versionRange}.`, field: "version", fix: "Give a source of the version you want, or leave --version out." });
@@ -752,10 +760,19 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       standards: standardsOf(record),
       new_standards: newStandards,
       import_map: importMapOf(record),
+      earlier_source_kind: current.sourceKind,
+      moved_sources: [],
+      unmoved_sources: [],
     };
   };
-  if (next.version === current.version) return answer(null, [], null, []);
+  // The same version from another source (a folder's copy to its marketplace one): the record moves there once the
+  // files are that source's own, and the files are written only with --discard-edits.
+  const isSameVersion = next.version === current.version;
+  if (isSameVersion && (source === null || (next.sourceKind === current.sourceKind && current.recorded.files_sha256 === sourceHash(next)))) return answer(null, [], null, []);
   if ((await isEdited(gameFolder, current)) && !isDiscardingEdits) refuseEdited(name, "update");
+  if (isSameVersion && current.recorded.files_sha256 !== sourceHash(next) && !isDiscardingEdits) {
+    refuse("piece_files_differ", { message: `${named(next)} from ${placeName(next.sourceKind)} isn't the same files as the game's copy from ${placeName(current.sourceKind)}, though both say ${next.version}.`, field: "from", fix: `Nothing was changed. To take that source's files instead: zaisma pieces update ${name} --from ${source} --discard-edits. Or ask the piece's maker why one version has two sets of files.` });
+  }
   checkUpdateFits({ name, nextVersion: next.version, had });
   // The new version's own needs are met the same way adding meets them.
   const others = Object.fromEntries(Object.entries(had).filter(([hadName]) => hadName !== name));
@@ -773,7 +790,57 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
     },
   });
   const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
-  return answer(next, plan.added.filter((unit) => unit.name !== name), plan, newStandards);
+  const moves = await moveBroughtSources(gameFolder, record, next, had, sources);
+  if (!isDryRun && moves.moved_sources.length) await writeRecord(gameFolder, record);
+  if (current.sourceKind !== next.sourceKind) moves.moved_sources.unshift({ name, earlier_source_kind: current.sourceKind, source_kind: next.sourceKind });
+  return { ...answer(next, plan.added.filter((unit) => unit.name !== name), plan, newStandards), earlier_source_kind: current.sourceKind, ...moves };
+}
+
+/** Where a source kind is, as a line says it. */
+export const placeName = (sourceKind) => ({ folder: "a folder", tarball: "a .tgz", npm: "npm", marketplace: "Zaisma's marketplace" })[sourceKind];
+
+const isPublishedSource = (sourceKind) => sourceKind === "npm" || sourceKind === "marketplace";
+
+/**
+ * When a piece moves to a published source (Zaisma's marketplace or npm), what it brought from a folder or a .tgz
+ * moves with it, at the same version: each one it needs, followed down through what those need. One moves
+ * only when its published copy is exactly the files the game holds; one that can't is named with why, and left.
+ * Changes the record in memory; the caller writes it.
+ */
+async function moveBroughtSources(gameFolder, record, piece, had, sources) {
+  const moves = { moved_sources: [], unmoved_sources: [] };
+  if (!isPublishedSource(piece.sourceKind)) return moves;
+  const seen = new Set([piece.name]);
+  const waiting = piece.needs.filter(isNeedBrought).map((need) => need.name);
+  while (waiting.length) {
+    const needName = waiting.shift();
+    const unit = had[needName];
+    // A need the update just brought isn't in had: it came from the published source already.
+    if (seen.has(needName) || !unit) continue;
+    seen.add(needName);
+    if (unit.kind === "template") continue;
+    waiting.push(...unit.needs.filter(isNeedBrought).map((need) => need.name));
+    if (isPublishedSource(unit.sourceKind)) continue;
+    const left = (unmovedReason) => moves.unmoved_sources.push({ name: needName, source_kind: unit.sourceKind, unmoved_reason: unmovedReason });
+    let published = null;
+    if (unit.kind === "library") {
+      const archive = await sources.npm.archiveOf(needName, [unit.version]);
+      published = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, needName, "npm") : null;
+    } else {
+      const archive = await sources.archiveOf(needName, [unit.version]);
+      published = archive ? pieceFrom(archive.allFiles, archive.sourceKind, `${needName}@${archive.version}`, archive.whereFrom) : null;
+    }
+    // Compared with what the game holds where the published copy's files go: a copy read from a folder may have
+    // listed one more file (a Mac's second licence), which the record then drops.
+    if (!published || published.version !== unit.version) left("not_found");
+    else if (await isEdited(gameFolder, unit)) left("edited");
+    else if ((await gameHashAt(gameFolder, published)) !== sourceHash(published)) left("files_differ");
+    else {
+      putInRecord(record, published);
+      moves.moved_sources.push({ name: needName, earlier_source_kind: unit.sourceKind, source_kind: published.sourceKind });
+    }
+  }
+  return moves;
 }
 
 /**
@@ -806,29 +873,38 @@ export async function removePiece(gameFolder, name, { isDiscardingEdits = false,
 }
 
 /**
- * zaisma pieces newer: which of a game's pieces have a newer version on npm, and the newest the rest of the
- * game accepts. It changes nothing: a version moves only with pieces update.
+ * zaisma pieces newer: which of a game's pieces have a newer version where each came from (Zaisma's marketplace or
+ * npm), and the newest the rest of the game accepts. Each answer names the source it looked in. It changes nothing:
+ * a version moves only with pieces update.
  */
 export async function newerPieces(gameFolder, { marketplace = null } = {}) {
   const record = await readRecord(gameFolder);
   const had = hadOf(record);
   const sources = sourcesReader(marketplace);
-  const newer = { newer_pieces: [], newer_libraries: [], unchecked_names: [] };
+  const newer = { newer_pieces: [], newer_libraries: [], up_to_date_pieces: [], unchecked_pieces: [] };
   for (const unit of Object.values(had)) {
     if (unit.kind === "template") continue;
-    const versions = await sources.versionsOf(unit.name, unit.sourceKind);
+    const sourceKind = unit.sourceKind;
+    if (!isPublishedSource(sourceKind) || (sourceKind === "marketplace" && !sources.hasMarketplace)) {
+      newer.unchecked_pieces.push({ name: unit.name, source_kind: sourceKind, unchecked_reason: isPublishedSource(sourceKind) ? "key_needed" : "not_published" });
+      continue;
+    }
+    const versions = await sources.versionsOf(unit.name, sourceKind);
     if (!versions) {
-      newer.unchecked_names.push(unit.name);
+      newer.unchecked_pieces.push({ name: unit.name, source_kind: sourceKind, unchecked_reason: "not_found" });
       continue;
     }
     const isNewer = (version) => parseVersion(version) && compareVersions(version, unit.version) > 0;
     const newest = newestSatisfying(Object.keys(versions).filter(isNewer), "*");
-    if (!newest) continue;
+    if (!newest) {
+      newer.up_to_date_pieces.push({ name: unit.name, source_kind: sourceKind });
+      continue;
+    }
     const needers = needersOf(unit.name, had);
     const newestAccepted = newestSatisfying(Object.keys(versions).filter(isNewer), ["*", ...needers.map(({ need }) => need.version_range)]);
     const heldBackByNames = needers.filter(({ need }) => !satisfies(newest, need.version_range)).map(({ holder }) => holder.name);
-    if (unit.kind === "library") newer.newer_libraries.push({ name: unit.name, library_version: unit.version, newest_library_version: newest, newest_accepted_library_version: newestAccepted, held_back_by_names: heldBackByNames });
-    else newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames });
+    if (unit.kind === "library") newer.newer_libraries.push({ name: unit.name, library_version: unit.version, newest_library_version: newest, newest_accepted_library_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind });
+    else newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind });
   }
   return newer;
 }

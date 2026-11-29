@@ -35,6 +35,8 @@
     "pieces.d.mts",
     "piece-statement.mjs",
     "piece-statement.d.mts",
+    "piece-version-check.mjs",
+    "piece-version-check.d.mts",
     "piece-contents.mjs",
     "piece-contents.d.mts",
     "shader-check.mjs",

@@ -329,8 +329,14 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `bad_starts_at` (HTTP 400): starts_at isn't an ISO time from now to 90 days ahead. Fix: Give starts_at as an ISO time, like 2026-12-05T18:00:00Z, within the next 90 days. https://zaisma.com/developers/errors/bad_starts_at
 - `bad_ends_at` (HTTP 400): ends_at isn't an ISO time after starts_at and at most 30 days after it. Fix: Give ends_at as an ISO time after starts_at, at most 30 days later, or null for none. https://zaisma.com/developers/errors/bad_ends_at
 - `no_bug_report` (HTTP 404): The game has no bug report with that report_id from the last 90 days. Fix: Take a bug report's id from get_reports. https://zaisma.com/developers/errors/no_bug_report
-- `already_replied` (HTTP 409): The game's developer already replied to this bug report: one reply a report. Fix: Put what's new in the next update's patch notes instead. https://zaisma.com/developers/errors/already_replied
+- `already_replied` (HTTP 409): The game's developer already replied to this bug report or feedback: one reply each. Fix: Put what's new in the next update's patch notes instead. https://zaisma.com/developers/errors/already_replied
 - `bad_reply_text` (HTTP 400): reply_text isn't 1 to 1,000 characters of text that shows. Fix: Give reply_text as a short answer to the player, up to 1,000 characters. https://zaisma.com/developers/errors/bad_reply_text
+
+## Player feedback
+
+- `no_feedback` (HTTP 404): The game has no feedback with that feedback_id. Fix: Take a feedback_id from get_feedback. https://zaisma.com/developers/errors/no_feedback
+- `no_feedback_picture` (HTTP 404): That feedback has no picture by that name. Fix: Use a picture_url from get_feedback as it is. https://zaisma.com/developers/errors/no_feedback_picture
+- `feedback_from_guest` (HTTP 409): A guest sent that feedback, or it's older than 90 days, when who sent it is cleared: there's no inbox to answer. Fix: Answer feedback whose is_from_guest is false, from the last 90 days. https://zaisma.com/developers/errors/feedback_from_guest
 
 ## The developer forum
 
@@ -403,5 +409,5 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `no_piece_image` (HTTP 404): The piece's listing has no picture with that id. Fix: Read the listing's pictures with get_piece and give one's id. https://zaisma.com/developers/errors/no_piece_image
 - `image_not_checked` (HTTP 503): Image matching didn't answer, so a listing's picture wasn't kept. Fix: Send the picture again in a few minutes. https://zaisma.com/developers/errors/image_not_checked
 - `cant_rate_own_piece` (HTTP 400): Your own pieces take no likes or dislikes from you. Fix: Rate only other developers' pieces. https://zaisma.com/developers/errors/cant_rate_own_piece
-- `bad_report_reason` (HTTP 400): report_reason isn't one of the reasons a piece is reported for. Fix: Give report_reason as one of the reasons report_piece's input schema lists. https://zaisma.com/developers/errors/bad_report_reason
+- `bad_report_reason` (HTTP 400): report_reason isn't one of the reasons the tool takes. Fix: Give report_reason as one of the reasons the tool's input schema lists (report_piece, report_feedback). https://zaisma.com/developers/errors/bad_report_reason
 - `bad_report_details` (HTTP 400): details is over 1,000 characters, or isn't text. Fix: Give details as up to 1,000 characters saying what's wrong and where. https://zaisma.com/developers/errors/bad_report_details

@@ -792,6 +792,25 @@ interface Page {
    * await Zaisma.page.setGameView({ textSelectionEnabled: true });
    */
   setGameView(changes: Partial<GameView>): Promise<void>;
+  /**
+   * Opens Zaisma's feedback sheet beside the game from the game's own menu, on the player's own press (a Send feedback button): the player picks
+   * what it is, writes a line if they want and sends it, with a picture of the game as it was and the moments they marked, straight to you
+   * (get_feedback, the feedback_sent webhook event). gameContext says where the player is, as {@link setFeedbackContext} does, for this one.
+   * It opens only right after the player's own press: called at any other time it fails with error.code "feedback_not_opened". Resolves once they
+   * send it; fails with "feedback_not_sent" when they close it without sending, "bad_game_context" for a gameContext it can't take, and
+   * "not_on_zaisma" off Zaisma's page. The game never learns what they wrote or who they are.
+   * @example
+   * feedbackButton.onclick = () => Zaisma.page.openFeedback({ gameContext: { level: currentLevel, area: currentArea } }).catch(() => {});
+   */
+  openFeedback(options?: { gameContext?: FeedbackContext }): Promise<void>;
+  /**
+   * Says where the player is, so it goes with any feedback they send from the guide or the leave step too: up to 8 short facts, each name up to
+   * 40 characters and each value up to 100 (a string, number or true or false). Kept until you call it again; {} clears it. Off Zaisma's page it
+   * resolves and does nothing. Fails with error.code "bad_game_context" for an object it can't take.
+   * @example
+   * Zaisma.page.setFeedbackContext({ map: "Docks", round: 4, isRanked: true });
+   */
+  setFeedbackContext(gameContext: FeedbackContext): Promise<void>;
   /** Listen for "coveredBy": called with the new value each time it changes. A wrong name fails with error.code "unknown_event". */
   on(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
   off(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
@@ -831,7 +850,16 @@ interface GameView {
   dragEnabled: boolean;
   /** Tab moves between the game's buttons and fields (and out of the game at the end), with focus rings, as on a web page. Shift Tab always reaches Zaisma. Default false. */
   keyboardFocusEnabled: boolean;
+  /** F8 marks a moment for the player's feedback: its picture and time, with Marked from Zaisma's corner, and nothing opens. false gives F8 to the game; holding the Z on a touch screen still marks. Default true. */
+  markMomentEnabled: boolean;
 }
+```
+
+### FeedbackContext
+
+```ts
+/** Where the player is in the game, for their feedback ({@link Page.setFeedbackContext}): up to 8 short facts. */
+type FeedbackContext = Record<string, string | number | boolean>;
 ```
 
 ### CoveredBy
@@ -2339,6 +2367,9 @@ type RequestErrorCode =
  * - zaisma_rooms_not_used: the game doesn't use Zaisma rooms.
  * - bad_report: a report whose reason isn't a {@link ReportReason}, or whose player ID isn't one.
  * - report_not_sent: the player closed Zaisma's report sheet, which {@link Room.report} opened, without sending it.
+ * - feedback_not_sent: the player closed Zaisma's feedback sheet, which {@link Page.openFeedback} opened, without sending it.
+ * - feedback_not_opened: {@link Page.openFeedback} was called without the player's own press just before it, so nothing opened.
+ * - bad_game_context: a gameContext that isn't up to 8 short facts ({@link FeedbackContext}).
  * - bad_origin: the call didn't come from the game's own page.
  * - not_on_zaisma: the game is played off Zaisma, so it has no player passes, sign-in or room lists; joinRoom and server.request need {@link setUpOffZaisma} and a serverUrl.
  * - bad_game_slug: {@link setUpOffZaisma}'s gameSlug isn't a game slug: 1 to 40 lowercase letters, digits or hyphens.
@@ -2374,6 +2405,9 @@ type ErrorCode =
   | RoomErrorCode
   | RequestErrorCode
   | "report_not_sent"
+  | "feedback_not_sent"
+  | "feedback_not_opened"
+  | "bad_game_context"
   | "chat_stopped"
   | "chat_not_allowed"
   | "chat_empty"

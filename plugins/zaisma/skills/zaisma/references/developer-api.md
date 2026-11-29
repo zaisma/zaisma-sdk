@@ -1481,6 +1481,8 @@ await Zaisma.page.setGameView({ textSelectionEnabled: true });
 
 The player sets one volume and a mute for every game in the guide's Settings, and a volume of their own for voices (`room.voice`), kept on their account. Zaisma applies them to the game's audio itself, Web Audio and audio and video elements alike, on top of the game's own settings: a game needs to do nothing, and a game's own volume slider keeps working within Zaisma's.
 
+Sound starts with the press on Play, in every browser: on Zaisma's page that press lands inside your game's own frame, and your game opens in that same page, so the browser counts it as a press in your game. In Safari, where sound starts only inside a press, your game's first `new AudioContext()` (with no `sampleRate` or `sinkId` asked) is handed one already started by it. A room link, or a game started from Play elsewhere, starts without a press: its sound starts on the player's first press in it.
+
 ## Selling with the buy sheet
 
 Players buy a game's priced items through Zaisma's buy sheet. The developer connects their own Stripe account (Stripe Connect Standard): they are the seller, every sale is a direct charge on their account, the money goes to them, and Zaisma takes no fee. Stripe's own fees apply. The sheet and the receipt show the account's `business_name` and `support_email`. Until an account is connected and can take payments, the sheet answers `stripe_not_connected` or `stripe_cannot_take_payments`, and setting a price answers `next_steps` pointing at `get_stripe_account`.

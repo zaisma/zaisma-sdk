@@ -1,56 +1,122 @@
-// The networking core, on the game server. defineNetServer wraps a game server so the kinds of sync its game uses
-// run there too: each kind keeps its own state beside the game's (state.net), gets the players' messages meant for
-// it, and the game's own handlers get everything else, unchanged. It's plain game server code, so it runs the same
-// in Zaisma's rooms and on the Node runner on a developer's own machine. The reference is server.d.ts. MIT licensed.
+// The online core, on the game server. defineNetServer wraps a game server so the kinds of sync its game uses
+// run there too. Kinds that move every step (characters, worlds) run on one engine, kept in the server's memory
+// for the room; what the room must carry on from after a restart is kept as plain JSON beside the game's own
+// state (state.net), and everything else is made again from it. Kinds that only speak now and then keep their
+// state there too. The game's own handlers get everything that isn't the core's, unchanged. It's plain game
+// server code, so it runs the same in Zaisma's rooms and on the Node runner on a developer's own machine. The
+// reference is server.d.ts. MIT licensed.
 import statement from "./piece.json.js";
 import { openPiece } from "../piece/index.js";
-import { OPENED, defineKind, serverContext } from "./kinds/define.js";
+import { checkTicksPerSec } from "./core.js";
+import { OPENED, defineKind, openers, serverContext } from "./kinds/define.js";
 import { charactersKind } from "./kinds/characters.js";
 import { eventsKind } from "./kinds/events.js";
 import { objectsKind } from "./kinds/objects.js";
 import { turnsKind } from "./kinds/turns.js";
+import { worldKind } from "./kinds/world.js";
 import { defineShape } from "./shape.js";
-import { MAXIMUM_TICKS_PER_SEC, createInputQueue, createSnapshotBuffer, createTicker, createTimeline } from "./timing.js";
-import { refuse, unwrapBytes, unwrapMessage } from "./wire.js";
+import { createSimulationRuntime } from "./simulation.js";
+import { createSyncEngine } from "./sync.js";
+import { clockTickIndex } from "./timing.js";
+import { FRAME_KIND_BYTES_CODE, FRAME_SYNC_CODE, frameCodeOf, refuse, unwrapKindBytes, unwrapMessage } from "./wire.js";
 
-export { charactersKind, createInputQueue, createSnapshotBuffer, createTicker, createTimeline, defineKind, defineShape, eventsKind, objectsKind, turnsKind };
+export { charactersKind, defineKind, defineShape, eventsKind, objectsKind, turnsKind, worldKind };
 export { PieceError } from "../piece/index.js";
 
 /** Ticks a second a game server gets when one of its kinds needs ticks and the game gave none. */
 const DEFAULT_TICKS_PER_SEC = 30;
+const FRAME_LATEST_KEY = "net";
 
 const isThenable = (given) => given !== null && typeof given === "object" && typeof given.then === "function";
 
 /**
  * A game server with kinds of sync. Give it what defineGameServer takes, plus kinds (the same kinds the game uses
  * with createNet(room, { authorityKind: "server" })), and settings and hooks for the core. Answers the game server
- * to export or pass to defineGameServer. The room's state gains one field of the core's own, state.net, holding
- * each kind's state: leave it be.
+ * to export or pass to defineGameServer. The room's state gains one field of the core's own, state.net: leave it be.
  */
 export function defineNetServer(definition) {
   const { kinds, settings: givenSettings, hooks: givenHooks, ...gameServer } = definition ?? {};
-  if (!Array.isArray(kinds) || !kinds.length) refuse("kinds_missing", "defineNetServer needs kinds: the kinds of sync this game uses.", "kinds", "Give a list like [eventsKind({ eventNames: [...] }), objectsKind()]: the same kinds the game uses.");
+  if (!Array.isArray(kinds) || !kinds.length) refuse("kinds_missing", "defineNetServer needs kinds: the kinds of sync this game uses.", "kinds", "Give a list like [walker, eventsKind({ eventNames: [...] }), objectsKind()]: the same kinds the game uses.");
   for (const kind of kinds) {
-    if (!kind || typeof kind.name !== "string" || typeof kind.client !== "function" || !kind.server) refuse("not_a_kind", "kinds holds something that isn't a kind of sync.", "kinds", "Give kinds made by eventsKind, objectsKind, charactersKind, turnsKind or defineKind.");
+    if (!kind || typeof kind.name !== "string" || (!kind.simulation && (typeof kind.client !== "function" || !kind.server))) refuse("not_a_kind", "kinds holds something that isn't a kind of sync.", "kinds", "Give kinds made by charactersKind, worldKind, objectsKind, eventsKind, turnsKind or defineKind.");
   }
   const kindNames = kinds.map((kind) => kind.name);
-  if (new Set(kindNames).size !== kindNames.length) refuse("kind_already_used", "A kind is listed twice.", "kinds", "List each kind once.");
-  if (gameServer.ticksPerSec !== undefined && !(Number.isInteger(gameServer.ticksPerSec) && gameServer.ticksPerSec >= 1 && gameServer.ticksPerSec <= MAXIMUM_TICKS_PER_SEC)) {
-    refuse("bad_ticks_per_sec", `ticksPerSec is ${JSON.stringify(gameServer.ticksPerSec)}.`, "ticksPerSec", `Give a whole number from 1 to ${MAXIMUM_TICKS_PER_SEC}, the same steps a second the game's createNet uses, or leave it out.`);
-  }
-  const { settings, hooks, ask, tell } = openPiece(statement, { settings: givenSettings, hooks: givenHooks });
+  if (new Set(kindNames).size !== kindNames.length) refuse("kind_already_used", "A kind is listed twice.", "kinds", "List each kind once. Two worlds in one room each need their own name.");
+  if (gameServer.ticksPerSec !== undefined) checkTicksPerSec(gameServer.ticksPerSec, "ticksPerSec");
+  const { settings, hooks, ask, tell, hasHandlers } = openPiece(statement, { settings: givenSettings, hooks: givenHooks });
+  const simulatedKinds = kinds.filter((kind) => kind.simulation);
+  const messageKinds = kinds.filter((kind) => !kind.simulation);
   const isTickNeeded = kinds.some((kind) => kind.isTickNeeded) || typeof gameServer.onTick === "function";
   const ticksPerSec = gameServer.ticksPerSec ?? (isTickNeeded ? DEFAULT_TICKS_PER_SEC : undefined);
-  const opened = { settings, hooks, ask, tell, ticksPerSec: ticksPerSec ?? DEFAULT_TICKS_PER_SEC };
+  const hasSpectators = (gameServer.maximumSpectatorCount ?? 0) > 0;
 
-  /** The state with every kind's own in state.net, made the first time and after a restore. */
-  const withKinds = (state) => {
+  /**
+   * What the core holds for one room, in the server's memory: made the first time a handler sees the room's state,
+   * and again whenever that memory was lost (a restart of the game server's copy, or of the room): then from what
+   * state.net kept.
+   */
+  function open(state, room) {
+    const isRestored = state.net !== undefined && state.net !== null && typeof state.net.tick_index === "number";
     if (state.net === undefined || state.net === null) state.net = {};
-    for (const kind of kinds) if (!(kind.name in state.net)) state.net[kind.name] = kind.server.setup ? kind.server.setup() : {};
+    for (const kind of messageKinds) if (!(kind.name in state.net)) state.net[kind.name] = kind.server.setup ? kind.server.setup() : {};
+    for (const kind of simulatedKinds) if (!(kind.name in state.net)) state.net[kind.name] = {};
+    const opened = { settings, hooks, ask, tell, ticksPerSec: ticksPerSec ?? DEFAULT_TICKS_PER_SEC, room, state, engine: null, runtimeOf: null };
+    const runtimesByName = new Map();
+    for (const kind of simulatedKinds) {
+      const place = {
+        isServer: true,
+        myPlayerId: null,
+        isSpectator: false,
+        authorityKind: "server",
+        authorityPlayerId: () => null,
+        playerIds: () => opened.room.players.map((player) => player.id),
+        ticksPerSec: opened.ticksPerSec,
+        settings,
+        ask,
+        tell,
+        hasHandlers,
+        roomState: () => opened.state,
+        nowMs: () => opened.room.serverTimeMs(),
+        durable: state.net[kind.name],
+        sendFrame: (viewerPlayerId, bytes, isReliable) => opened.room.sendBytes(viewerPlayerId, bytes, isReliable ? undefined : { delivery: "latest_only", latestKey: FRAME_LATEST_KEY }),
+      };
+      opened.place ??= place;
+      const runtime = createSimulationRuntime(kind.simulation, place);
+      runtimesByName.set(kind.name, runtime);
+    }
+    opened.runtimeOf = (kindName) => runtimesByName.get(kindName);
+    if (simulatedKinds.length) {
+      opened.engine = createSyncEngine(opened.place, [...runtimesByName.values()]);
+      // Steps are counted from the room's clock, as every player's game starts counting too, so they start near each
+      // other. A room that comes back counts on from the clock again: past any step it could have said before.
+      const firstTickIndex = Math.max(clockTickIndex(room.serverTimeMs(), opened.ticksPerSec), isRestored ? state.net.tick_index + opened.ticksPerSec : 0);
+      opened.engine.setTickIndex(firstTickIndex);
+      for (const runtime of runtimesByName.values()) runtime.start(firstTickIndex);
+      for (const player of room.players) opened.engine.addView(player.id, player.id, false);
+      for (const spectator of room.spectators ?? []) opened.engine.addView(spectator.id, spectator.id, true);
+      if (isRestored) for (const kind of simulatedKinds) givePlayersTheirs(kind, runtimesByName.get(kind.name), room.players);
+    }
     state.net[OPENED] = opened;
-    return state;
+    return opened;
+  }
+
+  /** Gives each player the thing a kind gives everyone who joins, when they don't have it. */
+  function givePlayersTheirs(kind, runtime, players) {
+    const { playerEntityKindName, startState } = kind.simulation;
+    if (!playerEntityKindName) return;
+    const shape = runtime.kindByName.get(playerEntityKindName).shape;
+    for (const player of players) if (!runtime.entitiesById.has(player.id)) runtime.addOwn(player.id, playerEntityKindName, { ...shape.defaults(), ...(startState?.(player.id, playerEntityKindName) ?? {}) }, player.id);
+  }
+
+  /** The state with the core's own in state.net, opened for this call's room. */
+  const withNet = (state, room) => {
+    const opened = state.net?.[OPENED] ?? open(state, room);
+    opened.room = room;
+    opened.state = state;
+    return opened;
   };
-  // A handler may change the state in place or answer a new one; either way the kinds' state stays with it.
+  for (const kind of kinds) openers.set(kind, withNet);
+  // A handler may change the state in place or answer a new one; either way the core's stays with it.
   const kept = (earlier, answered) => {
     const next = answered === undefined || answered === null ? earlier : answered;
     if (next !== earlier && typeof next === "object" && next.net === undefined) next.net = earlier.net;
@@ -60,63 +126,110 @@ export function defineNetServer(definition) {
     if (isThenable(answered)) return answered.then((resolved) => then(kept(state, resolved)));
     return then(kept(state, answered));
   };
-  const eachKind = (state, room, handlerName, ...given) => {
-    for (const kind of kinds) kind.server[handlerName]?.(state.net[kind.name], ...given, serverContext(kind.name, room, opened, state));
+  const eachMessageKind = (state, room, opened, handlerName, ...given) => {
+    for (const kind of messageKinds) kind.server[handlerName]?.(state.net[kind.name], ...given, serverContext(kind.name, room, opened, state));
   };
 
   const wrapped = {
     ...gameServer,
-    setup: (...given) => withKinds((gameServer.setup ? gameServer.setup(...given) : null) ?? {}),
+    setup(...given) {
+      const state = (gameServer.setup ? gameServer.setup(...given) : null) ?? {};
+      if (state.net === undefined || state.net === null) state.net = {};
+      for (const kind of messageKinds) if (!(kind.name in state.net)) state.net[kind.name] = kind.server.setup ? kind.server.setup() : {};
+      return state;
+    },
     onJoin(state, player, room, ...rest) {
-      withKinds(state);
-      eachKind(state, room, "onJoin", player);
+      const opened = withNet(state, room);
+      if (opened.engine) {
+        opened.engine.addView(player.id, player.id, false);
+        for (const kind of simulatedKinds) givePlayersTheirs(kind, opened.runtimeOf(kind.name), [player]);
+      }
+      eachMessageKind(state, room, opened, "onJoin", player);
       return afterGame(state, gameServer.onJoin?.(state, player, room, ...rest), (next) => next);
     },
     onLeave(state, player, room, ...rest) {
-      withKinds(state);
+      withNet(state, room);
       // The game's onLeave first, so it can still read the leaver's character and objects.
       return afterGame(state, gameServer.onLeave?.(state, player, room, ...rest), (next) => {
-        withKinds(next);
-        eachKind(next, room, "onLeave", player);
+        const opened = withNet(next, room);
+        if (opened.engine) {
+          opened.engine.forgetPlayer(player.id);
+          opened.engine.dropView(player.id);
+        }
+        eachMessageKind(next, room, opened, "onLeave", player);
         return next;
       });
     },
     onBack(state, player, room, ...rest) {
-      withKinds(state);
-      eachKind(state, room, "onBack", player);
+      const opened = withNet(state, room);
+      // Back after a drop: what they missed is said again, and inputs from before the drop are forgotten.
+      if (opened.engine) {
+        opened.engine.addView(player.id, player.id, false);
+        opened.engine.restartView(player.id);
+        for (const kind of simulatedKinds) opened.runtimeOf(kind.name).forgetInputs(player.id);
+      }
+      eachMessageKind(state, room, opened, "onBack", player);
       return afterGame(state, gameServer.onBack?.(state, player, room, ...rest), (next) => next);
     },
     onMessage(state, player, room, message, ...rest) {
-      withKinds(state);
+      const opened = withNet(state, room);
       const unwrapped = unwrapMessage(message);
-      const kind = unwrapped && kinds.find((entry) => entry.name === unwrapped.kindName);
       if (unwrapped) {
+        const kind = messageKinds.find((entry) => entry.name === unwrapped.kindName);
         kind?.server.onMessage?.(state.net[kind.name], player, unwrapped.kindMessage, serverContext(kind.name, room, opened, state));
         return state;
       }
       return afterGame(state, gameServer.onMessage?.(state, player, room, message, ...rest), (next) => next);
     },
     onBytes(state, player, room, bytes, ...rest) {
-      withKinds(state);
-      const unwrapped = unwrapBytes(bytes, kindNames);
-      if (unwrapped) {
-        kinds.find((entry) => entry.name === unwrapped.kindName).server.onBytes?.(state.net[unwrapped.kindName], player, unwrapped.kindBytes, serverContext(unwrapped.kindName, room, opened, state));
+      const opened = withNet(state, room);
+      const frameCode = frameCodeOf(bytes);
+      if (frameCode === FRAME_SYNC_CODE) {
+        opened.engine?.receive(player.id, bytes, room.serverTimeMs());
+        return state;
+      }
+      if (frameCode === FRAME_KIND_BYTES_CODE) {
+        const unwrapped = unwrapKindBytes(bytes);
+        const kind = unwrapped && messageKinds.find((entry) => entry.name === unwrapped.kindName);
+        kind?.server.onBytes?.(state.net[kind.name], player, unwrapped.kindBytes, serverContext(kind.name, room, opened, state));
         return state;
       }
       return afterGame(state, gameServer.onBytes?.(state, player, room, bytes, ...rest), (next) => next);
     },
   };
+  if (gameServer.onRestored) {
+    // The room came back after a restart: the core is opened from what it kept before the game's own onRestored looks.
+    wrapped.onRestored = (state, restoreInfo, room, ...rest) => {
+      withNet(state, room);
+      return afterGame(state, gameServer.onRestored(state, restoreInfo, room, ...rest), (next) => next);
+    };
+  }
   if (ticksPerSec !== undefined) {
     wrapped.ticksPerSec = ticksPerSec;
-    // The kinds step first, so the game's own tick sees where every character is now.
+    // The kinds step first, so the game's own tick sees where everything is now.
     wrapped.onTick = (state, tickDurationSec, room, ...rest) => {
-      withKinds(state);
-      eachKind(state, room, "onTick", tickDurationSec);
+      const opened = withNet(state, room);
+      if (opened.engine) {
+        opened.engine.serverTick();
+        state.net.tick_index = opened.engine.tickIndex;
+      }
+      eachMessageKind(state, room, opened, "onTick", tickDurationSec);
       return afterGame(state, gameServer.onTick?.(state, tickDurationSec, room, ...rest), (next) => next);
     };
   }
+  if (hasSpectators && simulatedKinds.length) {
+    // A spectator sends nothing, so can't say what arrived: everything goes to them on the lane that can't drop.
+    wrapped.onSpectatorJoin = (state, spectator, room, ...rest) => {
+      withNet(state, room).engine.addView(spectator.id, spectator.id, true);
+      return afterGame(state, gameServer.onSpectatorJoin?.(state, spectator, room, ...rest), (next) => next);
+    };
+    wrapped.onSpectatorLeave = (state, spectator, room, ...rest) => {
+      withNet(state, room).engine.dropView(spectator.id);
+      return afterGame(state, gameServer.onSpectatorLeave?.(state, spectator, room, ...rest), (next) => next);
+    };
+  }
   if (gameServer.stateSyncEnabled) {
-    // What players see of the state never holds the core's own: input buffers and history stay on the server.
+    // What players see of the state never holds the core's own.
     wrapped.stateView = (state, viewer, room) => {
       const { net, ...rest } = state;
       return gameServer.stateView ? gameServer.stateView(rest, viewer, room) : rest;

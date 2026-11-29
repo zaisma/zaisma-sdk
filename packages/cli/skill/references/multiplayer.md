@@ -4,7 +4,7 @@ Open this when the game has online play. It covers what Zaisma's rooms already d
 
 ## Starting from the online core
 
-For a game whose players move characters, share things, send events or take turns, start from the piece `@zaisma/net` (`npx @zaisma/cli pieces add @zaisma/net`, reference in its `index.d.ts`) instead of writing the netcode: the game declares what each thing shares and how a character moves in one step, and the piece does prediction, smoothing, the server's input buffer, late joiners, leavers and turns, the same on the relay and with a game server. What follows still applies to everything else the game sends.
+For a game whose players move characters, push the same things at once, share things, send events or take turns, start from the piece `@zaisma/net` (`npx @zaisma/cli pieces add @zaisma/net`, reference in its `index.d.ts`) instead of writing the netcode: the game declares what each thing shares and how it moves in one step (a character on its own, a world of bodies together), and the piece does the rest, the same on the relay and with a game server: a player's own moves at once with the server's word eased in, everyone else smooth, what several players do to one body meeting in one place, hits judged by what the attacker saw, nothing sent while nothing changes, late joiners, drops, restarts, leavers and turns. What follows still applies to everything else the game sends.
 
 ## What the rooms already do
 

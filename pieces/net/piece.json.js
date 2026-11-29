@@ -2,10 +2,10 @@
 export default {
   "statement_version_number": 1,
   "name": "@zaisma/net",
-  "piece_version": "1.0.0",
+  "piece_version": "2.0.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
-  "summary": "The online core: kinds of sync for characters, objects, events and turns, sharing one room. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
+  "summary": "The online core: one room carries every kind of sync a game uses, characters, objects, events, turns and worlds of bodies many players act on at once. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
   "license": "MIT",
   "entry_path": "index.js",
   "server_entry_path": "server.js",
@@ -13,14 +13,18 @@ export default {
     "index.js",
     "index.d.ts",
     "core.js",
+    "sync.js",
+    "simulation.js",
+    "bits.js",
+    "shape.js",
+    "timing.js",
+    "wire.js",
     "kinds/define.js",
     "kinds/events.js",
     "kinds/objects.js",
     "kinds/characters.js",
     "kinds/turns.js",
-    "shape.js",
-    "timing.js",
-    "wire.js",
+    "kinds/world.js",
     "piece.json.js",
     "README.md",
     "LICENSE.txt"
@@ -29,14 +33,19 @@ export default {
     "server.js",
     "server.d.ts",
     "index.d.ts",
+    "core.js",
+    "sync.js",
+    "simulation.js",
+    "bits.js",
+    "shape.js",
+    "timing.js",
+    "wire.js",
     "kinds/define.js",
     "kinds/events.js",
     "kinds/objects.js",
     "kinds/characters.js",
     "kinds/turns.js",
-    "shape.js",
-    "timing.js",
-    "wire.js",
+    "kinds/world.js",
     "piece.json.js"
   ],
   "needs": [
@@ -55,7 +64,7 @@ export default {
       "maximum_number": 500,
       "maximum_character_count": null,
       "choices": null,
-      "summary": "The least time behind the newest snapshot that others' characters are drawn. It grows by itself to how late and unevenly snapshots arrive, so they never stall or jump; lower it for fights that need the freshest view, raise it to smooth a poor connection more."
+      "summary": "The least time behind the newest snapshot that what other players move is drawn. It grows by itself to how late and unevenly snapshots arrive, so nothing stalls or jumps; lower it for fights that need the freshest view, raise it to smooth a poor connection more."
     },
     {
       "name": "maximum_extrapolation_ms",
@@ -65,7 +74,7 @@ export default {
       "maximum_number": 250,
       "maximum_character_count": null,
       "choices": null,
-      "summary": "How far past the newest snapshot another character keeps moving while the next one is late, before it holds still. 0 never guesses."
+      "summary": "How far past the newest snapshot something another player moves keeps going while the next snapshot is late, before it holds still. 0 never guesses."
     },
     {
       "name": "correction_smoothing_sec",
@@ -75,7 +84,7 @@ export default {
       "maximum_number": 1,
       "maximum_character_count": null,
       "choices": null,
-      "summary": "How quickly a correction to the player's own character eases away when the game server saw it somewhere else: most of it is gone in about twice this. 0 jumps at once."
+      "summary": "How quickly a correction eases away when whoever is in charge saw something this player's game ran ahead somewhere else: most of it is gone in about twice this. 0 jumps at once."
     },
     {
       "name": "snapshots_per_sec",
@@ -85,7 +94,27 @@ export default {
       "maximum_number": 60,
       "maximum_character_count": null,
       "choices": null,
-      "summary": "How many times a second the characters' places are sent, by whoever is in charge of them: each player's game for their own on the relay, the game server with one. Never more than the steps a second."
+      "summary": "How many times a second whoever is the word on something says where it is: the game server, or on the relay each player's game for its own. Never more than the steps a second, and nothing is said while nothing changes."
+    },
+    {
+      "name": "maximum_snapshot_size_bytes",
+      "value_kind": "integer",
+      "default_value": 1100,
+      "minimum_number": 200,
+      "maximum_number": 16000,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "The most one snapshot holds. What doesn't fit waits for the next and goes first there, so a crowded moment costs a little freshness, never a flood; under about 1,200 a snapshot also fits one datagram on a developer's own server."
+    },
+    {
+      "name": "maximum_rewind_ms",
+      "value_kind": "number",
+      "default_value": 400,
+      "minimum_number": 0,
+      "maximum_number": 1000,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How far back a hit may be judged by what the attacker saw: a player further behind than this is judged at this, so a slow connection is never an advantage."
     },
     {
       "name": "turn_time_limit_sec",
@@ -115,7 +144,7 @@ export default {
     {
       "name": "before_event",
       "hook_kind": "decision",
-      "summary": "On a game server, asked before a player's event reaches anyone, with true and the event ({ playerId, eventName, payload, roomState }); answer false to stop it."
+      "summary": "On a game server, asked before a player's event reaches anyone, with true and the event ({ playerId, eventName, payload, toPlayerIds, roomState }); answer false to stop it."
     },
     {
       "name": "before_object_change",
@@ -123,9 +152,9 @@ export default {
       "summary": "On a game server, asked before a player makes, changes or removes a shared object, with true and the change ({ playerId, changeKind, object, changes, roomState }); answer false to refuse it, and that player's copy is put right."
     },
     {
-      "name": "before_character_input",
+      "name": "before_input",
       "hook_kind": "decision",
-      "summary": "On a game server, asked before a player's input moves their character, with the input as received and checked ({ characterId, playerId, roomState }); answer another input to change it, or null to drop it."
+      "summary": "Where a player's inputs are taken (the game server, or the host's game for a world on the relay), asked before an input moves their character or their thing in a world, with the input as received and checked ({ kindName, entityId, playerId, roomState }); answer another input to change it, or null for none."
     },
     {
       "name": "before_turn_move",
@@ -133,9 +162,19 @@ export default {
       "summary": "Where the room is decided (the game server, or the host's game on the relay), asked before a player's move in their turn counts, with true and the move ({ playerId, turnNumber, move, roomState }); answer false to refuse it."
     },
     {
-      "name": "character_corrected",
+      "name": "entity_priority",
+      "hook_kind": "decision",
+      "summary": "Where something is said to the players, asked how urgent a character or a thing in a world is for one viewer, with its usual urgency (1, or 8 for the viewer's own) and ({ kindName, entityId, viewerPlayerId, roomState }); answer more for what must stay freshest, less for what's far away, or 0 to hide it from that viewer. viewerPlayerId is null on the relay, where everyone hears the same."
+    },
+    {
+      "name": "corrected",
       "hook_kind": "event",
-      "summary": "In a player's game, told when the game server saw the player's own character somewhere other than the game had it, with how far each field was off ({ characterId, difference, isSnapped })."
+      "summary": "In a player's game, told when whoever is in charge saw the player's own character or thing somewhere other than the game had it, with how far each field was off ({ kindName, entityId, difference, isSnapped })."
+    },
+    {
+      "name": "mismatch",
+      "hook_kind": "event",
+      "summary": "Told once when the other side shares something else than this one (other kinds, other fields, or another ticksPerSec), so nothing it sends can be read ({ fromPlayerId, fix })."
     }
   ]
 };

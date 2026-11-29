@@ -815,11 +815,15 @@ export function startServer(options) {
   // The local bench's sends to rooms (POST /bench/api/room-messages), as the developer API sends them: local-play-runner.js reaches it.
   const developerReach = roomReachFrom(null, "developer");
   Object.defineProperty(running, LOCAL_BENCH_ROOM_MESSAGE, { value: (message, roomCode) => (roomCode ? developerReach.sendToRoom(roomCode, message) : developerReach.sendToEveryRoom(message, null)) });
+  // Its rooms' states, which the runner copies and puts back as Zaisma's rooms do when a copy of the game server starts again.
+  Object.defineProperty(running, LOCAL_BENCH_ROOMS, { value: rooms });
   return running;
 }
 
 /** Where the local bench's runner (local-play-runner.js) finds its way to send room messages as the developer: never part of what startServer answers. */
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
+/** Where the local bench's runner finds the rooms (code to { core }), for their states: never part of what startServer answers. */
+const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
 
 /** A saved state's key: its JSON, who was in the match and whether the room is kept, since any of them changing is worth a save. */
 /** Whether a room's labels hold every label given (null: every room does). */

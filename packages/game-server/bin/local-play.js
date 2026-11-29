@@ -29,7 +29,7 @@ import { qrCodeModules, qrCodeSvg } from "../src/qr-code.ts";
 import { ARRIVE_SCRIPT_SOURCE, FRAME_ALLOW, KEPT_SCRIPT_SOURCE, devScriptSource } from "./local-play-bench.js";
 import { CLIP_RECORDING, clipScriptSource } from "./local-play-clip.js";
 import { isCertificateGood, makeCertificate } from "./local-play-certificate.js";
-import { COPY_STARTED_AGAIN_EXIT_CODE } from "./like-zaisma.js";
+import { BenchInputError, ConditionedLink, apiConditions, checkedConditions, checkedDropDurationSec, deviceScriptSource, noConditions } from "./local-play-conditions.js";
 
 /** The first of the four ports. */
 export const DEFAULT_PORT_NUMBER = 4800;
@@ -39,18 +39,21 @@ export const LOCAL_VERSION_ID = "version_local";
 export const LOCAL_FOLDER = ".zaisma-local";
 /** Every _zaisma/ file the games Worker serves, split by whether it works here or only loads and does nothing (test/node/local-play-parity.test.ts holds this to apps/games/src/index.ts). */
 export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
-/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder. */
-export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js"];
+/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, and its slow device for a player's game. */
+export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js"];
 export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;
-const SCRIPTS_VERSION_NUMBER = 8;
+const SCRIPTS_VERSION_NUMBER = 9;
 const SLOW_RESTART_MS = 150;
 const RUNNER_START_TIMEOUT_MS = 15_000;
-/** Memory restarts in MEMORY_RESTART_WINDOW_MS the bench makes before it waits for a fix, so one that goes over as soon as it starts doesn't restart for good. */
-const MEMORY_RESTART_COUNT = 3;
-const MEMORY_RESTART_WINDOW_MS = 60_000;
+/** How many lines of what the bench and the game server said it keeps, for the dev page's Log and GET /bench/api/log. */
+const KEPT_LOG_LINE_COUNT = 5000;
+/** What GET /bench/api/log answers at most, and by default. */
+const LOG_LIMITS = { defaultLineCount: 200, maximumLineCount: 1000, maximumSearchTextLength: 200 };
+/** How long the bench waits for the game server's numbers before GET /bench/api answers without them. */
+const NUMBERS_TIMEOUT_MS = 2000;
 const LOCAL_RUNNER_KEY = "zaisma-local-key";
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -254,11 +257,14 @@ export function benchFolderOf(gameFolder) {
  */
 export async function startLocalPlay(givenOptions) {
   const { gameFolder, port, isOnNetwork, gameSlug: givenSlug, benchFolder: givenBenchFolder, zaismaKey, developerApiUrl, log: printLine } = checkedOptions(givenOptions);
-  // Everything the bench says goes to the terminal, and the last of it to the dev page's Log.
+  // Everything the bench says goes to the terminal, and the last of it to the dev page's Log and GET /bench/api/log, each line
+  // numbered from 1 as it's said, so a reader carries on from where it left off (new_lines_cursor) however many came since.
   const logLines = [];
+  let loggedLineCount = 0;
   const log = (line) => {
     logLines.push(line);
-    if (logLines.length > 200) logLines.shift();
+    loggedLineCount++;
+    if (logLines.length > KEPT_LOG_LINE_COUNT) logLines.shift();
     printLine(line);
   };
   if (!existsSync(gameFolder) || !statSync(gameFolder).isDirectory()) throw new GameServerError("bad_option", "gameFolder", `${gameFolder} isn't a folder.`, "Give the folder of your game, the one with index.html at the top.");
@@ -358,6 +364,8 @@ export async function startLocalPlay(givenOptions) {
 
   // --- Passes and receipts ---
   const roomKeys = new Map(); // key -> { playerNumber, as }
+  // Which open player each pass was given to, so the relay knows whose connection a room's WebSocket is (an account open in two tabs is two).
+  const passPlayerNumbers = new Map(); // pass -> player number
   const guestOf = (playerNumber) => {
     // Kept with the bench, as the tab keeps its guest's pass: a restart, or the tab coming back, is the same guest.
     if (!state.guests[playerNumber]) {
@@ -388,7 +396,9 @@ export async function startLocalPlay(givenOptions) {
           owned_item_names: ownedNamesOf(account.id), iat: nowSec, exp: nowSec + PASS_DURATION_SEC,
         }
       : { sub: player.id, name: player.name, aud: gameSlug, iss: issuerUrl, pass_version_number: PASS_VERSION_NUMBER, kind: "guest", owned_item_names: [], iat: nowSec, exp: nowSec + PASS_DURATION_SEC };
-    return { pass: await signPass(passSigning, claims), player, expiresAt: isoOf((nowSec + PASS_DURATION_SEC) * 1000) };
+    const pass = await signPass(passSigning, claims);
+    passPlayerNumbers.set(pass, playerNumber);
+    return { pass, player, expiresAt: isoOf((nowSec + PASS_DURATION_SEC) * 1000) };
   }
 
   const encoder = new TextEncoder();
@@ -428,6 +438,21 @@ export async function startLocalPlay(givenOptions) {
   const PLAYER_PATH = /^\/p\/([1-9][0-9]{0,3})(?=\/|$)/;
   const heardAtMs = new Map(); // player number -> when its dev page last asked
   const clipRequests = new Map(); // player number -> the AI's recording it waits for: { requestId, durationSec, settle }
+  // Each open player's conditions (a slow or lossy connection, a slow device) and drop, set through the bench's API (local-play-conditions.js).
+  const conditionsByPlayer = new Map(); // player number -> conditions
+  const dropEndsAtMsByPlayer = new Map(); // player number -> when their drop ends
+  const linksByPlayer = new Map(); // player number -> Set of their room connections' links, both ways
+  const conditionsOf = (playerNumber) => conditionsByPlayer.get(playerNumber) ?? noConditions();
+  /** A player's conditions, in words for the log. */
+  const describeConditions = (conditions) => {
+    const parts = [];
+    if (conditions.addedPingDurationMs) parts.push(`${conditions.addedPingDurationMs} ms more ping`);
+    if (conditions.jitterDurationMs) parts.push(`up to ${conditions.jitterDurationMs} ms of jitter`);
+    if (conditions.maximumBytesPerSec !== null) parts.push(`at most ${Math.round(conditions.maximumBytesPerSec / 1000)} KB a second`);
+    if (conditions.packetLossPct) parts.push(`${conditions.packetLossPct}% of packets lost`);
+    if (conditions.deviceSpeedPct !== 100) parts.push(`a device at ${conditions.deviceSpeedPct}% of this computer's speed`);
+    return parts.length ? parts.join(", ") : "the bench's own connection and this computer's speed";
+  };
   /**
    * Whether a request comes from the bench's own page on this computer: its Origin is the bench's (a game's page, or another site, has its
    * own), and it comes from this computer, so a device on the same Wi-Fi (on-network) can't write recordings or send one with the key.
@@ -621,7 +646,7 @@ export async function startLocalPlay(givenOptions) {
     return {
       gameSlug, playerNumber, accountName: account?.username ?? null, tabName: tabNameOf(playerNumber), roomCode: roomOfPlayerId(playerIdOf(playerNumber)),
       players: playersByName().map((each) => ({ playerId: each.playerId, name: each.username, isThisTab: each.id === account?.id, isInAnotherTab: openPlayerNumbers().some((openNumber) => openNumber !== playerNumber && asOf(openNumber) === each.id) })),
-      networkUrl: networkOrigin, logLines: [...logLines],
+      networkUrl: networkOrigin, logLines: logLines.slice(-LOG_LIMITS.defaultLineCount),
     };
   }
 
@@ -643,7 +668,19 @@ export async function startLocalPlay(givenOptions) {
     purchase_id: purchase.id, player_id: purchase.playerId, item_name: purchase.itemName, item_count: purchase.itemCount, purchase_source: purchase.source === "bought" ? "test_card" : "grant",
     purchased_at: purchase.purchasedAt, is_handled: purchase.isHandled, refunded_at: purchase.refundedAt ?? null,
   });
-  const apiOpenPlayer = (playerNumber) => ({ player_number: playerNumber, player_id: playingAccount(playerNumber)?.playerId ?? null, kind: playingAccount(playerNumber) ? "account" : "guest", room_code: roomOfPlayerId(playerIdOf(playerNumber)), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}` });
+  const apiOpenPlayer = (playerNumber) => {
+    const dropEndsAtMs = dropEndsAtMsByPlayer.get(playerNumber) ?? 0;
+    return {
+      player_number: playerNumber, player_id: playingAccount(playerNumber)?.playerId ?? null, kind: playingAccount(playerNumber) ? "account" : "guest", room_code: roomOfPlayerId(playerIdOf(playerNumber)), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}`,
+      conditions: apiConditions(conditionsOf(playerNumber)), drop_ends_at: dropEndsAtMs > now() ? isoOf(dropEndsAtMs) : null,
+    };
+  };
+  /** How the game server's calls went (local-play-runner.js), as the bench's API answers them: per room by code, outside_rooms, and its copy; null without a running game server. */
+  const apiNumbers = (numbers) => ({
+    call_count: numbers.callCount, cpu_duration_ms: Math.round(numbers.cpuDurationMs * 10) / 10, slowest_call_cpu_duration_ms: Math.round(numbers.slowestCallCpuDurationMs * 10) / 10,
+    slowest_call_handler_name: numbers.slowestCallHandlerName, over_cpu_call_count: numbers.overCpuCallCount, stopped_count: numbers.stoppedCount,
+  });
+  const noNumbers = { callCount: 0, cpuDurationMs: 0, slowestCallCpuDurationMs: 0, slowestCallHandlerName: null, overCpuCallCount: 0, stoppedCount: 0 };
 
   async function answerApi(request, response, url) {
     const reply = (status, body, headers = {}) => {
@@ -656,18 +693,78 @@ export async function startLocalPlay(givenOptions) {
     const body = method === "GET" || method === "DELETE" ? {} : await readJson(request);
     const noPlayer = () => fail(404, "no_player", "The bench has no player with that player_id.", "GET /bench/api/players lists them.");
     if (path === "/bench/api" && method === "GET") {
+      const numbers = entry() ? ((await askRunner({ askKind: "numbers" }, NUMBERS_TIMEOUT_MS))?.numbers ?? null) : null;
+      const places = numbers?.places ?? {};
+      const roomCodes = [...new Set([...roomsTracked.keys(), ...Object.keys(places).filter((key) => /^[A-Z0-9]{6}$/.test(key))])];
+      const copyTotals = Object.values(numbers?.copyNumbers ?? {}).reduce((total, each) => ({ ...total, callCount: total.callCount + each.callCount, cpuDurationMs: total.cpuDurationMs + each.cpuDurationMs, overCpuCallCount: total.overCpuCallCount + each.overCpuCallCount, stoppedCount: total.stoppedCount + each.stoppedCount }), noNumbers);
       return reply(200, {
         game_slug: gameSlug, bench_url: localhostOrigin(ports.bench), network_url: networkOrigin, game_site_url: localhostOrigin(ports.game), rooms_url: issuerUrl,
         players: playersByName().map(apiPlayer), open_players: openPlayerNumbers().map(apiOpenPlayer),
-        rooms: [...roomsTracked].map(([code, room]) => ({ room_code: code, player_count: [...room.sockets].filter((each) => !each.isSpectator).length })),
+        rooms: roomCodes.map((code) => ({ room_code: code, player_count: [...(roomsTracked.get(code)?.sockets ?? [])].filter((each) => !each.isSpectator).length, ...apiNumbers(places[code] ?? noNumbers) })),
+        game_server_copy: numbers
+          ? {
+              copy_number: numbers.copyNumber, started_at: numbers.startedAt, memory_size_bytes: numbers.memorySizeBytes, maximum_memory_size_bytes: numbers.maximumMemorySizeBytes,
+              call_count: copyTotals.callCount, cpu_duration_ms: Math.round(copyTotals.cpuDurationMs * 10) / 10, over_cpu_call_count: copyTotals.overCpuCallCount, stopped_count: copyTotals.stoppedCount,
+              outside_rooms: apiNumbers(places.outside_rooms ?? noNumbers),
+            }
+          : null,
         items: state.items.map((listedItem) => ({ item_name: listedItem.itemName, title: listedItem.title, item_kind: listedItem.itemKind, price_text: listedItem.priceMinorUnits === null || !listedItem.currencyCode ? null : priceText(listedItem.currencyCode, listedItem.priceMinorUnits) })),
       });
     }
-    if (path === "/bench/api/log" && method === "GET") return reply(200, { log_lines: [...logLines] });
+    // What the bench and the game server said: the newest lines, or with new_lines_cursor the ones said since it, oldest first, and only
+    // those with search_text in them when it's given; new_lines_cursor in the answer is where to read on from.
+    if (path === "/bench/api/log" && method === "GET") {
+      const filterNames = ["new_lines_cursor", "search_text", "maximum_line_count"];
+      const unknown = [...url.searchParams.keys()].find((name) => !filterNames.includes(name));
+      if (unknown) return fail(400, "unknown_field", `${unknown} isn't a filter of the log.`, `GET /bench/api/log takes ${filterNames.join(", ")}.`);
+      const cursor = url.searchParams.get("new_lines_cursor");
+      const cursorMatch = cursor === null ? null : /^log_line_(0|[1-9][0-9]{0,15})$/.exec(cursor);
+      if (cursor !== null && !cursorMatch) return fail(400, "bad_new_lines_cursor", "new_lines_cursor isn't one the log gave.", "Give the new_lines_cursor of the log's last answer, or leave it out for the newest lines.");
+      const searchText = url.searchParams.get("search_text") ?? "";
+      if (searchText.length > LOG_LIMITS.maximumSearchTextLength) return fail(400, "bad_search_text", `search_text is over ${LOG_LIMITS.maximumSearchTextLength} characters.`, "Give a shorter piece of the lines to find.");
+      const countText = url.searchParams.get("maximum_line_count");
+      const maximumLineCount = countText === null ? LOG_LIMITS.defaultLineCount : Number(countText);
+      if (!Number.isInteger(maximumLineCount) || maximumLineCount < 1 || maximumLineCount > LOG_LIMITS.maximumLineCount) return fail(400, "bad_maximum_line_count", `maximum_line_count isn't a whole number from 1 to ${LOG_LIMITS.maximumLineCount}.`, `Give how many lines to answer at most, ${LOG_LIMITS.defaultLineCount} unless given.`);
+      const afterNumber = cursorMatch ? Math.min(Number(cursorMatch[1]), loggedLineCount) : null;
+      const firstKeptNumber = loggedLineCount - logLines.length + 1;
+      const found = [];
+      logLines.forEach((text, index) => {
+        const lineNumber = firstKeptNumber + index;
+        if ((afterNumber === null || lineNumber > afterNumber) && matches(searchText, text)) found.push({ lineNumber, text });
+      });
+      const answered = afterNumber === null ? found.slice(-maximumLineCount) : found.slice(0, maximumLineCount);
+      const hasMoreLines = afterNumber !== null && found.length > maximumLineCount;
+      return reply(200, {
+        log_lines: answered.map((line) => line.text),
+        new_lines_cursor: `log_line_${hasMoreLines ? answered.at(-1).lineNumber : loggedLineCount}`,
+        has_more_lines: hasMoreLines,
+        missed_line_count: afterNumber === null ? 0 : Math.max(0, firstKeptNumber - afterNumber - 1),
+      });
+    }
+    // The game server starting again, as it does on Zaisma's rooms: its copy (restart_kind copy: the rooms and their players stay, what it kept in
+    // its own variables is gone, and each room carries on from its state with no onRestored) or its rooms (room: each saved, back through onRestored).
+    if (path === "/bench/api/restarts" && method === "POST") {
+      const unknown = Object.keys(body).find((field) => field !== "restart_kind");
+      if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of a restart.`, "Give restart_kind alone.");
+      if (!["copy", "room"].includes(body.restart_kind)) return fail(400, "bad_restart_kind", "restart_kind isn't copy or room.", "Give copy for a copy of the game server that starts again with its memory gone, or room for rooms that start again through onRestored.");
+      if (!runner) return fail(503, "game_unavailable", "Your game server isn't running.", "Fix what its output says and save the file: it starts again by itself.");
+      if (body.restart_kind === "room") {
+        const roomCount = roomsTracked.size;
+        log("Your game server is starting again, as asked: every room is saved and comes back through onRestored, and players reconnect, as when a room starts again on Zaisma.");
+        await restartRunner();
+        return runner ? reply(200, { restart_kind: "room", room_count: roomCount }) : fail(503, "game_unavailable", "Your game server didn't start again.", "Its output in GET /bench/api/log says why.");
+      }
+      if (!entry()) return fail(409, "no_game_server", "This game has no game server of its own: Zaisma's relay runs its rooms, and keeps nothing a copy could lose.", "Add zaisma-server/index.js or zaisma-server.js, or ask for restart_kind room.");
+      log("Your game server's copy is starting again, as asked.");
+      const answer = await askRunner({ askKind: "copy_restart" });
+      if (!answer) return fail(503, "game_unavailable", "Your game server isn't running.", "Fix what its output says and save the file: it starts again by itself.");
+      if (answer.errorMessage) return fail(500, "game_server_error", answer.errorMessage, "Fix what it says and save the file: the game server starts again by itself.");
+      return reply(200, { restart_kind: "copy", room_count: answer.roomCount });
+    }
     // A room message to one room (room_code) or every room with someone in it, as send_room_message and send_to_every_room send on Zaisma (senderKind "developer").
     if (path === "/bench/api/room-messages" && method === "POST") {
       const roomCode = body.room_code === undefined || body.room_code === null ? null : String(body.room_code).toUpperCase();
-      const answer = await askRunner(body.message ?? null, roomCode);
+      const answer = await askRunner({ askKind: "room_message", message: body.message ?? null, roomCode });
       if (!answer) return fail(503, "game_unavailable", "Your game server isn't running.", "Fix what its output says and save the file: it starts again by itself.");
       if (answer.errorMessage) return fail(400, answer.errorMessage.includes("plain JSON") ? "bad_room_message" : "every_room_send_limit", answer.errorMessage, "Send plain JSON up to 16 KB, at most 10 sends to every room a minute.");
       return reply(200, roomCode ? { is_delivered: answer.isDelivered } : { room_count: answer.roomCount });
@@ -708,9 +805,36 @@ export async function startLocalPlay(givenOptions) {
       });
       return answer.error ? fail(400, answer.error.code, answer.error.message, answer.error.fix) : reply(201, answer);
     }
-    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass)?$/.exec(path);
+    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops)?$/.exec(path);
     if (openMatch) {
       const playerNumber = Number(openMatch[1]);
+      const refused = (error) => (error instanceof BenchInputError ? fail(400, error.code, error.message, error.fix) : Promise.reject(error));
+      // The player's connection and device (local-play-conditions.js): every field left out is as with nothing set.
+      if (openMatch[2] === "/conditions" && method === "PUT") {
+        let conditions;
+        try {
+          conditions = checkedConditions(body);
+        } catch (error) {
+          return refused(error);
+        }
+        conditionsByPlayer.set(playerNumber, conditions);
+        log(`${tabNameOf(playerNumber)} (player ${playerNumber}) plays with ${describeConditions(conditions)}.`);
+        return reply(200, apiOpenPlayer(playerNumber));
+      }
+      // A while with no connection: nothing gets through either way, and new connections wait, until it ends.
+      if (openMatch[2] === "/drops" && method === "POST") {
+        let dropDurationSec;
+        try {
+          dropDurationSec = checkedDropDurationSec(body);
+        } catch (error) {
+          return refused(error);
+        }
+        const endsAtMs = now() + dropDurationSec * 1000;
+        dropEndsAtMsByPlayer.set(playerNumber, endsAtMs);
+        for (const link of linksByPlayer.get(playerNumber) ?? []) link.dropUntil(endsAtMs);
+        log(`${tabNameOf(playerNumber)} (player ${playerNumber}) lost their connection for ${dropDurationSec} s.`);
+        return reply(201, apiOpenPlayer(playerNumber));
+      }
       // A pass for the player, as the game gets one: for a script that joins the game server's rooms itself, over a WebSocket with the game site's Origin.
       if (openMatch[2] && method === "POST") {
         const given = await passFor(asOf(playerNumber), playerNumber);
@@ -1008,6 +1132,15 @@ export async function startLocalPlay(givenOptions) {
     // The player's page: the game page as zaisma.com draws it for them.
     const page = PLAYER_PATH.exec(path);
     if (page && path === `/p/${playerNumber}${game}` && request.method === "GET") {
+      // Opened in a tab of its own, not in the dev page's frame: the player's dev page, which frames this page with Play pressed (into the
+      // room when the link names one) and keeps the player open; the page alone would wait on Play, and the player would close after a minute.
+      if (request.headers["sec-fetch-dest"] === "document") {
+        const rest = new URLSearchParams(url.searchParams);
+        rest.delete("play");
+        rest.delete("player");
+        response.writeHead(302, { Location: `/?player=${playerNumber}${rest.size ? `&${rest}` : ""}`, "Cache-Control": "no-store" });
+        return response.end();
+      }
       const pageUrl = `${game}${url.search}`;
       const soldCategories = [...new Set(state.items.filter((listedItem) => listedItem.priceMinorUnits !== null && listedItem.currencyCode).map((listedItem) => listedItem.itemCategory))];
       const drawn = await glass.playerPage({ places: placesFor(request), gameSlug, gameTitle, pageUrl, account: account ? { id: account.id, username: account.username } : null, purchaseDelivery: state.purchaseDelivery, soldCategories });
@@ -1203,7 +1336,7 @@ export async function startLocalPlay(givenOptions) {
       const roomCode = playerNumber ? roomOfPlayerId(playerIdOf(playerNumber)) : null;
       if (roomCode) lastRoomCodes.set(playerNumber, roomCode);
       const clipRequest = clipRequests.get(playerNumber);
-      return reply(200, { reloadNumber, roomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null });
+      return reply(200, { reloadNumber, roomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
     }
     if (path === "/bench/claim" && request.method === "POST") {
       const given = await readJson(request);
@@ -1345,6 +1478,7 @@ export async function startLocalPlay(givenOptions) {
         }
         if (path === "_zaisma/v1.d.ts") return send(200, "text/plain; charset=utf-8", sdkText("zaisma.d.ts"));
         if (path === "_zaisma/clip.js") return send(200, js, clipScriptSource(benchOrigin));
+        if (path === "_zaisma/device.js") return send(200, js, deviceScriptSource(benchOrigin));
         if (path === "_zaisma/relay.js") return send(200, js, withSetup("__ZAISMA_RELAY__", { rooms: originFor(request, ports.rooms), game: gameSlug, site: benchOrigin, ownRelayHosts: [], fetchEarly: false }, sdkText("relay.js")));
         if (path === "_zaisma/picture.js") return send(200, js, withSetup("__ZAISMA_PICTURE__", { site: benchOrigin }, sdkText("picture.js")));
         if (path === "_zaisma/sound.js") return send(200, js, withSetup("__ZAISMA_SOUND__", { site: benchOrigin }, sdkText("sound.js")));
@@ -1373,7 +1507,7 @@ export async function startLocalPlay(givenOptions) {
       const contentType = TYPES[extname(target).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(target);
       if (contentType.startsWith("text/html")) {
-        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`]);
+        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`]);
         return send(200, contentType, injected);
       }
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");
@@ -1572,10 +1706,29 @@ export async function startLocalPlay(givenOptions) {
     }
     sockets.handleUpgrade(request, socket, head, (client) => proxyRoom(client, match[2], new URL(request.url, "http://rooms").pathname));
   });
+  // A player's conditions apply here, both ways (local-play-conditions.js): the game server hears them as late as they hear it.
   function proxyRoom(client, code, path) {
     const upstream = new WebSocket(`ws://127.0.0.1:${ports.runner}${path}`, { headers: { origin: localhostOrigin(ports.game) } });
-    const seen = { isSpectator: false, playerId: null };
+    const seen = { isSpectator: false, playerId: null, playerNumber: 0 };
     const waiting = [];
+    const toGameServer = new ConditionedLink(() => conditionsOf(seen.playerNumber));
+    const toPlayer = new ConditionedLink(() => conditionsOf(seen.playerNumber));
+    const sizeOf = (received) => (Array.isArray(received) ? received.reduce((sum, part) => sum + part.length, 0) : (received.byteLength ?? received.length ?? 0));
+    /** Whose connection this is, once its hello names their pass: its links join theirs, a drop under way included. */
+    const notePlayer = (playerNumber) => {
+      if (!playerNumber || seen.playerNumber) return;
+      seen.playerNumber = playerNumber;
+      if (!linksByPlayer.has(playerNumber)) linksByPlayer.set(playerNumber, new Set());
+      linksByPlayer.get(playerNumber).add(toGameServer).add(toPlayer);
+      const dropEndsAtMs = dropEndsAtMsByPlayer.get(playerNumber) ?? 0;
+      if (dropEndsAtMs > now()) for (const link of [toGameServer, toPlayer]) link.dropUntil(dropEndsAtMs);
+    };
+    const forgetLinks = () => {
+      toGameServer.close();
+      toPlayer.close();
+      linksByPlayer.get(seen.playerNumber)?.delete(toGameServer);
+      linksByPlayer.get(seen.playerNumber)?.delete(toPlayer);
+    };
     const room = () => roomsTracked.get(code);
     const forget = () => {
       const tracked = room();
@@ -1591,6 +1744,9 @@ export async function startLocalPlay(givenOptions) {
           if (hello?.type === "hello") {
             seen.isSpectator = hello.isSpectator === true;
             seen.playerId = typeof hello.pass === "string" ? (JSON.parse(Buffer.from(hello.pass.split(".")[1] ?? "", "base64url").toString("utf8")).sub ?? null) : null;
+            // The pass says which open player this is; one the bench gave before it started again, the one open player with its ID.
+            const byId = openPlayerNumbers().filter((openNumber) => playerIdOf(openNumber) === seen.playerId);
+            notePlayer(passPlayerNumbers.get(hello.pass) ?? (byId.length === 1 ? byId[0] : 0));
             const made = hello.room ?? {};
             const tracked = roomsTracked.get(code) ?? { sockets: new Set(), isListed: false, name: null, labels: {}, maximumPlayerCount: 100, isOpen: true };
             if (made.isListed === true) tracked.isListed = true;
@@ -1603,8 +1759,10 @@ export async function startLocalPlay(givenOptions) {
           // Not a hello the bench can read: the game server answers it.
         }
       }
-      if (upstream.readyState === WebSocket.OPEN) upstream.send(received, { binary: isBinary });
-      else waiting.push([received, isBinary]);
+      toGameServer.send(sizeOf(received), () => {
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(received, { binary: isBinary });
+        else waiting.push([received, isBinary]);
+      });
     });
     upstream.on("open", () => {
       for (const [received, isBinary] of waiting.splice(0)) upstream.send(received, { binary: isBinary });
@@ -1623,24 +1781,37 @@ export async function startLocalPlay(givenOptions) {
           // Not JSON the bench reads.
         }
       }
-      if (client.readyState === WebSocket.OPEN) client.send(received, { binary: isBinary });
+      toPlayer.send(sizeOf(received), () => {
+        if (client.readyState === WebSocket.OPEN) client.send(received, { binary: isBinary });
+      });
     });
+    // A close comes after what was sent before it, as on a real connection.
     upstream.on("close", (upstreamCloseCode, reason) => {
       forget();
-      if (client.readyState === WebSocket.OPEN) client.close(closeCode(upstreamCloseCode), reason.toString().slice(0, 120));
+      toPlayer.send(0, () => {
+        forgetLinks();
+        if (client.readyState === WebSocket.OPEN) client.close(closeCode(upstreamCloseCode), reason.toString().slice(0, 120));
+      });
     });
     // The game server is starting again: the game hears "busy" and tries again, with its rooms back as they were.
     upstream.on("error", () => {
       forget();
+      forgetLinks();
       if (client.readyState === WebSocket.OPEN) client.close(BUSY_CLOSE_CODE, "busy");
     });
     // A player leaving on purpose (1000, 1001) reaches the game server as leaving, so onLeave runs at once; anything else is a drop.
     client.on("close", (clientCloseCode, reason) => {
       forget();
-      if (clientCloseCode === 1000 || clientCloseCode === 1001) upstream.close(clientCloseCode, reason.toString().slice(0, 120));
-      else upstream.close();
+      toGameServer.send(0, () => {
+        forgetLinks();
+        if (clientCloseCode === 1000 || clientCloseCode === 1001) upstream.close(clientCloseCode, reason.toString().slice(0, 120));
+        else upstream.close();
+      });
     });
-    client.on("error", () => upstream.terminate());
+    client.on("error", () => {
+      forgetLinks();
+      upstream.terminate();
+    });
   }
 
   // --- The game server: the Node runner, as its own process, so a change starts it again with fresh code ---
@@ -1649,14 +1820,17 @@ export async function startLocalPlay(givenOptions) {
   // The bench's sends to rooms waiting for the game server's answer, by their number (askRunner).
   const runnerAsks = new Map();
   let runnerAskCount = 0;
-  /** A send to rooms through the running game server, as the developer API sends: its answer, or null when no game server is running. */
-  function askRunner(message, roomCode) {
+  /**
+   * An ask of the running game server (local-play-runner.js): a room message as the developer API sends one ({ askKind: "room_message", message,
+   * roomCode }), its copy starting again ("copy_restart") or how its calls went ("numbers"). Its answer, or null when no game server is running.
+   */
+  function askRunner(asked, timeoutMs = RUNNER_START_TIMEOUT_MS) {
     if (!runner?.stdin.writable) return Promise.resolve(null);
     const askNumber = ++runnerAskCount;
     return new Promise((resolve) => {
       runnerAsks.set(askNumber, resolve);
-      runner.stdin.write(`${JSON.stringify({ askNumber, message, roomCode })}\n`);
-      setTimeout(() => runnerAsks.delete(askNumber) && resolve(null), RUNNER_START_TIMEOUT_MS).unref?.();
+      runner.stdin.write(`${JSON.stringify({ askNumber, ...asked })}\n`);
+      setTimeout(() => runnerAsks.delete(askNumber) && resolve(null), timeoutMs).unref?.();
     });
   }
   // The game server's source as the running one started with it: a change event with nothing changed (a late or repeated one) starts nothing.
@@ -1678,7 +1852,8 @@ export async function startLocalPlay(givenOptions) {
       }
       const config = { entry: entry(), gameSlug, port: ports.runner, origin: localhostOrigin(ports.game), issuerUrl: roomsAddress(), databaseFile: join(localFolder, "database.sqlite"), roomStateFile: join(localFolder, "room-states.sqlite"), dataFolder: join(gameFolder, "zaisma-server"), developerApiUrl: `${roomsAddress()}/api/dev`, zaismaKey: LOCAL_RUNNER_KEY };
       // --expose-gc: the runner collects garbage before it decides a game server is over its memory (like-zaisma.js).
-      const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--expose-gc", runnerFile, JSON.stringify(config)], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+      // --experimental-vm-modules: each copy of the game server has modules of its own (like-zaisma.js, loadCopy).
+      const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--expose-gc", "--experimental-vm-modules", runnerFile, JSON.stringify(config)], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
       let isReady = false;
       const timeout = setTimeout(() => {
         if (!isReady) {
@@ -1714,17 +1889,6 @@ export async function startLocalPlay(givenOptions) {
         if (!isReady) {
           if (!isClosing) log("Your game server didn't start. Fix what it says above and save the file: it starts again by itself.");
           done(null);
-        } else if (!isClosing && !child.zaismaIsRestarting && code === COPY_STARTED_AGAIN_EXIT_CODE) {
-          // Over its memory: Zaisma's rooms start its copy again by themselves, and so does the bench, unless it keeps going over.
-          const nowMs = Date.now();
-          memoryRestartsAtMs = [...memoryRestartsAtMs.filter((atMs) => nowMs - atMs < MEMORY_RESTART_WINDOW_MS), nowMs];
-          if (memoryRestartsAtMs.length > MEMORY_RESTART_COUNT) {
-            log(`Your game server went over its memory ${memoryRestartsAtMs.length} times in a minute, so the bench stopped starting it again. Fix it and save a game server file to start it again.`);
-            memoryRestartsAtMs = [];
-          } else {
-            log("Your game server is starting again, as Zaisma's rooms start a copy that went over its memory. Here every room is saved and comes back through onRestored, and players reconnect; on Zaisma, players stay and the room carries on from its last state copy, with no onRestored.");
-            void restartRunner();
-          }
         } else if (!isClosing && !child.zaismaIsRestarting) log(`Your game server stopped (exit code ${code}). Save a game server file to start it again.`);
       });
       runnerStartCount++;
@@ -1743,8 +1907,6 @@ export async function startLocalPlay(givenOptions) {
       setTimeout(() => child.kill("SIGKILL"), 10_000).unref();
     });
   }
-  // When the game server went over its memory lately: past MEMORY_RESTART_COUNT in a minute, the bench waits for a fix.
-  let memoryRestartsAtMs = [];
   let restartChain = Promise.resolve();
   const restartRunner = () => {
     restartChain = restartChain.then(async () => {

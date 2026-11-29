@@ -276,6 +276,9 @@ function devScript() {
           lastAskedClipRequestId = answer.clipRequest.requestId;
           recordClip(answer.clipRequest.durationSec, answer.clipRequest.requestId);
         }
+        // How fast this player's device runs the game (PUT /bench/api/open-players/<number>/conditions): the game's frame slows itself to it (_zaisma/device.js).
+        const game = frame.contentDocument?.getElementById("game");
+        if (game?.contentWindow && game.getAttribute("src")) game.contentWindow.postMessage({ kind: "zaisma-bench-device", deviceSpeedPct: answer.deviceSpeedPct }, new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin);
         if (answer.roomCode !== roomCode) {
           roomCode = answer.roomCode;
           // A new tab is a new player (a link to a new tab starts with nothing of this one's), into this room.

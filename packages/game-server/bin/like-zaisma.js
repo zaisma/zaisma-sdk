@@ -8,15 +8,15 @@
 //   held here: Shieldbreak's took 1.3 s on a Mac and started on Zaisma.)
 // - Modules: only the game server's own files, by relative path: no Node modules and no packages left unbundled.
 //
-// CPU here is the time a handler runs before its first await, on this computer: close to what Cloudflare measures, not exact.
-import { registerHooks, isBuiltin } from "node:module";
-import { realpathSync } from "node:fs";
-import { dirname, sep } from "node:path";
+// CPU here is the CPU a handler takes before its first await, on this computer: close to what Cloudflare measures, not exact.
+// It's the game server's own thread's time, never the wall clock, so it holds while several players' tabs share this computer.
+import { isBuiltin } from "node:module";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
-/** The exit code with which the runner asks the bench to start it again at once: its copy went over its memory, as on Zaisma. */
-export const COPY_STARTED_AGAIN_EXIT_CODE = 75;
 /** Handlers whose call starts a room's game server: setup and onRestored, and a real-time room's first tick after either. */
 const START_HANDLER_NAMES = new Set(["setup", "onRestored"]);
 /** What runs in the call that carries a real-time room's next tick, sharing its CPU: its players' input and their views. */
@@ -33,34 +33,64 @@ function threadCpuMs() {
 const OUTSIDE_ROOMS = "outside_rooms";
 
 /**
- * The game server's modules, as Zaisma's rooms have them: zaisma-server/ (or the one zaisma-server.js) and nothing else.
- * An import of anything else from one of them fails as it does there. Called once, before the game server is imported.
+ * A fresh copy of the game server, loaded as Zaisma's rooms load one: its modules are zaisma-server/ (or the one
+ * zaisma-server.js) and nothing else, an import of anything else failing as it does there, a .json file's import giving its
+ * data and a .wasm file's a WebAssembly.Module. Each copy has modules of its own, so what one kept in its variables is gone
+ * in the next, and an old copy's memory is freed once nothing holds it. Needs Node's --experimental-vm-modules.
  */
-export function refuseOutsideModules(entryFile) {
+export async function loadCopy(entryFile) {
   const realEntry = realpathSync(entryFile);
-  const isFolder = realEntry.endsWith(`${sep}index.js`) && dirname(realEntry).endsWith(`${sep}zaisma-server`);
-  const folderUrl = pathToFileURL(dirname(realEntry) + sep).href;
-  const entryUrl = pathToFileURL(realEntry).href;
-  const isGameServerModule = (url) => (isFolder ? url.startsWith(folderUrl) : url === entryUrl);
-  registerHooks({
-    resolve(specifier, resolveContext, nextResolve) {
-      const parentUrl = resolveContext.parentURL;
-      // A .wasm file's module is the runner's own stand-in (loadWasmAsModules), which reads the file with Node's.
-      if (!parentUrl || !isGameServerModule(parentUrl.split("?")[0]) || new URL(parentUrl).pathname.endsWith(".wasm")) return nextResolve(specifier, resolveContext);
-      const parentPath = fileURLToPath(parentUrl.split("?")[0]).slice(dirname(realEntry).length + 1);
-      const isRelative = specifier.startsWith("./") || specifier.startsWith("../");
-      if (isRelative) {
-        const resolved = nextResolve(specifier, resolveContext);
-        if (isGameServerModule(resolved.url.split("?")[0])) return resolved;
+  const folder = dirname(realEntry);
+  const isFolder = realEntry.endsWith(`${sep}index.js`) && folder.endsWith(`${sep}zaisma-server`);
+  const modules = new Map();
+  const isOwn = (path) => (isFolder ? path.startsWith(folder + sep) : path === realEntry);
+  const moduleOf = (path) => {
+    if (modules.has(path)) return modules.get(path);
+    const identifier = pathToFileURL(path).href;
+    const kind = extname(path).toLowerCase();
+    let made;
+    if (kind === ".wasm") made = new vm.SyntheticModule(["default"], function () { this.setExport("default", new WebAssembly.Module(readFileSync(path))); }, { identifier });
+    else if (kind === ".json") made = new vm.SyntheticModule(["default"], function () { this.setExport("default", JSON.parse(readFileSync(path, "utf8"))); }, { identifier });
+    else {
+      made = new vm.SourceTextModule(readFileSync(path, "utf8"), {
+        identifier,
+        initializeImportMeta: (meta) => void (meta.url = identifier),
+        importModuleDynamically: async (specifier) => {
+          const imported = linked(specifier, path);
+          await imported.link(link);
+          await imported.evaluate();
+          return imported;
+        },
+      });
+    }
+    modules.set(path, made);
+    return made;
+  };
+  const linked = (specifier, fromPath) => {
+    const fromName = fromPath.slice(folder.length + 1);
+    const isRelative = specifier.startsWith("./") || specifier.startsWith("../");
+    if (isRelative) {
+      const path = resolve(dirname(fromPath), specifier.split(/[?#]/)[0]);
+      let realPath = null;
+      try {
+        realPath = realpathSync(path);
+      } catch {
+        // Not there: refused below, as Zaisma's rooms refuse a module they don't have.
       }
-      const why = isBuiltin(specifier)
-        ? "Zaisma's rooms run your game server without Node's modules: use what every browser has (fetch, crypto, TextEncoder, setTimeout) and room.readDataFile for files"
-        : isRelative
-          ? `only the game server's own files load on Zaisma's rooms (${isFolder ? "zaisma-server/" : "the one zaisma-server.js"})`
-          : "packages from npm aren't installed on Zaisma's rooms: bundle them into the game server (npx esbuild server.ts --format=esm --bundle --outfile=zaisma-server.js)";
-      throw new Error(`No such module "${specifier}", imported from ${parentPath}: ${why}.`);
-    },
-  });
+      if (realPath && isOwn(realPath)) return moduleOf(realPath);
+    }
+    const why = isBuiltin(specifier)
+      ? "Zaisma's rooms run your game server without Node's modules: use what every browser has (fetch, crypto, TextEncoder, setTimeout) and room.readDataFile for files"
+      : isRelative
+        ? `only the game server's own files load on Zaisma's rooms (${isFolder ? "zaisma-server/" : "the one zaisma-server.js"})`
+        : "packages from npm aren't installed on Zaisma's rooms: bundle them into the game server (npx esbuild server.ts --format=esm --bundle --outfile=zaisma-server.js)";
+    throw new Error(`No such module "${specifier}", imported from ${fromName}: ${why}.`);
+  };
+  const link = (specifier, referencing) => linked(specifier, fileURLToPath(referencing.identifier));
+  const entry = moduleOf(realEntry);
+  await entry.link(link);
+  await entry.evaluate();
+  return entry.namespace.default;
 }
 
 /** The WebAssembly memories the game server made or got from its modules, which Node counts in no figure of its own. */
@@ -133,9 +163,10 @@ export function memoryBaselineBytes() {
 /**
  * The game server with each handler timed against Zaisma's CPU, per room: print gets each line its logs would have
  * (level and text), and onStart is told after each start, when its memory is worth a look. A room whose game server
- * goes past its limits ends as on Zaisma, with what its players are told there.
+ * goes past its limits ends as on Zaisma, with what its players are told there. Each place's calls are counted for the
+ * bench's numbers: the answer's NUMBERS function gives them, and its MARK_STARTING one makes a state's next tick a start's.
  */
-export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowMs = () => Date.now(), elapsedMs = () => performance.now(), cpuMs = threadCpuMs }) {
+export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowMs = () => Date.now(), cpuMs = threadCpuMs }) {
   const isRealTime = gameServer.ticksPerSec !== undefined;
   /** How long a call's worth of ticks lasts: a group also closes by time, for a real-time room with no onTick. */
   const tickGroupDurationMs = isRealTime ? (GROUPED_TICK_COUNT * 1000) / gameServer.ticksPerSec : 0;
@@ -144,7 +175,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
   /** States whose next tick is a start's (setup or onRestored gave or had them). */
   const startingStates = new WeakSet();
   const placeOf = (key) => {
-    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, room: null });
+    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, room: null, numbers: emptyNumbers() });
     return places.get(key);
   };
   const roomOf = (handlerArguments) => handlerArguments.find((given) => given !== null && typeof given === "object" && typeof given.roomCode === "string" && typeof given.end === "function") ?? null;
@@ -161,6 +192,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     const atMs = nowMs();
     place.overBudgetAtMs = place.overBudgetAtMs.filter((earlierAtMs) => atMs - earlierAtMs < OVER_BUDGET_WINDOW_MS);
     place.overBudgetAtMs.push(atMs);
+    place.numbers.overCpuCallCount++;
     if (place.overBudgetAtMs.length < OVER_BUDGET_CALL_COUNT || !room || place.hasEnded) return;
     print("error", overBudgetText(place.overBudgetAtMs.length));
     place.overBudgetAtMs = [];
@@ -168,6 +200,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
   };
   const stopped = (place, room) => {
     print("error", `Zaisma: ${CALL_STOPPED_TEXT}`);
+    place.numbers.stoppedCount++;
     if (++place.failureCount >= FAILURE_COUNT && room && !place.hasEnded) end(place, room);
   };
   /** One call's CPU against what Zaisma gives it. */
@@ -175,6 +208,13 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     const room = roomOf(handlerArguments);
     const place = placeOf(room ? room.roomCode : OUTSIDE_ROOMS);
     if (room && !READ_ONLY_HANDLER_NAMES.has(handlerName)) place.room = room;
+    const numbers = place.numbers;
+    numbers.callCount++;
+    numbers.cpuDurationMs += durationMs;
+    if (durationMs > numbers.slowestCallCpuDurationMs) {
+      numbers.slowestCallCpuDurationMs = durationMs;
+      numbers.slowestCallHandlerName = handlerName;
+    }
     if (place.hasEnded) return;
     if (isStartCall) {
       if (durationMs > GAME_SERVER_LIMITS.maximumStartCpuDurationMs) stopped(place, room);
@@ -218,19 +258,18 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
       const isStartTick = name === "onTick" && state !== null && typeof state === "object" && startingStates.has(state);
       if (isStartTick) startingStates.delete(state);
       const isStart = START_HANDLER_NAMES.has(name);
-      const startedAtMs = elapsedMs();
       const cpuStartedAtMs = cpuMs();
       let answer;
       try {
         answer = given.apply(gameServer, handlerArguments);
       } catch (error) {
-        measured(name, handlerArguments, isStart || isStartTick, elapsedMs() - startedAtMs);
+        measured(name, handlerArguments, isStart || isStartTick, cpuMs() - cpuStartedAtMs);
         throw error;
       }
       // A start often awaits its data files before it builds from them: its CPU counts until it settles (other rooms' calls
       // meanwhile count too, which only errs high on a budget of seconds). Any other call counts until its first await.
       if ((isStart || isStartTick) && answer && typeof answer.then === "function") answer.then(() => measured(name, handlerArguments, true, cpuMs() - cpuStartedAtMs), () => {});
-      else measured(name, handlerArguments, isStart || isStartTick, elapsedMs() - startedAtMs);
+      else measured(name, handlerArguments, isStart || isStartTick, cpuMs() - cpuStartedAtMs);
       if (isStart) {
         const noteStarting = (state) => {
           if (state !== null && typeof state === "object") startingStates.add(state);
@@ -248,5 +287,22 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
       return answer;
     };
   }
+  Object.defineProperty(held, NUMBERS, { value: () => new Map([...places].map(([key, place]) => [key, { ...place.numbers }])) });
+  Object.defineProperty(held, MARK_STARTING, {
+    value: (state) => {
+      if (state !== null && typeof state === "object") startingStates.add(state);
+    },
+  });
   return held;
+}
+
+/** How a held game server's calls went, by room code (OUTSIDE_ROOMS for requests, schedules and webhooks): see heldToZaismaLimits. */
+export const NUMBERS = Symbol("numbers");
+/** Makes a state's next tick a start's, as a real-time room's first tick in a fresh copy is on Zaisma: see heldToZaismaLimits. */
+export const MARK_STARTING = Symbol("markStarting");
+export { OUTSIDE_ROOMS };
+
+/** A place's calls: how many, their CPU, the slowest and its handler, those past their CPU and those stopped. */
+export function emptyNumbers() {
+  return { callCount: 0, cpuDurationMs: 0, slowestCallCpuDurationMs: 0, slowestCallHandlerName: null, overCpuCallCount: 0, stoppedCount: 0 };
 }

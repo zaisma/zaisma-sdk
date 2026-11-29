@@ -13,7 +13,7 @@ This skill is the workflow. The references beside it hold the details; open one 
 
 Every step goes through Zaisma's MCP at `https://zaisma.com/mcp`: connect it in the AI tool and sign in, or send an API key (made on zaisma.com/account) as `Authorization: Bearer <key>`. The same calls are a REST API at `https://zaisma.com/api/dev` (`references/developer-api.md`). Bigger builds go through the upload command, `npx @zaisma/cli`, with `ZAISMA_KEY` set to an API key.
 
-`get_access` says what the key can do and what the account has earned. Until the beta, only accounts Zaisma adds can make, upload and publish games: the others get `publishing_not_open`.
+`get_access` says what the key can do and what the account has earned. Any account can make, upload and publish games.
 
 The MCP also serves this skill and its references as resources (`zaisma://skill`, `zaisma://sdk`, `zaisma://errors` and the rest), and three prompts: `make_game`, `publish_game` and `fix_problem`.
 

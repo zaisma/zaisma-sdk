@@ -88,7 +88,6 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `too_many_games` | 403 | The account holds as many games that no players play as it can. |
 | `account_banned` | 403 | Zaisma banned the account's developer side, or the whole account: only get_access, list_games and export_game work, and for a whole-account ban nothing does. |
 | `account_paused` | 403 | A person at Zaisma needs to look at the account: until then it can't make, upload or publish games, or post on the forum. |
-| `publishing_not_open` | 403 | Until the beta, only accounts Zaisma adds can make, upload and publish games. |
 | `bad_title` | 400 | A game's, topic's or precedent's title is empty or too long. |
 | `fake_reward_words` | 400 | A game's title or description promises a fake reward: another platform's currency or something of real value, like free Robux, V-Bucks, gift cards or cash. |
 | `title_names_zaisma` | 400 | A game's title holds the whole word Zaisma, which only Zaisma's own games can use. |
@@ -510,7 +509,7 @@ No AI reads an upload. Every version passes Zaisma's fixed checks and the sandbo
 - **What a person looks at:** known abuse images (matched and reported as the law requires), another developer's files, a code file too big to read in one go, and a scan that didn't finish.
 - **What goes by player reports:** everything no check can see for free and at once, like pictures, typed chat, a game asking for personal details, or lifelike gore. The content rules are the same either way.
 - **What watches after publishing:** players' reports, and Zaisma's watchers, which flag a game for a person to look at and change nothing by themselves: a game server on free hosting using far more time than its players explain, players' devices working unusually hard while the game is open, and plays with no real people behind them. For the second, Zaisma adds a small script to every game page that counts, where the browser says (Chrome and Edge), the seconds the game is on screen and the seconds of them the device's processor is under heavy load; only those two numbers leave the game's frame, added up per game and day.
-- **Zaisma's own lists wait for a new developer's game:** a listed game plays from its link and tester links at once, and Zaisma's home, browsing and search show it once it has had 10 real players and been live 3 days with no upheld report in the last 3. An established developer's game (`get_access` standing), and one from a developer Zaisma let publish before the beta, shows at once. `is_waiting_for_zaisma_lists` on the game says which.
+- **Zaisma's own lists wait for a new developer's game:** a listed game plays from its link and tester links at once, and Zaisma's home, browsing and search show it once it has had 10 real players and been live 3 days with no upheld report in the last 3. An established developer's game (`get_access` standing), and one from a developer Zaisma let publish before publishing opened to every account, shows at once. `is_waiting_for_zaisma_lists` on the game says which.
 - **When a live game breaks, roll back first, then fix:** publishing the last version that worked is instant; then publish the fix.
 
 ## Holds and takedowns
@@ -652,7 +651,7 @@ Make an API key on Developer settings (zaisma.com/dashboard/settings, under Keys
 
 An AI app that connects by signing in (claude.ai, ChatGPT, any MCP client that can't send a header) gets a connection, made on one Zaisma page: "Connect Claude to your games" says where you go back to, offers Full on all your games with no end date, and Change opens the same choices as a key (a level or a choice per area, which games, an end date). Continue needs a tap on your passkey, as making a key does; every sign-in asks, with no remembered yes. A connection is listed with your keys on the account page and in `list_api_keys` (`kind: "connected_app"`, with `connected_app_host`), is held to what you chose exactly as a key is, lasts until you remove it or its end date, works only at `/mcp`, and can never make keys. Connecting the same app again replaces its old connection. Any account can have up to 10 connected apps, counted apart from its 10 keys.
 
-Until the beta, only accounts Zaisma adds can make, upload and publish games. For everyone else, making a game (`POST /games`), sending files (`POST /games/:slug/uploads`, `PUT /files/:sha256` and the parts calls), making a version and publishing one answer `publishing_not_open` (403), from the dashboard, the MCP and the upload command alike; everything else works. `GET /access` says whether your account can, as `can_publish`. Publishing opens to every account when the beta opens.
+Any account can make, upload and publish games, from the dashboard, the MCP and the upload command alike. Every version passes Zaisma's fixed checks before anyone else can play it (see The fixed checks are the review), a new developer's listed game waits a little for Zaisma's own lists, and links to other sites wait for the account's standing (below).
 
 ### Standing
 
@@ -711,7 +710,7 @@ Every call is checked before any of it runs, in this order: the key's access, wh
 | --- | --- |
 | `GET /whats-on` | What the home's window shows right now: `event` and up to 3 `cards` (MCP `get_whats_on`) |
 | `GET /playing-now` | Everyone playing on Zaisma right now: `playing_now_player_count` and the `busiest_games`. See Who's playing on Zaisma. |
-| `GET /access` | What the key you called with can do: `{ "access": { api_key_name, api_key_ends_at, access_level, area_access, game_slugs, piece_fetch_mode }, "can_publish", "banned_at", "ban_scope", "credit_balance_cents", "plan" }`. `can_publish` is whether your account can make, upload and publish games, which until the beta only accounts Zaisma adds can. `banned_at` and `ban_scope` (`developer` or `whole_account`) say when and how far Zaisma banned the account, or are `null` (see Bans). `credit_balance_cents` is your hosting credit, or `null` when the key can't read it (`credit_access` `none`, or a key limited to some games). `plan` is `free` or `pro` (see Zaisma Pro). `standing` is what the account has earned and what each power needs (see Standing), and `next_steps` offers `top_up_credit` and `connect_stripe_account` while a card or Stripe account would open links to other sites. `area_access` has every area's choice, whatever the level; `game_slugs` is `null` for every game you have and will make. From the dashboard's session, `api_key_name` is `null` and access is full. |
+| `GET /access` | What the key you called with can do: `{ "access": { api_key_name, api_key_ends_at, access_level, area_access, game_slugs, piece_fetch_mode }, "banned_at", "ban_scope", "credit_balance_cents", "plan" }`. `banned_at` and `ban_scope` (`developer` or `whole_account`) say when and how far Zaisma banned the account, or are `null` (see Bans). `credit_balance_cents` is your hosting credit, or `null` when the key can't read it (`credit_access` `none`, or a key limited to some games). `plan` is `free` or `pro` (see Zaisma Pro). `standing` is what the account has earned and what each power needs (see Standing), and `next_steps` offers `top_up_credit` and `connect_stripe_account` while a card or Stripe account would open links to other sites. `area_access` has every area's choice, whatever the level; `game_slugs` is `null` for every game you have and will make. From the dashboard's session, `api_key_name` is `null` and access is full. |
 
 ### Your account's activity
 
@@ -2021,7 +2020,7 @@ Where developers publish, share and rate **pieces**: what games are made from an
 | `GET /pieces/:piece_name/versions/:piece_version/file` | One file's bytes, by `path`, as a download. Held to the key's `piece_fetch_mode` |
 | `GET /pieces/:piece_name/versions/:piece_version/file-text` | One text file whole, up to 256 KB, by `path`: `{ name, piece_version, path, text }`. Held to the key's `piece_fetch_mode` (MCP `read_piece_file`) |
 
-A piece's calls belong to your whole account, so a key limited to some games makes only `GET /marketplace`. Publishing needs `version_access` `publish` and, until the beta, an account Zaisma added (`publishing_not_open`).
+A piece's calls belong to your whole account, so a key limited to some games makes only `GET /marketplace`. Publishing needs `version_access` `publish`.
 
 ## Uploading versions
 

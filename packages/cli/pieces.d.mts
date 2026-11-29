@@ -85,6 +85,12 @@ export interface UpdateAnswer extends Brought {
   updated_library: ShownLibrary | null;
   earlier_piece_version: string | null;
   earlier_library_version: string | null;
+  /** Where the piece came from before this update; its updated_piece's source_kind is where it comes from now. */
+  earlier_source_kind: SourceKind;
+  /** What moved to another source: the piece itself, and what it brought when it moved to a published source at the same version. */
+  moved_sources: { name: string; earlier_source_kind: SourceKind; source_kind: SourceKind }[];
+  /** What it brought that stayed where it was, and why: not at that version there, other files there, or changed by hand. */
+  unmoved_sources: { name: string; source_kind: SourceKind; unmoved_reason: "not_found" | "files_differ" | "edited" }[];
 }
 export interface RemoveAnswer {
   is_dry_run: boolean;
@@ -94,9 +100,13 @@ export interface RemoveAnswer {
   import_map: ImportMap;
 }
 export interface NewerAnswer {
-  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; held_back_by_names: string[] }[];
-  newer_libraries: { name: string; library_version: string; newest_library_version: string; newest_accepted_library_version: string | null; held_back_by_names: string[] }[];
-  unchecked_names: string[];
+  /** Each with source_kind: where it came from, and so where it was looked up. */
+  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; held_back_by_names: string[]; source_kind: SourceKind }[];
+  newer_libraries: { name: string; library_version: string; newest_library_version: string; newest_accepted_library_version: string | null; held_back_by_names: string[]; source_kind: SourceKind }[];
+  /** Pieces and libraries looked up where they came from, with nothing newer there. */
+  up_to_date_pieces: { name: string; source_kind: SourceKind }[];
+  /** Pieces and libraries not looked up: from a folder or a .tgz (not_published), from the marketplace with no key (key_needed), or gone from where they came from (not_found). */
+  unchecked_pieces: { name: string; source_kind: SourceKind; unchecked_reason: "not_published" | "key_needed" | "not_found" }[];
 }
 export interface PieceCheckProblem {
   code: string;
@@ -171,5 +181,7 @@ export declare function listPieces(gameFolder: string): Promise<PiecesList>;
 export declare function addPiece(gameFolder: string, source: string, options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;
 export declare function updatePiece(gameFolder: string, name: string, options?: { versionRange?: string; source?: string | null; isDiscardingEdits?: boolean; isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<UpdateAnswer>;
 export declare function removePiece(gameFolder: string, name: string, options?: { isDiscardingEdits?: boolean; isDryRun?: boolean }): Promise<RemoveAnswer>;
+/** Where a source kind is, as a line says it: "a folder", "a .tgz", "npm", "Zaisma's marketplace". */
+export declare const placeName: (sourceKind: SourceKind) => string;
 export declare function newerPieces(gameFolder: string, options?: { marketplace?: MarketplaceReader | null }): Promise<NewerAnswer>;
 export declare function checkPiece(pieceFolder: string, options?: { isFixing?: boolean }): Promise<PieceCheckAnswer>;

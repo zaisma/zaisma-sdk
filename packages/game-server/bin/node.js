@@ -26,7 +26,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
 import { checkedStartServerOptions, dataFilesFrom, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
@@ -318,6 +318,11 @@ export function startServer(options) {
         verifyReceipt: receiptClaims,
         purchaseHandling,
         roomReach: roomReachFrom(code),
+        // Only the local bench plays version updates (POST /bench/api/version-updates); on your own server these do nothing, as on Zaisma's docs.
+        applyVersionUpdate: () => benchVersions.switchRoom(code),
+        noteWalkAway: (player, reason) =>
+          console.log(reason === "idle" ? `Room ${code}: ${player.name} didn't answer "Still there?" in time, so they're away (idle). Join with idleTimeoutSec or idleCheckEnabled: false for players who don't press keys.` : `Room ${code}: ${player.name}'s game was hidden too long, so they're away (hidden).`),
+        applyAvailableVersion: (versionAvailable) => benchVersions.switchRoom(code, versionAvailable),
         // delivery reaches a fast-lane socket, which sends latest-only ones as datagrams; ws doesn't read it.
         send: (id, text, delivery) => sockets.get(id)?.send(text, { delivery }),
         sendBytes: (id, frame, delivery) => sockets.get(id)?.send(frame, { binary: true, delivery }),
@@ -350,7 +355,7 @@ export function startServer(options) {
       },
       // As in Zaisma's rooms: a room that ticks, or a turn-based one that had players in its match, comes back with its state and
       // onRestored, its match's players away until they reconnect; a turn-based room nobody was in comes back with its state and its room settings alone.
-      saved ? { state: saved.state, room: saved.savedRoom, ...(definition.ticksPerSec || saved.matchPlayers?.length || toldRestore ? { restoreInfo: restoreInfoOf(saved.savedAtMs, Date.now(), null, saved.isSavedEmpty, toldRestore), lostPlayers: saved.matchPlayers } : {}) } : { start },
+      saved ? { state: saved.state, room: saved.savedRoom, ...(definition.ticksPerSec || saved.matchPlayers?.length || toldRestore || benchVersions.switchedFrom.has(code) ? { restoreInfo: restoreInfoOf(saved.savedAtMs, Date.now(), benchVersions.takeSwitchedFrom(code), saved.isSavedEmpty, toldRestore), lostPlayers: saved.matchPlayers } : {}) } : { start },
     );
     if (saved) core.savedAtMs = saved.savedAtMs;
     // passes: each player's checked pass, newest, for the blocks and friendships between them (passesHaveBlockBetween, passesAreFriends);
@@ -628,6 +633,62 @@ export function startServer(options) {
     }
   }
 
+  /**
+   * Version updates as Zaisma plays them, for the local bench only: the bench's version number goes up, rooms hear it ("now": a notice,
+   * onVersionUpdate, the switch; "next_match": onVersionAvailable), and a room that switches saves, tells its players, closes their
+   * connections as Zaisma does (4004) and comes back from its save through onRestored with savedVersionId, on the same files.
+   */
+  const benchIdleOffPlayerIds = new Set();
+  const benchVersions = {
+    /** Rooms that switched, by code, with the version that saved them, for their onRestored. */
+    switchedFrom: new Map(),
+    versionNumber: 1,
+    versionIdOf: (versionNumber) => `bench_version_${versionNumber}`,
+    isOn: false,
+    takeSwitchedFrom(code) {
+      const versionId = this.switchedFrom.get(code) ?? null;
+      this.switchedFrom.delete(code);
+      return versionId;
+    },
+    publish(matchUpdateMode, isReloading) {
+      this.isOn = true;
+      const savedVersionId = this.versionIdOf(this.versionNumber);
+      this.versionNumber++;
+      const versionId = this.versionIdOf(this.versionNumber);
+      let roomCount = 0;
+      for (const [code, room] of rooms) {
+        if (room.core.ended) continue;
+        roomCount++;
+        room.benchVersionId ??= savedVersionId;
+        if (matchUpdateMode === "next_match") {
+          room.core.tellVersionAvailable({ versionId, isReloading });
+          continue;
+        }
+        const isHeld = typeof definition.onVersionUpdate === "function";
+        const appliesAtMs = Date.now() + (isHeld ? ROOM_LIMITS.maximumVersionUpdateDelaySec : ROOM_LIMITS.defaultVersionUpdateDelaySec) * 1000;
+        room.core.startVersionUpdate({ versionId, appliesAt: new Date(appliesAtMs).toISOString(), isReloading }, isHeld);
+        clearTimeout(room.versionUpdateTimer);
+        room.versionUpdateTimer = setTimeout(() => this.switchRoom(code), appliesAtMs - Date.now());
+        room.versionUpdateTimer.unref?.();
+      }
+      return { versionId, roomCount };
+    },
+    switchRoom(code, versionAvailable) {
+      const room = rooms.get(code);
+      if (!this.isOn || !room || room.core.ended || !roomStates) return;
+      clearTimeout(room.versionUpdateTimer);
+      if (versionAvailable && !room.core.versionUpdate) room.core.startVersionUpdate({ ...versionAvailable, appliesAt: new Date().toISOString() }, false);
+      if (!room.core.versionUpdate) return;
+      room.core.tellVersionUpdateNow();
+      saveRoom(code, room);
+      this.switchedFrom.set(code, room.benchVersionId ?? this.versionIdOf(1));
+      stopTimers(room);
+      rooms.delete(code);
+      for (const ws of room.sockets.values()) ws.close(VERSION_UPDATE_CLOSE_CODE, "Updating");
+      console.log(`Room ${code} switched to ${room.core.versionUpdate.versionId}: its players reconnect${room.core.versionUpdate.isReloading ? ", their games reloading," : ""} and it carries on from its save through onRestored.`);
+    },
+  };
+
   // Check on every room's players: connections that stopped answering, idle and hidden players, held seats that ran out.
   let roomStatesSweptAtMs = 0;
   const sweeper = setInterval(() => {
@@ -717,6 +778,8 @@ export function startServer(options) {
       if (checked.code) return refuse(checked.code, checked.message);
       const { player, claims } = checked;
       clearTimeout(helloTimer);
+      // The bench's scripted players (opened through its API) don't press keys: "Still there?" stays off for them unless their game asks for it.
+      if (benchIdleOffPlayerIds.has(player.id) && made.clientIdle && made.clientIdle.idleCheckEnabled === undefined) made.clientIdle.idleCheckEnabled = false;
       // A spectator watches a match: one with nobody in it isn't running, and a spectator never starts one.
       if (isSpectator && !(rooms.get(code)?.core.players.size > 0)) return refuse("room_not_running");
       const room = roomFor(code);
@@ -817,6 +880,10 @@ export function startServer(options) {
   Object.defineProperty(running, LOCAL_BENCH_ROOM_MESSAGE, { value: (message, roomCode) => (roomCode ? developerReach.sendToRoom(roomCode, message) : developerReach.sendToEveryRoom(message, null)) });
   // Its rooms' states, which the runner copies and puts back as Zaisma's rooms do when a copy of the game server starts again.
   Object.defineProperty(running, LOCAL_BENCH_ROOMS, { value: rooms });
+  // Players the bench's API opened, for scripts: their idle check stays off unless their game turns it on.
+  Object.defineProperty(running, LOCAL_BENCH_IDLE_OFF, { value: (playerId) => (benchIdleOffPlayerIds.size < 1000 ? benchIdleOffPlayerIds.add(playerId) : null) });
+  // A version published on the bench (POST /bench/api/version-updates): local-play-runner.js reaches it.
+  Object.defineProperty(running, LOCAL_BENCH_VERSION_UPDATE, { value: (matchUpdateMode, isReloading) => benchVersions.publish(matchUpdateMode, isReloading) });
   return running;
 }
 
@@ -824,6 +891,10 @@ export function startServer(options) {
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 /** Where the local bench's runner finds the rooms (code to { core }), for their states: never part of what startServer answers. */
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
+/** Where the local bench's runner publishes a version to the rooms: never part of what startServer answers. */
+const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
+/** Where the local bench's runner names a scripted player, whose idle check stays off: never part of what startServer answers. */
+const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 
 /** A saved state's key: its JSON, who was in the match and whether the room is kept, since any of them changing is worth a save. */
 /** Whether a room's labels hold every label given (null: every room does). */

@@ -15,7 +15,7 @@
 // drawn behind. Things that step together (a world of bodies many players push) are all run ahead and run again
 // together, so what two players do to one body meets in one place. The core (sync.js) carries the bits.
 import { bitCountFor } from "./bits.js";
-import { createStateRing, createStreamClock } from "./timing.js";
+import { createStateRing, createStreamClockFromSettings } from "./timing.js";
 import { SHARED_ID_PATTERN, jsonSizeBytes, refuse } from "./wire.js";
 
 /** Changes of a thing kept where it's simulated: its history, for going back to a step and for judging a hit by what a player saw. */
@@ -48,6 +48,11 @@ const OTHERS_SMOOTHING_FACTOR_NUMBER = 2.5;
 const DRAWN_WITH_EASING_SEC = 0.12;
 /** A correction smaller than this isn't told: it's the rounding of numbers on their trip. */
 const MINIMUM_TOLD_CORRECTION_NUMBER = 1e-4;
+/** What a step said happened (emit), kept for the game server's own code to take, at most: the oldest go first. */
+const MAXIMUM_KEPT_EMITTED_COUNT = 4096;
+/** How much later than its own step a player's input may be judged, when a stall made it late: past this it's judged at this. */
+const MAXIMUM_LATE_VIEW_DURATION_SEC = 0.1;
+const EMITTED_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 
 const NO_BASELINE_TICK_INDEX = -1;
 const DECLARED_BASELINE_TICK_INDEX = -2;
@@ -75,6 +80,8 @@ export function checkSharedId(sharedId, field) {
  * its shape's steps, so every place that ran the same inputs holds the very same state.
  */
 export function createObjectAdaptor({ stepEntity = null, stepWorld = null, drawnWith = null, idleInput }) {
+  // The states and inputs a step gets are the core's own, filled again every step: a step changes them in place (or
+  // answers a new state) and never keeps them.
   const held = new Map();
   /** The world as the game's own functions read it outside a step. */
   const worldView = {
@@ -89,7 +96,7 @@ export function createObjectAdaptor({ stepEntity = null, stepWorld = null, drawn
     drawnWith: drawnWith ? (entityId) => drawnWith(entityId, worldView) : undefined,
     isStateOnSteps: true,
     add(entityInfo, state) {
-      held.set(entityInfo.id, { id: entityInfo.id, entityKindName: entityInfo.entityKindName, controllerPlayerId: entityInfo.controllerPlayerId, entityData: entityInfo.entityData ?? null, state: { ...state } });
+      held.set(entityInfo.id, { id: entityInfo.id, entityKindName: entityInfo.entityKindName, controllerPlayerId: entityInfo.controllerPlayerId, entityData: entityInfo.entityData ?? null, state });
     },
     remove(entityId) {
       held.delete(entityId);
@@ -97,22 +104,29 @@ export function createObjectAdaptor({ stepEntity = null, stepWorld = null, drawn
     read: (entityId) => held.get(entityId)?.state ?? null,
     write(entityId, state) {
       const entry = held.get(entityId);
-      if (entry) entry.state = { ...state };
+      if (entry) entry.state = state;
     },
     step(stepContext) {
       if (stepWorld) {
         stepWorld(
           { ...worldView, input: (entityId) => stepContext.inputOf(entityId) ?? { ...idleInput } },
-          { tickIndex: stepContext.tickIndex, tickDurationSec: stepContext.tickDurationSec, isReplay: stepContext.isReplay, isInCharge: stepContext.isInCharge },
+          { tickIndex: stepContext.tickIndex, tickDurationSec: stepContext.tickDurationSec, isReplay: stepContext.isReplay, isInCharge: stepContext.isInCharge, emit: stepContext.emit },
         );
         return;
       }
       for (const entityId of stepContext.entityIds ?? [...held.keys()]) {
         const entry = held.get(entityId);
         if (!entry) continue;
-        const copy = { ...entry.state };
-        const answered = stepEntity(copy, { ...(stepContext.inputOf(entityId) ?? idleInput) }, { entityId, entityKindName: entry.entityKindName, tickIndex: stepContext.tickIndex, tickDurationSec: stepContext.tickDurationSec, isReplay: stepContext.isReplay });
-        entry.state = answered === undefined ? copy : answered;
+        const answered = stepEntity(entry.state, stepContext.inputOf(entityId) ?? { ...idleInput }, {
+          entityId,
+          entityKindName: entry.entityKindName,
+          tickIndex: stepContext.tickIndex,
+          tickDurationSec: stepContext.tickDurationSec,
+          isReplay: stepContext.isReplay,
+          isInCharge: stepContext.isInChargeOf(entityId),
+          emit: (eventName, payload) => stepContext.emit(eventName, payload, { entityId }),
+        });
+        if (answered !== undefined && answered !== null) entry.state = answered;
       }
     },
   };
@@ -136,6 +150,13 @@ export function createSimulationRuntime(definition, place) {
   const isRoomTable = place.isServer || place.authorityKind === "server" || definition.relayAuthorityKind === "host";
   const myTableKey = isRoomTable ? "room" : place.myPlayerId;
   const listeners = { added: new Set(), removed: new Set() };
+  /** The clock a sender's things are drawn on: the place's own, shared by every kind, or this kind's own where the place keeps none. */
+  const ownClocks = new Map();
+  const clockFor = (tableKey) => {
+    if (place.clockFor) return place.clockFor(tableKey);
+    if (!ownClocks.has(tableKey)) ownClocks.set(tableKey, createStreamClockFromSettings(place.ticksPerSec, place.settings));
+    return ownClocks.get(tableKey);
+  };
 
   /** Every thing this place knows, by id. */
   const entitiesById = new Map();
@@ -156,12 +177,19 @@ export function createSimulationRuntime(definition, place) {
   let hasUrgentNews = false;
   let isMirrorDue = false;
   let lastSweptTickIndex = 0;
+  /** Whether this place's newest step has had its snapshot sent yet: a change made before it goes out with it. */
+  let isSnapshotOfTickSent = true;
+  /** What steps said happened, where this place runs them for the first time: kept for takeEmitted, and told. */
+  const keptEmitted = [];
+  const emittedListeners = new Set();
+  const eventNames = definition.eventNames ?? null;
 
   // ---- This player's own input ----
   const ownInput = inputShape ? { current: inputShape.defaults(), ring: createStateRing(inputShape.slotCount, INPUT_RING_TICK_COUNT), acknowledgedTickIndex: -1, changedTickIndex: -1, hasUnsent: false, viewDrawnTickNumber: null, viewDelayTickNumber: 0 } : null;
 
   const tableOf = (tableKey) => {
-    if (!tables.has(tableKey)) tables.set(tableKey, { tableKey, entities: [], clock: createStreamClock({ ticksPerSec: place.ticksPerSec, minimumDelayMs: place.settings.get("minimumInterpolationDelayMs") }), lastSnapshotTickIndex: null, isConfirming: false, wordAheadTickNumber: null });
+    // A sender's things are drawn on one clock, whichever kind they are: what a player sees of everyone else is one moment.
+    if (!tables.has(tableKey)) tables.set(tableKey, { tableKey, entities: [], clock: clockFor(tableKey), lastSnapshotTickIndex: null, isConfirming: false, wordAheadTickNumber: null });
     return tables.get(tableKey);
   };
   const isRoomAuthority = () => place.isServer || (place.authorityKind === "host" && !place.isSpectator && place.authorityPlayerId() === place.myPlayerId);
@@ -175,8 +203,13 @@ export function createSimulationRuntime(definition, place) {
   const telling = (eventName, entityId) => {
     for (const listener of [...listeners[eventName]]) listener(entityId);
   };
+  /** A simulation the game opened already (to look around before joining), for the kind to take instead of opening one. */
+  let offeredSimulation = null;
   const openAdaptor = () => {
-    if (!adaptor) adaptor = definition.open({ tickDurationSec, ticksPerSec: place.ticksPerSec, isServer: place.isServer, settings: place.settings });
+    if (!adaptor) {
+      adaptor = offeredSimulation ?? definition.open({ tickDurationSec, ticksPerSec: place.ticksPerSec, isServer: place.isServer, settings: place.settings, room: place.room ?? null });
+      offeredSimulation = null;
+    }
     return adaptor;
   };
   const isSimulated = (entity) => entity.mode !== "interpolated" && !entity.isRemoved;
@@ -206,6 +239,8 @@ export function createSimulationRuntime(definition, place) {
       previousSlots: new Int32Array(shape.slotCount),
       declaredSlots: null,
       version: 1,
+      /** Raised only when a field everyone gets changes: a view that isn't the thing's own player's is sent nothing for the rest. */
+      publicVersion: 1,
       resetCount: 0,
       isResting: false,
       isRemoved: false,
@@ -216,6 +251,9 @@ export function createSimulationRuntime(definition, place) {
       receivedTickIndex: null,
       changedTickIndex: -1,
       inputSlots: entityKind.hasInput && inputShape ? Int32Array.from(idleInputSlots) : null,
+      /** The objects a step gets, filled again every step. */
+      stepValue: null,
+      inputValue: null,
       botInput: null,
       correction: {},
     };
@@ -272,6 +310,7 @@ export function createSimulationRuntime(definition, place) {
     if (isDeclared) {
       entity.declaredSlots = Int32Array.from(entity.slots);
       entity.version = 0;
+      entity.publicVersion = 0;
     }
     table.entities[slotIndex] = entity;
     entitiesById.set(entityId, entity);
@@ -325,6 +364,7 @@ export function createSimulationRuntime(definition, place) {
         entity.shape.toSlots(declared.state, entity.slots);
         entity.declaredSlots = Int32Array.from(entity.slots);
         entity.version = 0;
+        entity.publicVersion = 0;
         table.entities.push(entity);
         entitiesById.set(entity.id, entity);
         applyMode(entity);
@@ -396,9 +436,13 @@ export function createSimulationRuntime(definition, place) {
     let isChanged = isResting !== entity.isResting || Boolean(entity.hasInputNews);
     entity.hasInputNews = false;
     for (let index = 0; index < scratch.length; index += 1) if (scratch[index] !== entity.slots[index]) isChanged = true;
-    if (adaptor.isStateOnSteps) adaptor.write(entity.id, entity.shape.fromSlots(scratch), { isResting, isTeleport: false });
+    if (adaptor.isStateOnSteps) {
+      entity.stepValue = entity.shape.fromSlots(scratch, 0, adaptor.isReusingStates === false ? null : entity.stepValue);
+      adaptor.write(entity.id, entity.stepValue, { isResting, isTeleport: false });
+    }
     if (!isChanged) return;
     for (let index = 0; index < scratch.length; index += 1) if (scratch[index] !== entity.slots[index]) entity.changedTickIndex = tickIndex;
+    if (isResting !== entity.isResting || !entity.shape.isPublicSame(scratch, 0, entity.slots, 0)) entity.publicVersion += 1;
     entity.slots.set(scratch);
     entity.isResting = isResting;
     entity.version += 1;
@@ -412,62 +456,92 @@ export function createSimulationRuntime(definition, place) {
       inputBuffers.set(playerId, {
         ring: createStateRing(inputShape.slotCount, INPUT_BUFFER_TICK_COUNT),
         newestTickIndex: -1,
-        viewDelayTickNumbers: new Float32Array(INPUT_BUFFER_TICK_COUNT),
+        /** For each step's input, the step (with its fraction) its player was drawing everyone else at when they made it. */
+        viewTickNumbers: new Float64Array(INPUT_BUFFER_TICK_COUNT),
         heldInputTickIndex: -1,
         heldSlots: Int32Array.from(idleInputSlots),
         heldTickCount: 0,
         carriedPressNames: [],
-        viewDelayTickNumber: 0,
+        /** What the player was drawing when they made a late press that's carried to the next step. */
+        carriedViewTickNumber: null,
+        /** The input this step took, and the step: every thing the player moves takes the same one. */
+        takenTickIndex: null,
+        takenSlots: Int32Array.from(idleInputSlots),
+        /** What the player was drawing when they made the input taken now, and the step that input was made for. */
+        viewTickNumber: null,
+        viewInputTickIndex: null,
       });
     }
     return inputBuffers.get(playerId);
   }
 
-  /** The input a player's thing takes at a step: theirs for that step when it came in time, else their last a little longer, else none. A press that came late is never lost. */
+  /**
+   * The input a player's things take at a step: theirs for that step when it came in time, else their last a little
+   * longer, else none (but fields that hold keep their last). A press that came late is never lost. It's worked out
+   * once a step: every thing the player moves takes the same input (a walker and the cart they pull, a driver and
+   * their car).
+   */
   function takeBufferedInput(playerId, tickIndex, entity) {
     const buffer = bufferOf(playerId);
-    const firstIndex = buffer.ring.firstIndexAt(tickIndex);
-    let input;
-    if (firstIndex >= 0) {
-      input = inputShape.fromSlots(buffer.ring.slots, firstIndex);
-      buffer.heldSlots.set(buffer.ring.slots.subarray(firstIndex, firstIndex + inputShape.slotCount));
-      buffer.heldInputTickIndex = tickIndex;
-      buffer.heldTickCount = 0;
-      buffer.isStopped = false;
-      // How far behind this step the player was seeing everyone else when they made this input.
-      buffer.viewDelayTickNumber = buffer.viewDelayTickNumbers[tickIndex % INPUT_BUFFER_TICK_COUNT];
-    } else {
-      // None for this step. What they held carries on: for a moment whatever it does, and after that only while it
-      // moves nothing (a player standing with their view turned says nothing more, and stays as they are). A thing
-      // still moving on an input nobody has confirmed for that long is a player whose connection stalled: it's
-      // given none until they're heard again.
-      buffer.heldTickCount += 1;
-      if (buffer.heldTickCount > INPUT_HOLD_DURATION_SEC * place.ticksPerSec && entity.changedTickIndex >= tickIndex - 1) buffer.isStopped = true;
-      input = buffer.isStopped ? { ...idleInput } : inputShape.fromSlots(buffer.heldSlots);
-      for (const name of inputShape.pressNames) input[name] = false;
-    }
-    if (buffer.carriedPressNames.length) {
-      for (const name of buffer.carriedPressNames) input[name] = true;
+    if (buffer.takenTickIndex !== tickIndex) {
+      buffer.takenTickIndex = tickIndex;
+      const firstIndex = buffer.ring.firstIndexAt(tickIndex);
+      if (firstIndex >= 0) {
+        buffer.takenSlots.set(buffer.ring.slots.subarray(firstIndex, firstIndex + inputShape.slotCount));
+        buffer.heldSlots.set(buffer.takenSlots);
+        buffer.heldInputTickIndex = tickIndex;
+        buffer.heldTickCount = 0;
+        buffer.isStopped = false;
+        buffer.viewTickNumber = buffer.viewTickNumbers[tickIndex % INPUT_BUFFER_TICK_COUNT];
+        buffer.viewInputTickIndex = tickIndex;
+      } else {
+        // None for this step. What they held carries on: for a moment whatever it does, and after that only while it
+        // moves nothing (a player standing with their view turned says nothing more, and stays as they are). A thing
+        // still moving on an input nobody has confirmed for that long is a player whose connection stalled: it's
+        // given none until they're heard again, but what holds (where they aim) stays as it was.
+        buffer.heldTickCount += 1;
+        if (buffer.heldTickCount > INPUT_HOLD_DURATION_SEC * place.ticksPerSec && entity.changedTickIndex >= tickIndex - 1) buffer.isStopped = true;
+        if (buffer.isStopped) inputShape.toSlots(inputShape.idleFrom(buffer.heldSlots), buffer.takenSlots);
+        else buffer.takenSlots.set(buffer.heldSlots);
+        // What they're drawing moves on with time while they hold.
+        if (buffer.viewTickNumber !== null) {
+          buffer.viewTickNumber += 1;
+          buffer.viewInputTickIndex = tickIndex;
+        }
+      }
+      buffer.pressedNames = buffer.carriedPressNames;
       buffer.carriedPressNames = [];
+      if (buffer.pressedNames.length && buffer.carriedViewTickNumber !== null) {
+        // A late press is judged by what its player saw when they pressed.
+        buffer.viewTickNumber = buffer.carriedViewTickNumber.viewTickNumber;
+        buffer.viewInputTickIndex = buffer.carriedViewTickNumber.inputTickIndex;
+      }
+      buffer.carriedViewTickNumber = null;
     }
+    entity.inputValue = inputShape.fromSlots(buffer.takenSlots, 0, entity.inputValue);
+    let input = entity.inputValue;
+    if (buffer.heldInputTickIndex !== tickIndex) for (const name of inputShape.pressNames) input[name] = false;
+    for (const name of buffer.pressedNames) input[name] = true;
     if (place.hasHandlers("beforeInput")) {
       const answered = place.ask("beforeInput", input, { kindName: definition.name, entityId: entity.id, playerId, roomState: place.roomState() });
-      input = answered === null ? { ...idleInput } : inputShape.settle(answered);
+      input = answered === null ? inputShape.idleFrom(buffer.heldSlots) : inputShape.settle(answered);
     }
     return input;
   }
 
   /** This player's own input at a step, from what was set when the step first ran. */
-  function ownInputAt(tickIndex) {
+  function ownInputAt(tickIndex, entity) {
     const firstIndex = ownInput.ring.firstIndexAt(tickIndex);
-    return firstIndex >= 0 ? inputShape.fromSlots(ownInput.ring.slots, firstIndex) : { ...idleInput };
+    if (firstIndex < 0) return { ...idleInput };
+    entity.inputValue = inputShape.fromSlots(ownInput.ring.slots, firstIndex, entity.inputValue);
+    return entity.inputValue;
   }
 
   /** The input each thing takes at a step, by who moves it. */
   function inputFor(entity, tickIndex) {
     if (!entity.entityKind.hasInput || !inputShape) return null;
     let input;
-    if (entity.controllerPlayerId !== null && entity.controllerPlayerId === place.myPlayerId) input = ownInputAt(tickIndex);
+    if (entity.controllerPlayerId !== null && entity.controllerPlayerId === place.myPlayerId) input = ownInputAt(tickIndex, entity);
     else if (entity.mode === "authority") {
       if (entity.controllerPlayerId !== null) input = takeBufferedInput(entity.controllerPlayerId, tickIndex, entity);
       else {
@@ -476,7 +550,8 @@ export function createSimulationRuntime(definition, place) {
       }
     } else {
       // Someone else's, run ahead: their last known input carries on, without its presses.
-      input = inputShape.fromSlots(entity.inputSlots);
+      entity.inputValue = inputShape.fromSlots(entity.inputSlots, 0, entity.inputValue);
+      input = entity.inputValue;
       for (const name of inputShape.pressNames) input[name] = false;
       return input;
     }
@@ -506,15 +581,33 @@ export function createSimulationRuntime(definition, place) {
       entity.previousSlots.set(entity.slots);
     }
     if (!stepped.length) return;
+    const told = [];
     adaptor.step({
       tickIndex,
       tickDurationSec,
       isReplay,
       isInCharge: place.isServer || (isRoomTable && isRoomAuthority()),
+      isInChargeOf: (entityId) => entitiesById.get(entityId)?.mode === "authority",
       entityIds: definition.isIndependent ? stepped.map((entity) => entity.id) : null,
       inputOf: (entityId) => inputs.get(entityId) ?? null,
+      // What happened in this step (a shot, a hit, a jump), said where it's run for the first time: never on a replay.
+      emit(eventName, payload = null, emitOptions = undefined) {
+        if (typeof eventName !== "string" || !EMITTED_NAME_PATTERN.test(eventName) || (eventNames && !eventNames.includes(eventName))) refuse("unknown_event", `A step emitted ${JSON.stringify(eventName)}, which isn't one of the kind's eventNames.`, "eventName", eventNames ? `Use one of: ${eventNames.join(", ")}; or add it to the kind's eventNames, in the game and on its game server.` : "Give the kind eventNames: the closed list of what its steps emit, lowercase words joined by underscores.");
+        if (isReplay) return;
+        const entityId = emitOptions?.entityId ?? null;
+        const playerId = entityId === null ? null : (entitiesById.get(entityId)?.controllerPlayerId ?? null);
+        told.push({ kindName: definition.name, entityId, eventName, payload, tickIndex, playerId, viewTickNumber: playerId !== null && place.isServer ? runtime.viewTickNumber(playerId) : null, isReplay: false });
+      },
     });
     for (const entity of stepped) takeState(entity, tickIndex);
+    for (const emitted of told) {
+      if (place.isServer) {
+        keptEmitted.push(emitted);
+        if (keptEmitted.length > MAXIMUM_KEPT_EMITTED_COUNT) keptEmitted.shift();
+      }
+      for (const listener of [...emittedListeners]) listener(emitted);
+      if (place.hasHandlers("emitted")) place.tell("emitted", emitted);
+    }
   }
 
   // ---- Views: what each one this place speaks to is known to have ----
@@ -619,7 +712,7 @@ export function createSimulationRuntime(definition, place) {
           recordCode = RECORD_REMOVED_CODE;
           kindView.priorityNumbers[slotIndex] += 4;
         } else {
-          if (knownCode === KNOWN_CODE && kindView.acknowledgedVersionNumbers[slotIndex] === entity.version) continue;
+          if (knownCode === KNOWN_CODE && kindView.acknowledgedVersionNumbers[slotIndex] === versionFor(entity, viewerPlayerId)) continue;
           recordCode = knownCode === KNOWN_CODE ? RECORD_CHANGES_CODE : RECORD_IDENTITY_CODE;
           kindView.priorityNumbers[slotIndex] += priorityNumber;
         }
@@ -683,17 +776,26 @@ export function createSimulationRuntime(definition, place) {
         }
         writer.flag(entity.isResting);
         writer.bits(entity.resetCount, 2);
+        const isOwnerView = isOwnerViewOf(entity, viewerPlayerId);
+        // A kind with fields only a thing's own player gets says which this record is, so it's read right even by a side that can't place it.
+        if (entity.shape.hasOwnFields) writer.flag(isOwnerView);
         if (recordCode === RECORD_CHANGES_CODE) {
           writer.smallCount(baseTickIndex === DECLARED_BASELINE_TICK_INDEX ? 0 : tickIndex - baseTickIndex + 1);
-          entity.shape.writeChanges(writer, entity.slots, 0, baseSlots, baseFirstIndex);
-        } else entity.shape.writeWhole(writer, entity.slots, 0);
+          entity.shape.writeChanges(writer, entity.slots, 0, baseSlots, baseFirstIndex, isOwnerView);
+        } else entity.shape.writeWhole(writer, entity.slots, 0, isOwnerView);
         if (entity.entityKind.hasInput && definition.isInputShared) inputShape.writeWhole(writer, entity.inputSlots, 0);
       }
-      if (isReliable) acknowledgeRecord(kindView, slotIndex, entity.version, kindView.sentCounts[slotIndex], entity.spawnNumber, recordCode, tickIndex);
-      else sentRecords.push(slotIndex, entity.version, kindView.sentCounts[slotIndex], entity.spawnNumber, recordCode);
+      const sentVersionNumber = versionFor(entity, viewerPlayerId);
+      if (isReliable) acknowledgeRecord(kindView, slotIndex, sentVersionNumber, kindView.sentCounts[slotIndex], entity.spawnNumber, recordCode, tickIndex);
+      else sentRecords.push(slotIndex, sentVersionNumber, kindView.sentCounts[slotIndex], entity.spawnNumber, recordCode);
     }
     return records.length;
   }
+
+  /** Whether a viewer is a thing's own player, who's sent every field: anyone else is sent only those everyone gets. */
+  const isOwnerViewOf = (entity, viewerPlayerId) => viewerPlayerId !== null && entity.controllerPlayerId === viewerPlayerId;
+  /** The version a viewer has to be told of: every change for the thing's own player, the changes everyone gets for anyone else. */
+  const versionFor = (entity, viewerPlayerId) => (entity.shape.hasOwnFields && !isOwnerViewOf(entity, viewerPlayerId) ? entity.publicVersion : entity.version);
 
   /** Frees the slots of removed things that every view has heard of. A declared thing's mark stays: late joiners must hear too. */
   function sweepRemoved(tickIndex) {
@@ -734,6 +836,12 @@ export function createSimulationRuntime(definition, place) {
     let entity = entitiesById.get(entityId) ?? null;
     if (displaced && displaced !== entity) forgetReceived(displaced);
     if (entity && (entity.entityKind !== entityKind || (entity.mode === "authority" && isAuthorityOf({ ...entity, tableKey: table.tableKey, controllerPlayerId })))) return null;
+    if (entity && entity.tableKey === table.tableKey && entity.slotIndex !== slotIndex && table.entities[entity.slotIndex] === entity) {
+      // The same id in another slot of the same sender: it removed one thing and added another under that id. The old
+      // one goes, with what it was made of, and the new one starts from what's said of it.
+      forgetReceived(entity);
+      entity = null;
+    }
     if (entity) {
       orphans.delete(entity);
       // The same thing, now said by someone else (a new host): it carries on from where it's drawn.
@@ -796,6 +904,7 @@ export function createSimulationRuntime(definition, place) {
       }
       const isResting = reader.flag();
       const resetCount = reader.bits(2);
+      const isOwnerView = entityKind.shape.hasOwnFields ? reader.flag() : true;
       const scratch = scratchOf(entityKind.shape);
       let isRead = true;
       if (recordCode === RECORD_CHANGES_CODE) {
@@ -812,8 +921,8 @@ export function createSimulationRuntime(definition, place) {
             }
           }
         }
-        isRead = entityKind.shape.readChanges(reader, scratch, 0, baseSlots, baseFirstIndex);
-      } else entityKind.shape.readWhole(reader, scratch, 0);
+        isRead = entityKind.shape.readChanges(reader, scratch, 0, baseSlots, baseFirstIndex, isOwnerView);
+      } else entityKind.shape.readWhole(reader, scratch, 0, isOwnerView);
       const inputScratch = entityKind.hasInput && definition.isInputShared ? scratchOf(inputShape) : null;
       if (inputScratch) inputShape.readWhole(reader, inputScratch, 0);
       if (!reader.isWhole) return false;
@@ -1068,7 +1177,10 @@ export function createSimulationRuntime(definition, place) {
     ownInput.hasUnsent = false;
   }
 
-  /** Reads a player's inputs up to their step senderTickIndex, keeping each new one for its step. Answers false when the bits aren't whole. */
+  /**
+   * Reads a player's inputs up to their step senderTickIndex, keeping each new one for its step. viewDelayTickNumber
+   * is how far behind their newest input's step they were drawing everyone else. Answers false when the bits aren't whole.
+   */
   function readInputs(playerId, reader, senderTickIndex, viewDelayTickNumber) {
     const inputCount = reader.bits(5);
     const buffer = bufferOf(playerId);
@@ -1087,7 +1199,11 @@ export function createSimulationRuntime(definition, place) {
       if (inputTickIndex <= steppedTickIndex) {
         // Too late for its step: what it holds carries on from now, and a press in it still counts, at the next step.
         const late = inputShape.fromSlots(scratch);
-        for (const name of inputShape.pressNames) if (late[name] && !buffer.carriedPressNames.includes(name)) buffer.carriedPressNames.push(name);
+        for (const name of inputShape.pressNames) {
+          if (!late[name] || buffer.carriedPressNames.includes(name)) continue;
+          buffer.carriedPressNames.push(name);
+          buffer.carriedViewTickNumber ??= { viewTickNumber: inputTickIndex - viewDelayTickNumber, inputTickIndex };
+        }
         buffer.heldSlots.set(scratch);
         buffer.heldInputTickIndex = inputTickIndex;
         buffer.heldTickCount = 0;
@@ -1095,7 +1211,7 @@ export function createSimulationRuntime(definition, place) {
         continue;
       }
       buffer.ring.push(inputTickIndex, scratch, 0);
-      buffer.viewDelayTickNumbers[inputTickIndex % INPUT_BUFFER_TICK_COUNT] = viewDelayTickNumber;
+      buffer.viewTickNumbers[inputTickIndex % INPUT_BUFFER_TICK_COUNT] = inputTickIndex - viewDelayTickNumber;
     }
     return true;
   }
@@ -1162,9 +1278,11 @@ export function createSimulationRuntime(definition, place) {
 
   /** Sets a thing's state from outside a step: by the game's own code where this place is the word. */
   function setState(entity, changes, isTeleport) {
-    const next = { ...entity.shape.fromSlots(entity.slots), ...changes };
+    const next = entity.shape.merged(entity.shape.fromSlots(entity.slots), changes);
+    const before = Int32Array.from(entity.slots);
     entity.shape.toSlots(next, entity.slots);
     entity.version += 1;
+    if (!entity.shape.isPublicSame(before, 0, entity.slots, 0) || isTeleport) entity.publicVersion += 1;
     entity.isMirrorStale = true;
     isMirrorDue = true;
     if (isTeleport) {
@@ -1175,8 +1293,9 @@ export function createSimulationRuntime(definition, place) {
     if (entity.isInAdaptor) {
       adaptor.write(entity.id, entity.shape.fromSlots(entity.slots), { isResting: false, isTeleport });
       entity.isResting = false;
-      // It's so from the next step on: a snapshot of this step may already have gone, and what that said must stay what this step was.
-      entity.local.push((currentTickIndex ?? -1) + 1, entity.slots, 0, flagsNumberOf(false, entity.resetCount));
+      // Before this step's snapshot has gone (a game server's own tick), it's what this step ends as. After, it's so from the
+      // next step on: what a snapshot already said must stay what its step was.
+      entity.local.push((currentTickIndex ?? -1) + (isSnapshotOfTickSent ? 1 : 0), entity.slots, 0, flagsNumberOf(false, entity.resetCount));
     }
   }
 
@@ -1231,6 +1350,7 @@ export function createSimulationRuntime(definition, place) {
     /** One fixed step here: this player's input is taken for it, and everything this place simulates moves. */
     localTick(tickIndex) {
       currentTickIndex = tickIndex;
+      isSnapshotOfTickSent = !place.isServer;
       if (ownInput && !place.isServer && !place.isSpectator) {
         const slots = inputShape.toSlots(ownInput.current, scratchOf(inputShape));
         const firstIndex = ownInput.ring.entryCount ? ownInput.ring.firstIndexOf(ownInput.ring.entryCount - 1) : -1;
@@ -1243,7 +1363,8 @@ export function createSimulationRuntime(definition, place) {
         ownInput.ring.push(tickIndex, slots, 0);
         for (const name of inputShape.pressNames) ownInput.current[name] = false;
         // What the player saw of everyone else when they last set their input (now, when they haven't since the last step): how far behind this step that was.
-        const drawnTickNumber = ownInput.viewDrawnTickNumber ?? (definition.isIndependent ? (tables.get("room")?.clock.drawnTickNumber(place.nowMs()) ?? null) : null);
+        const roomClock = place.authorityKind === "server" || definition.relayAuthorityKind === "host" ? clockFor("room") : null;
+        const drawnTickNumber = ownInput.viewDrawnTickNumber ?? (definition.isIndependent && roomClock?.hasArrivals ? roomClock.drawnTickNumber(place.nowMs()) : null);
         ownInput.viewDelayTickNumber = drawnTickNumber === null ? 0 : Math.max(tickIndex - drawnTickNumber, 0);
         ownInput.viewDrawnTickNumber = null;
       }
@@ -1400,6 +1521,29 @@ export function createSimulationRuntime(definition, place) {
       adaptor?.close?.();
     },
 
+    /** Takes a simulation the game already opened, before anything is added to it. */
+    offerSimulation(simulation) {
+      offeredSimulation = simulation;
+    },
+    /** This step's snapshot has gone (or there's none to wait for): a change made now is so from the next step on. */
+    noteSnapshotSent() {
+      isSnapshotOfTickSent = true;
+    },
+    /** What steps said happened since this was last asked, oldest first: on a game server, for its own tick. */
+    takeEmitted() {
+      return keptEmitted.splice(0, keptEmitted.length);
+    },
+    /** Hears what steps say happened, where they're run for the first time. Answers a function that stops it. */
+    onEmitted(listener) {
+      emittedListeners.add(listener);
+      return () => emittedListeners.delete(listener);
+    },
+    /** The step of the newest snapshot this place holds for a thing it follows, or null for one it's the word on. */
+    newestTickIndex(entity) {
+      if (entity.mode === "authority") return null;
+      return tables.get(entity.tableKey)?.lastSnapshotTickIndex ?? entity.receivedTickIndex ?? null;
+    },
+
     // -- What the kinds build their calls from --
     entitiesById,
     kindByName,
@@ -1422,9 +1566,10 @@ export function createSimulationRuntime(definition, place) {
     removeOwn,
     setState,
     /** Sets this player's input from now on: only the fields given change, and a press counts once, at the next step. */
-    setOwnInput(input) {
+    setOwnInput(input, viewTickNumber) {
       for (const [name, given] of Object.entries(inputShape.held(input, "input"))) ownInput.current[name] = inputShape.pressNames.includes(name) ? ownInput.current[name] || given : given;
-      if (definition.isIndependent) ownInput.viewDrawnTickNumber = tables.get("room")?.clock.drawnTickNumber(place.nowMs()) ?? null;
+      if (viewTickNumber !== undefined) ownInput.viewDrawnTickNumber = viewTickNumber;
+      else if (definition.isIndependent && place.authorityKind === "server" && clockFor("room").hasArrivals) ownInput.viewDrawnTickNumber = clockFor("room").drawnTickNumber(place.nowMs());
     },
     /** A bot's input from now on, where this place moves it. */
     setBotInput(entity, input) {
@@ -1463,9 +1608,12 @@ export function createSimulationRuntime(definition, place) {
     viewTickNumber(playerId) {
       const nowTickIndex = currentTickIndex ?? 0;
       const buffer = inputBuffers.get(playerId);
-      if (!buffer) return nowTickIndex;
+      if (!buffer || buffer.viewTickNumber === null) return nowTickIndex;
+      // The rewind is counted from the step the input was made for, so the time it waited here doesn't use it up; an
+      // input a stall made late may be judged a little later than its own step, never more.
       const maximumRewindTickNumber = (place.settings.get("maximumRewindMs") / 1000) * place.ticksPerSec;
-      return nowTickIndex - Math.min(Math.max(buffer.viewDelayTickNumber, 0), maximumRewindTickNumber);
+      const lateTickNumber = Math.min(Math.max(nowTickIndex - buffer.viewInputTickIndex, 0), MAXIMUM_LATE_VIEW_DURATION_SEC * place.ticksPerSec);
+      return Math.min(Math.max(buffer.viewTickNumber, nowTickIndex - lateTickNumber - maximumRewindTickNumber), nowTickIndex);
     },
     /** How far behind this player's newest input's step everyone else's things were drawn when they made it, in steps: sent with inputs, for judging hits. */
     viewDelayTickNumber: () => ownInput?.viewDelayTickNumber ?? 0,
@@ -1476,8 +1624,8 @@ export function createSimulationRuntime(definition, place) {
       return () => listeners[eventName].delete(listener);
     },
     /** A setting changed while playing: it reaches what's already made. */
-    settingChanged(name, newValue) {
-      if (name === "minimumInterpolationDelayMs") for (const table of tables.values()) table.clock.minimumDelayMs = newValue;
+    settingChanged(name) {
+      if (!place.clockFor) for (const clock of ownClocks.values()) clock.applySettings(place.settings);
     },
   };
   return runtime;

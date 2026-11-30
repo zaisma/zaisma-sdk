@@ -10,5 +10,6 @@ startPhysicsEngine(engineModule);
 
 export const physicsKind = physicsKindFrom(worldKind);
 export { definePhysicsWorld } from "./declare.js";
-export { FEEL_NAMES } from "./feel.js";
+export { defineCharacterKind, stickVehicleControls, walkStep, walkingCharacters, wishOf } from "./characters.js";
+export { physicsEngine } from "./engine.js";
 export { PieceError } from "../piece/index.js";

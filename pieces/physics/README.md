@@ -1,128 +1,129 @@
 # @zaisma/physics
 
-Physics that works as it's added, alone and online. One world of **bodies** (the floor, the walls, the furniture) and **characters** that walk, jump, push, grab, carry and throw in it. How the world behaves is one setting, **feel**: `realistic`, `cartoony`, or `floppy`, the loose blend of physics party games.
+Physics that works as it's added, alone and online, for every kind of game: a shooter's arena, a valley you farm, a race, a fort you build, a room you move furniture in. One world of **bodies**, **ground**, **joints**, **vehicles** and **characters**, and every player sees it the same.
 
 ```
 npx @zaisma/cli pieces add @zaisma/physics
 ```
 
-It brings the online core ([`@zaisma/net`](../net)) with it. The engine under it is [Rapier](https://rapier.rs), shipped inside the piece: about 0.6 MB as Zaisma serves it.
+It brings the online core ([`@zaisma/net`](../net)) with it. The engine under it is [Rapier](https://rapier.rs), shipped inside the piece: about 0.6 MB as Zaisma serves it. Party characters that grab, carry and throw are a piece on top of it, [`@zaisma/physics-party`](../physics-party).
+
+Version 2 makes the world a foundation. A game on 1.x keeps working and moves when it chooses: its characters and the `feel` setting are now `@zaisma/physics-party`'s.
 
 ## A world
 
-A world is data, in a file of its own:
+A world is data, in a file of its own, the same in a game and on its game server:
 
 ```js
 // world.js
 import { definePhysicsWorld } from "./pieces/@zaisma/physics/world.js";
 
-export const livingRoom = definePhysicsWorld({
+export const valley = definePhysicsWorld({
   bodies: [
-    { id: "floor", motionKind: "fixed", positionM: { x: 0, y: -0.5, z: 0 }, shapes: [{ shapeKind: "box", sizeM: { x: 30, y: 1, z: 30 } }] },
-    { id: "sofa", positionM: { x: 3, y: 0.4, z: 0 }, massKg: 60, shapes: [{ shapeKind: "box", sizeM: { x: 2.4, y: 0.8, z: 0.9 } }] },
-    { id: "lamp", positionM: { x: -2, y: 0.8, z: 1 }, massKg: 4, shapes: [{ shapeKind: "cylinder", radiusM: 0.15, heightM: 1.6 }] },
+    { id: "ground", motionKind: "fixed", shapes: [{ shapeKind: "heightfield", dataPath: "levels/valley.heights", rowCount: 1501, columnCount: 1501, cellSizeM: 1 }] },
+    { id: "gate", positionM: { x: 40, y: 1, z: 0 }, massKg: 30, shapes: [{ shapeKind: "box", sizeM: { x: 2, y: 2, z: 0.1 } }] },
+    { id: "lift", motionKind: "kinematic", positionM: { x: 0, y: 0, z: 20 }, shapes: [{ shapeKind: "box", sizeM: { x: 3, y: 0.2, z: 3 } }] },
+    { id: "car:1", bodyKindName: "car", positionM: { x: 10, y: 2, z: 0 } },
   ],
-  startPositionsM: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 2 }],
+  bodyKinds: { car: { massKg: 900, shapes: [{ shapeKind: "box", sizeM: { x: 1.8, y: 0.6, z: 4 } }], collisionLayerName: "vehicle", wheels: [/* positionM, radiusM, isSteered, isDriven */], seats: [{ positionM: { x: -0.4, y: 0.3, z: 0 } }] } },
+  joints: [{ id: "gate:hinge", jointKind: "hinge", bodyId: "gate", anchorM: { x: -1, y: 0, z: 0 }, otherAnchorM: { x: 39, y: 1, z: 0 }, axis: { x: 0, y: 1, z: 0 } }],
+  collisionLayers: { world: { touches: ["world", "body", "character", "vehicle"] }, body: { touches: ["world", "body", "character", "vehicle"] }, character: { touches: ["world", "body"] }, vehicle: { touches: ["world", "body", "vehicle"] } },
+  startPositionsM: [{ x: 0, y: 2, z: 0 }],
 });
 ```
 
-A body is `moving` (physics moves it, and characters push, grab and carry it) or `fixed` (the world that never moves), and is made of shapes: `box`, `ball`, `capsule`, `cylinder`, `hull` (the simple shape round some points) and, for the fixed world, `mesh` (a level's ground and walls as they are). Metres, kilograms, +Y up.
+- **Bodies** are `moving` (physics moves them), `kinematic` (the game moves them: lifts, doors on rails, platforms) or `fixed`, made of shapes: `box`, `ball`, `capsule`, `cylinder`, `hull`, and for the fixed world `mesh` and `heightfield`. Metres, kilograms, +Y up. `setBody(id, { motionKind })` parks one or lets it go.
+- **Ground for a big map:** a heightfield or a mesh too big to write inline is read from a data file (`dataPath`, formats in `data.js`): `loadPhysicsData(world)` in a game, `readDataFile` where the world opens on a game server. Only the ground near something that moves is laid, so a 1,500 m valley costs what the few hundred metres around its players cost. `keepGroundNear(pointM)` keeps it laid where a camera or a query looks.
+- **Joints:** `fixed`, `ball`, `hinge`, `slider`, `spring` and `rope`, between two bodies, a body and a character, or a body and the world, with limits; declared, or added and let go while playing.
+- **Vehicles:** a body with `wheels` and `vehicle` drives on ray-cast wheels: suspension, engine, brakes, steering. Whoever sits in seat 0 drives it from their input (`vehicleControls`, by default the stick and `isBraking`); others ride along.
+- **Collision layers:** named, each saying what it touches, and changed while playing (`setBody`, `setCharacter`): how a ghost passes walls, or a thing goes out of play.
+- **Queries:** `castRay`, `castBall` and `overlapBall`, answering whose body or character, where, and the surface's normal.
 
-Bodies that are alike, and bodies added while playing, are made from the world's `bodyKinds`:
+## Characters
+
+A world's characters move by a **character kind**. The piece's own (`walkingCharacters`, the default) walks, runs, steps up ledges, holds to slopes it can climb and jumps; a game's own kind is its rules, on the same tools:
 
 ```js
-definePhysicsWorld({
-  bodyKinds: { crate: { massKg: 8, shapes: [{ shapeKind: "box", sizeM: { x: 0.6, y: 0.6, z: 0.6 } }] } },
-  bodies: [{ id: "crate:1", bodyKindName: "crate", positionM: { x: 1, y: 0.3, z: 0 } }],
+import { defineCharacterKind, walkStep } from "./pieces/@zaisma/physics/index.js";
+
+export const soldiers = defineCharacterKind({
+  name: "soldier",
+  stateFields: [{ name: "fuelPct", valueKind: "number", minimumNumber: 0, maximumNumber: 100, stepSizeNumber: 0.1, defaultValue: 100 }],
+  inputFields: [
+    { name: "moveX", valueKind: "number", minimumNumber: -1, maximumNumber: 1, stepSizeNumber: 0.01 },
+    { name: "moveY", valueKind: "number", minimumNumber: -1, maximumNumber: 1, stepSizeNumber: 0.01 },
+    { name: "viewYawRad", valueKind: "angle", idleMode: "hold" },
+    { name: "isBoosting", valueKind: "boolean" },
+  ],
+  step(character, input, stepContext) {
+    if (input.isBoosting && character.own.fuelPct > 0) {
+      character.velocity.y = Math.max(character.velocity.y, 3);
+      character.own.fuelPct -= 50 * stepContext.tickDurationSec;
+    }
+    walkStep(character, input, stepContext);   // or stepContext.moveAndSlide(character, movedM) for movement of its own
+  },
 });
-physics.addBody({ id: "crate:2", bodyKindName: "crate", positionM: { x: 0, y: 4, z: 0 } });   // where the world is run
 ```
 
-Every player's game has the world's declaration, so a body added while playing sends only its place.
+Its fields ride the wire with the character's own, so a replay runs it exactly. `stepContext` has `moveAndSlide`, the queries, `emit`, `isInCharge`, `isReplay` and the engine. A kind can also step bodies before and after the world (`beforeWorldStep`, `afterWorldStep`), drive vehicles its way, and add calls, settings and hooks of its own: that's how `@zaisma/physics-party` is built.
 
 ## Alone
 
 ```js
-import { createPhysics, loadPhysics } from "./pieces/@zaisma/physics/index.js";
-import { livingRoom } from "./world.js";
+import { createPhysics, loadPhysics, loadPhysicsData } from "./pieces/@zaisma/physics/index.js";
+import { valley } from "./world.js";
 
 await loadPhysics();                                   // fetches and starts the engine, once
-const physics = createPhysics(livingRoom, { settings: { feel: "floppy" } });
+await loadPhysicsData(valley);                         // the world's data files, from the game's folder
+const physics = createPhysics(valley, { characters: soldiers });
 
 function frame() {
-  physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad, isGrabbing: buttons.isHeld("grab"), jump: buttons.wasPressed("jump") });
+  physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad, isBoosting: buttons.isHeld("boost") });
   physics.update();                                    // runs the fixed steps that are due
-  for (const bodyId of physics.bodyIds()) physics.applyTo(meshes.get(bodyId), bodyId);   // three.js objects, where each body is drawn
-  const drawn = physics.drawnCharacter(physics.ownCharacterId);                          // positionM, facingYawRad, speedMPerSec, isOnGround, heldBodyId ...
+  for (const bodyId of physics.bodyIds()) physics.applyTo(meshes.get(bodyId), bodyId);
+  const drawn = physics.drawnCharacter(physics.ownCharacterId);   // positionM, facingYawRad, isOnGround, rideBodyId, own ...
   requestAnimationFrame(frame);
 }
 ```
 
-A character's input is a stick (`moveX`, `moveY`), where the player looks (`viewYawRad`), how high the hands are (`liftPct`), `isGrabbing` held, and `jump` and `throw` pressed. What `drawnCharacter` answers is what [`@zaisma/body`](../body)'s `playMovement` takes, so the default body walks, runs and jumps from it.
-
-## Carrying together
-
-A character's hands hold a body by the point they took it at, and pull as hard as the character is strong (`carryStrengthKg`, the weight it carries with ease) and no harder. So:
-
-- what's light is lifted, carried and thrown by one;
-- what's too heavy for one only tips or drags, and a full load slows the character;
-- several characters on one thing add their pulls: two take a sofa by its ends and walk it across the room.
-
-Nothing is special-cased for it: it's the same hands on the same body.
-
 ## Online
 
-The same game, through a room, as a world on the online core's `worldKind`. A game writes nothing for the sync:
+The same game through a room, as a world on the online core. A game writes nothing for the sync:
 
 ```js
-import { createNet } from "./pieces/@zaisma/net/index.js";
-import { loadPhysics, physicsKind } from "./pieces/@zaisma/physics/index.js";
-import { livingRoom } from "./world.js";
-
-await loadPhysics();
-const room = await Zaisma.joinRoom();
 const net = createNet(room);                           // with a game server: createNet(room, { authorityKind: "server" })
-const physics = net.use(physicsKind(livingRoom, { settings: { feel: "floppy" } }));
-
-function frame() {
-  physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad, isGrabbing: buttons.isHeld("grab") });
-  net.update();                                        // in place of physics.update()
-  // draw as alone
-}
+const physics = net.use(physicsKind(valley, { characters: soldiers }));
+// setInput and draw as alone; net.update() in place of physics.update()
 ```
 
-- **A player's own push answers at once.** Their game steps the same world a little ahead of the room's word. When the word arrives and agrees, nothing happens; when it doesn't, the game goes back to it, runs the steps since again, and what's drawn eases there instead of jumping. The online core does all of it.
-- **Other players are drawn where they are.** A game runs ahead only for its own player; everyone else's character is drawn where the room has it now, and what another player carries or pushes is drawn in their hands or against them. Draw from `drawnCharacter`, `drawnBody` and `applyTo`, and it's so.
-- **A body at rest costs nothing.** It's said once where it stopped. A room where nothing moves sends nothing, and takes no time on a game server.
-- **On the relay** (`createNet(room)`), the host's game runs the world and the next host's carries on when it leaves: no server code, no game server time. The world waits while the host's tab is hidden.
-- **With a game server** (`authorityKind: "server"`), the server runs it, so nobody's tab holds the world up and nobody's game can cheat it:
+- **A player's own move answers at once,** and when the room's word differs, the game goes back to it and runs the steps since again; what's drawn eases there. Everything a replay needs (motion kinds, layers, joints, wheels, seats, a kind's own fields) is in the state, so going back never drifts.
+- **Other players are drawn where they are,** and what they ride or push with them.
+- **A body at rest costs nothing:** said once where it stopped, then nothing until it moves. Hundreds of resting blocks send nothing.
+- **On the relay** the host's game runs the world, the next host's carrying on; **with a game server** the server runs it, the same file:
 
 ```js
-// zaisma-server/index.js: world.js is copied into zaisma-server/ as it is
+// zaisma-server/index.js: world.js and the character kind's file copied here as they are
 import { defineNetServer } from "./pieces/@zaisma/net/server.js";
 import { physicsKind } from "./pieces/@zaisma/physics/server.js";
-import { livingRoom } from "./world.js";
+import { valley } from "./world.js";
 
-const physics = physicsKind(livingRoom, { settings: { feel: "floppy" } });
+const physics = physicsKind(valley, { characters: soldiers });
 export default defineNetServer({ kinds: [physics], ticksPerSec: 30 });
 ```
 
-`physics.onServer(state, room)` gives the game server's own code the world: `bodyState`, `setBody`, `addBody`, `setCharacter`, a bot's `setInput`. It runs the same in Zaisma's rooms, in `npx @zaisma/cli play-locally`, and on your own server.
+`physics.onServer(state, room)` gives the game server's code the world: `bodyState`, `setBody`, `addBody`, `removeBody` (an id freed is free again at once), `addCharacter`, `setCharacter`, `seatCharacter`, joints, queries, and a bot's `setInput`.
 
 ## Settings and hooks
 
-Opened like every piece's ([`@zaisma/piece`](../piece)), and changed while playing: `physics.settings.set({ feel: "cartoony", gravityPct: 16 })`.
+Opened like every piece's ([`@zaisma/piece`](../piece)), and changed while playing: `physics.settings.set({ gravityMPerSecPerSec: 4 })`.
 
 | Setting | What it turns |
 | --- | --- |
-| `feel` | `realistic`, `cartoony` or `floppy` (the default) |
-| `gravityPct` | how strongly things fall, as a share of the feel's own gravity |
-| `walkSpeedMPerSec`, `jumpHeightM` | how fast a character moves, and how high it jumps whatever the gravity |
-| `carryStrengthKg` | the weight one character carries with ease |
-| `reachM`, `throwSpeedMPerSec` | how far it reaches to grab, and how fast a thrown thing leaves its hands |
+| `gravityMPerSecPerSec` | how fast things fall; 9.81 is Earth's |
+| `bouncePct`, `gripPct` | how bouncy and grippy surfaces are, for bodies that don't say |
+| `walkSpeedMPerSec`, `jumpHeightM` | the walking characters' speed and jump; a kind of the game's own reads them as `tuning` |
+| `characterMassKg` | how heavy a character is beside what it pushes |
 
-Online, whoever runs the world decides them, and every player's game takes them as they change.
+Online, whoever runs the world decides them. Hooks: `beforePutBack` (where something that fell out of the world comes back) and `bodyHit` (for a thud or dust). A character kind adds its own (`characterSettings`, `characterHooks`).
 
-Hooks: `beforeGrab` and `beforePutBack` are asked where the world is run (refuse a grab, choose where something that fell out of the world comes back); `grabbed`, `released` and `bodyHit` are told in every player's game, for sounds and effects. The online core's own `beforeInput` and `corrected` cover a player's input and a game going back to the room's word.
-
-`index.d.ts` and `server.d.ts` are the reference. How pieces work: [docs/PIECES.md](https://github.com/zaisma/zaisma-sdk/blob/main/docs/PIECES.md). MIT licensed; Rapier is Apache-2.0 licensed (`rapier/LICENSE.txt`).
+`index.d.ts`, `server.d.ts` and `rapier/rapier.d.ts` (the engine, through `physicsEngine()`) are the reference. How pieces work: [docs/PIECES.md](https://github.com/zaisma/zaisma-sdk/blob/main/docs/PIECES.md). MIT licensed; Rapier is Apache-2.0 licensed (`rapier/LICENSE.txt`).

@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/net",
-  "piece_version": "2.0.0",
+  "piece_version": "2.1.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "The online core: one room carries every kind of sync a game uses, characters, objects, events, turns and worlds of bodies many players act on at once. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
@@ -30,6 +30,7 @@
   ],
   "server_file_paths": [
     "server.js",
+    "index.js",
     "server.d.ts",
     "index.d.ts",
     "core.js",
@@ -64,6 +65,29 @@
       "maximum_character_count": null,
       "choices": null,
       "summary": "The least time behind the newest snapshot that what other players move is drawn. It grows by itself to how late and unevenly snapshots arrive, so nothing stalls or jumps; lower it for fights that need the freshest view, raise it to smooth a poor connection more."
+    },
+    {
+      "name": "maximum_interpolation_delay_ms",
+      "value_kind": "number",
+      "default_value": 0,
+      "minimum_number": 0,
+      "maximum_number": 1000,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "The most time behind the newest snapshot that what other players move is drawn, however late snapshots come. 0 is no limit."
+    },
+    {
+      "name": "interpolation_delay_mode",
+      "value_kind": "choice",
+      "default_value": "adaptive",
+      "minimum_number": null,
+      "maximum_number": null,
+      "maximum_character_count": null,
+      "choices": [
+        "adaptive",
+        "fixed"
+      ],
+      "summary": "adaptive draws others as little behind as their snapshots' lateness allows, never counting a stall a lost packet caused; fixed always draws them minimum_interpolation_delay_ms behind, so a hit is judged at the same delay every time."
     },
     {
       "name": "maximum_extrapolation_ms",
@@ -108,12 +132,12 @@
     {
       "name": "maximum_rewind_ms",
       "value_kind": "number",
-      "default_value": 400,
+      "default_value": 500,
       "minimum_number": 0,
       "maximum_number": 1000,
       "maximum_character_count": null,
       "choices": null,
-      "summary": "How far back a hit may be judged by what the attacker saw: a player further behind than this is judged at this, so a slow connection is never an advantage."
+      "summary": "How far back a hit may be judged by what the attacker saw, counted from the step their input was made for: a player further behind than this is judged at this, so a slow connection is never an advantage."
     },
     {
       "name": "turn_time_limit_sec",
@@ -174,6 +198,21 @@
       "name": "mismatch",
       "hook_kind": "event",
       "summary": "Told once when the other side shares something else than this one (other kinds, other fields, or another ticksPerSec), so nothing it sends can be read ({ fromPlayerId, fix })."
+    },
+    {
+      "name": "emitted",
+      "hook_kind": "event",
+      "summary": "Told when a character's or a world's step says something happened (emit), where it's run for the first time: in the player's own game once (never on a replay), and on the game server with what the player saw ({ kindName, entityId, eventName, payload, tickIndex, playerId, viewTickNumber, isReplay })."
+    },
+    {
+      "name": "ticks_caught_up",
+      "hook_kind": "event",
+      "summary": "On a game server, told when the room's steps fell behind its clock (a busy machine, a late call) and it ran the steps it owed at once, or skipped them when there were too many ({ caughtUpTickCount, skippedTickCount })."
+    },
+    {
+      "name": "inputs_late",
+      "hook_kind": "event",
+      "summary": "In a player's game, told when whoever is in charge says this player's inputs arrived after their step had run, before the game moves further ahead to make up for it ({ lateTickCount })."
     }
   ]
 }

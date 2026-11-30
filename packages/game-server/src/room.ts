@@ -262,8 +262,8 @@ export interface Room {
   /**
    * Switch to the new version now, with onVersionUpdate: at a good moment, like the end of a round. The
    * room saves, every player's game reconnects (reloading at the new version when its files changed) and
-   * the new version's onRestored carries on from the state. Does nothing when no update is coming, and on
-   * your own server.
+   * the new version's onRestored carries on from the state. After onVersionAvailable, it switches to the
+   * version available the same way. Does nothing when no update is coming or available, and on your own server.
    */
   applyVersionUpdate(): void;
 }
@@ -644,6 +644,14 @@ export interface GameServer<S = any> {
    */
   onVersionUpdate?(state: S, versionUpdate: VersionUpdate, room: Room): HandlerResult<S>;
   /**
+   * The developer published a version with match_update_mode "next_match" (the default), and this match is still
+   * on the version before it. Rooms that end move with their next match; a room that never ends (a kept world, a
+   * lobby, an endless server) can move here: call room.applyVersionUpdate() at a good moment, like the end of a
+   * round or when nobody's in a fight, and it switches as an update "now" does. Without a call, nothing changes.
+   * Zaisma notices within about a minute of the publish. Never runs on your own server.
+   */
+  onVersionAvailable?(state: S, versionAvailable: VersionAvailable, room: Room): HandlerResult<S>;
+  /**
    * A message for this room from another room of the game (room.sendToRoom, room.sendToEveryRoom), the game server
    * outside rooms (server.sendToRoom in onRequest, onSchedule, onWebhook) or the developer (the API and MCP), like a
    * live event starting or a moderator freezing a player. Your game decides what players see. Without this handler,
@@ -660,6 +668,12 @@ export interface GameServer<S = any> {
 export interface VersionUpdate {
   versionId: string;
   appliesAt: string;
+  isReloading: boolean;
+}
+
+/** What onVersionAvailable hears: the version now live, and whether its game files changed, so players' games would reload. */
+export interface VersionAvailable {
+  versionId: string;
   isReloading: boolean;
 }
 
@@ -900,6 +914,7 @@ export const GAME_SERVER_OPTIONS = [
   "onRestored",
   "stateView",
   "onVersionUpdate",
+  "onVersionAvailable",
   "onRoomMessage",
   "onRequest",
   "schedules",
@@ -1485,6 +1500,10 @@ export interface Transport {
   verifyReceipt?(receipt: string): Promise<ReceiptClaims>;
   /** room.applyVersionUpdate(): switch to the version coming now. Without it (your own server), it does nothing. */
   applyVersionUpdate?(): void;
+  /** A player went away, idle (they didn't answer "Still there?") or hidden: the runner's log says so. Without it, nothing is said. */
+  noteWalkAway?(player: Player, reason: Exclude<AwayReason, "lost">): void;
+  /** room.applyVersionUpdate() after onVersionAvailable: switch to that version now. Without it (your own server), it does nothing. */
+  applyAvailableVersion?(versionAvailable: VersionAvailable): void;
   /** Who may hear whom may have changed (room.setVoiceGroup and the like, a block, a player's chat settings): Zaisma's rooms recompute it. Without it, nothing listens. */
   voiceRulesChanged?(): void;
   /** Whether a player's connection holds ROOM_TUNING.backedUpSizeBytes or more not yet sent. Without it, the room judges by its probes. */
@@ -1985,6 +2004,8 @@ export class RoomCore<S = any> {
   dirty = false;
   /** A version published "now" this match is moving to, once the transport started it (startVersionUpdate). */
   versionUpdate: { versionId: string; appliesAt: string; isReloading: boolean } | null = null;
+  /** The newer version live under "next_match" that the game server heard of (onVersionAvailable), or null. */
+  versionAvailable: VersionAvailable | null = null;
   /** When a real-time room's state was last saved, set by the transport after each save; null until it has been. */
   savedAtMs: number | null = null;
   /** Hidden from room lists until its first player's hello asks for it (joinRoom's isListed, quickJoin), or a reserve does. */
@@ -2295,7 +2316,9 @@ export class RoomCore<S = any> {
       serverTimeMs: () => this.now(),
       awayReason: (playerId) => (this.players.has(playerId) ? (this.kept.get(playerId) ?? null) : null),
       applyVersionUpdate: () => {
+        const versionAvailable = this.versionAvailable;
         if (this.versionUpdate) this.soon(() => this.transport.applyVersionUpdate?.());
+        else if (versionAvailable) this.soon(() => this.transport.applyAvailableVersion?.({ ...versionAvailable }));
       },
     };
     // A game server in a sandbox picks the room code itself, since it tells the game at once.
@@ -3059,6 +3082,7 @@ export class RoomCore<S = any> {
   private walkAway(playerId: string, reason: Exclude<AwayReason, "lost">): void {
     const player = this.players.get(playerId);
     if (!player || this.ended || this.kept.has(playerId)) return;
+    this.transport.noteWalkAway?.(player, reason);
     if (this.server.onAway) {
       const presence = this.presence.get(playerId);
       if (presence) presence.hiddenAtMs = undefined;
@@ -3775,6 +3799,16 @@ export class RoomCore<S = any> {
     this.versionUpdate = versionUpdate;
     this.sendEach(this.everyone(), JSON.stringify({ type: "version_update", step: "coming", ...versionUpdate } satisfies ServerMessage));
     if (isHeld && this.server.onVersionUpdate) this.run(() => this.server.onVersionUpdate!(this.state, { ...versionUpdate }, this.api), "onVersionUpdate");
+  }
+
+  /**
+   * A version went live under match_update_mode "next_match" while this match runs an older one: the game server
+   * hears it once (onVersionAvailable) and may switch with room.applyVersionUpdate().
+   */
+  tellVersionAvailable(versionAvailable: VersionAvailable): void {
+    if (this.ended || this.versionUpdate || this.versionAvailable?.versionId === versionAvailable.versionId) return;
+    this.versionAvailable = { ...versionAvailable };
+    if (this.server.onVersionAvailable) this.run(() => this.server.onVersionAvailable!(this.state, { ...versionAvailable }, this.api), "onVersionAvailable");
   }
 
   /** The switch is happening: every player hears it just before the room closes their connections. */

@@ -8,7 +8,7 @@
 import statement from "./piece.json.js";
 import { openPiece } from "../piece/index.js";
 import { checkTicksPerSec } from "./core.js";
-import { OPENED, defineKind, openers, serverContext } from "./kinds/define.js";
+import { OPENED, OPENER, defineKind, serverContext } from "./kinds/define.js";
 import { charactersKind } from "./kinds/characters.js";
 import { eventsKind } from "./kinds/events.js";
 import { objectsKind } from "./kinds/objects.js";
@@ -25,6 +25,10 @@ export { PieceError } from "../piece/index.js";
 
 /** Ticks a second a game server gets when one of its kinds needs ticks and the game gave none. */
 const DEFAULT_TICKS_PER_SEC = 30;
+/** Steps a room runs at once at most when it's fallen behind its clock: past this the rest are skipped. */
+const MAXIMUM_CAUGHT_UP_TICK_COUNT = 8;
+/** The clock's step count wraps here (timing.js clockTickIndex). */
+const CLOCK_WRAP_TICK_COUNT = 2 ** 30;
 const FRAME_LATEST_KEY = "net";
 
 const isThenable = (given) => given !== null && typeof given === "object" && typeof given.then === "function";
@@ -60,7 +64,7 @@ export function defineNetServer(definition) {
     if (state.net === undefined || state.net === null) state.net = {};
     for (const kind of messageKinds) if (!(kind.name in state.net)) state.net[kind.name] = kind.server.setup ? kind.server.setup() : {};
     for (const kind of simulatedKinds) if (!(kind.name in state.net)) state.net[kind.name] = {};
-    const opened = { settings, hooks, ask, tell, ticksPerSec: ticksPerSec ?? DEFAULT_TICKS_PER_SEC, room, state, engine: null, runtimeOf: null };
+    const opened = { settings, hooks, ask, tell, ticksPerSec: ticksPerSec ?? DEFAULT_TICKS_PER_SEC, room, state, engine: null, runtimeOf: null, clockOffsetTickCount: 0 };
     const runtimesByName = new Map();
     for (const kind of simulatedKinds) {
       const place = {
@@ -76,6 +80,9 @@ export function defineNetServer(definition) {
         tell,
         hasHandlers,
         roomState: () => opened.state,
+        get room() {
+          return opened.room;
+        },
         nowMs: () => opened.room.serverTimeMs(),
         durable: state.net[kind.name],
         sendFrame: (viewerPlayerId, bytes, isReliable) => opened.room.sendBytes(viewerPlayerId, bytes, isReliable ? undefined : { delivery: "latest_only", latestKey: FRAME_LATEST_KEY }),
@@ -91,6 +98,8 @@ export function defineNetServer(definition) {
       // other. A room that comes back counts on from the clock again: past any step it could have said before.
       const firstTickIndex = Math.max(clockTickIndex(room.serverTimeMs(), opened.ticksPerSec), isRestored ? state.net.tick_index + opened.ticksPerSec : 0);
       opened.engine.setTickIndex(firstTickIndex);
+      // The room's steps are held to its clock from here: whatever the calls of onTick do, it never falls behind or runs ahead.
+      opened.clockOffsetTickCount = firstTickIndex - (room.serverTimeMs() * opened.ticksPerSec) / 1000;
       for (const runtime of runtimesByName.values()) runtime.start(firstTickIndex);
       for (const player of room.players) opened.engine.addView(player.id, player.id, false);
       for (const spectator of room.spectators ?? []) opened.engine.addView(spectator.id, spectator.id, true);
@@ -115,7 +124,7 @@ export function defineNetServer(definition) {
     opened.state = state;
     return opened;
   };
-  for (const kind of kinds) openers.set(kind, withNet);
+  for (const kind of kinds) Object.defineProperty(kind, OPENER, { value: withNet, configurable: true });
   // A handler may change the state in place or answer a new one; either way the core's stays with it.
   const kept = (earlier, answered) => {
     const next = answered === undefined || answered === null ? earlier : answered;
@@ -206,15 +215,43 @@ export function defineNetServer(definition) {
   }
   if (ticksPerSec !== undefined) {
     wrapped.ticksPerSec = ticksPerSec;
-    // The kinds step first, so the game's own tick sees where everything is now.
-    wrapped.onTick = (state, tickDurationSec, room, ...rest) => {
+    // One step of the room: the kinds step first, so the game's own tick sees where everything is now; what the game's
+    // tick changes goes out in this step's snapshot.
+    const runStep = (state, tickDurationSec, room, rest) => {
       const opened = withNet(state, room);
       if (opened.engine) {
-        opened.engine.serverTick();
+        opened.engine.serverStep();
         state.net.tick_index = opened.engine.tickIndex;
       }
       eachMessageKind(state, room, opened, "onTick", tickDurationSec);
-      return afterGame(state, gameServer.onTick?.(state, tickDurationSec, room, ...rest), (next) => next);
+      return afterGame(state, gameServer.onTick?.(state, tickDurationSec, room, ...rest), (next) => {
+        withNet(next, room).engine?.serverSend();
+        return next;
+      });
+    };
+    // A room steps by its clock, not by the calls: one step a call while it's within a step of its clock; a call that
+    // finds it a whole step or more behind (a busy machine, a save still writing) runs the steps owed, up to a few, and
+    // skips the rest; one that finds it a whole step ahead runs none. So it never drifts from the clock players' games
+    // count by, and their inputs land on their steps.
+    wrapped.onTick = (state, tickDurationSec, room, ...rest) => {
+      const opened = withNet(state, room);
+      if (!opened.engine) return runStep(state, tickDurationSec, room, rest);
+      let behindTickNumber = (room.serverTimeMs() * opened.ticksPerSec) / 1000 + opened.clockOffsetTickCount - opened.engine.tickIndex;
+      if (behindTickNumber < -CLOCK_WRAP_TICK_COUNT / 2) behindTickNumber += CLOCK_WRAP_TICK_COUNT;
+      let owedTickCount = behindTickNumber >= 2 ? Math.floor(behindTickNumber) : behindTickNumber <= -1 ? 0 : 1;
+      let skippedTickCount = 0;
+      if (owedTickCount > MAXIMUM_CAUGHT_UP_TICK_COUNT) {
+        skippedTickCount = owedTickCount - MAXIMUM_CAUGHT_UP_TICK_COUNT;
+        opened.engine.setTickIndex(opened.engine.tickIndex + skippedTickCount);
+        owedTickCount = MAXIMUM_CAUGHT_UP_TICK_COUNT;
+      }
+      if (owedTickCount > 1 || skippedTickCount) tell("ticksCaughtUp", { caughtUpTickCount: Math.max(owedTickCount - 1, 0), skippedTickCount });
+      const runOwed = (current, leftCount) => {
+        if (leftCount <= 0) return current;
+        const answered = runStep(current, tickDurationSec, room, rest);
+        return isThenable(answered) ? answered.then((next) => runOwed(next, leftCount - 1)) : runOwed(answered, leftCount - 1);
+      };
+      return runOwed(state, owedTickCount);
     };
   }
   if (hasSpectators && simulatedKinds.length) {

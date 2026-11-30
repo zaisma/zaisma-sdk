@@ -271,6 +271,11 @@ function devScript() {
       .then((answer) => {
         if (reloadNumber !== null && answer.reloadNumber !== reloadNumber) frame.contentWindow?.location.reload();
         reloadNumber = answer.reloadNumber;
+        // The developer's AI picked Join for this player (POST /bench/api/open-players/<number>/moves): the game page takes it as on Zaisma.
+        if (answer.moveRoomCode && frame.contentWindow) {
+          const joining = new frame.contentWindow.CustomEvent("zaisma:join-in-place", { detail: { roomCode: answer.moveRoomCode }, cancelable: true });
+          frame.contentWindow.dispatchEvent(joining);
+        }
         // The developer's AI asked for a clip (POST /bench/api/clips): this tab records it.
         if (answer.clipRequest && answer.clipRequest.requestId !== lastAskedClipRequestId) {
           lastAskedClipRequestId = answer.clipRequest.requestId;

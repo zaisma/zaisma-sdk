@@ -1,62 +1,53 @@
 /**
- * @zaisma/physics: physics that works as it's added, alone and online. One world of bodies (the floor, the walls,
- * the furniture) and characters that walk, jump, push, grab, carry and throw in it. How the world behaves is one
- * setting, feel: "realistic", "cartoony" or "floppy". The engine under it is Rapier, shipped with the piece.
+ * @zaisma/physics: physics that works as it's added, alone and online, for every kind of game. One world of bodies
+ * (moving, kinematic or fixed), ground for a big outdoor map laid only where things are, joints, wheeled vehicles,
+ * seats, collision layers and queries, and characters whose movement is the piece's walk or the game's own. The
+ * engine under it is Rapier, shipped with the piece.
  *
- * Online it's a world on the online core (@zaisma/net's worldKind), and the game writes nothing for it:
+ * Online it's a world on the online core (@zaisma/net's worldKind), and the game writes nothing for the sync:
  * - Whoever is in charge of the room runs the world: the game server when the game has one, else the host's game.
- * - A player's own push answers at once: their game steps the same world a little ahead and settles to the room's
- *   word, easing what was off instead of jumping.
- * - Other players are drawn where they are, and what one of them carries or pushes is drawn with them: draw from
- *   drawnCharacter, drawnBody and applyTo.
- * - Several players carry one thing together: each character's hands pull as hard as it's strong and no harder, so
- *   their pulls add up, and what one can only tip or drag, two or three lift.
+ * - A player's own moves answer at once: their game steps the same world a little ahead and settles to the room's
+ *   word, easing what was off instead of jumping. Every place steps on exactly the numbers the wire carries, so a
+ *   player's game and the game server don't drift apart between words.
+ * - Other players are drawn where they are, and what one of them pushes, rides or holds is drawn with them.
  * - A body at rest costs nothing: it's said once where it stopped, and a room where nothing moves sends nothing.
+ *
+ * What belongs to one kind of game is a character kind on top: the piece's own walk (walkingCharacters), a game's
+ * own (defineCharacterKind: a shooter's thrusters, a farm's speed by surface), or a piece's, like
+ * @zaisma/physics-party's hands that grab, carry and throw.
  *
  * @example
  * // world.js: the world, in a file of its own. With a game server, the same file goes in zaisma-server/ too.
  * import { definePhysicsWorld } from "./pieces/@zaisma/physics/world.js";
- * export const livingRoom = definePhysicsWorld({
+ * export const yard = definePhysicsWorld({
  *   bodies: [
- *     { id: "floor", motionKind: "fixed", positionM: { x: 0, y: -0.5, z: 0 }, shapes: [{ shapeKind: "box", sizeM: { x: 30, y: 1, z: 30 } }] },
- *     { id: "sofa", positionM: { x: 3, y: 0.4, z: 0 }, massKg: 60, shapes: [{ shapeKind: "box", sizeM: { x: 2.4, y: 0.8, z: 0.9 } }] },
+ *     { id: "valley", motionKind: "fixed", shapes: [{ shapeKind: "heightfield", dataPath: "levels/valley.heights", rowCount: 1501, columnCount: 1501, cellSizeM: 1 }] },
+ *     { id: "cart:1", bodyKindName: "cart", positionM: { x: 700, y: 71, z: 700 } },
  *   ],
- *   startPositionsM: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 2 }],
+ *   bodyKinds: { cart: { massKg: 200, shapes: [{ shapeKind: "box", sizeM: { x: 1.4, y: 0.6, z: 2.2 } }], wheels: [...], seats: [{ positionM: { x: 0, y: 0.4, z: 0 } }] } },
+ *   startPositionsM: [{ x: 700, y: 72, z: 705 }],
  * });
  *
  * @example
- * // Alone: no room, the same calls.
- * import { createPhysics, loadPhysics } from "./pieces/@zaisma/physics/index.js";
- * import { livingRoom } from "./world.js";
- *
- * await loadPhysics();                                   // fetches and starts the engine, once
- * const physics = createPhysics(livingRoom, { settings: { feel: "floppy" } });
- * function frame() {
- *   physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad: lookYawRad, isGrabbing: buttons.isHeld("grab"), jump: buttons.wasPressed("jump") });
- *   physics.update();                                    // runs the fixed steps that are due
- *   for (const bodyId of physics.bodyIds()) physics.applyTo(meshes.get(bodyId), bodyId);
- *   const drawn = physics.drawnCharacter(physics.ownCharacterId);
- *   requestAnimationFrame(frame);
- * }
- *
- * @example
- * // Online: the same game, through a room. On the relay it needs no server code.
+ * // Online: on the relay it needs no server code.
  * import { createNet } from "./pieces/@zaisma/net/index.js";
- * import { loadPhysics, physicsKind } from "./pieces/@zaisma/physics/index.js";
+ * import { loadPhysics, loadPhysicsData, physicsKind } from "./pieces/@zaisma/physics/index.js";
  *
  * await loadPhysics();
+ * await loadPhysicsData(yard);                          // the valley's heights, from beside the page
  * const room = await Zaisma.joinRoom();
- * const net = createNet(room);                           // with a game server: createNet(room, { authorityKind: "server" })
- * const physics = net.use(physicsKind(livingRoom, { settings: { feel: "floppy" } }));
+ * const net = createNet(room);                          // with a game server: createNet(room, { authorityKind: "server" })
+ * const physics = net.use(physicsKind(yard));
  * function frame() {
- *   physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad: lookYawRad, isGrabbing: buttons.isHeld("grab") });
- *   net.update();                                        // in place of physics.update()
+ *   physics.setInput({ moveX: stick.x, moveY: stick.y, viewYawRad: lookYawRad, isRunning: buttons.isHeld("run"), jump: buttons.wasPressed("jump") });
+ *   net.update();
  *   for (const characterId of physics.characterIds()) drawCharacter(characterId, physics.drawnCharacter(characterId));
  * }
  */
 
 import type { Kind } from "../net/index.js";
-import type { Hooks, PieceError, Settings } from "../piece/index.js";
+import type { Hooks, Settings } from "../piece/index.js";
+import type * as Engine from "./rapier/rapier.js";
 
 export { PieceError } from "../piece/index.js";
 
@@ -65,10 +56,20 @@ export { PieceError } from "../piece/index.js";
 /**
  * Loads and starts the engine (Rapier, as WebAssembly), once: call it and wait before the first createPhysics or
  * net.use(physicsKind(...)). In a browser it fetches rapier/rapier.wasm from beside the piece's files, about 0.6 MB
- * as Zaisma serves it. Give wasm to bring it another way: its bytes, a WebAssembly.Module, or a fetch's response.
- * Later calls answer at once. Throws PieceError "engine_unreachable" when it can't be fetched, "unknown_argument".
+ * as Zaisma serves it. Give wasm to bring it another way. Later calls answer at once. Throws PieceError
+ * "engine_unreachable", "unknown_argument".
  */
 export declare function loadPhysics(loadOptions?: { wasm?: BufferSource | WebAssembly.Module | Response | Promise<Response> }): Promise<void>;
+
+/** The engine itself, started, typed (rapier/rapier.d.ts): for what the piece doesn't do for a game. Throws PieceError "engine_not_loaded" before loadPhysics. */
+export declare function physicsEngine(): typeof Engine;
+
+/**
+ * In a player's game, before the world opens: fetches every data file the world's shapes read (a heightfield's
+ * heights, a big mesh), from beside the page or with readFile(path) answering its bytes. A game server reads them
+ * itself, from its own folder, as the world opens. Throws PieceError "bad_data_file", "data_file_unreachable".
+ */
+export declare function loadPhysicsData(world: PhysicsWorld, loadOptions?: { readFile?(path: string): Promise<ArrayBuffer | ArrayBufferView> }): Promise<void>;
 
 // ---- A world ----
 
@@ -101,57 +102,95 @@ export interface TurnDeg {
  * - "capsule": radiusM and heightM, its whole height, round ends included, standing along Y.
  * - "cylinder": radiusM and heightM, standing along Y.
  * - "hull": pointsM, 4 to 255 points as numbers in a row (x, y, z of each): the simple solid shape round them.
- * - "mesh": pointsM and triangleIndices (three point indexes for each triangle, up to 50,000 triangles): a level's
- *   ground and walls as they are. Only on a fixed body.
+ * - "mesh": a level's ground and walls as they are, only on a fixed body: pointsM and triangleIndices (up to 50,000
+ *   triangles), or dataPath for a file of them (up to 2,000,000; loadPhysicsData says how it's written).
+ * - "heightfield": a big outdoor map's ground, only on a fixed body: rowCount by columnCount heights (2 to 4,096
+ *   each) cellSizeM apart, the first at the shape's place, a row running along +x and the next row cellSizeM along
+ *   +z; heightsM, or dataPath for a file of them (32-bit floats, little endian, row after row). It's laid in tiles
+ *   only near what moves (world.groundReachM), so a valley kilometres across costs what its busy corners cost.
  */
 export interface ShapeDeclaration {
-  shapeKind: "box" | "ball" | "capsule" | "cylinder" | "hull" | "mesh";
+  shapeKind: "box" | "ball" | "capsule" | "cylinder" | "hull" | "mesh" | "heightfield";
   sizeM?: Point;
   radiusM?: number;
   heightM?: number;
   pointsM?: number[];
   triangleIndices?: number[];
+  dataPath?: string;
+  heightsM?: number[] | Float32Array;
+  rowCount?: number;
+  columnCount?: number;
+  cellSizeM?: number;
   /** Where the shape sits in its body; default its middle. */
   positionM?: Point;
   /** How the shape is turned in its body; default not at all. */
   rotationDeg?: TurnDeg;
 }
 
-/** What a body is made of: its shapes, its weight, and how its surface behaves. */
+/** A wheel of a vehicle: where it hangs from the body, its size, its springs, and whether it steers and drives. */
+export interface WheelDeclaration {
+  positionM: Point;
+  radiusM: number;
+  /** The spring's length at rest, default 0.3 m; and how far it travels, default 0.25 m. */
+  suspensionRestM?: number;
+  suspensionTravelM?: number;
+  /** Default false. */
+  isSteered?: boolean;
+  /** Default true. */
+  isDriven?: boolean;
+}
+
+/** How a vehicle drives: its engine, brakes, steering and springs. */
+export interface VehicleDeclaration {
+  /** All the driven wheels together, default 4000 N. */
+  maximumEngineForceNewtons?: number;
+  /** Each wheel, default 60. */
+  maximumBrakeForceNewtons?: number;
+  /** Default 32. */
+  maximumSteerDeg?: number;
+  suspensionStiffnessNumber?: number;
+  suspensionDampingNumber?: number;
+  /** How hard the tyres grip before they slip, default 10.5. */
+  frictionSlipNumber?: number;
+  /** How hard they grip sideways, default 1. */
+  sideFrictionNumber?: number;
+}
+
+/** What a body is made of: its shapes, its weight, its surface, its layer, and its wheels and seats when it has them. */
 export interface BodyKindDeclaration {
-  /** How heavy it is, 0.01 to 100000 kg; default worked out from its size, as furniture weighs (250 kg a cubic metre). */
+  /** How heavy it is, 0.01 to 100000 kg; default worked out from its size (250 kg a cubic metre). */
   massKg?: number;
-  /** How much of a hit's speed comes back, 0 to 100; default the feel's. */
+  /** How much of a hit's speed comes back, 0 to 100; default the world's (bouncePct). */
   bouncePct?: number;
-  /** How much its surface holds on (its friction), 0 to 300; default the feel's. */
+  /** How much its surface holds on (its friction), 0 to 300; default the world's (gripPct). */
   gripPct?: number;
-  /** Whether characters can take hold of it; default true. */
+  /** Whether a character kind's hands may take hold of it; default true. */
   canBeGrabbed?: boolean;
-  shapes: ShapeDeclaration[];
+  /** One of the world's collisionLayers; default "body". */
+  collisionLayerName?: string;
+  /** Wheels make it a vehicle, driven by whoever sits in its first seat. */
+  wheels?: readonly WheelDeclaration[];
+  vehicle?: VehicleDeclaration;
+  /** Where characters sit, up to 8: the first is the driver's. */
+  seats?: readonly { positionM: Point; facingYawDeg?: number }[];
+  shapes: readonly ShapeDeclaration[] | ShapeDeclaration[];
 }
 
 /** A body: a thing in the world, made of 1 to 16 shapes of its own, or one of the world's bodyKinds. */
-export interface BodyDeclaration {
+export interface BodyDeclaration extends Partial<BodyKindDeclaration> {
   /** 1 to 64 letters, digits, "_", ".", ":" or "-": "sofa", "crate:3". */
   id: string;
-  /** One of the world's bodyKinds, by name: the body is made as the kind says, and gives no shapes, massKg, bouncePct, gripPct, canBeGrabbed or motionKind of its own. */
+  /** One of the world's bodyKinds, by name: the body is made as the kind says, with nothing of its own but its place. */
   bodyKindName?: string;
-  /** "moving" (the default): physics moves it, and characters push, grab and carry it. "fixed": the world that never moves. */
-  motionKind?: "moving" | "fixed";
+  /**
+   * "moving" (the default): physics moves it. "kinematic": it moves by its own speed and spin (a lift, a platform, a
+   * door the game swings), pushing what's in its way and pushed by nothing. "fixed": the world that never moves.
+   */
+  motionKind?: "moving" | "kinematic" | "fixed";
   /** Where its middle starts; default the middle of the world. */
   positionM?: Point;
   /** How it starts turned; default not at all. */
   rotationDeg?: TurnDeg;
-  /** How heavy a moving body is, 0.01 to 100000 kg; default worked out from its size, as furniture weighs (250 kg a cubic metre). */
-  massKg?: number;
-  /** How much of a hit's speed comes back, 0 to 100; default the feel's. */
-  bouncePct?: number;
-  /** How much its surface holds on (its friction), 0 to 300; default the feel's. */
-  gripPct?: number;
-  /** Whether characters can take hold of it; default true for a moving body. A fixed one can't be. */
-  canBeGrabbed?: boolean;
-  /** Its shapes: given unless it has a bodyKindName. */
-  shapes?: ShapeDeclaration[];
 }
 
 /** A body added while playing: one of the world's bodyKinds, somewhere. */
@@ -162,23 +201,58 @@ export interface AddedBody {
   rotationDeg?: TurnDeg;
 }
 
+/**
+ * A joint: two bodies (or a body and a character, or a body and the world) held together. "fixed" holds them as
+ * one; "ball" at a point, turning any way; "hinge" turning about axis (a door; minimumNumber and maximumNumber limit
+ * it, in radians); "slider" sliding along axis (limits in metres); "spring" pulling toward restLengthM apart
+ * (stiffnessNumber, dampingNumber); "rope" never further than restLengthM apart.
+ */
+export interface JointDeclaration {
+  id: string;
+  jointKind: "fixed" | "ball" | "hinge" | "slider" | "spring" | "rope";
+  bodyId: string;
+  /** The other body's or character's id; left out, the world itself, otherAnchorM then a place in the world. */
+  otherBodyId?: string;
+  /** Where it holds each, in each one's own space. */
+  anchorM?: Point;
+  otherAnchorM?: Point;
+  axis?: Point;
+  minimumNumber?: number;
+  maximumNumber?: number;
+  restLengthM?: number;
+  stiffnessNumber?: number;
+  dampingNumber?: number;
+}
+
 export interface WorldDeclaration {
   /** The world's bodies, up to 1000. A body added while playing (addBody) counts too. */
-  bodies?: BodyDeclaration[];
-  /**
-   * Kinds of body by name, up to 250: what bodies that are alike are made of (three boxes, a dozen crates), and what
-   * can be added while playing. Every player's game has the world's declaration, so adding one sends only its place.
-   * A name is lowercase words joined by underscores: "crate", "garden_chair".
-   */
+  bodies?: readonly BodyDeclaration[];
+  /** Kinds of body by name, up to 250: bodies that are alike, and what can be added while playing. */
   bodyKinds?: Record<string, BodyKindDeclaration>;
-  /** How big every character is: heightM default 1.5 (the default body's), radiusM default 0.28. */
-  character?: { heightM?: number; radiusM?: number };
+  /** Joints there from the start, up to 1000 with those added while playing. */
+  joints?: JointDeclaration[];
+  /**
+   * Layers by name, up to 15, with the layers each touches (both ways: a layer touches another when either says so).
+   * "world" (fixed bodies'), "body" (moving bodies') and "character" (characters') are where things are unless they
+   * say otherwise. Default: those three, all touching all. "riding" is the piece's own: what sits in a seat is on it,
+   * touching nothing.
+   */
+  collisionLayers?: Record<string, { touches?: string[] }>;
+  /**
+   * How big every character is (heightM default 1.5, radiusM default 0.28), the highest step it walks up
+   * (stepHeightM, default 0.35) and the steepest slope it climbs (maximumSlopeDeg, default 50).
+   */
+  character?: { heightM?: number; radiusM?: number; stepHeightM?: number; maximumSlopeDeg?: number };
   /** "on_join" (the default): every player gets a character with their id as they join. "by_game": the game adds them (addCharacter). */
   playerCharacterMode?: "on_join" | "by_game";
-  /** Where characters start, their feet on the ground: each new character takes the next, round again. Default the middle of the world. */
+  /** Where characters start, their feet on the ground: each new character takes the next, round again. */
   startPositionsM?: Point[];
   /** The height below which anything that falls is put back where it started; default -30. */
   fallOutHeightM?: number;
+  /** How many engine steps each of the room's fixed steps takes, 1 to 8; default 2 (60 a second in a 30-a-second room: what cars and quick things want). */
+  substepCount?: number;
+  /** How far round what moves a heightfield is laid, 2 to 1000 m; default 24. */
+  groundReachM?: number;
 }
 
 /** A world, checked: what createPhysics and physicsKind take. */
@@ -186,10 +260,14 @@ export interface PhysicsWorld {
   readonly isPhysicsWorld: true;
   readonly bodies: readonly CheckedBody[];
   readonly bodyKinds: readonly { name: string; declared: BodyKindDeclaration }[];
-  readonly character: { heightM: number; radiusM: number };
+  readonly joints: readonly JointDeclaration[];
+  readonly collisionLayers: readonly { name: string; touchedNames: string[] }[];
+  readonly character: { heightM: number; radiusM: number; stepHeightM: number; maximumSlopeDeg: number };
   readonly playerCharacterMode: "on_join" | "by_game";
   readonly startPositionsM: readonly Point[];
   readonly fallOutHeightM: number;
+  readonly substepCount: number;
+  readonly groundReachM: number;
 }
 
 /** A body's declaration, checked: every field there, its turns as rotations. */
@@ -197,262 +275,301 @@ export interface CheckedBody {
   id: string;
   /** 0 for a body with shapes of its own; else the place of its kind among the world's bodyKinds, from 1. */
   bodyKindNumber: number;
-  motionKind: "moving" | "fixed";
+  motionKind: "moving" | "kinematic" | "fixed";
   positionM: Point;
   rotation: Rotation;
-  /** null for a fixed body. */
   massKg: number | null;
   bouncePct: number | null;
   gripPct: number | null;
   canBeGrabbed: boolean;
-  shapes: { shapeKind: ShapeDeclaration["shapeKind"]; sizeM: Point | null; radiusM: number | null; heightM: number | null; pointsM: number[] | null; triangleIndices: number[] | null; positionM: Point; rotation: Rotation }[];
+  collisionLayerName: string;
+  shapes: readonly unknown[];
+  wheels: readonly Required<WheelDeclaration>[];
+  vehicle: Required<VehicleDeclaration> | null;
+  seats: readonly { positionM: Point; facingYawRad: number }[];
+}
+
+/** Checks a world: what createPhysics and physicsKind take. Throws PieceError "bad_world", "bad_body", "bad_joint" naming the field at fault. */
+export declare function definePhysicsWorld(world?: WorldDeclaration): PhysicsWorld;
+
+// ---- Characters ----
+
+/** A character as a character kind's step sees it. Change facingYawRad, isGrounded, airTickCount, velocity (a kinematic one's) and own in place. */
+export interface SteppedCharacter {
+  readonly id: string;
+  /** A kinematic character's speed, metres a second: the engine keeps none for it. A dynamic one's is rigidBody.linvel(). */
+  velocity: Point;
+  facingYawRad: number;
+  isGrounded: boolean;
+  airTickCount: number;
+  /** The kind's own fields, by name. */
+  own: Record<string, any>;
+  readonly rigidBody: Engine.RigidBody;
+  readonly collider: Engine.Collider;
+}
+
+/** A query's hit: whose it was (a body's or a character's id, the other null), where, the surface's normal there, and how far along. */
+export interface QueryHit {
+  bodyId: string | null;
+  characterId: string | null;
+  pointM: Point;
+  normal: Point;
+  distanceM: number;
+}
+export interface RayQuery {
+  fromM: Point;
+  directionM: Point;
+  maximumDistanceM: number;
+  /** Only these layers; default all. */
+  collisionLayerNames?: string[];
+  /** A body's or character's id to look past: the one asking. */
+  excludedId?: string;
+}
+export interface BallCastQuery extends RayQuery {
+  radiusM: number;
+}
+export interface BallOverlapQuery {
+  centerM: Point;
+  radiusM: number;
+  collisionLayerNames?: string[];
+  excludedId?: string;
+}
+
+/** The world's numbers a step moves by: the piece's settings, turned by a character kind's own. */
+export interface PhysicsTuning {
+  gravityMPerSecPerSec: number;
+  bouncePct: number;
+  gripPct: number;
+  linearDampingNumber: number;
+  angularDampingNumber: number;
+  characterMassKg: number;
+  walkSpeedMPerSec: number;
+  jumpSpeedMPerSec: number;
+  [tuned: string]: number;
+}
+
+/** What a character kind's step reaches: the world's queries, the move, and whose step it is. */
+export interface CharacterStepContext {
+  tickIndex: number;
+  tickDurationSec: number;
+  isReplay: boolean;
+  /** Whether this place is the word on the world (the game server, or the host's game on the relay). */
+  isInCharge: boolean;
+  tuning: PhysicsTuning;
+  /** Says something happened in this step, as @zaisma/net's emit: told once, where the step is first run. */
+  emit(eventName: string, payload?: unknown, emitOptions?: { entityId?: string }): void;
+  /**
+   * Moves a kinematic character by as much of movedM as the world lets it: sliding along walls, up steps and slopes
+   * it can climb, snapped down to the ground under it, pushing what's in its way. Answers how far it went and
+   * whether it stands.
+   */
+  moveAndSlide(character: SteppedCharacter, movedM: Point): { movedM: Point; isGrounded: boolean };
+  castRay(query: RayQuery): QueryHit | null;
+  castBall(query: BallCastQuery): QueryHit | null;
+  overlapBall(query: BallOverlapQuery): { bodyId: string | null; characterId: string | null }[];
+  /** The engine, for what the piece doesn't do. */
+  engine: typeof Engine;
+  rapierWorld: Engine.World;
+}
+
+/** A field as @zaisma/net declares one (index.d.ts there, "Shapes"). */
+export type FieldDeclaration = import("../net/index.js").FieldDeclaration;
+export type FieldGroupDeclaration = import("../net/index.js").FieldGroupDeclaration;
+
+export interface CharacterKindDeclaration {
+  /** Lowercase words joined by underscores, the same in the game and on its game server. */
+  name: string;
+  /** "kinematic" (the default): the kind moves it with moveAndSlide. "dynamic": physics moves it, and the kind pushes it with forces. */
+  bodyKind?: "kinematic" | "dynamic";
+  /** What the kind keeps of each character beyond the piece's own (fuel, stamina, cooldowns): shared on the wire. */
+  stateFields?: (FieldDeclaration | FieldGroupDeclaration)[];
+  /** What moves it. */
+  inputFields: FieldDeclaration[];
+  /** One fixed step of one character, the same in every player's game and on the game server. */
+  step(character: SteppedCharacter, input: Record<string, any>, stepContext: CharacterStepContext): void;
+  /** How a driver's input drives what it sits in: each -1 to 1. Default the stick's (moveY, moveX, isBraking). */
+  vehicleControls?(input: Record<string, any>): { engineNumber: number; steerNumber: number; brakeNumber: number };
+  /** Step before the world's first engine step instead of just after it (a dynamic kind that pushes with forces). */
+  isSteppedBeforeWorld?: boolean;
+}
+export interface CharacterKind extends CharacterKindDeclaration {
+  readonly isCharacterKind: true;
 }
 
 /**
- * Checks a world's declaration. Write it in a file of its own, importing this from "./pieces/@zaisma/physics/world.js":
- * that file is at the same place in a game and in its game server's folder, so the one world file is copied to both.
- * Throws PieceError "bad_world" or "bad_body", its field the path at fault ("world.bodies[2].shapes[0].sizeM").
+ * A character kind of the game's own: its movement rules, its fields, its input. Declare it in a file both sides
+ * import (from world.js, at the same place in a game and its game server). Throws PieceError "bad_character_kind".
  */
-export declare function definePhysicsWorld(declaration?: WorldDeclaration): PhysicsWorld;
-
-/** The feels: "realistic", "cartoony", "floppy". */
-export declare const FEEL_NAMES: readonly ["realistic", "cartoony", "floppy"];
+export declare function defineCharacterKind(declaration: CharacterKindDeclaration): CharacterKind;
+/** The piece's own character kind: walks and runs where the stick points along the view, jumps, steps up, slides along walls, drives what it sits in. */
+export declare function walkingCharacters(): CharacterKind;
+/** One step of the piece's walk, for a kind of the game's own to call for its walking part. */
+export declare function walkStep(character: SteppedCharacter, input: Record<string, any>, stepContext: CharacterStepContext): void;
+/** Where the player pushes, in the world, from a stick and where they look. */
+export declare function wishOf(input: { moveX?: number; moveY?: number; viewYawRad?: number }): { x: number; z: number; lengthNumber: number };
+/** Drives a vehicle from its driver's stick: moveY forward and back, moveX steering, isBraking. */
+export declare function stickVehicleControls(input: Record<string, any>): { engineNumber: number; steerNumber: number; brakeNumber: number };
 
 // ---- Settings and hooks ----
 
-/** The piece's settings (piece.json): every one can be changed while playing. Online, whoever runs the world decides them, and every player's game takes them as they change. */
 export interface PhysicsSettingValues {
-  /**
-   * How the world behaves; default "floppy". "realistic" is the world as it is. "cartoony" is snappy and forgiving:
-   * things fall fast, bounce and settle quickly, and a character turns on the spot. "floppy" is the loose blend of
-   * physics party games: characters carry momentum, what they hold swings, and everything knocks everything about.
-   */
-  feel: "realistic" | "cartoony" | "floppy";
-  /** How strongly things fall, as a share of the feel's own gravity, 0 to 400; default 100. */
-  gravityPct: number;
-  /** How fast a character moves with its stick pushed all the way, 0 to 30 metres a second; default 4.5. Carrying something heavy slows it. */
+  /** How fast things fall, metres a second each second; default 9.81. */
+  gravityMPerSecPerSec: number;
+  /** How much of a hit's speed comes back, 0 to 100; default 10. */
+  bouncePct: number;
+  /** How much surfaces hold on, 0 to 300; default 70. */
+  gripPct: number;
+  /** How fast walking characters walk, 0 to 40; default 4.5 (running is 1.8 times this). */
   walkSpeedMPerSec: number;
-  /** How high a character's jump reaches, 0 to 20 m, whatever the gravity; default 1. */
+  /** How high walking characters jump, 0 to 20; default 1. */
   jumpHeightM: number;
-  /**
-   * The weight one character carries with ease, 0 to 10000 kg; default 25. Its hands pull a little harder than that
-   * and no more, so a heavier thing only drags or tips for one character and lifts for several.
-   */
-  carryStrengthKg: number;
-  /** How far in front of it a character reaches to grab something, 0.2 to 10 m; default 1. */
-  reachM: number;
-  /** How fast a thrown thing leaves the hands, 0 to 60 metres a second; default 6. A thing heavier than the character carries with ease leaves slower. */
-  throwSpeedMPerSec: number;
+  /** How heavy a character is, 1 to 1000; default 70. */
+  characterMassKg: number;
 }
 
-/**
- * The piece's hooks (piece.json). "Where the world is run" is the game server, the host's game on the relay, or a
- * game played alone. Two more belong to the online core, and are given to createNet or defineNetServer: beforeInput
- * (change or drop a player's input before it moves their character) and corrected (a game went back to the room's word).
- */
 export interface PhysicsHookHandlers {
-  /** Where the world is run: before a character holds a body. Answer false to refuse it: the hands pass it over until they're let down, and a player's game that already showed the hold is put right. */
-  beforeGrab: (isAllowed: boolean, attempt: { characterId: string; bodyId: string; roomState: any }) => boolean | void;
-  /** Where the world is run: before something that fell below fallOutHeightM is put back where it started (a character's feet, a body's middle). Answer another place. */
+  /** Where the world is run: something fell out of the world and goes back. Answer where instead. */
   beforePutBack: (positionM: Point, fallen: { id: string; isCharacter: boolean; roomState: any }) => Point | void;
-  /** A character took hold of a body: in every player's game as it shows there, and where the world is run. */
-  grabbed: (grab: { characterId: string; bodyId: string }) => void;
-  /** A character let go of a body, thrown or not. */
-  released: (release: { characterId: string; bodyId: string; isThrown: boolean }) => void;
-  /** A moving body hit something at 1.2 metres a second or more: a fixed or moving body (otherBodyId) or a character (otherCharacterId), the other null. */
-  bodyHit: (hit: { bodyId: string; otherBodyId: string | null; otherCharacterId: string | null; speedMPerSec: number }) => void;
+  /** In every game: a moving body hit something hard enough to hear. */
+  bodyHit: (hit: { bodyId: string | null; otherBodyId: string | null; otherCharacterId: string | null; speedMPerSec: number }) => void;
 }
 
-// ---- A world in play ----
+// ---- What a game calls ----
 
-/** What moves a character: a player's stick and buttons. */
-export interface CharacterInput {
-  /** The stick, -1 to 1: moveX to the view's right, moveY forward along it. A number past either end is held to it. */
-  moveX: number;
-  moveY: number;
-  /** Where the player looks, in radians about Y: at 0 along +Z, at PI / 2 along +X (forward is x sin(viewYawRad), z cos(viewYawRad)). For a three.js camera looking along its -Z, it's camera.rotation.y + Math.PI. */
-  viewYawRad: number;
-  /** How high the hands are held, 0 (by the shins, to pick up from the floor) to 100 (overhead); default 50. It aims a grab and a throw too. */
-  liftPct: number;
-  /** Held: the hands are out, and take hold of what they reach in front of the character. Let go: they let go. */
-  isGrabbing: boolean;
-  /** A press: counts once, at the next step. */
-  jump: boolean;
-  /** A press: throws what's held, the way the player looks. The hands hold nothing again until isGrabbing is let go. */
-  throw: boolean;
-}
-
-/** Where and how to draw a character this frame. */
-export interface DrawnCharacter {
-  /** Where its feet are. */
-  positionM: Point;
-  /** Where it faces, in radians about Y, as a three.js object's rotation.y takes it for a body that faces +Z. */
-  facingYawRad: number;
-  velocityMPerSec: Point;
-  /** How fast it moves over the ground, how fast it rises, and whether it stands: what @zaisma/body's playMovement takes. */
-  speedMPerSec: number;
-  riseSpeedMPerSec: number;
-  isOnGround: boolean;
-  /** The body it holds, or null. */
-  heldBodyId: string | null;
-  /** Where its hands are while it holds something, or null. */
-  handPositionM: Point | null;
-  /** How hard its hands pull, 0 to 100 of all they can: at 100 the thing is more than it can lift alone. */
-  loadPct: number;
-}
-
+/** A body as the world has it now. */
 export interface BodyState {
   positionM: Point;
   rotation: Rotation;
   velocityMPerSec: Point;
-  /** How fast it turns about each axis. */
   spinRadPerSec: Point;
-  /** Whether it's at rest: still, and costing nothing until something touches it. A fixed body always is. */
+  motionKind: "moving" | "kinematic" | "fixed";
+  collisionLayerName: string;
   isResting: boolean;
-  /** The characters holding it. */
-  holderCharacterIds: string[];
+  riderCharacterIds: string[];
+  /** A character kind's own (with @zaisma/physics-party: holderCharacterIds on a body; heldBodyId, handPositionM, loadPct on a character). */
+  [kindOwn: string]: any;
 }
 
-/** What a game calls on a world in play: createPhysics's answer, and what net.use(physicsKind(...)) answers. */
-export interface Physics {
-  readonly settings: Settings<PhysicsSettingValues>;
-  readonly hooks: Hooks<PhysicsHookHandlers>;
-  readonly world: PhysicsWorld;
-  /** Whether this game runs the world: alone, or as the room's host on the relay. Then addBody, setBody and the like work here. */
-  readonly isInCharge: boolean;
-  /** Whether the world is here yet: at once alone or in charge, else once the room has said how it is (a moment after joining). */
-  readonly isReady: boolean;
-  /** This player's own character's id: their player id (alone: "player", or createPhysics's playerId). */
-  readonly ownCharacterId: string;
+/** A character as the world has it, or as it's drawn: its feet, facing, speed, footing, what it rides, and its kind's own fields. */
+export interface CharacterView {
+  characterId: string;
+  positionM: Point;
+  facingYawRad: number;
+  velocityMPerSec: Point;
+  speedMPerSec: number;
+  riseSpeedMPerSec: number;
+  isOnGround: boolean;
+  rideBodyId: string | null;
+  seatIndex: number | null;
+  collisionLayerName: string;
+  own: Record<string, any>;
+  /** A character kind's own (with @zaisma/physics-party: holderCharacterIds on a body; heldBodyId, handPositionM, loadPct on a character). */
+  [kindOwn: string]: any;
+}
 
-  /** Every body's id. */
+/** What changes the world, the same alone, in a player's game that runs it, and on a game server. */
+export interface PhysicsChanges {
   bodyIds(): string[];
   hasBody(bodyId: string): boolean;
-  /** A body's declaration, checked: its shapes and sizes, to build what's drawn from. null for a body that isn't here. */
-  bodyDeclaration(bodyId: string): CheckedBody | null;
-  /** Where to draw a body this frame, smooth between steps. null for a body that isn't here. */
-  drawnBody(bodyId: string): { positionM: Point; rotation: Rotation } | null;
-  /** Puts a three.js object, or anything with position.set and quaternion.set, where a body is drawn this frame. Answers false for a body that isn't here. */
-  applyTo(object3d: { position: { set(x: number, y: number, z: number): unknown }; quaternion: { set(...parts: number[]): unknown } }, bodyId: string): boolean;
-  /** A body as the world has it now. null for a body that isn't here. */
   bodyState(bodyId: string): BodyState | null;
-
-  /**
-   * Where this game is in charge: adds a body of one of the world's bodyKinds while playing. Answers false when its id
-   * is taken or this game isn't in charge. With a game server, throws PieceError "not_in_charge": add it there. Also
-   * "bad_body" (no such kind, or shapes given: a body added while playing is one of the world's kinds), "too_many_bodies".
-   */
-  addBody(declaration: AddedBody): boolean;
-  /** Where this game is in charge: removes a moving body. The fixed world stays. */
+  /** Adds a body of one of the world's bodyKinds. Answers false when the id is taken. */
+  addBody(body: AddedBody): boolean;
   removeBody(bodyId: string): boolean;
-  /** Where this game is in charge: puts a moving body somewhere at once; only the fields given change. Throws PieceError "unknown_body". */
-  setBody(bodyId: string, changes: { positionM?: Point; rotationDeg?: TurnDeg; velocityMPerSec?: Point; spinRadPerSec?: Point }): boolean;
-  /** Where this game is in charge: a sudden change of speed, whatever the body weighs. */
+  /** Sets a body at once: its place and turn (a teleport), its speed or spin, how it moves (a parked cart made fixed), its layer. */
+  setBody(bodyId: string, changes: { positionM?: Point; rotationDeg?: TurnDeg; velocityMPerSec?: Point; spinRadPerSec?: Point; motionKind?: "moving" | "kinematic" | "fixed"; collisionLayerName?: string }): boolean;
+  /** A sudden change of a body's speed, as a hit gives. */
   pushBody(bodyId: string, pushMPerSec: Point): boolean;
-
-  /** Every character's id: a player's is their player id. */
   characterIds(): string[];
   hasCharacter(characterId: string): boolean;
-  /**
-   * This player's input from now on: only the fields given change. Call it whenever input changes, or every frame.
-   * With { characterId }, a bot's, where this game is in charge. Answers false when this game doesn't move that
-   * character. Throws PieceError "bad_input" for a field inputs don't have or a value that isn't what the field takes.
-   */
-  setInput(input: Partial<CharacterInput>, setOptions?: { characterId?: string }): boolean;
-  /** Where and how to draw a character this frame. null for one that isn't here yet. */
-  drawnCharacter(characterId: string): DrawnCharacter | null;
-  /** Where this game is in charge: adds a character. With a player's id it's theirs (playerCharacterMode "by_game"); with another id, a bot moved by setInput. */
+  characterState(characterId: string): CharacterView | null;
   addCharacter(characterId: string, addOptions?: { positionM?: Point }): boolean;
   removeCharacter(characterId: string): boolean;
-  /** Where this game is in charge: puts a character somewhere at once, standing, its hands empty: a respawn, a checkpoint. */
-  setCharacter(characterId: string, changes: { positionM: Point }): boolean;
+  /** Sets a character at once: its feet's place (a teleport), speed, facing, layer, or its kind's own fields. */
+  setCharacter(characterId: string, changes: { positionM?: Point; velocityMPerSec?: Point; facingYawRad?: number; collisionLayerName?: string; own?: Record<string, any> }): boolean;
+  /** Seats a character in a body's seat (the first drives one with wheels); with bodyId null, lets it out where it is. Answers false for a seat that's taken. */
+  seatCharacter(characterId: string, bodyId: string | null, seatIndex?: number): boolean;
+  jointIds(): string[];
+  /** Adds a joint while playing. */
+  addJoint(joint: JointDeclaration): boolean;
+  removeJoint(jointId: string): boolean;
+  /** Lets a joint go (isEnabled false), or holds again. */
+  setJoint(jointId: string, changes: { isEnabled: boolean }): boolean;
+  isJointEnabled(jointId: string): boolean;
+  castRay(query: RayQuery): QueryHit | null;
+  castBall(query: BallCastQuery): QueryHit | null;
+  overlapBall(query: BallOverlapQuery): { bodyId: string | null; characterId: string | null }[];
+}
 
-  /** Hears "bodyAdded", "bodyRemoved", "characterAdded" or "characterRemoved": listener(id). Answers a function that stops listening. */
+/** What a game calls on a world in play, alone or online. */
+export interface Physics extends PhysicsChanges {
+  readonly settings: Settings<PhysicsSettingValues>;
+  readonly hooks: Hooks<PhysicsHookHandlers>;
+  /** The character kind's own settings and hooks (a piece built on physics), or null. */
+  readonly characterSettings: Settings<any> | null;
+  readonly characterHooks: Hooks<any> | null;
+  readonly world: PhysicsWorld;
+  /** Whether this game runs the world: alone, or as the room's host on the relay. Where it doesn't, the changes answer false (on the relay) or throw "not_in_charge" (with a game server: change it there). */
+  readonly isInCharge: boolean;
+  /** Whether the world is here yet: at once alone or in charge, else once the room has said how it is. */
+  readonly isReady: boolean;
+  readonly ownCharacterId: string;
+  bodyDeclaration(bodyId: string): CheckedBody | null;
+  /** Where to draw a body this frame, and a vehicle's steering for its wheels. */
+  drawnBody(bodyId: string): { positionM: Point; rotation: Rotation; steerNumber: number } | null;
+  /** Puts a three.js object where a body is drawn this frame. */
+  applyTo(object3d: { position: { set(x: number, y: number, z: number): void }; quaternion: { set(...parts: number[]): unknown } }, bodyId: string): boolean;
+  /** This player's input from now on, or with { characterId } a bot's this game moves: the character kind's input fields. */
+  setInput(input: Record<string, any>, setOptions?: { characterId?: string }): boolean;
+  /** Where and how to draw a character this frame: what @zaisma/body's playMovement takes, and the kind's own fields. */
+  drawnCharacter(characterId: string): CharacterView | null;
+  /** Lays the ground near a place for the next step, though nothing moves there: under a camera looking past, before a query far off. */
+  keepGroundNear(pointM: Point): void;
   on(eventName: "bodyAdded" | "bodyRemoved" | "characterAdded" | "characterRemoved", listener: (id: string) => void): () => void;
 }
 
-/** A world played alone. */
+/** A world played alone: Physics, and update() every frame. */
 export interface AlonePhysics extends Physics {
-  /**
-   * Call every frame: runs the fixed steps that are due. Give the game's own clock in milliseconds to pause the world
-   * (a clock that stops) or slow it (one that runs slow); left out, it's the page's.
-   */
+  /** Runs the fixed steps that are due on the clock given (the page's, left out). */
   update(nowMs?: number): void;
+  /** Hears what a character kind's step said happened (emit). */
+  onEmitted(listener: (emitted: { entityId: string | null; eventName: string; payload: unknown; tickIndex: number }) => void): () => void;
 }
 
-export interface CreatePhysicsOptions {
+/** Physics' calls on a game server: physics.onServer(state, room). */
+export interface ServerPhysics extends PhysicsChanges {
+  /** This room's settings: changing them changes this room alone. */
+  readonly settings: Settings<PhysicsSettingValues>;
+  /** This room's character kind's settings, or null. */
+  readonly characterSettings: Settings<any> | null;
+  /** A bot's input from now on. Answers false for a player's character. */
+  setInput(characterId: string, input: Record<string, any>): boolean;
+  /** What steps said happened since this was last asked (emit). */
+  takeEmitted(): unknown[];
+}
+
+export interface PhysicsKindOptions {
   settings?: Partial<PhysicsSettingValues>;
   hooks?: Partial<PhysicsHookHandlers>;
-  /** Fixed steps a second, 1 to 60; default 30. */
-  ticksPerSec?: number;
-  /** The id of the player's own character; default "player". */
-  playerId?: string;
+  /** How the world's characters move: the piece's walk (the default), a game's own, or a piece's (@zaisma/physics-party). */
+  characters?: CharacterKind | CharacterKindDeclaration;
 }
 
-/**
- * A physics world played alone, with no room: the player's character is in it at once, and update() steps it.
- * Throws PieceError "engine_not_loaded" before loadPhysics() has finished, "bad_world", "bad_body", "unknown_argument".
- */
-export declare function createPhysics(world: PhysicsWorld | WorldDeclaration, createOptions?: CreatePhysicsOptions): AlonePhysics;
-
-// ---- Online ----
-
-/** What a game server's own code calls on a room's world: physics.onServer(state, room). */
-export interface ServerPhysics {
-  /**
-   * This room's settings. They start as the kind's (physicsKind's settings, and physics.settings after), are kept
-   * with the room's state, and changing them changes this room alone, for every player in it.
-   */
-  readonly settings: Settings<PhysicsSettingValues>;
-  bodyIds(): string[];
-  hasBody(bodyId: string): boolean;
-  bodyState(bodyId: string): BodyState | null;
-  /** Adds a body of one of the world's bodyKinds. Answers false when its id is taken. */
-  addBody(declaration: AddedBody): boolean;
-  removeBody(bodyId: string): boolean;
-  setBody(bodyId: string, changes: { positionM?: Point; rotationDeg?: TurnDeg; velocityMPerSec?: Point; spinRadPerSec?: Point }): boolean;
-  pushBody(bodyId: string, pushMPerSec: Point): boolean;
-  characterIds(): string[];
-  hasCharacter(characterId: string): boolean;
-  /** A character now: where its feet are, how it moves, and what it holds. null for one that isn't here. */
-  characterState(characterId: string): { positionM: Point; facingYawRad: number; velocityMPerSec: Point; isOnGround: boolean; heldBodyId: string | null } | null;
-  /** Adds a character: with a player's id theirs (playerCharacterMode "by_game"), with another id a bot moved by setInput. */
-  addCharacter(characterId: string, addOptions?: { positionM?: Point }): boolean;
-  removeCharacter(characterId: string): boolean;
-  setCharacter(characterId: string, changes: { positionM: Point }): boolean;
-  /** A bot's input from now on. Answers false for a player's character. */
-  setInput(characterId: string, input: Partial<CharacterInput>): boolean;
-}
-
-/** Shared physics, as a world on the online core: with its own settings and hooks on it. */
 export interface PhysicsKind extends Kind<Physics, ServerPhysics> {
   readonly settings: Settings<PhysicsSettingValues>;
   readonly hooks: Hooks<PhysicsHookHandlers>;
   readonly world: PhysicsWorld;
+  readonly characterKind: CharacterKind & { settings?: Settings<any> };
 }
 
-/**
- * Shared physics for a world: a kind of sync for createNet(room).use(...) in the game and, with a game server, for
- * defineNetServer's kinds there (from "./pieces/@zaisma/physics/server.js": server.d.ts). Each kind once per room,
- * used right after createNet like every kind. The world's declaration must be the same on every side: it's what
- * nobody is ever sent.
- *
- * - On the relay (createNet(room)), the host's game runs the world, and the next host's carries on when it leaves.
- *   Nothing to write, and no time on a game server. The world waits while the host's tab is hidden.
- * - With a game server (createNet(room, { authorityKind: "server" })), the server runs it: nobody's tab holds the
- *   world up, and nobody's game can cheat it. It steps only while something moves, and costs nothing at rest.
- *
- * net.use answers a Physics: the same calls as alone, with net.update() in place of update(). Throws PieceError
- * "engine_not_loaded" from net.use before loadPhysics() has finished; "bad_world", "bad_body", "unknown_argument".
- */
-export declare function physicsKind(world: PhysicsWorld | WorldDeclaration, kindOptions?: { settings?: Partial<PhysicsSettingValues>; hooks?: Partial<PhysicsHookHandlers> }): PhysicsKind;
+/** Shared physics for a world: a kind of sync for createNet(room).use and defineNetServer's kinds. */
+export declare function physicsKind(world: PhysicsWorld | WorldDeclaration, kindOptions?: PhysicsKindOptions): PhysicsKind;
 
-export type { Hooks, Settings };
-/**
- * Every error of this piece is a PieceError with pieceName "@zaisma/physics": code is stable, field names the
- * argument at fault or is null, fix says what to do. Its codes: unknown_argument, bad_argument, bad_world, bad_body,
- * bad_input, bad_character_id, unknown_body, unknown_character, unknown_event, too_many_bodies, too_many_characters,
- * not_in_charge, engine_not_loaded, engine_unreachable; and @zaisma/piece's unknown_setting, bad_setting,
- * unknown_hook, bad_hook. What the online core refuses is a PieceError of "@zaisma/net".
- */
-export type PhysicsErrorCode = PieceError["code"];
+export interface CreatePhysicsOptions extends PhysicsKindOptions {
+  /** Fixed steps a second, 1 to 60; default 30. */
+  ticksPerSec?: number;
+  /** This player's own character's id; default "player". */
+  playerId?: string;
+}
+
+/** A world played alone, with no room. Throws PieceError "engine_not_loaded" before loadPhysics() has finished. */
+export declare function createPhysics(world: PhysicsWorld | WorldDeclaration, createOptions?: CreatePhysicsOptions): AlonePhysics;

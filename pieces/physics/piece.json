@@ -1,33 +1,131 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/physics",
-  "piece_version": "1.0.0",
+  "piece_version": "2.0.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
-  "summary": "Physics that works as it's added, alone and online: one world of bodies and characters that walk, jump, push, grab, carry and throw, with its feel a setting (realistic, cartoony or floppy). Online it's a world on the online core: each player's push answers at once, several players carry one thing together, and a body at rest costs nothing.",
+  "summary": "Physics that works as it's added, alone and online, for every kind of game: one world of bodies (moving, kinematic or fixed), ground for big outdoor maps, joints, wheeled vehicles, seats, collision layers and queries, with characters that move by the game's own rules. Rapier is the engine, shipped inside.",
   "license": "MIT",
   "entry_path": "index.js",
   "server_entry_path": "server.js",
-  "file_paths": ["index.js", "index.d.ts", "world.js", "declare.js", "feel.js", "engine.js", "simulation.js", "sync.js", "piece.json.js", "rapier/rapier.js", "rapier/rapier.wasm", "rapier/LICENSE.txt", "README.md", "LICENSE.txt"],
-  "server_file_paths": ["server.js", "server.d.ts", "index.d.ts", "world.js", "declare.js", "feel.js", "engine.js", "simulation.js", "sync.js", "piece.json.js", "rapier/rapier.js", "rapier/rapier.wasm", "rapier/LICENSE.txt"],
+  "file_paths": [
+    "index.js",
+    "index.d.ts",
+    "world.js",
+    "declare.js",
+    "engine.js",
+    "characters.js",
+    "data.js",
+    "rapier/rapier.d.ts",
+    "simulation.js",
+    "sync.js",
+    "piece.json.js",
+    "rapier/rapier.js",
+    "rapier/rapier.wasm",
+    "rapier/LICENSE.txt",
+    "README.md",
+    "LICENSE.txt"
+  ],
+  "server_file_paths": [
+    "server.js",
+    "server.d.ts",
+    "index.d.ts",
+    "world.js",
+    "declare.js",
+    "engine.js",
+    "characters.js",
+    "data.js",
+    "simulation.js",
+    "sync.js",
+    "piece.json.js",
+    "rapier/rapier.js",
+    "rapier/rapier.wasm",
+    "rapier/LICENSE.txt"
+  ],
   "needs": [
-    {"name": "@zaisma/net", "version_range": "^2.0.0", "kind": "piece"},
-    {"name": "@zaisma/piece", "version_range": "^1.0.0", "kind": "piece"}
+    {
+      "name": "@zaisma/net",
+      "version_range": "^2.1.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/piece",
+      "version_range": "^1.0.0",
+      "kind": "piece"
+    }
   ],
   "settings": [
-    {"name": "feel", "value_kind": "choice", "default_value": "floppy", "minimum_number": null, "maximum_number": null, "maximum_character_count": null, "choices": ["realistic", "cartoony", "floppy"], "summary": "How the world behaves. realistic is the world as it is; cartoony is snappy and forgiving, things fall fast, bounce and settle quickly, and a character turns on the spot; floppy is the loose blend of physics party games, where characters carry momentum, what they hold swings, and everything knocks everything else about."},
-    {"name": "gravity_pct", "value_kind": "number", "default_value": 100, "minimum_number": 0, "maximum_number": 400, "maximum_character_count": null, "choices": null, "summary": "How strongly things fall, as a share of the feel's own gravity: 100 as the feel has it, 16 for the moon, 0 for none."},
-    {"name": "walk_speed_m_per_sec", "value_kind": "number", "default_value": 4.5, "minimum_number": 0, "maximum_number": 30, "maximum_character_count": null, "choices": null, "summary": "How fast a character moves with its stick pushed all the way, in metres a second. Carrying something heavy slows it."},
-    {"name": "jump_height_m", "value_kind": "number", "default_value": 1, "minimum_number": 0, "maximum_number": 20, "maximum_character_count": null, "choices": null, "summary": "How high a character's jump reaches, in metres, whatever the gravity."},
-    {"name": "carry_strength_kg", "value_kind": "number", "default_value": 25, "minimum_number": 0, "maximum_number": 10000, "maximum_character_count": null, "choices": null, "summary": "The weight one character carries with ease, in kilograms. Its hands pull a little harder than that and no more, so a heavier thing only drags or tips for one character and lifts for several: their strengths add up."},
-    {"name": "reach_m", "value_kind": "number", "default_value": 1, "minimum_number": 0.2, "maximum_number": 10, "maximum_character_count": null, "choices": null, "summary": "How far in front of it a character reaches to grab something, in metres."},
-    {"name": "throw_speed_m_per_sec", "value_kind": "number", "default_value": 6, "minimum_number": 0, "maximum_number": 60, "maximum_character_count": null, "choices": null, "summary": "How fast a thrown thing leaves a character's hands, in metres a second; a thing heavier than the character carries with ease leaves slower."}
+    {
+      "name": "gravity_m_per_sec_per_sec",
+      "value_kind": "number",
+      "default_value": 9.81,
+      "minimum_number": 0,
+      "maximum_number": 100,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How fast things fall, in metres a second each second: 9.81 is Earth's. Online, whoever runs the world decides it."
+    },
+    {
+      "name": "bounce_pct",
+      "value_kind": "number",
+      "default_value": 10,
+      "minimum_number": 0,
+      "maximum_number": 100,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How much of a hit's speed comes back, for bodies that don't say their own."
+    },
+    {
+      "name": "grip_pct",
+      "value_kind": "number",
+      "default_value": 70,
+      "minimum_number": 0,
+      "maximum_number": 300,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How much surfaces hold on (friction), for bodies that don't say their own."
+    },
+    {
+      "name": "walk_speed_m_per_sec",
+      "value_kind": "number",
+      "default_value": 4.5,
+      "minimum_number": 0,
+      "maximum_number": 40,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How fast the piece's walking characters walk; running is 1.8 times this. A character kind of the game's own reads it too, as tuning.walkSpeedMPerSec."
+    },
+    {
+      "name": "jump_height_m",
+      "value_kind": "number",
+      "default_value": 1,
+      "minimum_number": 0,
+      "maximum_number": 20,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How high the piece's walking characters jump, whatever the gravity."
+    },
+    {
+      "name": "character_mass_kg",
+      "value_kind": "number",
+      "default_value": 70,
+      "minimum_number": 1,
+      "maximum_number": 1000,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How heavy a character is beside what it walks into and pushes."
+    }
   ],
   "hooks": [
-    {"name": "before_grab", "hook_kind": "decision", "summary": "Where the world is run (the game server, the host's game on the relay, or a game played alone), asked before a character holds a body, with true and the grab ({ characterId, bodyId, roomState }); answer false to refuse it."},
-    {"name": "before_put_back", "hook_kind": "decision", "summary": "Where the world is run, asked before something that fell out of the world is put back, with the place it started ({ id, isCharacter, roomState }); answer another place as { x, y, z } to put it there."},
-    {"name": "grabbed", "hook_kind": "event", "summary": "Told when a character takes hold of a body, with { characterId, bodyId }: in every player's game as it shows there, and where the world is run."},
-    {"name": "released", "hook_kind": "event", "summary": "Told when a character lets go of a body, with { characterId, bodyId, isThrown }: in every player's game as it shows there, and where the world is run."},
-    {"name": "body_hit", "hook_kind": "event", "summary": "Told when a moving body hits something hard enough to hear, with { bodyId, otherBodyId, otherCharacterId, speedMPerSec }: for a thud, dust or a rumble."}
+    {
+      "name": "before_put_back",
+      "hook_kind": "decision",
+      "summary": "Where the world is run, asked before something that fell out of the world is put back, with the place it started ({ id, isCharacter, roomState }); answer another place as { x, y, z } to put it there."
+    },
+    {
+      "name": "body_hit",
+      "hook_kind": "event",
+      "summary": "Told when a moving body hits something hard enough to hear, with { bodyId, otherBodyId, otherCharacterId, speedMPerSec }: for a thud, dust or a rumble."
+    }
   ]
 }

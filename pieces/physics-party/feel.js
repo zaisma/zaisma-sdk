@@ -1,4 +1,4 @@
-// A feel: how the one physics world behaves, as numbers the simulation reads. "realistic" is the world as it is,
+// A feel (@zaisma/physics-party): how a party game's physics world behaves, as numbers the simulation reads. "realistic" is the world as it is,
 // "cartoony" is snappy and forgiving (things fall fast, bounce, settle quickly, and a character turns on the spot),
 // and "floppy" is the loose, swinging blend of physics party games: characters carry momentum and slide a little,
 // what they hold swings, and everything knocks everything else about. A game picks one with the setting feel and
@@ -74,10 +74,11 @@ export const FEELS = {
  * What the simulation steps by, from the piece's settings as they are now: the feel's numbers with the settings a
  * game turns on top. Plain numbers, the same on every side that has the same settings.
  */
-export function tuningOf(settingValues) {
+export function tuningOf(settingValues, baseTuning = {}) {
   const feel = FEELS[settingValues.feel];
   const gravityMPerSecPerSec = (feel.gravityMPerSecPerSec * settingValues.gravityPct) / 100;
   return {
+    ...baseTuning,
     ...feel,
     gravityMPerSecPerSec,
     // What a kilogram of strength lifts against: the feel's own gravity, so "carries 25 kg" means the same in every
@@ -92,5 +93,5 @@ export function tuningOf(settingValues) {
   };
 }
 
-/** The settings the simulation steps by, in the order they're sent, so every side reads them the same. */
-export const SYNCED_SETTING_NAMES = ["feel", "gravityPct", "walkSpeedMPerSec", "jumpHeightM", "carryStrengthKg", "reachM", "throwSpeedMPerSec"];
+/** This piece's settings every side steps by, in the order they're sent: walking speed and jump height are the physics piece's own. */
+export const SYNCED_SETTING_NAMES = ["feel", "gravityPct", "carryStrengthKg", "reachM", "throwSpeedMPerSec"];

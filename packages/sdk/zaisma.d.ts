@@ -623,6 +623,18 @@ declare namespace Zaisma {
     /** "sheet", "card" or null: what of Zaisma's is over the game now. Read-only. */
     readonly coveredBy: CoveredBy;
     /**
+     * Why this page loaded: "version_update" when Zaisma reloaded it to move to the version that went live (a match
+     * update "now"), "player" when the player reloaded it, null on a first load. Set once, as the page loads.
+     * @example
+     * if (Zaisma.page.reloadReason === "version_update") showToast("Updated: you're back in your room");
+     */
+    readonly reloadReason: "version_update" | "player" | null;
+    /**
+     * The codes of the rooms this tab was in before it reloaded, as a player (not watching): rejoin them with
+     * Zaisma.rooms.join(code). Empty on a first load.
+     */
+    readonly previousRoomCodes: string[];
+    /**
      * Opens Zaisma's player card for a player in the game's room, on that player's press in your game (a Card button on a scoreboard): who they are, how
      * the player knows them, Add friend, Mute, Block and Report. Only a player in the room the game is in; the guide beside the game shows it. It opens
      * only right after the player's own press, as Zaisma.invite does: called at any other time, nothing opens.

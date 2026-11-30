@@ -83,6 +83,33 @@ const MAXIMUM_GAP_DURATION_SEC = 0.25;
 const SNAP_DURATION_SEC = 1;
 /** A sender whose steps arrive this far from where the last ones did has started counting from somewhere else. */
 const DISCONTINUITY_DURATION_SEC = 0.5;
+/** Snapshots this close together came in a burst: what a connection that held them back lets go at once. */
+const BURST_GAP_MS = 6;
+/** Of the arrivals remembered, how late the latest of these few in a hundred may be and still not set how far behind to draw. */
+const LATENESS_PERCENTILE_NUMBER = 0.9;
+const INTERPOLATION_DELAY_MODES = ["adaptive", "fixed"];
+
+/** A stream clock that follows the core's settings: minimumInterpolationDelayMs, maximumInterpolationDelayMs, interpolationDelayMode. */
+export function createStreamClockFromSettings(ticksPerSec, settings) {
+  const clock = createStreamClock({ ticksPerSec });
+  clock.applySettings(settings);
+  return clock;
+}
+
+/**
+ * The clocks one place draws by, one per sender, shared by every kind: what a player sees of everyone a sender is the
+ * word on is one moment, whichever kind each thing is. Answers clockFor(senderKey).
+ */
+export function createClockShelf(ticksPerSec, settings) {
+  const clocks = new Map();
+  settings.onChange(() => {
+    for (const clock of clocks.values()) clock.applySettings(settings);
+  });
+  return (senderKey) => {
+    if (!clocks.has(senderKey)) clocks.set(senderKey, createStreamClockFromSettings(ticksPerSec, settings));
+    return clocks.get(senderKey);
+  };
+}
 
 /**
  * When to draw what one sender sends: a moment behind their newest snapshot, as little as their snapshots allow. It
@@ -91,6 +118,12 @@ const DISCONTINUITY_DURATION_SEC = 0.5;
  * that a snapshot is almost always there to blend toward. When the connection worsens it slips back, and when it
  * steadies it catches up, both by running a little slower or faster than time: what's drawn never stalls on a
  * good connection, never jumps, and never goes backwards.
+ *
+ * A stall isn't unevenness. Over a connection that keeps order, one lost packet holds everything behind it until
+ * it's sent again, and then all of it arrives at once: the snapshots of a burst (and the one just before, which
+ * waited longest) say how long the stall was, not how uneven arrival is, so they don't set how far behind to draw.
+ * With interpolationDelayMode "fixed" it draws exactly minimumDelayMs behind, whatever arrives; maximumDelayMs
+ * (above 0) caps how far behind it ever draws.
  */
 export function createStreamClock(given) {
   const { ticksPerSec } = given;
@@ -101,15 +134,34 @@ export function createStreamClock(given) {
   const clock = {
     /** The least it draws behind, in milliseconds. Change it any time. */
     minimumDelayMs: given.minimumDelayMs ?? 50,
-    /** A snapshot of step tickIndex arrived at nowMs. */
+    /** The most it draws behind, in milliseconds; 0 for no limit. */
+    maximumDelayMs: given.maximumDelayMs ?? 0,
+    /** "adaptive" (as late as arrivals need) or "fixed" (minimumDelayMs, always). */
+    delayMode: given.delayMode ?? "adaptive",
+    /** Takes the core's settings as they are now. */
+    applySettings(settings) {
+      clock.minimumDelayMs = settings.get("minimumInterpolationDelayMs");
+      clock.maximumDelayMs = settings.get("maximumInterpolationDelayMs");
+      clock.delayMode = INTERPOLATION_DELAY_MODES.includes(settings.get("interpolationDelayMode")) ? settings.get("interpolationDelayMode") : "adaptive";
+    },
+    /** A snapshot of step tickIndex arrived at nowMs. The same arrival told twice (by two kinds of one frame) counts once. */
     noteArrival(tickIndex, nowMs) {
+      const last = arrivals[arrivals.length - 1];
+      if (last && last.tickIndex === tickIndex && last.nowMs === nowMs) return;
       const aheadTickNumber = tickIndex - nowMs / tickDurationMs;
       // A sender whose steps jumped (a room that started again, a new host) counts from somewhere else: what came before says nothing of it.
-      if (arrivals.length && Math.abs(aheadTickNumber - arrivals[arrivals.length - 1].aheadTickNumber) > DISCONTINUITY_DURATION_SEC * ticksPerSec) {
+      if (last && Math.abs(aheadTickNumber - last.aheadTickNumber) > DISCONTINUITY_DURATION_SEC * ticksPerSec) {
         arrivals = [];
         drawnTickNumber = null;
       }
-      arrivals.push({ tickIndex, aheadTickNumber, nowMs });
+      const arrival = { tickIndex, aheadTickNumber, nowMs, isStalled: false };
+      const previous = arrivals[arrivals.length - 1];
+      if (previous && nowMs - previous.nowMs <= BURST_GAP_MS && tickIndex > previous.tickIndex) {
+        // A burst: this one and the one before it were held back together.
+        arrival.isStalled = true;
+        previous.isStalled = true;
+      }
+      arrivals.push(arrival);
       while (arrivals.length > 2 && arrivals[0].nowMs < nowMs - ARRIVAL_WINDOW_MS) arrivals.shift();
     },
     /** Whether anything has arrived. */
@@ -131,24 +183,28 @@ export function createStreamClock(given) {
       }
       return smallestGapTickCount;
     },
-    /** How far behind the head it should draw now, in steps: the latest a snapshot came lately, plus the gap to the next. */
+    /**
+     * How far behind the head it should draw now, in steps: how late a snapshot came lately (all but the latest few in
+     * a hundred, and none a stall held back), plus the gap to the next.
+     */
     targetDelayTickNumber() {
       const minimumTickNumber = clock.minimumDelayMs / tickDurationMs;
-      if (!arrivals.length) return minimumTickNumber;
+      if (!arrivals.length || clock.delayMode === "fixed") return minimumTickNumber;
       let mostAheadTickNumber = -Infinity;
-      let leastAheadTickNumber = Infinity;
-      for (const arrival of arrivals) {
-        mostAheadTickNumber = Math.max(mostAheadTickNumber, arrival.aheadTickNumber);
-        leastAheadTickNumber = Math.min(leastAheadTickNumber, arrival.aheadTickNumber);
-      }
-      return Math.max(minimumTickNumber, mostAheadTickNumber - leastAheadTickNumber + clock.intervalTickCount() + 0.15);
+      const lateness = [];
+      for (const arrival of arrivals) mostAheadTickNumber = Math.max(mostAheadTickNumber, arrival.aheadTickNumber);
+      for (const arrival of arrivals) if (!arrival.isStalled) lateness.push(mostAheadTickNumber - arrival.aheadTickNumber);
+      lateness.sort((firstLatenessMs, secondLatenessMs) => firstLatenessMs - secondLatenessMs);
+      const spreadTickNumber = lateness.length ? lateness[Math.min(lateness.length - 1, Math.floor(lateness.length * LATENESS_PERCENTILE_NUMBER))] : 0;
+      const targetTickNumber = Math.max(minimumTickNumber, spreadTickNumber + clock.intervalTickCount() + 0.15);
+      return clock.maximumDelayMs > 0 ? Math.min(targetTickNumber, Math.max(clock.maximumDelayMs / tickDurationMs, minimumTickNumber)) : targetTickNumber;
     },
     /** The step to draw now, with its fraction. Call it with the same clock every frame. */
     drawnTickNumber(nowMs) {
       if (!arrivals.length) return null;
       const targetTickNumber = clock.headTickNumber(nowMs) - clock.targetDelayTickNumber();
       if (drawnTickNumber === null || lastNowMs === null || Math.abs(targetTickNumber - drawnTickNumber) > SNAP_DURATION_SEC * ticksPerSec) drawnTickNumber = targetTickNumber;
-      else {
+      else if (nowMs !== lastNowMs) {
         const elapsedTickNumber = Math.max(nowMs - lastNowMs, 0) / tickDurationMs;
         // Slipping back runs the drawn moment at three quarters speed; catching up at a tenth faster.
         if (drawnTickNumber + elapsedTickNumber > targetTickNumber) drawnTickNumber = Math.max(Math.min(drawnTickNumber + elapsedTickNumber, targetTickNumber), drawnTickNumber + elapsedTickNumber * 0.75);

@@ -333,26 +333,48 @@ export async function createBody(given = {}) {
     faceMaterial.color.setScalar(1 - popPct / 100);
     faceMaterial.emissive.setScalar(popPct / 100);
   };
-  const showFace = async () => {
+  // A face is an eyes picture with a mouth picture over it, put together once per pair and kept.
+  const piecePictures = new Map();
+  const piecePicture = (name, field) => {
+    if (!piecePictures.has(name)) {
+      const piece = [...STANDARD.eyes, ...STANDARD.mouths].find((entry) => entry.name === name);
+      piecePictures.set(name, loadPicture(new URL(`./${piece.path}`, import.meta.url).href, field));
+    }
+    return piecePictures.get(name);
+  };
+  /** The pair the settings ask for: eyes_and_mouth takes eyesName and mouthName, a named face its own pair; null for none. */
+  const wornPair = () => {
     const faceName = settings.get("faceName");
-    if (!ownFacePicture && faceName === "none") {
+    if (faceName === "none") return null;
+    if (faceName === "eyes_and_mouth") return { eyesName: settings.get("eyesName"), mouthName: settings.get("mouthName") };
+    const named = STANDARD.faces.find((face) => face.name === faceName);
+    return { eyesName: named.eyes_name, mouthName: named.mouth_name };
+  };
+  const showFace = async () => {
+    const pair = wornPair();
+    if (!ownFacePicture && !pair) {
       faceMesh.visible = false;
       return;
     }
     let faceTexture;
     if (ownFacePicture) faceTexture = ownFacePicture;
     else {
-      if (!faceTextures.has(faceName)) {
-        const path = STANDARD.faces.find((face) => face.name === faceName).path;
-        const made = new THREE.Texture(await loadPicture(new URL(`./${path}`, import.meta.url).href, "faceName"));
+      const key = `${pair.eyesName}+${pair.mouthName}`;
+      if (!faceTextures.has(key)) {
+        const [eyes, mouth] = await Promise.all([piecePicture(pair.eyesName, "eyesName"), piecePicture(pair.mouthName, "mouthName")]);
+        const canvas = typeof OffscreenCanvas === "undefined" ? Object.assign(document.createElement("canvas"), { width: eyes.width, height: eyes.height }) : new OffscreenCanvas(eyes.width, eyes.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(eyes, 0, 0);
+        context.drawImage(mouth, 0, 0, eyes.width, eyes.height);
+        const made = new THREE.CanvasTexture(canvas);
         made.flipY = false;
         made.colorSpace = THREE.SRGBColorSpace;
         made.anisotropy = 8;
-        made.needsUpdate = true;
-        faceTextures.set(faceName, made);
+        faceTextures.set(key, made);
       }
-      if (settings.get("faceName") !== faceName) return;
-      faceTexture = faceTextures.get(faceName);
+      const now = wornPair();
+      if (!now || `${now.eyesName}+${now.mouthName}` !== key) return;
+      faceTexture = faceTextures.get(key);
     }
     faceMaterial.map = faceTexture;
     faceMaterial.emissiveMap = faceTexture;
@@ -476,7 +498,7 @@ export async function createBody(given = {}) {
   const stopListening = settings.onChange(({ name }) => {
     if (name === "skinColor") paint();
     else if (name === "hairColor") for (const material of hairMaterials) material.color.set(settings.get("hairColor"));
-    else if (name === "faceName") showFace();
+    else if (name === "faceName" || name === "eyesName" || name === "mouthName") showFace();
     else if (name === "facePopPct") setFacePop();
     else if (name === "shadowsEnabled") {
       for (const skinned of skinnedMeshes) if (skinned !== faceMesh) skinned.castShadow = settings.get("shadowsEnabled");

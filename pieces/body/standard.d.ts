@@ -101,7 +101,11 @@ export declare const STANDARD: {
   shapes: { name: ShapeName; summary: string; bone_scales: Partial<Record<BoneName, Point>> }[];
   landmarks: { name: LandmarkName; kind: "point" | "line" | "ring"; bone_name: BoneName; points_m: Point[]; summary: string }[];
   face_frame: { about: string; bone_name: BoneName; center_x_m: number; top_y_m: number; width_m: number; height_m: number; brow_share: number; eye_share: number; mouth_share: number };
-  faces: { name: string; path: string }[];
+  /** The named faces: each an eyes set with its own mouth. */
+  faces: { name: string; eyes_name: string; mouth_name: string }[];
+  /** The eyes sets and the mouths, each a picture in the face frame; a face is an eyes picture with a mouth picture over it. */
+  eyes: { name: string; path: string }[];
+  mouths: { name: string; path: string }[];
   /** The skin's colour as made, "#rrggbb". */
   skin_color: string;
 };
@@ -110,8 +114,12 @@ export declare const REGION_NAMES: readonly RegionName[];
 export declare const SHELL_NAMES: readonly ShellName[];
 export declare const LANDMARK_NAMES: readonly LandmarkName[];
 export declare const SHAPE_NAMES: readonly ShapeName[];
-/** The body's faces: "face_01" to "face_16". */
+/** The body's named faces: "face_01" to "face_16", each eyes set NN with mouth NN. */
 export declare const FACE_NAMES: readonly string[];
+/** The eyes sets: "eyes_01" to "eyes_16". */
+export declare const EYES_NAMES: readonly string[];
+/** The mouths: "mouth_01" to "mouth_16". */
+export declare const MOUTH_NAMES: readonly string[];
 
 /**
  * Ties each point of a part to the body: the nearest triangle of skin, how far out the point lies, and the region

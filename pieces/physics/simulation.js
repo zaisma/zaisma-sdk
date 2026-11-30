@@ -13,7 +13,7 @@
 // a world step. So a character kind steps just after the first of each fixed step's engine steps (or, if it asks,
 // just before the first), when the index is where everything stood: the same in every game and on the game server,
 // whatever was written in since.
-import { MOTION_KINDS, RIDING_LAYER_NAME } from "./declare.js";
+import { MOTION_KINDS, RIDING_LAYER_NAME, refuse } from "./declare.js";
 import { dataOf } from "./data.js";
 
 /** A hit slower than this isn't told. */
@@ -54,13 +54,23 @@ export const yawOf = (rotation) => {
 };
 const rotationAboutYOf = (yawRad) => ({ x: 0, y: Math.sin(yawRad / 2), z: 0, w: Math.cos(yawRad / 2) });
 
+/** A moving body lighter than this is small and may be quick: it's watched for passing through things between steps. */
+const SMALL_BODY_MASS_KG = 8;
+/** How many substeps' travel a small body looks ahead for what it'll meet, and the least it looks. */
+const SMALL_BODY_LOOK_AHEAD_NUMBER = 1.5;
+const SMALL_BODY_LOOK_AHEAD_MARGIN_M = 0.02;
+const MAXIMUM_LOOK_AHEAD_M = 2;
+/** The engine's own cap on a wheel's spring, kept for a light vehicle; a heavy one gets this many times its weight on each wheel. */
+const DEFAULT_MAXIMUM_SUSPENSION_FORCE_NEWTONS = 6000;
+const SUSPENSION_FORCE_HEADROOM_NUMBER = 2.5;
+
 /**
  * Makes a simulation of a world (definePhysicsWorld's answer) on the engine, stepped tickDurationSec at a time.
  * characterKind is how characters move (characters.js); tuning is the world's numbers (gravity, how surfaces grip and
  * bounce, how motion dies away); readDataFile reads a data file where the world opens on a game server. Bodies and
  * characters are known by an index from 0, which is what the wire carries; ids are for the game.
  */
-export function createSimulation(engine, world, { tickDurationSec, characterKind, tuning, readDataFile = null, tracksTouches = false }) {
+export function createSimulation(engine, world, { tickDurationSec, characterKind, tuning, readDataFile = null, tracksTouches = false, isEachCharacterAlone = false }) {
   let currentTuning = tuning;
   let stepCount = 0;
   const substepDurationSec = tickDurationSec / world.substepCount;
@@ -147,6 +157,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
       .setCollisionGroups(groupsOf(body.layerIndex));
     const collider = rapierWorld.createCollider(description, body.rigidBody);
     ownerByColliderHandle.set(collider.handle, { isCharacter: false, index: body.index, isGround: true });
+    isSceneOwed = true;
     return { collider, keptUntilStepCount: 0 };
   }
 
@@ -179,6 +190,11 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     for (const character of characters) if (character && !character.isWaiting) keepGroundAround(character.rigidBody.translation(), world.groundReachM, untilStepCount);
     for (const point of keptPoints) keepGroundAround(point, world.groundReachM, untilStepCount);
     keptPoints = [];
+    pruneGround();
+  }
+
+  /** Every so often, the ground nothing has kept lately is taken up. */
+  function pruneGround() {
     if (stepCount % 30 !== 0) return;
     for (const ground of grounds) {
       for (const [tileNumber, tile] of ground.tiles) {
@@ -206,8 +222,8 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     const description = (motionIndex === 0 ? engine.RigidBodyDesc.dynamic() : motionIndex === 1 ? engine.RigidBodyDesc.kinematicVelocityBased() : engine.RigidBodyDesc.fixed())
       .setTranslation(declaration.positionM.x, declaration.positionM.y, declaration.positionM.z)
       .setRotation(declaration.rotation)
-      .setLinearDamping(currentTuning.linearDampingNumber)
-      .setAngularDamping(currentTuning.angularDampingNumber);
+      .setLinearDamping(declaration.linearDampingNumber ?? currentTuning.linearDampingNumber)
+      .setAngularDamping(declaration.angularDampingNumber ?? currentTuning.angularDampingNumber);
     const rigidBody = rapierWorld.createRigidBody(description);
     const layerIndex = layerIndexByName.get(declaration.collisionLayerName);
     const body = { index, declaration, rigidBody, colliders: [], motionIndex, declaredMotionIndex: motionIndex, layerIndex, velocityBefore: { x: 0, y: 0, z: 0 }, vehicle: null };
@@ -217,22 +233,62 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
         addGround(body, shape);
         continue;
       }
+      if (shape.shapeKind === "mesh" && shape.triangleGroupNumbers) {
+        addGroupedMesh(body, shape);
+        continue;
+      }
       const collider = rapierWorld.createCollider(colliderDescriptionOf(shape).setDensity(1).setFriction(gripNumberOf(declaration)).setRestitution(bounceNumberOf(declaration)).setCollisionGroups(groupsOf(layerIndex)).setActiveEvents(motionIndex === 0 ? engine.ActiveEvents.COLLISION_EVENTS : engine.ActiveEvents.NONE), rigidBody);
       ownerByColliderHandle.set(collider.handle, { isCharacter: false, index });
       body.colliders.push(collider);
     }
     if (motionIndex === 0) {
       // The shapes share the body's mass by how much room each takes.
-      const massAtUnitDensityKg = rigidBody.mass();
-      const densityNumber = massAtUnitDensityKg > 0 ? declaration.massKg / massAtUnitDensityKg : 1;
-      for (const collider of body.colliders) collider.setDensity(densityNumber);
+      body.massAtUnitDensityKg = rigidBody.mass();
+      setBodyMass(body, declaration.massKg);
       // A small thing thrown hard would pass through a wall between two steps.
-      rigidBody.enableCcd(declaration.massKg < 8);
+      body.isSmall = declaration.massKg < SMALL_BODY_MASS_KG;
+      rigidBody.enableCcd(body.isSmall);
       movingBodyByHandle.set(rigidBody.handle, index);
     }
     if (declaration.wheels.length) body.vehicle = addVehicle(body);
     bodyIndexById.set(declaration.id, index);
     return index;
+  }
+
+  /** Triangle groups by number: the colliders of each, switched on and off together. */
+  const groupColliders = new Map();
+  let offTriangleGroupMaskNumber = 0;
+  /** A mesh whose triangles come in groups: a collider for each group, so a door or a bridge can come and go. */
+  function addGroupedMesh(body, shape) {
+    const { pointsM, triangleIndices } = dataOf(shape, readDataFile);
+    const groupNumbers = shape.triangleGroupNumbers;
+    if (groupNumbers.length !== triangleIndices.length / 3) refuse("bad_body", `${body.declaration.id}'s mesh has ${triangleIndices.length / 3} triangles and ${groupNumbers.length} triangleGroupNumbers.`, "triangleGroupNumbers", "Give one group number for each of the mesh's triangles.");
+    const countByGroup = new Map();
+    for (const groupNumber of groupNumbers) countByGroup.set(groupNumber, (countByGroup.get(groupNumber) ?? 0) + 1);
+    for (const [groupNumber, triangleCount] of countByGroup) {
+      const groupIndices = new Uint32Array(triangleCount * 3);
+      let writtenCount = 0;
+      for (let triangleIndex = 0; triangleIndex < groupNumbers.length; triangleIndex += 1) {
+        if (groupNumbers[triangleIndex] !== groupNumber) continue;
+        groupIndices.set(triangleIndices.subarray(triangleIndex * 3, triangleIndex * 3 + 3), writtenCount);
+        writtenCount += 3;
+      }
+      const description = engine.ColliderDesc.trimesh(pointsM, groupIndices).setTranslation(shape.positionM.x, shape.positionM.y, shape.positionM.z).setRotation(shape.rotation);
+      const collider = rapierWorld.createCollider(description.setFriction(gripNumberOf(body.declaration)).setRestitution(bounceNumberOf(body.declaration)).setCollisionGroups(groupsOf(body.layerIndex)), body.rigidBody);
+      ownerByColliderHandle.set(collider.handle, { isCharacter: false, index: body.index });
+      body.colliders.push(collider);
+      if (groupNumber === 0) continue;
+      if (!groupColliders.has(groupNumber)) groupColliders.set(groupNumber, []);
+      groupColliders.get(groupNumber).push(collider);
+      collider.setEnabled(!(offTriangleGroupMaskNumber & (1 << (groupNumber - 1))));
+    }
+  }
+  /** Which triangle groups are off: a bit for each, group 1 the lowest. */
+  function setOffTriangleGroups(maskNumber) {
+    if (maskNumber === offTriangleGroupMaskNumber) return;
+    offTriangleGroupMaskNumber = maskNumber;
+    for (const [groupNumber, colliders] of groupColliders) for (const collider of colliders) collider.setEnabled(!(maskNumber & (1 << (groupNumber - 1))));
+    isSceneOwed = true;
   }
 
   function removeBody(index) {
@@ -250,6 +306,14 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     bodyIndexById.delete(body.declaration.id);
     bodies[index] = null;
     return true;
+  }
+
+  /** Makes a moving body this heavy, its shapes sharing it by how much room each takes: what rides in a cart weighs on it. */
+  function setBodyMass(body, massKg) {
+    if (body.massKg === massKg || !(body.massAtUnitDensityKg > 0)) return;
+    body.massKg = massKg;
+    const densityNumber = massKg / body.massAtUnitDensityKg;
+    for (const collider of body.colliders) collider.setDensity(densityNumber);
   }
 
   /** Changes how a body moves while playing: a parked cart made fixed, a lift made kinematic, and back. */
@@ -282,8 +346,17 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
       controller.setWheelMaxSuspensionTravel(wheelIndex, wheel.suspensionTravelM);
       controller.setWheelFrictionSlip(wheelIndex, vehicle.frictionSlipNumber);
       controller.setWheelSideFrictionStiffness(wheelIndex, vehicle.sideFrictionNumber);
+      // The engine scales a spring's force by the body's mass: a heavy truck needs more than its 6,000 N cap, or it sits on its stops.
+      controller.setWheelMaxSuspensionForce(wheelIndex, vehicle.maximumSuspensionForceNewtons ?? Math.max(DEFAULT_MAXIMUM_SUSPENSION_FORCE_NEWTONS, (SUSPENSION_FORCE_HEADROOM_NUMBER * body.declaration.massKg * currentTuning.gravityMPerSecPerSec) / body.declaration.wheels.length));
     });
-    return { controller, engineNumber: 0, steerNumber: 0, brakeNumber: 0 };
+    // What the wheels stand on: the layers named, or every layer the vehicle touches but characters'. Never a character, never itself.
+    const wheelLayerNames = vehicle.wheelCollisionLayerNames ?? world.collisionLayers.filter((layer) => layer.name !== "character" && layer.name !== RIDING_LAYER_NAME && world.collisionLayers[body.layerIndex].touchedNames.includes(layer.name)).map((layer) => layer.name);
+    let wheelLayerMaskNumber = 0;
+    for (const name of wheelLayerNames) {
+      if (!layerIndexByName.has(name)) refuse("bad_body", `${body.declaration.id}'s vehicle.wheelCollisionLayerNames names "${name}", which isn't one of the world's collisionLayers.`, "vehicle.wheelCollisionLayerNames", `Use the world's collisionLayers: ${world.collisionLayers.map((layer) => layer.name).join(", ")}.`);
+      wheelLayerMaskNumber |= 1 << layerIndexByName.get(name);
+    }
+    return { controller, engineNumber: 0, steerNumber: 0, brakeNumber: 0, wheelGroupsNumber: (((0xffff << 16) | wheelLayerMaskNumber) >>> 0) };
   }
 
   /** Sets each vehicle's controls from its driver's input, or lets it roll with none. */
@@ -312,7 +385,10 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
   function updateVehicles() {
     for (const body of bodies) {
       if (!body?.vehicle || body.motionIndex !== 0 || body.rigidBody.isSleeping()) continue;
-      body.vehicle.controller.updateVehicle(substepDurationSec, engine.QueryFilterFlags.EXCLUDE_SENSORS, groupsOf(body.layerIndex), (collider) => ownerByColliderHandle.get(collider.handle)?.index !== body.index || ownerByColliderHandle.get(collider.handle)?.isCharacter);
+      body.vehicle.controller.updateVehicle(substepDurationSec, engine.QueryFilterFlags.EXCLUDE_SENSORS, body.vehicle.wheelGroupsNumber, (collider) => {
+        const owner = ownerByColliderHandle.get(collider.handle);
+        return !owner?.isCharacter && owner?.index !== body.index;
+      });
     }
   }
 
@@ -381,7 +457,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     controller.setMaxSlopeClimbAngle((world.character.maximumSlopeDeg * Math.PI) / 180);
     controller.setMinSlopeSlideAngle?.(((world.character.maximumSlopeDeg + 5) * Math.PI) / 180);
     controller.enableSnapToGround(world.character.stepHeightM > 0 ? world.character.stepHeightM : 0.1);
-    controller.setApplyImpulsesToDynamicBodies(true);
+    controller.setApplyImpulsesToDynamicBodies(characterKind.canPushBodies !== false);
     controller.setCharacterMass(currentTuning.characterMassKg ?? 70);
   }
 
@@ -509,26 +585,79 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     return null;
   };
 
+  /**
+   * A hit as a query answers it, written into the caller's own object when it gives one (a game casting thousands of
+   * rays a second keeps one), else a new one.
+   */
+  function hitInto(into, collider, pointX, pointY, pointZ, normalX, normalY, normalZ, distanceM) {
+    const hit = into ?? { bodyId: null, characterId: null, pointM: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 0 }, distanceM: 0 };
+    const who = whoOf(collider);
+    hit.bodyId = who?.bodyId ?? null;
+    hit.characterId = who?.characterId ?? null;
+    hit.pointM ??= { x: 0, y: 0, z: 0 };
+    hit.normal ??= { x: 0, y: 0, z: 0 };
+    hit.pointM.x = pointX;
+    hit.pointM.y = pointY;
+    hit.pointM.z = pointZ;
+    hit.normal.x = normalX;
+    hit.normal.y = normalY;
+    hit.normal.z = normalZ;
+    hit.distanceM = distanceM;
+    return hit;
+  }
+  /** A shape moved along a direction: the first thing it meets, or null. Its own space is turned by rotation. */
+  function castShapeQuery(shape, rotation, { fromM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null, isStoppedAtPenetration = true }, into) {
+    const lengthNumber = Math.hypot(directionM.x, directionM.y, directionM.z) || 1;
+    const direction = { x: directionM.x / lengthNumber, y: directionM.y / lengthNumber, z: directionM.z / lengthNumber };
+    const hit = rapierWorld.castShape(fromM, rotation, direction, shape, 0, maximumDistanceM, isStoppedAtPenetration, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined, queryPredicate);
+    if (!hit) return null;
+    const distanceM = hit.time_of_impact;
+    // The point and the normal are the hit collider's own (its surface there, facing out toward the shape): put into the world by its place and turn.
+    const colliderAtM = hit.collider.translation();
+    const colliderRotation = hit.collider.rotation();
+    const witness = turned(hit.witness1, colliderRotation);
+    const normal = turned(hit.normal1, colliderRotation);
+    return hitInto(into, hit.collider, colliderAtM.x + witness.x, colliderAtM.y + witness.y, colliderAtM.z + witness.z, normal.x, normal.y, normal.z, distanceM);
+  }
+  /** A capsule standing up (or turned by rotation), as the engine takes it: its height is the whole, round ends included. */
+  const capsuleOf = (radiusM, heightM) => new engine.Capsule(Math.max(heightM / 2 - radiusM, 0), radiusM);
+
+  // Over a level, where each character moves alone, the level's searches see the level: a character's place there is no one's to find.
+  const queryPredicate = isEachCharacterAlone ? (collider) => !ownerByColliderHandle.get(collider.handle)?.isCharacter : undefined;
   const queries = {
-    /** The first thing a ray meets: { bodyId, characterId, pointM, normal, distanceM }, or null. */
-    castRay({ fromM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null }) {
+    /** The first thing a ray meets: { bodyId, characterId, pointM, normal, distanceM }, or null. With into, written there. */
+    castRay({ fromM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null }, into = null) {
       const lengthNumber = Math.hypot(directionM.x, directionM.y, directionM.z) || 1;
       const direction = { x: directionM.x / lengthNumber, y: directionM.y / lengthNumber, z: directionM.z / lengthNumber };
-      const hit = rapierWorld.castRayAndGetNormal(new engine.Ray(fromM, direction), maximumDistanceM, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
+      const hit = rapierWorld.castRayAndGetNormal(new engine.Ray(fromM, direction), maximumDistanceM, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined, queryPredicate);
       if (!hit) return null;
       const distanceM = hit.timeOfImpact;
-      return { ...whoOf(hit.collider), pointM: { x: fromM.x + direction.x * distanceM, y: fromM.y + direction.y * distanceM, z: fromM.z + direction.z * distanceM }, normal: { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z }, distanceM };
+      return hitInto(into, hit.collider, fromM.x + direction.x * distanceM, fromM.y + direction.y * distanceM, fromM.z + direction.z * distanceM, hit.normal.x, hit.normal.y, hit.normal.z, distanceM);
     },
-    /** The first thing a ball meets moving along a direction: { bodyId, characterId, pointM, normal, distanceM }, or null. */
-    castBall({ fromM, radiusM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null }) {
-      const lengthNumber = Math.hypot(directionM.x, directionM.y, directionM.z) || 1;
-      const direction = { x: directionM.x / lengthNumber, y: directionM.y / lengthNumber, z: directionM.z / lengthNumber };
-      const hit = rapierWorld.castShape(fromM, NO_TURN, direction, new engine.Ball(radiusM), 0, maximumDistanceM, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
-      if (!hit) return null;
-      // The ball turns nothing, so its own space is the world's turned no way: its witness is from its centre where it stopped.
-      const distanceM = hit.time_of_impact;
-      const centerM = { x: fromM.x + direction.x * distanceM, y: fromM.y + direction.y * distanceM, z: fromM.z + direction.z * distanceM };
-      return { ...whoOf(hit.collider), pointM: { x: centerM.x + hit.witness1.x, y: centerM.y + hit.witness1.y, z: centerM.z + hit.witness1.z }, normal: { x: -hit.normal1.x, y: -hit.normal1.y, z: -hit.normal1.z }, distanceM };
+    /** The first thing a ball meets moving along a direction: { bodyId, characterId, pointM, normal, distanceM }, or null. With into, written there. */
+    castBall(query, into = null) {
+      return castShapeQuery(new engine.Ball(query.radiusM), NO_TURN, query, into);
+    },
+    /** The first thing a capsule (standing up, or turned by rotation) meets moving along a direction, or null. With into, written there. */
+    castCapsule(query, into = null) {
+      return castShapeQuery(capsuleOf(query.radiusM, query.heightM), query.rotation ?? NO_TURN, query, into);
+    },
+    /**
+     * Where a capsule (standing up, or turned by rotation) touches the world: each contact's body or character, its
+     * point, the surface's normal there (pointing out of it, toward the capsule) and how deep the capsule is in it
+     * (depthM, above 0 when it overlaps). The way a game's own movement pushes out of walls and stands on slopes.
+     */
+    overlapCapsule({ centerM, radiusM, heightM, rotation = NO_TURN, collisionLayerNames = null, excludedId = null, marginM = 0 }) {
+      const shape = capsuleOf(radiusM, heightM);
+      const contacts = [];
+      rapierWorld.intersectionsWithShape(centerM, rotation, marginM > 0 ? capsuleOf(radiusM + marginM, heightM + marginM * 2) : shape, (collider) => {
+        const contact = collider.contactShape(shape, centerM, rotation, marginM);
+        if (!contact) return true;
+        const who = whoOf(collider);
+        contacts.push({ bodyId: who?.bodyId ?? null, characterId: who?.characterId ?? null, pointM: { x: contact.point1.x, y: contact.point1.y, z: contact.point1.z }, normal: { x: contact.normal1.x, y: contact.normal1.y, z: contact.normal1.z }, depthM: -contact.distance });
+        return true;
+      }, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined, queryPredicate);
+      return contacts;
     },
     /** Everything a ball overlaps: [{ bodyId, characterId }]. */
     overlapBall({ centerM, radiusM, collisionLayerNames = null, excludedId = null }) {
@@ -537,7 +666,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
         const who = whoOf(collider);
         if (who && !found.some((each) => each.bodyId === who.bodyId && each.characterId === who.characterId)) found.push(who);
         return true;
-      }, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
+      }, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined, queryPredicate);
       return found;
     },
   };
@@ -548,7 +677,8 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
    */
   function moveAndSlide(character, desiredM) {
     if (!controller) return { movedM: { x: 0, y: 0, z: 0 }, isGrounded: false };
-    controller.computeColliderMovement(character.collider, desiredM, engine.QueryFilterFlags.EXCLUDE_SENSORS, groupsOf(character.layerIndex), (collider) => collider.handle !== character.collider.handle);
+    // Characters that each move alone (each player predicts only their own) walk through each other: where another is stands differently in every game.
+    controller.computeColliderMovement(character.collider, desiredM, engine.QueryFilterFlags.EXCLUDE_SENSORS, groupsOf(character.layerIndex), isEachCharacterAlone ? (collider) => !ownerByColliderHandle.get(collider.handle)?.isCharacter : (collider) => collider.handle !== character.collider.handle);
     const moved = controller.computedMovement();
     const atM = character.rigidBody.translation();
     character.rigidBody.setTranslation({ x: atM.x + moved.x, y: atM.y + moved.y, z: atM.z + moved.z }, true);
@@ -579,14 +709,111 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     },
     /** The character kind's own memory for this world (what's held, what changed): its startKindState's answer. */
     kindState: null,
+    /** A body as the world has it now, read only: { positionM, rotation, velocityMPerSec, spinRadPerSec, massKg, motionKind, collisionLayerName, isResting }, or null. */
+    bodyState(bodyId) {
+      const body = bodies[bodyIndexById.get(bodyId)];
+      if (!body) return null;
+      const fields = readBody(body.index);
+      return { positionM: { x: fields.x, y: fields.y, z: fields.z }, rotation: fields.rotation, velocityMPerSec: { x: fields.velocityX, y: fields.velocityY, z: fields.velocityZ }, spinRadPerSec: { x: fields.spinX, y: fields.spinY, z: fields.spinZ }, massKg: body.massKg ?? null, motionKind: MOTION_KINDS[body.motionIndex], collisionLayerName: world.collisionLayers[body.layerIndex].name, isResting: simulation.isBodyResting(body.index) };
+    },
+    /** A character as the world has it now, read only: { positionM (its feet), velocityMPerSec, facingYawRad, isGrounded, rideBodyId, collisionLayerName, own }, or null. */
+    characterState(characterId) {
+      const character = characters[characterIndexById.get(characterId)];
+      if (!character) return null;
+      const centerM = character.rigidBody.translation();
+      const velocity = isKinematicKind ? character.velocity : character.rigidBody.linvel();
+      return { positionM: { x: centerM.x, y: centerM.y - world.character.heightM / 2, z: centerM.z }, velocityMPerSec: { x: velocity.x, y: velocity.y, z: velocity.z }, facingYawRad: character.facingYawRad, isGrounded: character.isGrounded, rideBodyId: bodies[character.rideBodyIndex]?.declaration.id ?? null, collisionLayerName: world.collisionLayers[character.ownLayerIndex].name, own: character.own };
+    },
+    /**
+     * Ties or lets go a joint from a step (a press that takes a cart's handles), so it's run again exactly on a
+     * replay. Answers false for a joint that isn't here.
+     */
+    setJoint(jointId, changes) {
+      if (!joints.has(jointId) || typeof changes?.isEnabled !== "boolean") return false;
+      setJointEnabled(joints.get(jointId), changes.isEnabled);
+      return true;
+    },
+    /** Puts a character on one of the world's collision layers from its step (walking through his own cart while he holds it). */
+    setLayer(character, collisionLayerName) {
+      const layerIndex = layerIndexByName.get(collisionLayerName);
+      if (layerIndex === undefined || collisionLayerName === RIDING_LAYER_NAME) refuse("bad_argument", `setLayer was given ${JSON.stringify(collisionLayerName)}.`, "collisionLayerName", `Use one of the world's collisionLayers: ${world.collisionLayers.filter((layer) => layer.name !== RIDING_LAYER_NAME).map((layer) => layer.name).join(", ")}.`);
+      character.ownLayerIndex = layerIndex;
+      if (character.rideBodyIndex < 0) setCharacterLayer(character, layerIndex);
+    },
   };
   stepTools.kindState = characterKind.startKindState?.(stepTools) ?? {};
 
   function stepCharacters(stepContext) {
     for (const character of characters) {
-      if (!character || character.isWaiting || character.rideBodyIndex >= 0) continue;
-      characterKind.step(character, stepContext.inputOf(character.id) ?? characterKind.idleInput, stepContext);
+      if (!character || character.isWaiting) continue;
+      const input = stepContext.inputOf(character.id) ?? characterKind.idleInput;
+      // A rider goes where its seat goes: its kind may keep its own fields going there (stamina back on a drive).
+      if (character.rideBodyIndex >= 0) characterKind.stepRiding?.(character, input, stepContext);
+      else {
+        const startM = isKinematicKind && world.substepCount > 1 && !characterKind.isSteppedBeforeWorld ? character.rigidBody.translation() : null;
+        characterKind.step(character, input, stepContext);
+        if (startM) noteKinematicMove(character, startM);
+      }
     }
+  }
+
+  /**
+   * A kinematic character is put where it goes at once, so the characters after it see it there; but the engine then
+   * sees it standing still, and what it pushes or pulls on a joint is shoved, not carried. So it goes back to where
+   * the step's first substep would have it, and moves the rest of the way through the substeps left, at its speed.
+   */
+  const movedCharacters = [];
+  function noteKinematicMove(character, startM) {
+    const endM = character.rigidBody.translation();
+    if (startM.x === endM.x && startM.y === endM.y && startM.z === endM.z) return;
+    character.moveStartM = { x: startM.x, y: startM.y, z: startM.z };
+    character.moveEndM = { x: endM.x, y: endM.y, z: endM.z };
+    movedCharacters.push(character);
+  }
+  function placeMovedCharacters(substepIndex) {
+    if (!movedCharacters.length) return;
+    const isFirst = substepIndex === 1;
+    for (const character of movedCharacters) {
+      const { moveStartM: startM, moveEndM: endM } = character;
+      const along = (fractionNumber) => ({ x: startM.x + (endM.x - startM.x) * fractionNumber, y: startM.y + (endM.y - startM.y) * fractionNumber, z: startM.z + (endM.z - startM.z) * fractionNumber });
+      if (isFirst) character.rigidBody.setTranslation(along(substepIndex / world.substepCount), false);
+      character.rigidBody.setNextKinematicTranslation(along((substepIndex + 1) / world.substepCount));
+    }
+    if (isFirst) rapierWorld.propagateModifiedBodyPositionsToColliders();
+    if (substepIndex === world.substepCount - 1) movedCharacters.length = 0;
+  }
+
+  /**
+   * One step of one character on its own, against the world as it stands (nothing else moves): for characters each
+   * player predicts alone over a level, a shooter's soldiers. The world's own count moves on once a step.
+   */
+  let lastAloneTickIndex = -Infinity;
+  /**
+   * Where nothing is stepped (characters over a level), the engine's searches see a change to what's there (ground
+   * laid, a group switched) only after a step: one of no time at all, run when something changed.
+   */
+  let isSceneOwed = true;
+  function refreshScene() {
+    if (!isSceneOwed) return;
+    isSceneOwed = false;
+    const savedTimestep = rapierWorld.timestep;
+    rapierWorld.timestep = 0;
+    rapierWorld.step(eventQueue);
+    rapierWorld.timestep = savedTimestep;
+    eventQueue.clear();
+  }
+  function stepCharacterAlone(index, input, stepContext) {
+    const character = characters[index];
+    if (!character) return;
+    if (stepContext.tickIndex > lastAloneTickIndex) {
+      lastAloneTickIndex = stepContext.tickIndex;
+      stepCount += 1;
+      pruneGround();
+    }
+    propagateIfOwed();
+    if (grounds.length) keepGroundAround(character.rigidBody.translation(), world.groundReachM, stepCount + GROUND_KEPT_STEP_COUNT);
+    refreshScene();
+    characterKind.step(character, input, stepContext);
   }
 
   /** Notes, for every moving body a character is touching now, that it did: what a character pushes is drawn with it. */
@@ -635,6 +862,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     if (characterKind.isSteppedBeforeWorld) stepCharacters(worldStepContext);
     driveVehicles(stepContext.inputOf);
     for (let substepIndex = 0; substepIndex < world.substepCount; substepIndex += 1) {
+      if (substepIndex > 0 && !characterKind.isSteppedBeforeWorld) placeMovedCharacters(substepIndex);
       rapierWorld.forEachActiveRigidBody((rigidBody) => {
         const bodyIndex = movingBodyByHandle.get(rigidBody.handle);
         if (bodyIndex === undefined) return;
@@ -643,6 +871,9 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
         before.x = velocity.x;
         before.y = velocity.y;
         before.z = velocity.z;
+        // A small quick thing looks ahead as far as it goes in a substep, and a little more: the engine's own
+        // continuous collision misses heightfield ground, so a 7 cm apple at 4 m/s would fall through it.
+        if (bodies[bodyIndex].isSmall) rigidBody.setSoftCcdPrediction(Math.min(Math.hypot(velocity.x, velocity.y, velocity.z) * substepDurationSec * SMALL_BODY_LOOK_AHEAD_NUMBER + SMALL_BODY_LOOK_AHEAD_MARGIN_M, MAXIMUM_LOOK_AHEAD_M));
       });
       updateVehicles();
       rapierWorld.step(eventQueue);
@@ -679,6 +910,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
       layerNumber: body.layerIndex,
       motionNumber: body.motionIndex,
       steerNumber: body.vehicle ? body.vehicle.steerNumber : 0,
+      massKg: body.massKg ?? 0,
     };
   }
 
@@ -688,6 +920,8 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     if (!body || body.declaredMotionIndex === 2) return;
     if (fields.layerNumber !== undefined && fields.layerNumber < world.collisionLayers.length) setBodyLayer(body, fields.layerNumber);
     if (fields.motionNumber !== undefined && fields.motionNumber >= 0 && fields.motionNumber <= 2) setBodyMotion(body, fields.motionNumber);
+    // Only a real change: the wire's grain (a hundredth of a kilogram) on a declared mass is the same body.
+    if (fields.massKg > 0 && body.massKg && Math.abs(fields.massKg - body.massKg) > 0.006) setBodyMass(body, fields.massKg);
     const { rigidBody } = body;
     rigidBody.setTranslation({ x: fields.x, y: fields.y, z: fields.z }, false);
     rigidBody.setRotation(fields.rotation, false);
@@ -776,8 +1010,8 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
         collider.setRestitution(bounceNumberOf(body.declaration));
       }
       if (body.motionIndex !== 0) continue;
-      body.rigidBody.setLinearDamping(nextTuning.linearDampingNumber);
-      body.rigidBody.setAngularDamping(nextTuning.angularDampingNumber);
+      body.rigidBody.setLinearDamping(body.declaration.linearDampingNumber ?? nextTuning.linearDampingNumber);
+      body.rigidBody.setAngularDamping(body.declaration.angularDampingNumber ?? nextTuning.angularDampingNumber);
       body.rigidBody.wakeUp();
     }
     controller?.setCharacterMass(nextTuning.characterMassKg ?? 70);
@@ -820,6 +1054,8 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     seat,
     unseat,
     step,
+    stepCharacterAlone,
+    refreshScene,
     readBody,
     writeBody,
     readCharacter,
@@ -831,13 +1067,24 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
       keptPoints.push({ x: point.x, y: point.y, z: point.z });
       keepGroundAround(point, world.groundReachM, stepCount + GROUND_KEPT_STEP_COUNT);
     },
+    /** A vehicle's wheels as they hang now: [{ suspensionM, spinRad, steerRad, isOnGround }], each how far its spring reaches, how far round it's turned, its steering, and whether it touches anything. Empty for a body without wheels. */
+    wheelStates(bodyId) {
+      const body = bodies[bodyIndexById.get(bodyId)];
+      if (!body?.vehicle) return [];
+      const { controller } = body.vehicle;
+      return body.declaration.wheels.map((wheel, wheelIndex) => ({ suspensionM: controller.wheelSuspensionLength(wheelIndex) ?? wheel.suspensionRestM, spinRad: controller.wheelRotation(wheelIndex) ?? 0, steerRad: controller.wheelSteering(wheelIndex) ?? 0, isOnGround: Boolean(controller.wheelIsInContact(wheelIndex)) }));
+    },
+    setOffTriangleGroups,
+    /** Which triangle groups are off now: a bit for each, group 1 the lowest. */
+    offTriangleGroupMaskNumber: () => offTriangleGroupMaskNumber,
     /** How many tiles of ground are laid now. */
     laidGroundTileCount: () => grounds.reduce((total, ground) => total + ground.tiles.size, 0),
     /** Whether a body is at rest: asleep, so nothing about it changes until something touches it. A fixed one always is. */
     isBodyResting: (index) => bodies[index].motionIndex === 2 || (bodies[index].motionIndex === 0 && bodies[index].rigidBody.isSleeping()),
     isCharacterResting(index) {
       const character = characters[index];
-      if (character.rideBodyIndex >= 0) return bodies[character.rideBodyIndex]?.rigidBody.isSleeping() ?? true;
+      // A rider rests with its vehicle, unless its kind keeps stepping it there.
+      if (character.rideBodyIndex >= 0) return !characterKind.stepRiding && (bodies[character.rideBodyIndex]?.rigidBody.isSleeping() ?? true);
       if (isKinematicKind) return character.isGrounded && character.velocity.x === 0 && character.velocity.y === 0 && character.velocity.z === 0 && characterKind.isResting?.(character, stepTools) !== false;
       return character.rigidBody.isSleeping();
     },

@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/physics",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Physics that works as it's added, alone and online: one world of bodies and characters that walk, jump, push, grab, carry and throw, with its feel a setting (realistic, cartoony or floppy). Online it's a world on the online core: each player's push answers at once, several players carry one thing together, and a body at rest costs nothing.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
@@ -30,7 +30,7 @@
       "default": "./server.js"
     },
     "./world": {
-      "types": "./index.d.ts",
+      "types": "./world.d.ts",
       "default": "./world.js"
     },
     "./piece.json": "./piece.json"
@@ -54,6 +54,8 @@
     "server.js",
     "simulation.js",
     "sync.js",
-    "world.js"
+    "level-characters.js",
+    "world.js",
+    "world.d.ts"
   ]
 }

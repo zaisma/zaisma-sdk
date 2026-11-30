@@ -89,6 +89,8 @@ export const soldier = charactersKind({
 
 - **Up to 256 fields,** in groups (`{ name, fields, copyCount }`) that a step reads as lists of objects; only what changed is sent, as a short list when few did.
 - **`audience: "own"`** keeps a field to the character's player: everyone else gets nothing of it, and nothing at all when only those fields changed.
+- **`roomFields`** are what the whole room shares (which arena, where its walls stand): the game server sets them (`setRoom`), every character's step reads them (`stepContext.room`), and a late joiner gets them as they are.
+- **`othersStepSizeNumber`** sends a number exact to the character's own player and coarser to everyone else, who only draw it (a place to the millimetre for its player's replay, on a 1/64 m grid for the rest): one kind, no proxy.
 - **`emit(eventName, payload)`** in a step says what happened. The player's game hears it once, as it predicts (`characters.on("emitted", ...)`), never again on a replay; the server reads it in its `onTick` with the step and what the player saw (`onServer(state, room).takeEmitted()`), to judge a hit.
 - **A step is told where it runs:** `isInCharge` (the server, or the relay's host) and `isReplay`.
 - **A number a hair past its range is held to it,** with one warning that names the field, instead of stopping the game. A name that isn't a field is still refused; `stateShape.pick(state)` takes only the declared ones.
@@ -119,6 +121,8 @@ export const crates = worldKind({
 ```
 
 A simulation of your own, like a physics engine's, goes in `open` instead of `step`: it answers `{ add, remove, read, write, step, isResting }`, and the core reads what's true after each step and writes the word back when it must go back (`index.d.ts`, `OpenedSimulation`). A body at rest is said once, then not at all until it moves. `open` gets the room; with `isStateOnSteps` the core keeps the state on every step, so going back to the server's word never drifts. Everything a replay needs must be in the state, and exact on the wire's numbers (`stepSizeNumber`). `net.use(kind, { simulation })` adopts one the game opened itself.
+
+A crowded world stays cheap. Another player's new input moves their thing in every game from the moment it arrives, without going back; a game runs the steps since again only when the word for a step is further off what it ran than the world's `toleranceStepCount`, and spends at most `maximumReplayPct` (50 by default) of the steps it runs forward doing so. Past that, a correction waits a step or two for room, so ten players and their bots never starve a phone.
 
 A thing removed and added again with the same id in one step (a car swapped for a new one) is a new thing on every side.
 
@@ -172,7 +176,7 @@ It's plain game server code, so it runs the same in Zaisma's rooms, in `npx @zai
 - **A late joiner is sent only what moved.** Things declared in `entities` are in every game from the start.
 - **A stall isn't jitter.** Draw delay follows how late snapshots usually are, leaving a stall's burst out, so it doesn't widen after one. `interpolationDelayMode: "fixed"` keeps it at `minimumInterpolationDelayMs`; `maximumInterpolationDelayMs` caps it. The hook `inputsLate` says when this player's inputs reach the server late; `newestTickIndex(id)` is the newest step heard of a thing.
 - **A bad connection:** what's lost is said again; what arrives late or out of order is put in its place or dropped; a stall is ridden through on the last input. On your own server's fast lane the same frames go as datagrams.
-- **A drop, a restart, a host that leaves:** a player back after a drop gets what they missed; a game server that restarts carries on from what the room kept (`state.net`); on the relay the next host's game carries the world on from where it had it.
+- **A drop, a restart, a host that leaves:** a room where every player is away (dropped, or their game hidden) stops ticking, so a test that drops its one player sees nothing move; a player back after a drop gets what they missed; a game server that restarts carries on from what the room kept (`state.net`); on the relay the next host's game carries the world on from where it had it.
 
 ## Settings and hooks
 

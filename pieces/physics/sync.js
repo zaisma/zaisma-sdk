@@ -9,17 +9,21 @@
 // calls (physicsCalls), the same alone and online.
 import statement from "./piece.json.js";
 import { camelName, openPiece, openSettings } from "../piece/index.js";
-import { checkBody, checkId, checkJoint, refuse, rotationFromDeg, worldOf, MAXIMUM_BODY_COUNT, MAXIMUM_CHARACTER_COUNT, MAXIMUM_JOINT_COUNT, MOTION_KINDS, WORLD_REACH_M } from "./declare.js";
+import { checkBody, checkId, checkJoint, refuse, rotationFromDeg, worldOf, MAXIMUM_BODY_COUNT, MAXIMUM_CHARACTER_COUNT, MAXIMUM_JOINT_COUNT, MAXIMUM_TRIANGLE_GROUP_NUMBER, MOTION_KINDS, WORLD_REACH_M } from "./declare.js";
 import { physicsEngine } from "./engine.js";
 import { defineCharacterKind, walkingCharacters } from "./characters.js";
 import { createSimulation, turned } from "./simulation.js";
 
 /** The one thing in every world that holds its rules: the settings every side must step by. */
 const RULES_ID = "physics:rules";
+/** The one thing that says which of the world's triangle groups are off (a door, a bridge), in a world whose meshes have them. */
+const TRIANGLE_GROUPS_ID = "physics:triangle_groups";
+const TRIANGLE_GROUP_FIELDS = [{ name: "offMaskNumber", valueKind: "integer", minimumNumber: 0, maximumNumber: 2 ** MAXIMUM_TRIANGLE_GROUP_NUMBER - 1 }];
+const hasTriangleGroups = (world) => world.bodies.some((body) => body.shapes.some((shape) => shape.triangleGroupNumbers));
 /** The piece's settings every side steps by, in the order they're sent. */
 const BASE_SYNCED_SETTING_NAMES = ["gravityMPerSecPerSec", "bouncePct", "gripPct", "walkSpeedMPerSec", "jumpHeightM", "characterMassKg"];
 const LISTENED_EVENT_NAMES = ["bodyAdded", "bodyRemoved", "characterAdded", "characterRemoved"];
-const SET_BODY_KEYS = ["positionM", "rotationDeg", "velocityMPerSec", "spinRadPerSec", "motionKind", "collisionLayerName"];
+const SET_BODY_KEYS = ["positionM", "rotationDeg", "velocityMPerSec", "spinRadPerSec", "motionKind", "collisionLayerName", "massKg"];
 const SET_CHARACTER_KEYS = ["positionM", "velocityMPerSec", "facingYawRad", "collisionLayerName", "own"];
 // How far a game may be off the room's word, field by field, before it goes back and runs again: two copies of the
 // engine drift a hair apart after going back, and nobody sees three centimetres. Whole numbers and yes-or-no fields
@@ -43,6 +47,8 @@ const BODY_FIELDS = [
   { name: "motionNumber", valueKind: "integer", minimumNumber: 0, maximumNumber: 2 },
   // A vehicle's steering, for drawing its wheels.
   { name: "steerNumber", valueKind: "number", minimumNumber: -1, maximumNumber: 1, stepSizeNumber: 0.01, toleranceNumber: 0.2 },
+  // How heavy it is now (0 for one that doesn't move): what rides in a cart's bed weighs on it.
+  { name: "massKg", valueKind: "number", minimumNumber: 0, maximumNumber: 100_000, stepSizeNumber: 0.01 },
 ];
 const CHARACTER_BASE_FIELDS = [
   place("x"),
@@ -96,7 +102,8 @@ function worldPlan(world, kind) {
   const kindStated = kind.settingsStatement ? new Map(openSettings(kind.settingsStatement).list().map((stated) => [stated.name, stated])) : new Map();
   const rulesFields = [...BASE_SYNCED_SETTING_NAMES.map((name) => ruleFieldOf(baseStated.get(name))), ...kindSyncedNames.map((name) => ruleFieldOf(kindStated.get(name)))];
   const defaultRules = Object.fromEntries(rulesFields.map((field) => [field.name, field.defaultValue]));
-  const characterFields = [...CHARACTER_BASE_FIELDS, ...kind.stateFields];
+  // A field the kind keeps locally (isShared: false) is worked out by each step and never goes on the wire.
+  const characterFields = characterFieldsOf(kind);
   return { world, kind, kindSyncedNames, rulesFields, ruleNames: rulesFields.map((field) => field.name), defaultRules, characterFields };
 }
 
@@ -196,6 +203,10 @@ function openWorld({ plan, settings, kindSettings, ask, tell, tickDurationSec, i
         retryJoints();
         return;
       }
+      if (entity.entityKindName === "triangle_groups") {
+        simulation.setOffTriangleGroups(state.offMaskNumber);
+        return;
+      }
       if (entity.entityKindName === "joint") {
         const declaration = world.joints.find((joint) => joint.id === entity.id) ?? (entity.entityData ? checkJoint({ ...entity.entityData, id: entity.id }, "joint") : null);
         if (declaration) pendingJoints.set(entity.id, { declaration, isEnabled: state.isEnabled });
@@ -237,7 +248,12 @@ function openWorld({ plan, settings, kindSettings, ask, tell, tickDurationSec, i
         const characterIndex = simulation.characterIndexById.get(entityId);
         return characterIndex === undefined ? null : simulation.readCharacter(characterIndex);
       }
-      if (entityKindName === "joint") return simulation.joints.has(entityId) ? { isEnabled: simulation.isJointEnabled(entityId) } : pendingJoints.has(entityId) ? { isEnabled: pendingJoints.get(entityId).isEnabled } : null;
+      if (entityKindName === "triangle_groups") return { offMaskNumber: simulation.offTriangleGroupMaskNumber() };
+      if (entityKindName === "joint") {
+        const isEnabled = simulation.joints.has(entityId) ? simulation.isJointEnabled(entityId) : pendingJoints.has(entityId) ? pendingJoints.get(entityId).isEnabled : null;
+        if (isEnabled !== null) readJointEnabled.set(entityId, isEnabled);
+        return isEnabled === null ? null : { isEnabled };
+      }
       const bodyIndex = simulation.bodyIndexById.get(entityId);
       if (bodyIndex === undefined) return null;
       return { ...simulation.readBody(bodyIndex), bodyNumber: bodyIndex, bodyKindNumber: simulation.bodies[bodyIndex].declaration.bodyKindNumber };
@@ -249,6 +265,8 @@ function openWorld({ plan, settings, kindSettings, ask, tell, tickDurationSec, i
       } else if (entityKindName === "character") {
         const characterIndex = simulation.characterIndexById.get(entityId);
         if (characterIndex !== undefined) simulation.writeCharacter(characterIndex, state, writeInfo.isResting);
+      } else if (entityKindName === "triangle_groups") {
+        simulation.setOffTriangleGroups(state.offMaskNumber);
       } else if (entityKindName === "joint") {
         if (simulation.joints.has(entityId)) simulation.setJointEnabled(entityId, state.isEnabled);
         else if (pendingJoints.has(entityId)) pendingJoints.get(entityId).isEnabled = state.isEnabled;
@@ -285,7 +303,10 @@ function openWorld({ plan, settings, kindSettings, ask, tell, tickDurationSec, i
       const entityKindName = kindOf.get(entityId);
       // The rules are read every step: a change of them is the word's to say at once.
       if (entityKindName === "rules") return false;
-      if (entityKindName === "joint") return true;
+      // Groups change only when the game switches one, which the core already knows.
+      if (entityKindName === "triangle_groups") return true;
+      // A joint rests until a step ties or lets it go (setJoint from a character kind's step).
+      if (entityKindName === "joint") return !simulation.joints.has(entityId) || readJointEnabled.get(entityId) === simulation.isJointEnabled(entityId);
       if (entityKindName === "character") {
         const characterIndex = simulation.characterIndexById.get(entityId);
         return characterIndex !== undefined && simulation.isCharacterResting(characterIndex);
@@ -329,6 +350,8 @@ function openWorld({ plan, settings, kindSettings, ask, tell, tickDurationSec, i
   });
   /** Joints whose ends aren't here yet (a character that hasn't arrived): made as soon as they are. */
   const pendingJoints = new Map();
+  /** Whether each joint held when it was last read: one that changed since doesn't rest. */
+  const readJointEnabled = new Map();
   function retryJoints() {
     for (const [jointId, pending] of pendingJoints) {
       if (simulation.addJoint(pending.declaration, pending.isEnabled)) pendingJoints.delete(jointId);
@@ -348,6 +371,7 @@ function worldFields(plan) {
       body: { stateFields: BODY_FIELDS },
       joint: { stateFields: JOINT_FIELDS },
       rules: { stateFields: plan.rulesFields },
+      ...(hasTriangleGroups(world) ? { triangle_groups: { stateFields: TRIANGLE_GROUP_FIELDS } } : {}),
     },
     inputFields: plan.kind.inputFields,
     // The bodies that move, the joints, and the rules as the pieces have them: the same in every game, so nothing of
@@ -356,6 +380,7 @@ function worldFields(plan) {
       { id: RULES_ID, entityKindName: "rules", state: { ...plan.defaultRules } },
       ...world.bodies.flatMap((body, bodyIndex) => (body.motionKind !== "fixed" ? [{ id: body.id, entityKindName: "body", state: declaredBodyFields(body, bodyIndex, body.bodyKindNumber, world) }] : [])),
       ...world.joints.map((joint) => ({ id: joint.id, entityKindName: "joint", state: { isEnabled: true } })),
+      ...(hasTriangleGroups(world) ? [{ id: TRIANGLE_GROUPS_ID, entityKindName: "triangle_groups", state: { offMaskNumber: 0 } }] : []),
     ],
   };
 }
@@ -378,6 +403,7 @@ function declaredBodyFields(checked, bodyNumber, bodyKindNumber, world) {
     layerNumber: world.collisionLayers.findIndex((layer) => layer.name === checked.collisionLayerName),
     motionNumber: MOTION_KINDS.indexOf(checked.motionKind),
     steerNumber: 0,
+    massKg: checked.massKg ?? 0,
   };
 }
 
@@ -396,7 +422,10 @@ function checkAddedBody(world, declaration) {
   if (declaration === null || typeof declaration !== "object" || declaration.bodyKindName === undefined) {
     refuse("bad_body", "A body added while playing names one of the world's bodyKinds.", "body.bodyKindName", `Declare what it's made of in the world's bodyKinds, and add it as { id, bodyKindName, positionM }${world.bodyKinds.length ? `: this world has ${world.bodyKinds.map((bodyKind) => bodyKind.name).join(", ")}` : ""}. Every player's game then knows how to make it.`);
   }
-  return checkBody(declaration, "body", world.bodyKinds);
+  // How it moves from the start: a building piece placed fixed on a plot, never moving first.
+  const { motionKind, ...rest } = declaration;
+  if (motionKind !== undefined && !MOTION_KINDS.includes(motionKind)) refuse("bad_body", `body.motionKind is ${JSON.stringify(motionKind)}.`, "body.motionKind", `Use: ${MOTION_KINDS.join(", ")}; or leave it out for a body that moves.`);
+  return { ...checkBody(rest, "body", world.bodyKinds), startMotionKind: motionKind ?? "moving" };
 }
 
 const layerNumberOf = (world, layerName, what) => {
@@ -419,6 +448,11 @@ function bodyChanges(world, changes) {
     fields.motionNumber = MOTION_KINDS.indexOf(motionKind);
   }
   if (collisionLayerName !== undefined) fields.layerNumber = layerNumberOf(world, collisionLayerName, "collisionLayerName");
+  if (changes?.massKg !== undefined) {
+    if (!Number.isFinite(changes.massKg) || changes.massKg < 0.01 || changes.massKg > 100_000) refuse("bad_argument", `massKg is ${JSON.stringify(changes.massKg)}.`, "massKg", "Give how heavy it is now in kilograms, from 0.01 to 100000.");
+    // On the wire's grain, so every side weighs it the same.
+    fields.massKg = Math.round(changes.massKg * 100) / 100;
+  }
   return fields;
 }
 
@@ -435,6 +469,7 @@ function bodyStateOf(simulation, bodyId) {
     spinRadPerSec: { x: fields.spinX, y: fields.spinY, z: fields.spinZ },
     motionKind: MOTION_KINDS[body.motionIndex],
     collisionLayerName: simulation.world.collisionLayers[body.layerIndex].name,
+    massKg: body.massKg ?? null,
     isResting: simulation.isBodyResting(bodyIndex),
     riderCharacterIds: simulation.characters.filter((character) => character?.rideBodyIndex === bodyIndex).map((character) => character.id),
   };
@@ -464,8 +499,26 @@ function characterView(world, simulation, fields, characterId) {
   };
 }
 
+/** Every field a character of a kind shares: the piece's own, then the kind's that go on the wire. */
+export const characterFieldsOf = (kind) => [...CHARACTER_BASE_FIELDS, ...kind.stateFields.filter((field) => field.isShared !== false).map(({ isShared, ...field }) => field)];
+
+/** A character's fields as a drawing reads them, with its kind's own: for characters over a level. */
+export const characterViewOf = (world, kind, fields, characterId, simulation) => ({ ...characterView(world, simulation, fields, characterId), own: ownOf({ kind }, fields, simulation, characterId) });
+
+/** The world's numbers from a piece's settings as they are, turned by a kind's own: for characters over a level, where every side declares the same settings. */
+export const levelTuningOf = (kind, settings) => {
+  const rules = Object.fromEntries(BASE_SYNCED_SETTING_NAMES.map((name) => [name, settings.get(name)]));
+  return kind.tuning ? kind.tuning(baseTuningOf(rules), rules) : baseTuningOf(rules);
+};
+
+/** The queries a game asks of a simulation it reaches by simulationNow. */
+export const queriesOver = (simulationNow) => queryCalls(simulationNow);
+
 /** The kind's own fields from a character's fields. */
-const ownOf = (plan, fields) => Object.fromEntries(plan.kind.stateFields.map((field) => [field.name, fields[field.name]]));
+const ownOf = (plan, fields, simulation = null, characterId = null) => {
+  const localOwn = simulation ? simulation.characters[simulation.characterIndexById.get(characterId)]?.own : null;
+  return Object.fromEntries(plan.kind.stateFields.map((field) => [field.name, field.isShared === false ? (localOwn?.[field.name] ?? null) : fields[field.name]]));
+};
 
 /** A query's request, checked: the points and lengths a ray, a ball's sweep or an overlap takes. */
 function checkQuery(given, keys, what) {
@@ -479,12 +532,29 @@ function checkQuery(given, keys, what) {
 }
 
 /** The queries a game asks of a world: the same alone, in a player's game and on a game server. */
+/** A query's isStoppedAtPenetration and rotation, checked: what a shape's cast and overlap take beside their points. */
+function shapeQueryOf(request, keys, what) {
+  const { isStoppedAtPenetration, rotation, marginM, ...rest } = request ?? {};
+  if (isStoppedAtPenetration !== undefined && typeof isStoppedAtPenetration !== "boolean") refuse("bad_argument", "isStoppedAtPenetration isn't true or false.", "isStoppedAtPenetration", "Give false to pass out of what the shape starts touching (a camera pressed to a wall), or leave it out.");
+  if (rotation !== undefined && !(rotation && ["x", "y", "z", "w"].every((part) => Number.isFinite(rotation[part])))) refuse("bad_argument", "rotation isn't { x, y, z, w }.", "rotation", "Give the turn as the engine and three.js hold it (a quaternion), or leave it out for standing up.");
+  if (marginM !== undefined && !(Number.isFinite(marginM) && marginM >= 0 && marginM <= 1)) refuse("bad_argument", `marginM is ${JSON.stringify(marginM)}.`, "marginM", "Give how near counts as touching, 0 to 1 m, or leave it out.");
+  return { ...checkQuery(rest, keys, what), ...(isStoppedAtPenetration === undefined ? {} : { isStoppedAtPenetration }), ...(rotation === undefined ? {} : { rotation }), ...(marginM === undefined ? {} : { marginM }) };
+}
+
 function queryCalls(simulationNow) {
+  const checkInto = (into) => {
+    if (into !== undefined && into !== null && typeof into !== "object") refuse("bad_argument", "into isn't an object.", "into", "Give an object of your own to write the hit into (kept and reused), or leave it out for a new one.");
+    return into ?? null;
+  };
   return {
-    /** The first thing a ray meets: { bodyId, characterId, pointM, normal, distanceM }, or null. */
-    castRay: (request) => simulationNow()?.castRay(checkQuery(request, ["fromM", "directionM", "maximumDistanceM"], "castRay")) ?? null,
+    /** The first thing a ray meets: { bodyId, characterId, pointM, normal, distanceM }, or null. With into, written there instead of a new object. */
+    castRay: (request, into) => simulationNow()?.castRay(checkQuery(request, ["fromM", "directionM", "maximumDistanceM"], "castRay"), checkInto(into)) ?? null,
     /** The first thing a ball meets moving along a direction, or null. */
-    castBall: (request) => simulationNow()?.castBall(checkQuery(request, ["fromM", "radiusM", "directionM", "maximumDistanceM"], "castBall")) ?? null,
+    castBall: (request, into) => simulationNow()?.castBall(shapeQueryOf(request, ["fromM", "radiusM", "directionM", "maximumDistanceM"], "castBall"), checkInto(into)) ?? null,
+    /** The first thing a capsule (standing up, or turned by rotation) meets moving along a direction, or null. */
+    castCapsule: (request, into) => simulationNow()?.castCapsule(shapeQueryOf(request, ["fromM", "radiusM", "heightM", "directionM", "maximumDistanceM"], "castCapsule"), checkInto(into)) ?? null,
+    /** Where a capsule touches the world: [{ bodyId, characterId, pointM, normal, depthM }], to push out of walls by. */
+    overlapCapsule: (request) => simulationNow()?.overlapCapsule(shapeQueryOf(request, ["centerM", "radiusM", "heightM"], "overlapCapsule")) ?? [],
     /** Everything a ball overlaps: [{ bodyId, characterId }]. */
     overlapBall: (request) => simulationNow()?.overlapBall(checkQuery(request, ["centerM", "radiusM"], "overlapBall")) ?? [],
   };
@@ -561,7 +631,7 @@ function physicsCalls({ plan, settings, hooks, things, ownCharacterId, isInCharg
     /** Where to draw a body this frame: { positionM, rotation, steerNumber }. null for a body that isn't here. */
     drawnBody(bodyId) {
       const drawn = drawnOf(bodyId);
-      return drawn ? { positionM: { x: drawn.x, y: drawn.y, z: drawn.z }, rotation: { ...drawn.rotation }, steerNumber: drawn.steerNumber ?? 0 } : null;
+      return drawn ? { positionM: { x: drawn.x, y: drawn.y, z: drawn.z }, rotation: { ...drawn.rotation }, steerNumber: drawn.steerNumber ?? 0, wheels: simulationNow()?.wheelStates(bodyId) ?? [] } : null;
     },
     /** Puts a three.js object (anything with position.set and quaternion.set) where a body is drawn this frame. */
     applyTo(object3d, bodyId) {
@@ -581,7 +651,7 @@ function physicsCalls({ plan, settings, hooks, things, ownCharacterId, isInCharg
     drawnCharacter(characterId) {
       const drawn = isCharacter(characterId) ? things.drawn(characterId) : null;
       if (!drawn) return null;
-      const view = { ...characterView(world, simulationNow(), drawn, characterId), own: ownOf(plan, drawn) };
+      const view = { ...characterView(world, simulationNow(), drawn, characterId), own: ownOf(plan, drawn, simulationNow(), characterId) };
       return kind.drawnCharacter ? kind.drawnCharacter(view, drawn, { things, simulation: simulationNow(), world }) : view;
     },
     /** Lays the ground near a place, though nothing moves there: under a camera looking past, before a query far off. */
@@ -623,7 +693,7 @@ function sharedCalls({ plan, things, simulationNow, inChargeOf }) {
       const checked = checkAddedBody(world, declaration);
       if (!running || ids().has(checked.id)) return false;
       if (things.ids("body").length >= MAXIMUM_BODY_COUNT) refuse("too_many_bodies", `A world holds at most ${MAXIMUM_BODY_COUNT} bodies.`, "body", "Remove bodies nobody needs.");
-      return Boolean(running.add(checked.id, { entityKindName: "body", state: declaredBodyFields(checked, things.simulation.freeBodyNumber(), checked.bodyKindNumber, world) }));
+      return Boolean(running.add(checked.id, { entityKindName: "body", state: { ...declaredBodyFields(checked, things.simulation.freeBodyNumber(), checked.bodyKindNumber, world), motionNumber: MOTION_KINDS.indexOf(checked.startMotionKind) } }));
     },
     removeBody: (bodyId) => Boolean(inChargeOf("bodies are removed") && isBody(bodyId) && things.remove(bodyId)),
     /** Sets a body's place, rotation, speed or spin at once (a teleport), how it moves (motionKind), or its collision layer. */
@@ -646,7 +716,7 @@ function sharedCalls({ plan, things, simulationNow, inChargeOf }) {
     characterState(characterId) {
       if (!isCharacter(characterId)) return null;
       const fields = things.state(characterId);
-      return { ...characterView(world, simulationNow(), fields, characterId), own: ownOf(plan, fields) };
+      return { ...characterView(world, simulationNow(), fields, characterId), own: ownOf(plan, fields, simulationNow(), characterId) };
     },
     addCharacter(characterId, addOptions = {}) {
       checkId(characterId, "bad_character_id", "characterId");
@@ -690,7 +760,8 @@ function sharedCalls({ plan, things, simulationNow, inChargeOf }) {
       const seats = simulation?.bodies[bodyIndex]?.declaration.seats ?? [];
       if (!Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex >= seats.length) refuse("bad_argument", `seatIndex is ${JSON.stringify(seatIndex)}.`, "seatIndex", seats.length ? `Give a seat from 0 to ${seats.length - 1}: the body's kind declares ${seats.length}.` : "Give the body's kind seats first.");
       if (simulation.characters.some((character) => character && character.id !== characterId && character.rideBodyIndex === bodyIndex && character.seatIndex === seatIndex)) return false;
-      return Boolean(running && running.set(characterId, { rideBodyNumber: bodyIndex + 1, seatIndex }, { isTeleport: false }));
+      // Into the seat at once, as a teleport: its player's game doesn't ease it there across (and through) the vehicle.
+      return Boolean(running && running.set(characterId, { rideBodyNumber: bodyIndex + 1, seatIndex }, { isTeleport: true }));
     },
     jointIds: () => [...things.ids("joint")],
     /** Adds a joint while playing: two bodies (or a body and a character, or a body and the world) held together. */
@@ -712,6 +783,18 @@ function sharedCalls({ plan, things, simulationNow, inChargeOf }) {
       return Boolean(running && running.set(jointId, { isEnabled: changes.isEnabled }, { isTeleport: false }));
     },
     isJointEnabled: (jointId) => (isJoint(jointId) ? Boolean(things.state(jointId)?.isEnabled) : false),
+    /** Switches one of the world's triangle groups on or off for everyone (a door that opens, a bridge that falls), 1 to 31. */
+    setTriangleGroup(groupNumber, isEnabled) {
+      const running = inChargeOf("triangle groups are switched");
+      if (!Number.isInteger(groupNumber) || groupNumber < 1 || groupNumber > MAXIMUM_TRIANGLE_GROUP_NUMBER) refuse("bad_argument", `groupNumber is ${JSON.stringify(groupNumber)}.`, "groupNumber", `Give a group from 1 to ${MAXIMUM_TRIANGLE_GROUP_NUMBER}, as the mesh's triangleGroupNumbers number it.`);
+      if (typeof isEnabled !== "boolean") refuse("bad_argument", "setTriangleGroup takes the group and true or false.", "isEnabled", "Give true to have its triangles there, false to take them away.");
+      if (!hasTriangleGroups(world)) refuse("no_triangle_groups", "This world's meshes have no triangleGroupNumbers.", "groupNumber", "Give a mesh triangleGroupNumbers in the world's declaration, in the game and on its game server.");
+      const maskNumber = things.state(TRIANGLE_GROUPS_ID)?.offMaskNumber ?? 0;
+      const bitNumber = 1 << (groupNumber - 1);
+      return Boolean(running && running.set(TRIANGLE_GROUPS_ID, { offMaskNumber: isEnabled ? maskNumber & ~bitNumber : maskNumber | bitNumber }, { isTeleport: false }));
+    },
+    /** Whether a triangle group is there now. */
+    isTriangleGroupEnabled: (groupNumber) => !((things.state(TRIANGLE_GROUPS_ID)?.offMaskNumber ?? 0) & (1 << (groupNumber - 1))),
   };
 }
 
@@ -838,7 +921,7 @@ export function alonePhysics(givenWorld, { settings: givenSettings, hooks: given
   const things = {
     simulation: opened,
     stateShapeOf: (entityKindName) => shapes[entityKindName],
-    ids: (entityKindName) => [...entities].filter(([, entity]) => entity.entityKindName !== "rules" && (entityKindName === undefined || entity.entityKindName === entityKindName)).map(([id]) => id),
+    ids: (entityKindName) => [...entities].filter(([, entity]) => entity.entityKindName !== "rules" && entity.entityKindName !== "triangle_groups" && (entityKindName === undefined || entity.entityKindName === entityKindName)).map(([id]) => id),
     has: (id) => entities.has(id),
     entityKindName: (id) => entities.get(id)?.entityKindName ?? null,
     state: (id) => entities.get(id)?.later ?? null,
@@ -896,6 +979,11 @@ export function alonePhysics(givenWorld, { settings: givenSettings, hooks: given
 
   const calls = physicsCalls({ plan, settings, hooks, things, ownCharacterId: playerId, isInCharge: () => true, isReady: () => true, hasGameServer: false });
   return Object.assign(calls, {
+    /** Frees the engine's memory this world holds: a menu played alone, before the game joins a room. Nothing may be called on it after. */
+    dispose() {
+      opened.close();
+      entities.clear();
+    },
     /** Hears what a step said happened (emit), as it happens. Answers a function that stops it. */
     onEmitted(listener) {
       listeners.emitted.add(listener);
@@ -918,7 +1006,7 @@ export function alonePhysics(givenWorld, { settings: givenSettings, hooks: given
         opened.step({ tickIndex, tickDurationSec, isReplay: false, isInCharge: true, inputOf: (id) => inputs.get(id) ?? null, emit });
         for (const held of inputs.values()) for (const name of inputShape.pressNames) held[name] = false;
         for (const [id, entity] of entities) {
-          if (entity.entityKindName === "rules" || entity.entityKindName === "joint") continue;
+          if (entity.entityKindName === "rules") continue;
           const isResting = opened.isResting(id);
           // A thing at rest is as it was: read once where it stopped, then nothing to read and nothing to blend.
           if (isResting && entity.isSettled) continue;
@@ -932,7 +1020,8 @@ export function alonePhysics(givenWorld, { settings: givenSettings, hooks: given
           entity.isSettled = isResting;
           if (isResting) entity.earlier = entity.later;
         }
-        lastTickAtMs = nowMs;
+        // The step's own time, not the frame's: a frame just before a step is due and the one after it then blend evenly.
+        lastTickAtMs = tickIndex * tickDurationSec * 1000;
       }
       lastTickIndex = Math.max(lastTickIndex, currentTickIndex);
     },

@@ -53,6 +53,11 @@ const MAXIMUM_KEPT_EMITTED_COUNT = 4096;
 /** How much later than its own step a player's input may be judged, when a stall made it late: past this it's judged at this. */
 const MAXIMUM_LATE_VIEW_DURATION_SEC = 0.1;
 const EMITTED_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
+/** Steps whose every value is checked against its field at first, and how often after. */
+const FIT_CHECKED_TICK_COUNT = 3600;
+const FIT_CHECK_EVERY_TICK_COUNT = 60;
+/** How recent the game's last drawing of others must be to stand for what a player saw when they acted. */
+const SEEN_DRAWN_FRESH_MS = 100;
 
 const NO_BASELINE_TICK_INDEX = -1;
 const DECLARED_BASELINE_TICK_INDEX = -2;
@@ -110,7 +115,7 @@ export function createObjectAdaptor({ stepEntity = null, stepWorld = null, drawn
       if (stepWorld) {
         stepWorld(
           { ...worldView, input: (entityId) => stepContext.inputOf(entityId) ?? { ...idleInput } },
-          { tickIndex: stepContext.tickIndex, tickDurationSec: stepContext.tickDurationSec, isReplay: stepContext.isReplay, isInCharge: stepContext.isInCharge, emit: stepContext.emit },
+          { tickIndex: stepContext.tickIndex, tickDurationSec: stepContext.tickDurationSec, isReplay: stepContext.isReplay, isInCharge: stepContext.isInCharge, roomState: stepContext.roomState ?? null, emit: stepContext.emit },
         );
         return;
       }
@@ -124,6 +129,8 @@ export function createObjectAdaptor({ stepEntity = null, stepWorld = null, drawn
           tickDurationSec: stepContext.tickDurationSec,
           isReplay: stepContext.isReplay,
           isInCharge: stepContext.isInChargeOf(entityId),
+          roomState: stepContext.roomState ?? null,
+          roomFields: stepContext.roomFields ?? null,
           emit: (eventName, payload) => stepContext.emit(eventName, payload, { entityId }),
         });
         if (answered !== undefined && answered !== null) entry.state = answered;
@@ -179,6 +186,12 @@ export function createSimulationRuntime(definition, place) {
   let lastSweptTickIndex = 0;
   /** Whether this place's newest step has had its snapshot sent yet: a change made before it goes out with it. */
   let isSnapshotOfTickSent = true;
+  /**
+   * In a world, the steps this game may still run again before a correction waits: it grows with every step run
+   * forward, by the setting maximumReplayPct, up to half a second's worth, and a run again spends it.
+   */
+  let replayCreditTickNumber = null;
+  const replayCreditCapacityTickNumber = () => (place.ticksPerSec * place.settings.get("maximumReplayPct")) / 200;
   /** What steps said happened, where this place runs them for the first time: kept for takeEmitted, and told. */
   const keptEmitted = [];
   const emittedListeners = new Set();
@@ -187,9 +200,18 @@ export function createSimulationRuntime(definition, place) {
   // ---- This player's own input ----
   const ownInput = inputShape ? { current: inputShape.defaults(), ring: createStateRing(inputShape.slotCount, INPUT_RING_TICK_COUNT), acknowledgedTickIndex: -1, changedTickIndex: -1, hasUnsent: false, viewDrawnTickNumber: null, viewDelayTickNumber: 0 } : null;
 
+  /**
+   * The step a player was seeing everyone else at when they acted: what the game last drew of them (on screen as they
+   * pressed), by any kind on the same clock; the clock's own now when nothing was drawn lately.
+   */
+  const seenTickNumber = (clock) => {
+    const nowMs = place.nowMs();
+    const lastDrawn = clock.lastDrawn();
+    return lastDrawn && nowMs - lastDrawn.atMs <= SEEN_DRAWN_FRESH_MS ? lastDrawn.tickNumber : clock.drawnTickNumber(nowMs);
+  };
   const tableOf = (tableKey) => {
     // A sender's things are drawn on one clock, whichever kind they are: what a player sees of everyone else is one moment.
-    if (!tables.has(tableKey)) tables.set(tableKey, { tableKey, entities: [], clock: clockFor(tableKey), lastSnapshotTickIndex: null, isConfirming: false, wordAheadTickNumber: null });
+    if (!tables.has(tableKey)) tables.set(tableKey, { tableKey, entities: [], clock: clockFor(tableKey), lastSnapshotTickIndex: null, isConfirming: false, wordAheadTickNumber: null, owedReplayTickIndex: null });
     return tables.get(tableKey);
   };
   const isRoomAuthority = () => place.isServer || (place.authorityKind === "host" && !place.isSpectator && place.authorityPlayerId() === place.myPlayerId);
@@ -421,6 +443,11 @@ export function createSimulationRuntime(definition, place) {
 
   /** A thing's new state from the simulation: noted, with its version raised when it differs. */
   const scratchByShape = new Map();
+  const beforeScratchByShape = new Map();
+  const beforeScratchOf = (shape) => {
+    if (!beforeScratchByShape.has(shape)) beforeScratchByShape.set(shape, new Int32Array(shape.slotCount));
+    return beforeScratchByShape.get(shape);
+  };
   const scratchOf = (shape) => {
     if (!scratchByShape.has(shape)) scratchByShape.set(shape, new Int32Array(shape.slotCount));
     return scratchByShape.get(shape);
@@ -430,6 +457,8 @@ export function createSimulationRuntime(definition, place) {
     if (entity.isResting && !entity.hasInputNews && adaptor.isResting?.(entity.id)) return;
     const read = adaptor.read(entity.id);
     if (!read) return;
+    // A step that leaves a value its field can't hold is said once: looked at every step for the first minutes, then now and then.
+    if (fitCheckLeftCount > 0 || tickIndex % FIT_CHECK_EVERY_TICK_COUNT === 0) entity.shape.warnUnfit(read, `${entity.id} of the kind ${definition.name}`);
     const scratch = scratchOf(entity.shape);
     entity.shape.toSlots(read, scratch);
     const isResting = adaptor.isResting ? Boolean(adaptor.isResting(entity.id)) : false;
@@ -570,25 +599,53 @@ export function createSimulationRuntime(definition, place) {
   }
 
   /** One fixed step of what this place simulates: all of it, or only the things named. */
+  /** The room's own fields as this place has them now, made again only when they changed. */
+  function roomFieldsNow() {
+    const roomEntity = definition.roomEntityId ? entitiesById.get(definition.roomEntityId) : null;
+    if (!roomEntity) return null;
+    let isChanged = !roomEntity.roomFieldsSlots;
+    if (!isChanged) for (let index = 0; index < roomEntity.slots.length; index += 1) if (roomEntity.slots[index] !== roomEntity.roomFieldsSlots[index]) isChanged = true;
+    if (isChanged) {
+      roomEntity.roomFieldsSlots = Int32Array.from(roomEntity.slots);
+      roomEntity.roomFieldsValue = Object.freeze(roomEntity.shape.fromSlots(roomEntity.slots));
+    }
+    return roomEntity.roomFieldsValue;
+  }
+  // What one step works with, kept and cleared rather than made again every step.
+  const stepInputs = new Map();
+  const stepped = [];
+  const stepTold = [];
+  const steppedIds = [];
+  let fitCheckLeftCount = FIT_CHECKED_TICK_COUNT;
   function stepLocal(tickIndex, isReplay, entityIds) {
-    const inputs = new Map();
-    const stepped = [];
+    const inputs = stepInputs;
+    inputs.clear();
+    stepped.length = 0;
     for (const entity of entityIds ? entityIds.map((entityId) => entitiesById.get(entityId)) : entitiesById.values()) {
-      if (!entity || !isSimulated(entity) || !entity.isInAdaptor) continue;
+      if (!entity || !isSimulated(entity) || !entity.isInAdaptor || entity.id === definition.roomEntityId) continue;
       stepped.push(entity);
       const input = inputFor(entity, tickIndex);
       if (input) inputs.set(entity.id, input);
+      entity.steppedInput = input;
       entity.previousSlots.set(entity.slots);
     }
     if (!stepped.length) return;
-    const told = [];
+    if (fitCheckLeftCount > 0 && !isReplay) fitCheckLeftCount -= 1;
+    const told = stepTold;
+    told.length = 0;
+    steppedIds.length = 0;
+    if (definition.isIndependent) for (const entity of stepped) steppedIds.push(entity.id);
     adaptor.step({
       tickIndex,
       tickDurationSec,
       isReplay,
       isInCharge: place.isServer || (isRoomTable && isRoomAuthority()),
       isInChargeOf: (entityId) => entitiesById.get(entityId)?.mode === "authority",
-      entityIds: definition.isIndependent ? stepped.map((entity) => entity.id) : null,
+      // On a game server, the room's own state: one copy of the server runs many rooms, and a step may need to know whose it is.
+      roomState: place.isServer ? place.roomState() : null,
+      // The room's own fields (a characters kind's roomFields), as the game server set them: read only.
+      roomFields: roomFieldsNow(),
+      entityIds: definition.isIndependent ? steppedIds : null,
       inputOf: (entityId) => inputs.get(entityId) ?? null,
       // What happened in this step (a shot, a hit, a jump), said where it's run for the first time: never on a replay.
       emit(eventName, payload = null, emitOptions = undefined) {
@@ -605,7 +662,8 @@ export function createSimulationRuntime(definition, place) {
         keptEmitted.push(emitted);
         if (keptEmitted.length > MAXIMUM_KEPT_EMITTED_COUNT) keptEmitted.shift();
       }
-      for (const listener of [...emittedListeners]) listener(emitted);
+      // A listener stopping (or another starting) while it's told is safe: a Set's walk skips the removed.
+      for (const listener of emittedListeners) listener(emitted);
       if (place.hasHandlers("emitted")) place.tell("emitted", emitted);
     }
   }
@@ -1009,6 +1067,7 @@ export function createSimulationRuntime(definition, place) {
     };
     if (currentTickIndex === null || tickIndex >= currentTickIndex) {
       // Nothing was run past this step here: the word is simply where things are.
+      table.owedReplayTickIndex = null;
       for (const entity of fresh) {
         noteResting(entity);
         putAt(entity, receivedFirstIndexOf(entity), tickIndex);
@@ -1017,14 +1076,28 @@ export function createSimulationRuntime(definition, place) {
       }
       return tickIndex;
     }
+    // Someone else's new input alone isn't a reason to go back: it moves their thing from now on, and only where the
+    // word for a step is further off than the tolerance does this game run the steps since again. Going back on
+    // every change in a crowded world runs it again many times a second, in every game.
     const wrong = fresh.filter((entity) => {
       const hasInputNews = Boolean(entity.hasInputNews);
       entity.hasInputNews = false;
-      if (entity.hasTeleported || hasInputNews) return true;
+      if (entity.hasTeleported || (hasInputNews && definition.isIndependent)) return true;
       const orderIndex = entity.local.orderIndexAtOrBefore(tickIndex);
       return orderIndex < 0 || !entity.shape.isSame(entity.local.slots, entity.local.firstIndexOf(orderIndex), entity.received.slots, receivedFirstIndexOf(entity), definition.toleranceStepCount);
     });
-    if (!wrong.length && !isRunAgainOwed) return null;
+    if (!wrong.length && !isRunAgainOwed) {
+      table.owedReplayTickIndex = null;
+      return null;
+    }
+    // In a world, running again is held to its share of the work: past it (and with no teleport, which can't wait),
+    // the correction is owed and runs at the next step with room for it, unless a newer word settles it first.
+    if (!definition.isIndependent && !place.isServer && replayCreditTickNumber !== null && replayCreditTickNumber <= 0 && !wrong.some((entity) => entity.hasTeleported)) {
+      table.owedReplayTickIndex = tickIndex;
+      if (isRunAgainOwed) table.isRunAgainOwed = true;
+      return null;
+    }
+    table.owedReplayTickIndex = null;
     const affected = definition.isIndependent ? wrong : [...entitiesById.values()].filter((entity) => entity.mode === "predicted" && entity.isInAdaptor);
     // What eases is what's drawn: this place's own things at its newest step, someone else's at the step the word is at now.
     const reconciledAtMs = place.nowMs();
@@ -1056,6 +1129,7 @@ export function createSimulationRuntime(definition, place) {
       }
       return null;
     }
+    if (!definition.isIndependent && replayCreditTickNumber !== null) replayCreditTickNumber -= currentTickIndex - tickIndex;
     const freshSet = new Set(fresh);
     for (const entity of affected) {
       if (freshSet.has(entity)) {
@@ -1279,7 +1353,9 @@ export function createSimulationRuntime(definition, place) {
   /** Sets a thing's state from outside a step: by the game's own code where this place is the word. */
   function setState(entity, changes, isTeleport) {
     const next = entity.shape.merged(entity.shape.fromSlots(entity.slots), changes);
-    const before = Int32Array.from(entity.slots);
+    // What it was, in a scratch kept for the shape: a game server sets every moving thing every step, so nothing new is made for it.
+    const before = beforeScratchOf(entity.shape);
+    before.set(entity.slots);
     entity.shape.toSlots(next, entity.slots);
     entity.version += 1;
     if (!entity.shape.isPublicSame(before, 0, entity.slots, 0) || isTeleport) entity.publicVersion += 1;
@@ -1291,7 +1367,8 @@ export function createSimulationRuntime(definition, place) {
       entity.correction = {};
     }
     if (entity.isInAdaptor) {
-      adaptor.write(entity.id, entity.shape.fromSlots(entity.slots), { isResting: false, isTeleport });
+      // The value set, on the shape's steps: the merged one filled again (it's this call's own), never a new one.
+      adaptor.write(entity.id, entity.shape.fromSlots(entity.slots, 0, next), { isResting: false, isTeleport });
       entity.isResting = false;
       // Before this step's snapshot has gone (a game server's own tick), it's what this step ends as. After, it's so from the
       // next step on: what a snapshot already said must stay what its step was.
@@ -1349,6 +1426,17 @@ export function createSimulationRuntime(definition, place) {
     },
     /** One fixed step here: this player's input is taken for it, and everything this place simulates moves. */
     localTick(tickIndex) {
+      if (!definition.isIndependent && !place.isServer) {
+        // A run again that waited for room goes now, from the word it was owed for, before this step is run.
+        const capacityTickNumber = replayCreditCapacityTickNumber();
+        replayCreditTickNumber = Math.min(capacityTickNumber, (replayCreditTickNumber ?? capacityTickNumber) + capacityTickNumber / (place.ticksPerSec / 2));
+        for (const table of tables.values()) {
+          if (table.owedReplayTickIndex === null || table.owedReplayTickIndex === undefined || replayCreditTickNumber <= 0) continue;
+          const owedTickIndex = table.owedReplayTickIndex;
+          table.owedReplayTickIndex = null;
+          reconcile(table.tableKey, owedTickIndex, false);
+        }
+      }
       currentTickIndex = tickIndex;
       isSnapshotOfTickSent = !place.isServer;
       if (ownInput && !place.isServer && !place.isSpectator) {
@@ -1364,7 +1452,7 @@ export function createSimulationRuntime(definition, place) {
         for (const name of inputShape.pressNames) ownInput.current[name] = false;
         // What the player saw of everyone else when they last set their input (now, when they haven't since the last step): how far behind this step that was.
         const roomClock = place.authorityKind === "server" || definition.relayAuthorityKind === "host" ? clockFor("room") : null;
-        const drawnTickNumber = ownInput.viewDrawnTickNumber ?? (definition.isIndependent && roomClock?.hasArrivals ? roomClock.drawnTickNumber(place.nowMs()) : null);
+        const drawnTickNumber = ownInput.viewDrawnTickNumber ?? (definition.isIndependent && roomClock?.hasArrivals ? seenTickNumber(roomClock) : null);
         ownInput.viewDelayTickNumber = drawnTickNumber === null ? 0 : Math.max(tickIndex - drawnTickNumber, 0);
         ownInput.viewDrawnTickNumber = null;
       }
@@ -1569,12 +1657,15 @@ export function createSimulationRuntime(definition, place) {
     setOwnInput(input, viewTickNumber) {
       for (const [name, given] of Object.entries(inputShape.held(input, "input"))) ownInput.current[name] = inputShape.pressNames.includes(name) ? ownInput.current[name] || given : given;
       if (viewTickNumber !== undefined) ownInput.viewDrawnTickNumber = viewTickNumber;
-      else if (definition.isIndependent && place.authorityKind === "server" && clockFor("room").hasArrivals) ownInput.viewDrawnTickNumber = clockFor("room").drawnTickNumber(place.nowMs());
+      else if (definition.isIndependent && place.authorityKind === "server" && clockFor("room").hasArrivals) ownInput.viewDrawnTickNumber = seenTickNumber(clockFor("room"));
     },
     /** A bot's input from now on, where this place moves it. */
     setBotInput(entity, input) {
       entity.botInput ??= { ...idleInput };
       for (const [name, given] of Object.entries(inputShape.held(input, "input"))) entity.botInput[name] = inputShape.pressNames.includes(name) ? entity.botInput[name] || given : given;
+      // On the wire's steps, as a player's input is: every game steps the bot with what the wire carries, so the
+      // place moving it steps it with the very same numbers.
+      entity.botInput = inputShape.onSteps(entity.botInput);
     },
     /** Where to draw a thing now: one this place steps, between its last two steps with any correction easing away; any other, blended a moment behind. */
     drawn(entity, nowMs, fractionNumber) {

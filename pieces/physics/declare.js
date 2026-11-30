@@ -43,10 +43,10 @@ export const WORLD_REACH_M = 10_000;
 export const DEFAULT_DENSITY_KG_PER_M3_NUMBER = 250;
 
 const WORLD_KEYS = ["bodies", "bodyKinds", "character", "playerCharacterMode", "startPositionsM", "fallOutHeightM", "collisionLayers", "joints", "substepCount", "groundReachM"];
-const BODY_KEYS = ["id", "bodyKindName", "motionKind", "positionM", "rotationDeg", "massKg", "bouncePct", "gripPct", "canBeGrabbed", "shapes", "collisionLayerName", "wheels", "vehicle", "seats"];
-const BODY_KIND_KEYS = ["massKg", "bouncePct", "gripPct", "canBeGrabbed", "shapes", "collisionLayerName", "wheels", "vehicle", "seats"];
+const BODY_KEYS = ["id", "bodyKindName", "motionKind", "positionM", "rotationDeg", "massKg", "bouncePct", "gripPct", "linearDampingNumber", "angularDampingNumber", "canBeGrabbed", "shapes", "collisionLayerName", "wheels", "vehicle", "seats"];
+const BODY_KIND_KEYS = ["massKg", "bouncePct", "gripPct", "linearDampingNumber", "angularDampingNumber", "canBeGrabbed", "shapes", "collisionLayerName", "wheels", "vehicle", "seats"];
 const WHEEL_KEYS = ["positionM", "radiusM", "suspensionRestM", "suspensionTravelM", "isSteered", "isDriven"];
-const VEHICLE_KEYS = ["maximumEngineForceNewtons", "maximumBrakeForceNewtons", "maximumSteerDeg", "suspensionStiffnessNumber", "suspensionDampingNumber", "frictionSlipNumber", "sideFrictionNumber"];
+const VEHICLE_KEYS = ["maximumEngineForceNewtons", "maximumBrakeForceNewtons", "maximumSteerDeg", "suspensionStiffnessNumber", "suspensionDampingNumber", "frictionSlipNumber", "sideFrictionNumber", "maximumSuspensionForceNewtons", "wheelCollisionLayerNames"];
 const SEAT_KEYS = ["positionM", "facingYawDeg"];
 const JOINT_KEYS = ["id", "jointKind", "bodyId", "otherBodyId", "anchorM", "otherAnchorM", "axis", "minimumNumber", "maximumNumber", "restLengthM", "stiffnessNumber", "dampingNumber"];
 const COLLISION_LAYER_KEYS = ["touches"];
@@ -54,7 +54,9 @@ const DATA_PATH_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}$/;
 const BODY_KIND_NAME_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 /** Kinds of body one world declares at most. */
 export const MAXIMUM_BODY_KIND_COUNT = 250;
-const SHAPE_KEYS = ["shapeKind", "sizeM", "radiusM", "heightM", "pointsM", "triangleIndices", "positionM", "rotationDeg", "dataPath", "heightsM", "rowCount", "columnCount", "cellSizeM"];
+const SHAPE_KEYS = ["shapeKind", "sizeM", "radiusM", "heightM", "pointsM", "triangleIndices", "triangleGroupNumbers", "positionM", "rotationDeg", "dataPath", "heightsM", "rowCount", "columnCount", "cellSizeM"];
+/** A mesh's triangle groups a world switches on and off while playing (doors, bridges): numbered 1 to this; 0 is always there. */
+export const MAXIMUM_TRIANGLE_GROUP_NUMBER = 31;
 const CHARACTER_KEYS = ["heightM", "radiusM", "stepHeightM", "maximumSlopeDeg"];
 
 const isPlainObject = (given) => given !== null && typeof given === "object" && !Array.isArray(given);
@@ -113,6 +115,7 @@ function shapeOf(given, isFixed, what) {
   const { shapeKind } = given;
   if (!SHAPE_KINDS.includes(shapeKind)) refuse("bad_body", `${what}.shapeKind is ${JSON.stringify(shapeKind)}.`, `${what}.shapeKind`, `Use: ${SHAPE_KINDS.join(", ")}.`);
   if (shapeKind === "heightfield" || (shapeKind === "mesh" && given.dataPath !== undefined)) return groundShapeOf(given, isFixed, what);
+  if (shapeKind !== "mesh" && given.triangleGroupNumbers !== undefined) refuse("bad_body", `${what} is a ${shapeKind}, which has no triangleGroupNumbers.`, `${what}.triangleGroupNumbers`, "Only a mesh's triangles come in groups.");
   for (const key of ["dataPath", "heightsM", "rowCount", "columnCount", "cellSizeM"]) if (given[key] !== undefined) refuse("bad_body", `${what} is a ${shapeKind}, which has no ${key}.`, `${what}.${key}`, key === "dataPath" ? "Only a mesh or a heightfield is read from a data file." : "rowCount, columnCount, cellSizeM and heightsM are a heightfield's.");
   const takes = { box: ["sizeM"], ball: ["radiusM"], capsule: ["radiusM", "heightM"], cylinder: ["radiusM", "heightM"], hull: ["pointsM"], mesh: ["pointsM", "triangleIndices"] }[shapeKind];
   for (const key of ["sizeM", "radiusM", "heightM", "pointsM", "triangleIndices"]) {
@@ -120,7 +123,7 @@ function shapeOf(given, isFixed, what) {
       refuse("bad_body", takes.includes(key) ? `${what} is a ${shapeKind} with no ${key}.` : `${what} is a ${shapeKind}, which has no ${key}.`, `${what}.${key}`, `A ${shapeKind} takes: ${takes.join(", ")}.`);
     }
   }
-  const shape = { shapeKind, sizeM: null, radiusM: null, heightM: null, pointsM: null, triangleIndices: null, dataPath: null, heightsM: null, rowCount: null, columnCount: null, cellSizeM: null, positionM: pointOf(given.positionM, { x: 0, y: 0, z: 0 }, "bad_body", `${what}.positionM`), rotation: rotationOf(given.rotationDeg, "bad_body", `${what}.rotationDeg`) };
+  const shape = { shapeKind, sizeM: null, radiusM: null, heightM: null, pointsM: null, triangleIndices: null, triangleGroupNumbers: null, dataPath: null, heightsM: null, rowCount: null, columnCount: null, cellSizeM: null, positionM: pointOf(given.positionM, { x: 0, y: 0, z: 0 }, "bad_body", `${what}.positionM`), rotation: rotationOf(given.rotationDeg, "bad_body", `${what}.rotationDeg`) };
   let volumeNumber = 0;
   if (shapeKind === "box") {
     if (!isPlainObject(given.sizeM)) refuse("bad_body", `${what}.sizeM isn't a size.`, `${what}.sizeM`, "Give { x, y, z }: how wide, tall and deep the box is, in metres.");
@@ -136,15 +139,21 @@ function shapeOf(given, isFixed, what) {
     volumeNumber = Math.PI * shape.radiusM ** 2 * shape.heightM;
   } else {
     const points = given.pointsM;
-    if (!Array.isArray(points) || points.length < 12 || points.length % 3 !== 0 || points.some((part) => !isFiniteNumber(part) || Math.abs(part) > WORLD_REACH_M)) {
-      refuse("bad_body", `${what}.pointsM isn't a list of points.`, `${what}.pointsM`, "Give the points as numbers in a row, x, y, z of each in metres: at least four points.");
+    // A level's collision may come as a typed array the game already holds: taken as it is, never copied.
+    const isTyped = points instanceof Float32Array;
+    if (!(Array.isArray(points) || isTyped) || points.length < 12 || points.length % 3 !== 0 || Array.prototype.some.call(points, (part) => !isFiniteNumber(part) || Math.abs(part) > WORLD_REACH_M)) {
+      refuse("bad_body", `${what}.pointsM isn't a list of points.`, `${what}.pointsM`, "Give the points as numbers in a row, x, y, z of each in metres (a list, or a Float32Array): at least four points.");
     }
-    shape.pointsM = points.slice();
-    let low = { x: Infinity, y: Infinity, z: Infinity };
-    let high = { x: -Infinity, y: -Infinity, z: -Infinity };
+    shape.pointsM = isTyped ? points : points.slice();
+    const low = { x: Infinity, y: Infinity, z: Infinity };
+    const high = { x: -Infinity, y: -Infinity, z: -Infinity };
     for (let index = 0; index < points.length; index += 3) {
-      low = { x: Math.min(low.x, points[index]), y: Math.min(low.y, points[index + 1]), z: Math.min(low.z, points[index + 2]) };
-      high = { x: Math.max(high.x, points[index]), y: Math.max(high.y, points[index + 1]), z: Math.max(high.z, points[index + 2]) };
+      low.x = Math.min(low.x, points[index]);
+      low.y = Math.min(low.y, points[index + 1]);
+      low.z = Math.min(low.z, points[index + 2]);
+      high.x = Math.max(high.x, points[index]);
+      high.y = Math.max(high.y, points[index + 1]);
+      high.z = Math.max(high.z, points[index + 2]);
     }
     // Half the box round it: near enough for a made-up mass, and a body that minds says its own.
     volumeNumber = ((high.x - low.x) * (high.y - low.y) * (high.z - low.z)) / 2;
@@ -154,13 +163,26 @@ function shapeOf(given, isFixed, what) {
       if (!isFixed) refuse("bad_body", `${what} is a mesh on a body that moves.`, `${what}.shapeKind`, 'A mesh is for the fixed world (a level\'s ground and walls). Give a moving body boxes, balls, capsules, cylinders or hulls: they collide well and cheaply.');
       const indices = given.triangleIndices;
       const pointCount = points.length / 3;
-      if (!Array.isArray(indices) || !indices.length || indices.length % 3 !== 0 || indices.length / 3 > MAXIMUM_MESH_TRIANGLE_COUNT || indices.some((pointIndex) => !Number.isInteger(pointIndex) || pointIndex < 0 || pointIndex >= pointCount)) {
-        refuse("bad_body", `${what}.triangleIndices isn't a list of triangles.`, `${what}.triangleIndices`, `Give three point indexes for each triangle, each from 0 to ${pointCount - 1}, for at most ${MAXIMUM_MESH_TRIANGLE_COUNT} triangles.`);
+      const isTypedIndices = indices instanceof Uint32Array;
+      const maximumTriangleCount = isTyped && isTypedIndices ? MAXIMUM_DATA_MESH_TRIANGLE_COUNT : MAXIMUM_MESH_TRIANGLE_COUNT;
+      if (!(Array.isArray(indices) || isTypedIndices) || !indices.length || indices.length % 3 !== 0 || indices.length / 3 > maximumTriangleCount || Array.prototype.some.call(indices, (pointIndex) => !Number.isInteger(pointIndex) || pointIndex < 0 || pointIndex >= pointCount)) {
+        refuse("bad_body", `${what}.triangleIndices isn't a list of triangles.`, `${what}.triangleIndices`, `Give three point indexes for each triangle, each from 0 to ${pointCount - 1}, for at most ${MAXIMUM_MESH_TRIANGLE_COUNT} triangles (${MAXIMUM_DATA_MESH_TRIANGLE_COUNT} as a Float32Array and a Uint32Array).`);
       }
-      shape.triangleIndices = indices.slice();
+      shape.triangleIndices = isTypedIndices ? indices : indices.slice();
+      shape.triangleGroupNumbers = triangleGroupsOf(given.triangleGroupNumbers, indices.length / 3, what);
     }
   }
   return { shape, volumeNumber };
+}
+
+/** A mesh's triangle groups, checked: one number a triangle, 0 (always there) or a group from 1 to 31 the world switches. */
+function triangleGroupsOf(given, triangleCount, what) {
+  if (given === undefined) return null;
+  const isList = Array.isArray(given) || given instanceof Uint8Array;
+  if (!isList || given.length !== triangleCount || Array.prototype.some.call(given, (groupNumber) => !Number.isInteger(groupNumber) || groupNumber < 0 || groupNumber > MAXIMUM_TRIANGLE_GROUP_NUMBER)) {
+    refuse("bad_body", `${what}.triangleGroupNumbers isn't a group for each of its ${triangleCount} triangles.`, `${what}.triangleGroupNumbers`, `Give one number a triangle (a list or a Uint8Array): 0 for always there, or a group from 1 to ${MAXIMUM_TRIANGLE_GROUP_NUMBER} that setTriangleGroup switches on and off (a door, a bridge).`);
+  }
+  return Uint8Array.from(given);
 }
 
 /**
@@ -173,13 +195,17 @@ function shapeOf(given, isFixed, what) {
 function groundShapeOf(given, isFixed, what) {
   const { shapeKind } = given;
   if (!isFixed) refuse("bad_body", `${what} is a ${shapeKind} on a body that moves.`, `${what}.shapeKind`, "A heightfield or a mesh read from a file is the fixed world's ground: give its body motionKind \"fixed\".");
-  const shape = { shapeKind, sizeM: null, radiusM: null, heightM: null, pointsM: null, triangleIndices: null, dataPath: null, heightsM: null, rowCount: null, columnCount: null, cellSizeM: null, positionM: pointOf(given.positionM, { x: 0, y: 0, z: 0 }, "bad_body", `${what}.positionM`), rotation: rotationOf(given.rotationDeg, "bad_body", `${what}.rotationDeg`) };
-  for (const key of ["sizeM", "radiusM", "heightM", "pointsM", "triangleIndices"]) if (given[key] !== undefined) refuse("bad_body", `${what} is a ${shapeKind} ${shapeKind === "mesh" ? "read from a file" : ""}, which has no ${key}.`, `${what}.${key}`, shapeKind === "mesh" ? "A mesh gives either pointsM and triangleIndices, or dataPath." : "A heightfield takes rowCount, columnCount, cellSizeM, and heightsM or dataPath.");
+  const shape = { shapeKind, sizeM: null, radiusM: null, heightM: null, pointsM: null, triangleIndices: null, triangleGroupNumbers: null, dataPath: null, heightsM: null, rowCount: null, columnCount: null, cellSizeM: null, positionM: pointOf(given.positionM, { x: 0, y: 0, z: 0 }, "bad_body", `${what}.positionM`), rotation: rotationOf(given.rotationDeg, "bad_body", `${what}.rotationDeg`) };
+  for (const key of ["sizeM", "radiusM", "heightM", "pointsM", "triangleIndices", ...(shapeKind === "heightfield" ? ["triangleGroupNumbers"] : [])]) if (given[key] !== undefined) refuse("bad_body", `${what} is a ${shapeKind} ${shapeKind === "mesh" ? "read from a file" : ""}, which has no ${key}.`, `${what}.${key}`, shapeKind === "mesh" ? "A mesh gives either pointsM and triangleIndices, or dataPath." : "A heightfield takes rowCount, columnCount, cellSizeM, and heightsM or dataPath.");
   if (given.dataPath !== undefined) {
-    if (typeof given.dataPath !== "string" || !DATA_PATH_PATTERN.test(given.dataPath) || given.dataPath.includes("..")) refuse("bad_body", `${what}.dataPath is ${JSON.stringify(given.dataPath)}.`, `${what}.dataPath`, 'Give the data file\'s path from the game\'s folder (and the same from zaisma-server/), like "levels/valley.heights".');
+    if (typeof given.dataPath !== "string" || !DATA_PATH_PATTERN.test(given.dataPath) || given.dataPath.includes("..")) refuse("bad_body", `${what}.dataPath is ${JSON.stringify(given.dataPath)}.`, `${what}.dataPath`, 'Give the data file\'s path from the game\'s folder (and the same from zaisma-server/), like "levels/valley-heights.bin".');
     shape.dataPath = given.dataPath;
   }
-  if (shapeKind === "mesh") return { shape, volumeNumber: 0 };
+  if (shapeKind === "mesh") {
+    // A mesh read from a file may still say its triangles' groups; how many it has is known once the file is read.
+    if (given.triangleGroupNumbers !== undefined) shape.triangleGroupNumbers = triangleGroupsOf(given.triangleGroupNumbers, given.triangleGroupNumbers?.length, what);
+    return { shape, volumeNumber: 0 };
+  }
   for (const key of ["rowCount", "columnCount"]) {
     if (!Number.isInteger(given[key]) || given[key] < 2 || given[key] > MAXIMUM_HEIGHTFIELD_SIDE_COUNT) refuse("bad_body", `${what}.${key} is ${JSON.stringify(given[key])}.`, `${what}.${key}`, `Give how many ${key === "rowCount" ? "rows (along +z)" : "columns (along +x)"} of heights it has, from 2 to ${MAXIMUM_HEIGHTFIELD_SIDE_COUNT}.`);
     shape[key] = given[key];
@@ -193,6 +219,12 @@ function groundShapeOf(given, isFixed, what) {
     shape.heightsM = Float32Array.from(heights);
   }
   return { shape, volumeNumber: 0 };
+}
+
+function dampingOf(given, isFixed, what) {
+  if (given === undefined || given === null) return null;
+  if (isFixed || !isFiniteNumber(given) || given < 0 || given > 100) refuse("bad_body", `${what} is ${JSON.stringify(given)}.`, what, "Give how quickly it slows by itself, from 0 (never) to 100, on a body that moves; or leave it out for the world's.");
+  return given;
 }
 
 function percentOf(given, maximumPct, what) {
@@ -245,6 +277,9 @@ export function checkBody(declared, what = "body", bodyKinds = []) {
     massKg,
     bouncePct: percentOf(given.bouncePct, 100, `${what}.bouncePct`),
     gripPct: percentOf(given.gripPct, 300, `${what}.gripPct`),
+    // null: the world's (0.05 and 0.2): how quickly a body's speed and spin die away by themselves.
+    linearDampingNumber: dampingOf(given.linearDampingNumber, isFixed, `${what}.linearDampingNumber`),
+    angularDampingNumber: dampingOf(given.angularDampingNumber, isFixed, `${what}.angularDampingNumber`),
     canBeGrabbed: given.canBeGrabbed ?? motionKind === "moving",
     shapes: shaped.map((each) => each.shape),
     collisionLayerName: given.collisionLayerName ?? (isFixed ? "world" : "body"),
@@ -292,7 +327,17 @@ function checkVehicle(given, wheels, what) {
     suspensionDampingNumber: positiveNumberOf(given.suspensionDampingNumber, 2.3, 100, `${what}.vehicle.suspensionDampingNumber`),
     frictionSlipNumber: positiveNumberOf(given.frictionSlipNumber, 10.5, 1000, `${what}.vehicle.frictionSlipNumber`),
     sideFrictionNumber: positiveNumberOf(given.sideFrictionNumber, 1, 10, `${what}.vehicle.sideFrictionNumber`),
+    // null: the engine's 6,000 N, or more for a heavy vehicle (two and a half times its weight on each wheel).
+    maximumSuspensionForceNewtons: given.maximumSuspensionForceNewtons === undefined ? null : positiveNumberOf(given.maximumSuspensionForceNewtons, null, 10_000_000, `${what}.vehicle.maximumSuspensionForceNewtons`),
+    // null: every layer the vehicle touches but characters'.
+    wheelCollisionLayerNames: wheelLayerNamesOf(given.wheelCollisionLayerNames, `${what}.vehicle.wheelCollisionLayerNames`),
   };
+}
+
+function wheelLayerNamesOf(given, what) {
+  if (given === undefined) return null;
+  if (!Array.isArray(given) || given.length > MAXIMUM_COLLISION_LAYER_COUNT || given.some((name) => typeof name !== "string" || !BODY_KIND_NAME_PATTERN.test(name))) refuse("bad_body", `${what} isn't a list of collision layers' names.`, what, 'Give the layers the wheels stand on, like ["world"]; or leave it out for every layer the vehicle touches but characters\'.');
+  return [...given];
 }
 
 /** Where characters sit on a body (a car's seats, a cart's bench), checked. */
@@ -398,6 +443,10 @@ export function definePhysicsWorld(given = {}) {
   for (const bodyKind of bodyKinds) {
     const layerName = bodyKind.declared.collisionLayerName ?? "body";
     if (!layerNames.includes(layerName)) refuse("bad_world", `world.bodyKinds.${bodyKind.name}.collisionLayerName is "${layerName}".`, `world.bodyKinds.${bodyKind.name}.collisionLayerName`, `Use one of the world's collisionLayers: ${layerNames.join(", ")}.`);
+  }
+  const wheelLayerNamesOfKinds = bodyKinds.map((bodyKind) => [`world.bodyKinds.${bodyKind.name}`, bodyKind.declared.vehicle?.wheelCollisionLayerNames]);
+  for (const [what, wheelLayerNames] of [...checkedBodies.map((body, bodyIndex) => [`world.bodies[${bodyIndex}]`, body.vehicle?.wheelCollisionLayerNames]), ...wheelLayerNamesOfKinds]) {
+    for (const name of wheelLayerNames ?? []) if (!layerNames.includes(name)) refuse("bad_world", `${what}.vehicle.wheelCollisionLayerNames names "${name}".`, `${what}.vehicle.wheelCollisionLayerNames`, `Use the world's collisionLayers: ${layerNames.join(", ")}.`);
   }
   if (!Array.isArray(joints) || joints.length > MAXIMUM_JOINT_COUNT) refuse("bad_world", `world.joints isn't a list of up to ${MAXIMUM_JOINT_COUNT} joints.`, "world.joints", 'Give joints like [{ id: "door:hinge", jointKind: "hinge", bodyId: "door", anchorM: { x: -0.45, y: 0, z: 0 } }].');
   const jointIds = new Set();

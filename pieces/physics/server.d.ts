@@ -30,5 +30,5 @@
  * const net = createNet(room, { authorityKind: "server" });
  * const physics = net.use(physicsKind(livingRoom));
  */
-export { PieceError, defineCharacterKind, definePhysicsWorld, physicsEngine, physicsKind, stickVehicleControls, walkStep, walkingCharacters, wishOf } from "./index.js";
+export { PieceError, defineCharacterKind, definePhysicsWorld, levelCharactersKind, physicsEngine, physicsKind, stickVehicleControls, walkStep, walkingCharacters, wishOf } from "./index.js";
 export type * from "./index.js";

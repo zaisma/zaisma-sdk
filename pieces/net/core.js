@@ -11,6 +11,8 @@ import { FRAME_KIND_BYTES_CODE, FRAME_SYNC_CODE, frameCodeOf, refuse, refuseUnkn
 const AUTHORITY_KINDS = ["host", "server"];
 /** What a player's frames replace each other under, to a game server: only the newest waits while a connection is backed up. */
 const FRAME_LATEST_KEY = "net";
+/** How recent the game's last drawing of others must be to be what's drawn now. */
+const FRESH_DRAWN_MS = 100;
 
 export function checkTicksPerSec(ticksPerSec, field) {
   if (!(Number.isInteger(ticksPerSec) && ticksPerSec >= 1 && ticksPerSec <= MAXIMUM_TICKS_PER_SEC)) {
@@ -119,6 +121,10 @@ export function createNet(room, given = {}) {
     for (const runtime of runtimes) runtime.settingChanged(name, newValue);
   });
 
+  /** The clock a sender's things are drawn on: the room's with a game server or the host's world, a player's own characters' on the relay. */
+  const clockOf = (fromPlayerId) => (runtimes.length ? place.clockFor(fromPlayerId === undefined || fromPlayerId === null ? "room" : fromPlayerId) : null);
+  /** Half the way there and back, in steps. */
+  const tripTickNumber = () => ((place.pingDurationMs() ?? 0) / 2) * (ticksPerSec / 1000);
   let lastFrameAtMs = null;
   const net = {
     room,
@@ -139,9 +145,37 @@ export function createNet(room, given = {}) {
     get isAuthority() {
       return authorityKind === "host" && !isSpectator && authorityPlayerId() === room.me.id;
     },
+    /** Whether the game server hasn't answered this game's inputs for well past a trip there and back: hooks "stalled" and "resumed" say when it starts and ends. */
+    get isStalled() {
+      return engine?.isStalled ?? false;
+    },
     /** The newest fixed step this game has run, or null before the first. */
     get tickIndex() {
       return engine?.tickIndex ?? null;
+    },
+    /**
+     * The step whoever is in charge is at now, with its fraction: the newest that could have arrived, plus the trip
+     * here. null before anything arrived. fromPlayerId: on the relay, a player whose own characters to ask about.
+     */
+    serverTickNumber(fromPlayerId) {
+      const clock = clockOf(fromPlayerId);
+      return clock?.hasArrivals ? clock.headTickNumber(room.serverTimeMs()) + tripTickNumber() : null;
+    },
+    /** The step, with its fraction, everyone else is drawn at now (what the game drew last, when it drew this frame). null before anything arrived. */
+    othersDrawnTickNumber(fromPlayerId) {
+      const clock = clockOf(fromPlayerId);
+      if (!clock?.hasArrivals) return null;
+      const nowMs = room.serverTimeMs();
+      const lastDrawn = clock.lastDrawn();
+      return lastDrawn && nowMs - lastDrawn.atMs <= FRESH_DRAWN_MS ? lastDrawn.tickNumber : clock.drawnTickNumber(nowMs);
+    },
+    /**
+     * How far behind the room's clock everyone else is drawn, in milliseconds: give it to room.smoothedState({ delayMs })
+     * so what state sync carries is drawn at the same moment as the online core's characters. null before anything arrived.
+     */
+    othersDelayMs(fromPlayerId) {
+      const drawnTickNumber = net.othersDrawnTickNumber(fromPlayerId);
+      return drawnTickNumber === null ? null : Math.max(((net.serverTickNumber(fromPlayerId) - drawnTickNumber) * 1000) / ticksPerSec, 0);
     },
     /**
      * Adds a kind of sync to this room and answers what the game calls on it. Each kind is added once, before the

@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/net",
-  "piece_version": "2.1.0",
+  "piece_version": "2.2.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "The online core: one room carries every kind of sync a game uses, characters, objects, events, turns and worlds of bodies many players act on at once. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",
@@ -110,6 +110,16 @@
       "summary": "How quickly a correction eases away when whoever is in charge saw something this player's game ran ahead somewhere else: most of it is gone in about twice this. 0 jumps at once."
     },
     {
+      "name": "maximum_replay_pct",
+      "value_kind": "number",
+      "default_value": 50,
+      "minimum_number": 5,
+      "maximum_number": 100,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "In a world, the most work a player's game spends going back and running steps again when the word differs from what it ran ahead, as a share of the steps it runs forward. Past it, a correction waits for the next step with room for it, so a crowded world never starves a game; raise it for a world of few players that wants every correction at once."
+    },
+    {
       "name": "snapshots_per_sec",
       "value_kind": "integer",
       "default_value": 20,
@@ -213,6 +223,16 @@
       "name": "inputs_late",
       "hook_kind": "event",
       "summary": "In a player's game, told when whoever is in charge says this player's inputs arrived after their step had run, before the game moves further ahead to make up for it ({ lateTickCount })."
+    },
+    {
+      "name": "stalled",
+      "hook_kind": "event",
+      "summary": "In a player's game with a game server, told as soon as the game server hasn't answered this game's inputs for well past a trip there and back (three pings, at least half a second): a stalled connection, long before the room gives up on it. Show a hint. ({ quietMs })"
+    },
+    {
+      "name": "resumed",
+      "hook_kind": "event",
+      "summary": "In a player's game, told when the game server is heard again after stalled ({ stalledMs })."
     }
   ]
 }

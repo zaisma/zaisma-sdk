@@ -635,6 +635,13 @@ declare namespace Zaisma {
      */
     readonly previousRoomCodes: string[];
     /**
+     * The rooms this tab was in before it reloaded, in the order joined, each with its labels as the room last had
+     * them: tell a party from a match by what the game labelled each (room.setInfo). Empty on a first load.
+     * @example
+     * const match = Zaisma.page.previousRooms.find((each) => each.labels.kind === "match");
+     */
+    readonly previousRooms: { roomCode: string; labels: Record<string, string | number> }[];
+    /**
      * Opens Zaisma's player card for a player in the game's room, on that player's press in your game (a Card button on a scoreboard): who they are, how
      * the player knows them, Add friend, Mute, Block and Report. Only a player in the room the game is in; the guide beside the game shows it. It opens
      * only right after the player's own press, as Zaisma.invite does: called at any other time, nothing opens.

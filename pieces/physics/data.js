@@ -78,7 +78,7 @@ export async function loadPhysicsData(world, given = {}) {
  */
 export function dataOf(shape, readDataFile = null) {
   if (shape.heightsM) return { heightsM: shape.heightsM };
-  if (!shape.dataPath) return { pointsM: Float32Array.from(shape.pointsM), triangleIndices: Uint32Array.from(shape.triangleIndices) };
+  if (!shape.dataPath) return { pointsM: shape.pointsM instanceof Float32Array ? shape.pointsM : Float32Array.from(shape.pointsM), triangleIndices: shape.triangleIndices instanceof Uint32Array ? shape.triangleIndices : Uint32Array.from(shape.triangleIndices) };
   if (dataByPath.has(shape.dataPath)) return dataByPath.get(shape.dataPath);
   if (!readDataFile) refuse("data_not_loaded", `${shape.dataPath} isn't loaded.`, "dataPath", "In a player's game, await loadPhysicsData(world) before the world opens (before net.use or createPhysics).");
   return keep(shape, readDataFile(shape.dataPath));

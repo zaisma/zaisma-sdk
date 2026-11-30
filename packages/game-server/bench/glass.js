@@ -6597,6 +6597,13 @@ var ADMIN_ERROR_CODES = {
   bad_link_url: { httpStatus: 400, meaning: "link_url isn't an https address or a path on zaisma.com starting with /.", messageForPeople: "A link is an https address or a zaisma.com path starting with /." },
   bad_link_label: { httpStatus: 400, meaning: "link_label isn't 1 to 20 characters.", messageForPeople: "A link's words are 1 to 20 characters." },
   bad_event_summary: { httpStatus: 400, meaning: "summary isn't 1 to 240 characters.", messageForPeople: "An event's line is 1 to 240 characters." },
+  // Founder links
+  no_founder_link: { httpStatus: 404, meaning: "There's no founder link with that ID.", messageForPeople: "There's no such founder link." },
+  founder_link_not_waiting: { httpStatus: 409, meaning: "The founder link was used or taken back already, so it can't be taken back.", messageForPeople: "That link was used or taken back already." },
+  founder_places_full: { httpStatus: 409, meaning: "Every founder place is taken by a link waiting or used; taking back a waiting link frees one.", messageForPeople: "Every founder place is taken." },
+  founder_offer_closed: { httpStatus: 409, meaning: "Zaisma lists enough games that the founder offer is closed: no new founder links.", messageForPeople: "The founder offer is closed." },
+  bad_developer_name: { httpStatus: 400, meaning: "developer_name isn't 1 to 60 characters on one line.", messageForPeople: "A developer's name is 1 to 60 characters." },
+  bad_founder_link_status: { httpStatus: 400, meaning: "founder_link_status isn't waiting, used, revoked or all.", messageForPeople: "Pick waiting, used, revoked or all." },
   // Page speed
   speed_not_set_up: { httpStatus: 503, meaning: "The site has no CLOUDFLARE_ACCOUNT_ID and ANALYTICS_API_TOKEN to read real visits' speed with.", messageForPeople: "Page speed isn't set up." },
   speed_unreadable: { httpStatus: 502, meaning: "Analytics Engine didn't answer the speed query.", messageForPeople: "Page speed couldn't be read. Try again in a minute." }
@@ -6632,7 +6639,7 @@ var ApiError = class extends Error {
 };
 
 // packages/core/src/ids.ts
-var ID_KINDS = ["game", "version", "image", "clip", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback"];
+var ID_KINDS = ["game", "version", "image", "clip", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback", "founder_link"];
 function newRandomPart() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 20);
@@ -7952,6 +7959,8 @@ async function deleteAccount(database, id) {
     database.prepare("DELETE FROM friend_requests WHERE sender_account_id = ? OR recipient_account_id = ?").bind(id, id),
     database.prepare("DELETE FROM room_invites WHERE sender_account_id = ? OR recipient_account_id = ?").bind(id, id),
     database.prepare("DELETE FROM game_invites WHERE account_id = ?").bind(id),
+    // The founder link it used, with the name it was made for.
+    database.prepare("DELETE FROM founder_links WHERE used_by_account_id = ?").bind(id),
     // A jam's record keeps its entries and winners, no longer saying whose they were.
     database.prepare("UPDATE jam_entries SET account_id = NULL WHERE account_id = ?").bind(id),
     database.prepare("UPDATE jam_winners SET account_id = NULL WHERE account_id = ?").bind(id),
@@ -8110,6 +8119,58 @@ async function overturnVersionRuling(database, versionId2, nowMs) {
 
 // packages/core/src/blocks.ts
 var MAXIMUM_OTHER_PLAYER_COUNT = 100;
+
+// packages/core/src/founder-links.ts
+var CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+var FOUNDER_LINK_LIMITS = {
+  maximumDeveloperNameCharacterCount: 60,
+  /** Founding developers there can ever be: links waiting and used count; a taken back one frees its place (Julius, Nov 30, 2026). */
+  maximumFounderCount: 20,
+  /** The offer closes once Zaisma lists this many games, places left or not: its own lists give reach from then on (Julius, Nov 30, 2026). */
+  closingListedGameCount: 100,
+  /** The admin's list, newest first. */
+  maximumListedFounderLinkCount: 500
+};
+var founderLinkStatusOf = (link) => link.used_at_ms !== null ? "used" : link.revoked_at_ms !== null ? "revoked" : "waiting";
+var founderLinkPath = (founderLinkCode) => `/founder/${founderLinkCode}`;
+var codeSha256 = (founderLinkCode) => sha256Hex(new TextEncoder().encode(founderLinkCode));
+async function listedGameCount(database) {
+  return (await database.prepare("SELECT COUNT(*) AS game_count FROM games WHERE visibility = 'listed' AND review_status = 'live'").first()).game_count;
+}
+async function createFounderLink(database, given, nowMs = Date.now()) {
+  for (let attemptIndex = 0; ; attemptIndex++) {
+    const founderLinkCode = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => CODE_ALPHABET[byte & 31]).join("");
+    const link = {
+      id: newId("founder_link"),
+      founder_link_code: founderLinkCode,
+      founder_link_code_sha256: await codeSha256(founderLinkCode),
+      developer_name: given.developerName.trim(),
+      created_at_ms: nowMs,
+      created_by: given.createdBy,
+      used_by_account_id: null,
+      used_at_ms: null,
+      revoked_at_ms: null
+    };
+    try {
+      const inserted = await database.prepare("INSERT INTO founder_links (id, founder_link_code, founder_link_code_sha256, developer_name, created_at_ms, created_by) SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM founder_links WHERE revoked_at_ms IS NULL) < ?").bind(link.id, link.founder_link_code, link.founder_link_code_sha256, link.developer_name, link.created_at_ms, link.created_by, FOUNDER_LINK_LIMITS.maximumFounderCount).run();
+      return inserted.meta.changes ? link : null;
+    } catch (error) {
+      if (attemptIndex >= 2 || !String(error).includes("UNIQUE")) throw error;
+    }
+  }
+}
+async function founderLinkById(database, id) {
+  return database.prepare("SELECT founder_links.*, accounts.username AS used_by_username, accounts.player_id AS used_by_player_id FROM founder_links LEFT JOIN accounts ON accounts.id = founder_links.used_by_account_id WHERE founder_links.id = ?").bind(id).first();
+}
+async function listFounderLinks(database, status = null) {
+  const where = status === "used" ? "WHERE founder_links.used_at_ms IS NOT NULL" : status === "revoked" ? "WHERE founder_links.revoked_at_ms IS NOT NULL" : status === "waiting" ? "WHERE founder_links.used_at_ms IS NULL AND founder_links.revoked_at_ms IS NULL" : "";
+  const { results } = await database.prepare(`SELECT founder_links.*, accounts.username AS used_by_username, accounts.player_id AS used_by_player_id FROM founder_links LEFT JOIN accounts ON accounts.id = founder_links.used_by_account_id ${where} ORDER BY founder_links.created_at_ms DESC LIMIT ?`).bind(FOUNDER_LINK_LIMITS.maximumListedFounderLinkCount).all();
+  return results;
+}
+async function revokeFounderLink(database, id, nowMs = Date.now()) {
+  const revoked = await database.prepare("UPDATE founder_links SET revoked_at_ms = ? WHERE id = ? AND used_at_ms IS NULL AND revoked_at_ms IS NULL").bind(nowMs, id).run();
+  return revoked.meta.changes > 0;
+}
 
 // packages/core/src/rooms.ts
 var ROOM_ORDERS = ["best_to_join", "most_players", "fewest_players"];
@@ -20963,11 +21024,11 @@ component({
     { label: "Focused", markup: examplePane(cutField({ id: "example-email-focused", name: "email", label: "Email", type: "email", icon: "mail", placeholder: "you@example.com", state: "is-focused" })), isStill: true },
     { label: "Password hidden", markup: examplePane(cutField({ id: "example-password-hidden", name: "password", label: "Password", type: "password", icon: "lock", text: "correct-horse" })) },
     { label: "Password shown", markup: examplePane(cutField({ id: "example-password-shown", name: "password", label: "Password", type: "password", icon: "lock", text: "correct-horse", isPasswordShown: true })) },
-    { label: "With a hint", markup: examplePane(cutField({ id: "example-password-hint", name: "password", label: "Password", type: "password", icon: "lock", hint: "At least 8 characters. A few words you'll remember work well." })) },
+    { label: "With a hint", markup: examplePane(cutField({ id: "example-password-hint", name: "password", label: "Password", type: "password", icon: "lock", hint: "At least 8 characters." })) },
     { label: "Error", markup: examplePane(cutField({ id: "example-username-error", name: "username", label: "Username", type: "text", icon: "person", text: "emma r", error: "Use letters, numbers and _ only, with no spaces." })) },
     {
       label: "Error, in its hint's place",
-      markup: examplePane(cutField({ id: "example-password-error", name: "password", label: "Password", type: "password", icon: "lock", text: "sofia", hint: "At least 8 characters. A few words you'll remember work well.", error: "That's 5 characters. Use at least 8." }))
+      markup: examplePane(cutField({ id: "example-password-error", name: "password", label: "Password", type: "password", icon: "lock", text: "sofia", hint: "At least 8 characters.", error: "That's 5 characters. Use at least 8." }))
     },
     { label: "A long value", markup: examplePane(cutField({ id: "example-email-long", name: "email", label: "Email", type: "email", icon: "mail", text: "sofia.lindqvist-montgomery@northern-lights-studio.example" })) },
     {
@@ -21208,8 +21269,8 @@ component({
     { label: "Birthday: closed", markup: examplePane(wheelField({ id: "example-bday-closed", name: "birthday", label: "When's your birthday?", wheelKind: "birthday" })) },
     { label: "Birthday: open", markup: examplePane(wheelField({ id: "example-bday-open", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", state: "open" })) },
     { label: "Birthday: picked", markup: examplePane(wheelField({ id: "example-bday-picked", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", pickedValue: "2004-03-14" })) },
-    { label: "Birthday: with a hint", markup: examplePane(wheelField({ id: "example-bday-hint", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", hint: "Your birthday is never shown to anyone." })) },
-    { label: "Birthday: none picked", markup: examplePane(wheelField({ id: "example-bday-marked", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", hint: "Your birthday is never shown to anyone.", state: "marked" })), isStill: true },
+    { label: "Birthday: with a hint", markup: examplePane(wheelField({ id: "example-bday-hint", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", hint: "Month, day and year." })) },
+    { label: "Birthday: none picked", markup: examplePane(wheelField({ id: "example-bday-marked", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", hint: "Month, day and year.", state: "marked" })), isStill: true },
     { label: "Keyboard focus", markup: examplePane(wheelField({ id: "example-bday-focused", name: "birthday", label: "When's your birthday?", wheelKind: "birthday", state: "is-focused" })), isStill: true },
     { label: "Date and time: closed", markup: examplePane(wheelField({ id: "example-when-closed", name: "publish_at", label: "Go live", wheelKind: "date-time" })) },
     { label: "Date and time: open", markup: examplePane(wheelField({ id: "example-when-open", name: "publish_at", label: "Go live", wheelKind: "date-time", state: "open" })) },
@@ -34148,6 +34209,10 @@ var CHECKED_PAGE_LIST = [
   { name: "Find players, nothing found", area: "Playing", path: "/players?search_text=zzqx", account: "Preview_Studio", mainActionShows: "nowhere" },
   // An invite that doesn't work, over the live world as signing in is.
   { name: "A friend invite", area: "Playing", path: "/friends/add/no-such-invite", ...CITY },
+  // A personal founder link: signed out (the preview's own waiting link), signed in, and one that doesn't work.
+  { name: "A founder link", area: "Signing in", path: "/founder/PREVTEST", ...CITY },
+  { name: "A founder link, signed in", area: "Signing in", path: "/founder/PREVTEST", account: "Moss_Runner", ...CITY },
+  { name: "A founder link that doesn't work", area: "Signing in", path: "/founder/no-such-link", ...CITY },
   { name: "Report a game", area: "Playing", path: "/g/cave-crew/report", mainActionShows: "nowhere" },
   // The admin's screens, which only Zaisma's own people reach (Cloudflare Access; the preview lets its own machine in).
   { name: "Admin", area: "Admin", path: "/admin", mainActionShows: "nowhere" },
@@ -63175,6 +63240,20 @@ var ZAISMA_ACCOUNT_CHANGED = object({
   is_zaisma_account: yes("Whether it's one of Zaisma's own accounts now, established from the start (links to other sites and search engines open)."),
   next_steps: NEXT
 });
+var FOUNDER_LINK = object({
+  id: idOf("founder_link"),
+  founder_link_url: text2("The link to send the developer: zaisma.com/founder/ and its 8-character code."),
+  developer_name: text2("The developer's name, as the link's page shows it reserved for them."),
+  founder_link_status: choice({ waiting: "works until it's used or taken back", used: "an account used it, and is a founding developer", revoked: "taken back before anyone used it" }),
+  used_by_username: nullable(text2("The founding developer's username once used; null before.")),
+  used_by_player_id: nullable(idOf("player")),
+  created_at: isoTime2(),
+  created_by: text2("The admin who made it."),
+  used_at: nullable(isoTime2()),
+  revoked_at: nullable(isoTime2())
+});
+var FOUNDER_LINK_LIST = object({ founder_links: list2(FOUNDER_LINK, "Newest first, up to 500.") });
+var FOUNDER_LINK_CHANGED = object({ founder_link: FOUNDER_LINK, next_steps: NEXT });
 var ADMIN_WHATS_ON_ENTRY = object({
   id: idOf("whats_on_entry"),
   entry_kind: choice({ event: "art across the top of the home, or a poster among What's on's cards past the newest", pick: "one game among What's on's cards", news: "news for players among What's on's cards" }),
@@ -74254,8 +74333,82 @@ Not: { "ends_at": 1792012345678 } (an ISO time, at most ` + MAXIMUM_ENTRY_DURATI
     outputSchema: WHATS_ON_ENTRY_CHANGED,
     annotations: change,
     run: async (toolArguments, { env: env2, actor }) => ({ entry: entryAnswer(await endEntry(env2, String(toolArguments.whats_on_entry_id), actor)), next_steps: [] })
+  },
+  {
+    name: "create_founder_link",
+    reaches: "zaisma_settings",
+    title: "Make a founder link",
+    description: 'Make a personal founder link for one invited developer: zaisma.com/founder/<code>, with their name. Its page reads "Founding developer", "Reserved for [developer_name]. One of ' + FOUNDER_LINK_LIMITS.maximumFounderCount + ` places.", what the title carries (promotion on Zaisma's socials, features on its home and lists, the founder badge) and nothing else about them. There are ` + FOUNDER_LINK_LIMITS.maximumFounderCount + " places in all: a waiting or used link holds one, and a taken back one frees it. The offer closes once Zaisma lists " + FOUNDER_LINK_LIMITS.closingListedGameCount + ` games. Signed out, it makes an account in one step (birthday, username, password, the terms); signed in, one press takes it. The account becomes a founding developer and lands in the dashboard. It works once, for one account, until it's used or taken back. Ask the admin first.
+Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the page shows: no email or link)`,
+    inputSchema: object3(
+      {
+        developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name, as the page shows it reserved for them, like Emma Walker.", examples: ["Emma Walker"] }
+      },
+      ["developer_name"]
+    ),
+    outputSchema: FOUNDER_LINK_CHANGED,
+    annotations: change,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const developerName = oneLine(toolArguments.developer_name, "developer_name", "bad_developer_name");
+      const gameCount = await listedGameCount(env2.DB);
+      if (gameCount >= FOUNDER_LINK_LIMITS.closingListedGameCount) throw new ApiError("founder_offer_closed", { message: `Zaisma lists ${gameCount} games, past the ${FOUNDER_LINK_LIMITS.closingListedGameCount} at which the founder offer closes.`, field: null, fix: "No new founder links: invite developers with a plain sign-up link. Links already made still work." });
+      const made = await createFounderLink(env2.DB, { developerName, createdBy: actor });
+      if (!made) throw new ApiError("founder_places_full", { message: `Every one of the ${FOUNDER_LINK_LIMITS.maximumFounderCount} founder places is taken by a link waiting or used.`, field: null, fix: "revoke_founder_link takes back a waiting link nobody used, which frees its place; list_founder_links shows them." });
+      await audit(env2.DB, null, "founder-link-made", `${made.id} for ${made.developer_name}`, actor);
+      return { founder_link: founderLinkAnswer(env2, { ...made, used_by_username: null, used_by_player_id: null }), next_steps: [{ tool: "list_founder_links", arguments: {}, after_sec: null, reason: "Every founder link, and the founding developers who used theirs." }] };
+    }
+  },
+  {
+    name: "list_founder_links",
+    reaches: "any_account",
+    title: "Founder links and founding developers",
+    description: "Every personal founder link, newest first, up to 500, with the account that used each: the used ones are the founding developers. founder_link_status narrows it to waiting, used or revoked (all when left out).",
+    inputSchema: object3({ founder_link_status: { enum: ["waiting", "used", "revoked", "all"], description: "Which links: waiting (not used yet), used (the founding developers), revoked, or all (the default)." } }),
+    outputSchema: FOUNDER_LINK_LIST,
+    annotations: read2,
+    run: async (toolArguments, { env: env2 }) => {
+      const status = toolArguments.founder_link_status;
+      const links = await listFounderLinks(env2.DB, status === "waiting" || status === "used" || status === "revoked" ? status : null);
+      return { founder_links: links.map((link) => founderLinkAnswer(env2, link)) };
+    }
+  },
+  {
+    name: "revoke_founder_link",
+    reaches: "zaisma_settings",
+    title: "Take back a founder link",
+    description: "Take back a founder link nobody has used yet, by its founder_link_id: from then on its page shows what an unknown link shows. A used link stays with its founding developer. Ask the admin first.",
+    inputSchema: object3({ founder_link_id: idInput2("founder_link", "A founder link's ID from list_founder_links.") }, ["founder_link_id"]),
+    outputSchema: FOUNDER_LINK_CHANGED,
+    annotations: change,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const id = String(toolArguments.founder_link_id);
+      const fix = "list_founder_links lists them with their IDs and status.";
+      if (!await founderLinkById(env2.DB, id)) throw new ApiError("no_founder_link", { message: `There's no founder link with the ID ${id}.`, field: "founder_link_id", fix });
+      if (!await revokeFounderLink(env2.DB, id)) throw new ApiError("founder_link_not_waiting", { message: `${id} was used or taken back already.`, field: "founder_link_id", fix });
+      await audit(env2.DB, null, "founder-link-revoked", id, actor);
+      return { founder_link: founderLinkAnswer(env2, await founderLinkById(env2.DB, id)), next_steps: [] };
+    }
   }
 ];
+function founderLinkAnswer(env2, link) {
+  return {
+    id: link.id,
+    founder_link_url: `${env2.SITE_ORIGIN}${founderLinkPath(link.founder_link_code)}`,
+    developer_name: link.developer_name,
+    founder_link_status: founderLinkStatusOf(link),
+    used_by_username: link.used_by_username,
+    used_by_player_id: link.used_by_player_id,
+    created_at: iso(link.created_at_ms),
+    created_by: link.created_by,
+    used_at: iso(link.used_at_ms),
+    revoked_at: iso(link.revoked_at_ms)
+  };
+}
+function oneLine(given, field, code) {
+  const trimmed = String(given).trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) throw new ApiError(code, { message: `${field} has to be one line of text.`, field, fix: `Give ${field} on one line, without line breaks.` });
+  return trimmed;
+}
 function ncmecReportAnswer(report) {
   return {
     id: report.id,
@@ -74981,7 +75134,7 @@ var APPEAL_EMAIL = "safety@zaisma.com";
 
 // apps/site/src/passwords.ts
 var MINIMUM_PASSWORD_CHARACTER_COUNT = 8;
-var PASSWORD_HINT = `At least ${MINIMUM_PASSWORD_CHARACTER_COUNT} characters. A few words you'll remember work well.`;
+var PASSWORD_HINT = `At least ${MINIMUM_PASSWORD_CHARACTER_COUNT} characters.`;
 
 // apps/site/src/settings-panes.ts
 var words4 = (markup) => ({ kind: "words", markup: typeof markup === "string" ? html`<p>${markup}</p>` : markup });
@@ -75346,7 +75499,8 @@ var USERNAME_SCRIPT = pageScript("username-check", `(() => {
   const template = document.getElementById("username-suggestion");
   if (!template) return;
   const show = (text, kind) => {
-    status.textContent = text;
+    status.textContent = text || "";
+    status.hidden = !text;
     status.className = kind === "bad" ? "field-error" : "field-hint";
     if (kind === "bad") status.setAttribute("role", "alert"); else status.removeAttribute("role");
   };
@@ -75367,7 +75521,7 @@ var USERNAME_SCRIPT = pageScript("username-check", `(() => {
     const wanted = input.value.trim();
     if (wanted === asked) return;
     asked = wanted;
-    if (!wanted) { show(status.dataset.resting); suggest([]); return; }
+    if (!wanted) { show(""); suggest([]); return; }
     try {
       const answer = await (await fetch("/api/username-check?username=" + encodeURIComponent(wanted))).json();
       if (input.value.trim() !== wanted) return;

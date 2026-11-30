@@ -40,6 +40,18 @@ npx @zaisma/game-server@1 ./server.ts --game <your-game-slug> --port 8080 --webt
 
 Games join it with `Zaisma.joinRoom({ serverUrl, transport: "webtransport" })`, and fall back to the WebSocket by themselves where it doesn't connect.
 
+To test a game server in your own tests, with no network and no waiting, `@zaisma/game-server/testing` runs it in a room in memory with players over links that delay, jitter, lose and stall what they carry, on a clock the test moves:
+
+```ts
+import { createTestRoom } from "@zaisma/game-server/testing";
+
+const world = createTestRoom({ gameServer, delayMs: 75, jitterMs: 15, datagramLossPct: 1, tickLateMs: 20 });
+const ana = world.join("ana");             // a stand-in for Zaisma.joinRoom()'s room, for your game's own code
+world.run(1000);                           // a second of play: deliveries, the server's ticks, every player's frames
+world.setStalled("ana", true, "down");     // her connection stalls; false passes on what waited, all at once
+world.traffic("ana");                      // the bytes and frames each way, to measure what a second costs
+```
+
 A mistake in your game server's code becomes a coded error in the game's logs, never a silent success, and the Node runner behaves the same as Zaisma's rooms. Versions follow semver: within 1.x the package only gains things.
 
 - The game server, handler by handler: the "Multiplayer" section of the [README](https://github.com/zaisma/zaisma-sdk#multiplayer) and [`docs/DEVELOPER-API.md`](https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md).

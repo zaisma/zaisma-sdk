@@ -48,6 +48,7 @@ export {
   type RoomPlayer,
   type RoomSelection,
   type SendOptions,
+  type VersionAvailable,
   type VersionUpdate,
 } from "./room.ts";
 export { REQUEST_LIMITS, type RequestErrorCode, type Server } from "./requests.ts";

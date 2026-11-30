@@ -1,13 +1,14 @@
 {
   "name": "@zaisma/game-server",
-  "version": "1.57.0",
+  "version": "1.58.0",
   "description": "Write a Zaisma game server once; run it in Zaisma rooms or on your own Node server.",
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./node": "./bin/node.js",
-    "./internal": "./src/internal.ts"
+    "./internal": "./src/internal.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
     "ws": "8.21.3"

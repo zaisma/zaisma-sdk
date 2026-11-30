@@ -14,8 +14,7 @@
  * import { livingRoom } from "./world.js";
  *
  * const physics = physicsKind(livingRoom, {
- *   settings: { feel: "floppy" },
- *   hooks: { beforeGrab: (isAllowed, { bodyId }) => isAllowed && bodyId !== "piano" },
+ *   hooks: { beforePutBack: (positionM, { id }) => (id === "ball" ? { x: 0, y: 2, z: 0 } : positionM) },
  * });
  *
  * export default defineNetServer({
@@ -31,5 +30,5 @@
  * const net = createNet(room, { authorityKind: "server" });
  * const physics = net.use(physicsKind(livingRoom));
  */
-export { FEEL_NAMES, PieceError, definePhysicsWorld, physicsKind } from "./index.js";
+export { PieceError, defineCharacterKind, definePhysicsWorld, physicsEngine, physicsKind, stickVehicleControls, walkStep, walkingCharacters, wishOf } from "./index.js";
 export type * from "./index.js";

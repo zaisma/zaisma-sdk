@@ -14,7 +14,7 @@ import { createObjectAdaptor } from "../simulation.js";
 import { defineShape } from "../shape.js";
 import { refuse, refuseUnknown } from "../wire.js";
 import { checkKindName } from "./define.js";
-import { simulatedClientApi, simulatedKind, simulatedServerApi } from "./world.js";
+import { checkEventNames, simulatedClientApi, simulatedKind, simulatedServerApi } from "./world.js";
 
 const PLAYER_CHARACTER_MODES = ["on_join", "by_game"];
 const ENTITY_KIND_NAME = "character";
@@ -27,7 +27,7 @@ const ENTITY_KIND_NAME = "character";
  * they join, with their id; "by_game" leaves it to the game. name tells two kinds of character in one room apart.
  */
 export function charactersKind(given) {
-  refuseUnknown(given, ["name", "stateFields", "inputFields", "step", "startState", "playerCharacterMode"], "charactersKind");
+  refuseUnknown(given, ["name", "stateFields", "inputFields", "step", "startState", "playerCharacterMode", "eventNames"], "charactersKind");
   const { name = "characters", step, startState = null, playerCharacterMode = "on_join" } = given ?? {};
   checkKindName(name);
   const stateShape = defineShape(given?.stateFields, { what: "stateFields", isPressAllowed: false });
@@ -47,7 +47,13 @@ export function charactersKind(given) {
     playerEntityKindName: playerCharacterMode === "on_join" ? ENTITY_KIND_NAME : null,
     startState: startState ? (characterId) => startState(characterId) : null,
     declaredEntities: [],
-    open: () => createObjectAdaptor({ stepEntity: (state, input, stepContext) => step(state, input, { characterId: stepContext.entityId, tickDurationSec: stepContext.tickDurationSec, tickIndex: stepContext.tickIndex, isReplay: stepContext.isReplay }), idleInput }),
+    eventNames: checkEventNames(given?.eventNames),
+    open: () =>
+      createObjectAdaptor({
+        stepEntity: (state, input, stepContext) =>
+          step(state, input, { characterId: stepContext.entityId, tickDurationSec: stepContext.tickDurationSec, tickIndex: stepContext.tickIndex, isReplay: stepContext.isReplay, isInCharge: stepContext.isInCharge, emit: stepContext.emit }),
+        idleInput,
+      }),
   };
   return simulatedKind({
     name,
@@ -68,9 +74,14 @@ export function charactersKind(given) {
         get ownCharacterId() {
           return kindContext.myPlayerId;
         },
+        /**
+         * This player's input from now on (or with characterId, a bot this game moves). viewTickNumber says which step
+         * the player is seeing everyone else at, when the game draws them itself: a hit is judged by it.
+         */
         setInput(input, setOptions) {
-          refuseUnknown(setOptions, ["characterId"], "setOptions");
-          return shared.setInput(input, setOptions?.characterId);
+          refuseUnknown(setOptions, ["characterId", "viewTickNumber"], "setOptions");
+          if (setOptions?.viewTickNumber !== undefined && !(typeof setOptions.viewTickNumber === "number" && Number.isFinite(setOptions.viewTickNumber))) refuse("bad_argument", `setOptions.viewTickNumber is ${JSON.stringify(setOptions.viewTickNumber)}.`, "viewTickNumber", "Give the step (with its fraction) the player is seeing everyone else at, like drawnTickNumber answers, or leave it out.");
+          return shared.setInput(input, setOptions?.characterId, setOptions?.viewTickNumber);
         },
         add(characterId, addOptions) {
           refuseUnknown(addOptions, ["state"], "addOptions");

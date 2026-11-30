@@ -913,6 +913,7 @@
         room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = false;
         room.awayReason = null;
         room._isQueueFullSaid = false;
+        if (!room.isSpectator) notePageRoom(room.roomCode, true);
         // In: coming back after a lost connection never turns the player away for someone they blocked.
         room._avoidsBlockedPlayers = false;
         // A new connection: the room tells this one its blocks afresh, and hears this tab's.
@@ -1020,6 +1021,7 @@
       if (room._isReloadingForOtherVersion) return;
       // The match switched to a new version: its files changed, so the page reloads the game at it, back into this room.
       if (event.code === VERSION_UPDATE_CLOSE_CODE && room._isReloadingForVersion && config.site && window.parent !== window) {
+        notePageReloadingForVersion();
         room._done = true;
         room._setConnectionStatus("reconnecting");
         window.parent.postMessage(room._spectating({ type: "zaisma:reload", code: room.roomCode }), config.site);
@@ -2338,6 +2340,7 @@
   };
 
   Room.prototype.leave = function () {
+    notePageRoom(this.roomCode, false);
     this.voice.leave();
     this.voice._dispose();
     if (!this._done) left(this);
@@ -3136,6 +3139,43 @@
       else waiting.reject(codedError("feedback_not_sent", "The player closed the feedback sheet without sending it."));
     });
   }
+  // ---- Why the page loaded: a version update's reload, the player's own, or neither; and the rooms it was in ----
+  var PAGE_ROOMS_KEY = "zaisma:page-rooms";
+  var PAGE_RELOAD_KEY = "zaisma:page-reload";
+  /** How old the word that a version update reloads the page may be when it loads, and still be why. */
+  var RELOAD_WORD_MS = 60000;
+  var pageLoad = (function () {
+    var loaded = { reloadReason: null, previousRoomCodes: [] };
+    try {
+      var told = JSON.parse(sessionStorage.getItem(PAGE_RELOAD_KEY) || "null");
+      var kept = JSON.parse(sessionStorage.getItem(PAGE_ROOMS_KEY) || "[]");
+      sessionStorage.removeItem(PAGE_RELOAD_KEY);
+      sessionStorage.setItem(PAGE_ROOMS_KEY, "[]");
+      var navigation = typeof performance === "object" && performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+      var codesOf = function (given) {
+        return Array.isArray(given) ? given.filter(function (code) { return typeof code === "string" && ROOM_CODE.test(code); }).slice(0, 8) : [];
+      };
+      if (told && told.reason === "version_update" && typeof told.atMs === "number" && Date.now() - told.atMs < RELOAD_WORD_MS) loaded = { reloadReason: "version_update", previousRoomCodes: codesOf(told.roomCodes) };
+      else if (navigation && navigation.type === "reload") loaded = { reloadReason: "player", previousRoomCodes: codesOf(kept) };
+    } catch (error) {
+      // No storage (a blocked third-party frame): nothing is known of before.
+    }
+    return loaded;
+  })();
+  /** The rooms this page is in now, by code, kept for the next load to read. */
+  var pageRoomCodes = [];
+  function notePageRoom(code, isIn) {
+    if (!code) return;
+    var codeIndex = pageRoomCodes.indexOf(code);
+    if (isIn && codeIndex === -1) pageRoomCodes.push(code);
+    else if (!isIn && codeIndex !== -1) pageRoomCodes.splice(codeIndex, 1);
+    try { sessionStorage.setItem(PAGE_ROOMS_KEY, JSON.stringify(pageRoomCodes)); } catch (error) { /* no storage */ }
+  }
+  /** A version update is about to reload the page: the next load says so, with every room it was in. */
+  function notePageReloadingForVersion() {
+    try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), roomCodes: pageRoomCodes.slice() })); } catch (error) { /* no storage */ }
+  }
+
   var zaismaPage = {
     openPlayerCard: openPlayerCard,
     leave: leave,
@@ -3152,6 +3192,8 @@
     },
   };
   Object.defineProperty(zaismaPage, "coveredBy", { enumerable: true, get: function () { return coveredBy; } });
+  Object.defineProperty(zaismaPage, "reloadReason", { enumerable: true, value: pageLoad.reloadReason });
+  Object.defineProperty(zaismaPage, "previousRoomCodes", { enumerable: true, get: function () { return pageLoad.previousRoomCodes.slice(); } });
   if (config.site && window.parent !== window) {
     window.addEventListener("message", function (event) {
       if (event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:covered") return;

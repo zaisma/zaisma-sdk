@@ -1332,8 +1332,8 @@ async function fixUpload(givenFiles) {
 /** Before a publish with --match-update-mode now: what it does to live matches, and how many players are in a room right now (on stderr, so --json stays clean). */
 async function sayMatchUpdateNow(slug) {
   const answer = await api("GET", `/games/${slug}`).catch(() => null);
-  const count = typeof answer?.in_room_player_count === "number" ? answer.in_room_player_count : null;
-  const who = count === null ? "" : count === 0 ? " Nobody is in a room right now." : ` ${count} ${count === 1 ? "player is" : "players are"} in a room right now.`;
+  const inRoomPlayerCount = typeof answer?.in_room_player_count === "number" ? answer.in_room_player_count : null;
+  const who = inRoomPlayerCount === null ? "" : inRoomPlayerCount === 0 ? " Nobody is in a room right now." : ` ${inRoomPlayerCount} ${inRoomPlayerCount === 1 ? "player is" : "players are"} in a room right now.`;
   console.error(`Updating running games now: every live room saves, its players drop for a few seconds and their games reload. Matches go on from their last save, so one your game server can't read in onRestored is lost.${who} Smoother: leave --match-update-mode out (matches finish on their version), and switch at a natural break with onVersionUpdate or Zaisma.versions.`);
 }
 

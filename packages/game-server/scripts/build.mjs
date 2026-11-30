@@ -56,6 +56,7 @@ writeFileSync(
       exports: {
         ".": { types: "./src/index.d.ts", default: "./src/index.js" },
         "./node": { types: "./bin/node.d.ts", default: "./bin/node.js" },
+        "./testing": { types: "./src/testing.d.ts", default: "./src/testing.js" },
         "./package.json": "./package.json",
       },
       bin: { "zaisma-game-server": "bin/node.js" },

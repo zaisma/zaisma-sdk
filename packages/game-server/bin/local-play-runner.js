@@ -14,6 +14,8 @@ import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZ
 
 // How startServer hands this runner its way to send room messages as the developer, and its rooms (node.js).
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
+const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
+const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
 /** Copies started again for memory in MEMORY_RESTART_WINDOW_MS before the runner stops and waits for a fix, so one that goes over as soon as it starts doesn't start again for good. */
 const MEMORY_RESTART_COUNT = 3;
@@ -153,7 +155,7 @@ try {
   // The bench holds this pipe open while it runs: when it ends, however it ended, this game server stops too (rooms save first).
   process.stdin.once("close", () => stop());
   // The bench's asks come as JSON lines on the same pipe, { askNumber, askKind, message, roomCode }, each answered on a line of its own:
-  // a room message (askKind room_message), the copy starting again (copy_restart), or how the game server's calls went (numbers).
+  // a room message (askKind room_message), the copy starting again (copy_restart), a version published (version_update), or how the game server's calls went (numbers).
   const answers = {
     room_message: (asked) => {
       const checked = checkRoomData(asked?.message, ROOM_MESSAGE_LIMITS.maximumRoomMessageSizeBytes);
@@ -162,6 +164,8 @@ try {
       return running[LOCAL_BENCH_ROOM_MESSAGE](checked.checkedData, roomCode);
     },
     copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
+    idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
+    version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](asked.matchUpdateMode === "next_match" ? "next_match" : "now", asked.isReloading === true),
     numbers: () => ({ numbers: numbersNow() }),
   };
   let rest = "";

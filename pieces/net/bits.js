@@ -116,6 +116,11 @@ export function createBitReader(bytes, firstByteIndex = 0) {
       return readNumber;
     },
     flag: () => reader.bits(1) === 1,
+    /** Marks what's read as broken: what follows can't be trusted. */
+    fail() {
+      isWhole = false;
+      readBitCount = endBitCount;
+    },
     smallCount() {
       let readCount = 0;
       for (let placedBitCount = 0; placedBitCount < 32; placedBitCount += 4) {

@@ -81,6 +81,14 @@ export interface NetSettingValues {
    * freshest view, raise it to smooth a poor connection more.
    */
   minimumInterpolationDelayMs: number;
+  /** The most time behind the newest snapshot that what other players move is drawn, however late snapshots come, 0 to 1000 ms; default 0, no limit. */
+  maximumInterpolationDelayMs: number;
+  /**
+   * "adaptive" (the default) draws others as little behind as their snapshots' lateness allows, never counting a stall
+   * a lost packet caused; "fixed" always draws them minimumInterpolationDelayMs behind, so a hit is judged at the same
+   * delay every time.
+   */
+  interpolationDelayMode: "adaptive" | "fixed";
   /** How far past the newest snapshot something another player moves keeps going while the next is late, before it eases back and holds, 0 to 250 ms; default 100. */
   maximumExtrapolationMs: number;
   /** How quickly a correction eases away, 0 to 1 second; default 0.045 (most of it gone in about 0.1 s). 0 jumps. */
@@ -89,7 +97,10 @@ export interface NetSettingValues {
   snapshotsPerSec: number;
   /** The most one snapshot holds, 200 to 16000 bytes; default 1100. What doesn't fit waits for the next and goes first there. */
   maximumSnapshotSizeBytes: number;
-  /** How far back a hit may be judged by what the attacker saw, 0 to 1000 ms; default 400. A player further behind is judged at this. */
+  /**
+   * How far back a hit may be judged by what the attacker saw, counted from the step their input was made for, 0 to 1000
+   * ms; default 500. A player further behind is judged at this.
+   */
   maximumRewindMs: number;
   /** How long a player has for their turn before it passes, 0 to 604800 seconds; default 0, no limit. */
   turnTimeLimitSec: number;
@@ -120,6 +131,29 @@ export interface NetHookHandlers {
   corrected: (correction: { kindName: string; entityId: string; difference: Record<string, any>; isSnapped: boolean }) => void;
   /** Told once: the other side shares something else than this one (other kinds, other fields, another ticksPerSec), so nothing it sends can be read. fix says what to do. */
   mismatch: (mismatch: { fromPlayerId: string | null; fix: string }) => void;
+  /** Where a step is run for the first time (never on a replay): it said something happened, with emit. */
+  emitted: (emitted: Emitted) => void;
+  /** On a game server: the room's steps fell behind its clock and it ran the steps it owed at once, or skipped those past eight. */
+  ticksCaughtUp: (caughtUp: { caughtUpTickCount: number; skippedTickCount: number }) => void;
+  /** In a player's game: whoever is in charge says this player's inputs came after their step had run; the game moves further ahead to make up for it. */
+  inputsLate: (late: { lateTickCount: number }) => void;
+}
+
+/** What a step said happened (emit): where and when, and for a player's thing what that player saw. */
+export interface Emitted {
+  kindName: string;
+  /** The thing whose step said it, or null for a world's step that named none. */
+  entityId: string | null;
+  eventName: string;
+  /** What the step gave, as it gave it: it never travels, so it may be anything. */
+  payload: unknown;
+  /** The step it happened in. */
+  tickIndex: number;
+  /** The player whose inputs move the thing, or null. */
+  playerId: string | null;
+  /** On a game server, for a player's thing: the step (with its fraction) that player was seeing everyone else at, to judge a hit by. Otherwise null. */
+  viewTickNumber: number | null;
+  isReplay: false;
 }
 
 export interface CreateNetOptions {
@@ -153,7 +187,7 @@ export interface Net {
    * Adds a kind of sync and answers what the game calls on it. Each kind once per room, and every kind right after
    * createNet, before the first net.update(). Throws PieceError "kind_already_used", "not_a_kind", "kind_added_late".
    */
-  use<Api>(kind: Kind<Api, any>): Api;
+  use<Api>(kind: Kind<Api, any>, useOptions?: { simulation?: OpenedSimulation }): Api;
   /** Runs a function after every fixed step this game runs, with the step's number. Answers a function that stops it. */
   onTick(listener: (tickIndex: number, tickDurationSec: number) => void): () => void;
   /** Call every frame: runs the fixed steps that are due, sends what's due, eases what's drawn, and notices who's in the room. */
@@ -209,14 +243,36 @@ export interface FieldDeclaration {
   toleranceNumber?: number;
   /** For a rotation: bits for each of its three sent parts, 6 to 16; default 10. */
   componentBitCount?: number;
+  /**
+   * For a character's state field: "all" (the default) sends it to everyone; "own" only to the player whose inputs move
+   * the character (ammo, cooldowns, timers), while everyone else holds its default. A world's fields are always "all".
+   */
+  audience?: "all" | "own";
+  /** For an input field: while a player's inputs have stopped coming, "default" (the default) gives it its default; "hold" keeps its last value (where they aim, a chosen weapon). */
+  idleMode?: "default" | "hold";
+}
+
+/**
+ * A group of fields: copyCount copies of fields (two weapon slots, four abilities), held on the value as a list of
+ * objects, { weapons: [{ ammoCount: 30 }, { ammoCount: 8 }] }. One level only, and no press in it. Each copy's fields
+ * count toward a shape's 256.
+ */
+export interface FieldGroupDeclaration {
+  name: string;
+  fields: FieldDeclaration[];
+  /** 1 to 64 copies. */
+  copyCount: number;
 }
 
 /** A checked list of fields. Throws PieceError "bad_fields" for a declaration that isn't one. */
-export declare function defineShape(fields: FieldDeclaration[], shapeOptions: { what: string; isPressAllowed: boolean }): Shape;
+export declare function defineShape(fields: (FieldDeclaration | FieldGroupDeclaration)[], shapeOptions: { what: string; isPressAllowed: boolean }): Shape;
 export interface Shape {
-  readonly fields: readonly { name: string; valueKind: FieldDeclaration["valueKind"] }[];
+  /** Every field, a group's once for each copy: key is its name, or "weapons[1].ammoCount" in a group. */
+  readonly fields: readonly { name: string; key: string; valueKind: FieldDeclaration["valueKind"]; audience: "all" | "own" }[];
   /** Every field at its default. */
   defaults(): Record<string, any>;
+  /** Only the fields this shape has, from a value that may hold more (a simulation's own state): for add and set, which refuse a field they don't know. */
+  pick(given: unknown): Record<string, any>;
   /** A value from anyone made one the shape can hold: never throws. */
   settle(given: unknown): Record<string, any>;
   /** A value as it is after its trip: settled and on the shape's steps. */
@@ -257,8 +313,12 @@ export interface Simulated<State = Record<string, any>, Input = Record<string, a
    * does this. Throws PieceError "unknown_id", "bad_value".
    */
   set(entityId: string, changes: Partial<State>, setOptions?: { isTeleport?: boolean }): boolean;
+  /** The step of the newest snapshot this game holds for a thing it follows (how far past it the thing may be drawn while the next is late), or null for one this game is the word on. */
+  newestTickIndex(entityId: string): number | null;
   /** Hears "added" or "removed": listener(id). Answers a function that stops listening. */
   on(eventName: "added" | "removed", listener: (entityId: string) => void): () => void;
+  /** Hears what a step said happened, once, as this game first runs it (never on a replay). */
+  on(eventName: "emitted", listener: (emitted: Emitted) => void): () => void;
 }
 
 /** The calls every kind that moves each step has, in a game server's code (kind.onServer(state, room)). */
@@ -286,6 +346,8 @@ export interface ServerSimulated<State = Record<string, any>, Input = Record<str
    * newest step.
    */
   viewTickNumber(playerId: string): number;
+  /** What steps said happened since this was last asked, oldest first (up to 4,096 kept): ask in the game server's own onTick. */
+  takeEmitted(): Emitted[];
   /** The newest step the server has run. */
   readonly tickIndex: number;
 }
@@ -297,6 +359,14 @@ export interface CharacterStepContext {
   /** One fixed step's length: 1 / ticksPerSec. */
   tickDurationSec: number;
   tickIndex: number;
+  /** Whether this place is the word on the character: the game server, or on the relay the player's own game. A predicting game runs it ahead. */
+  isInCharge: boolean;
+  /**
+   * Says something happened in this step (a shot with its spread seed, a hit, a landing), from the kind's eventNames.
+   * It's told where the step is run for the first time, once: in the player's own game at once (never again on a
+   * replay), and on the game server with what the player saw (takeEmitted, and the hook emitted). It never travels.
+   */
+  emit(eventName: string, payload?: unknown): void;
   /** True when the step is run again after the server's word differed: move the same, but play no sound or effect twice. */
   isReplay: boolean;
 }
@@ -304,7 +374,7 @@ export interface CharacterStepContext {
 export interface CharactersDeclaration<State, Input> {
   /** The kind's name, when a room has two kinds of character; default "characters". */
   name?: string;
-  stateFields: FieldDeclaration[];
+  stateFields: (FieldDeclaration | FieldGroupDeclaration)[];
   inputFields: FieldDeclaration[];
   /**
    * One fixed step: the state after it, from the state and the input alone. The same function in the game and on
@@ -315,6 +385,8 @@ export interface CharactersDeclaration<State, Input> {
   startState?(characterId: string): Partial<State>;
   /** "on_join" (the default) gives every player a character as they join, with their id; "by_game" leaves it to the game. */
   playerCharacterMode?: "on_join" | "by_game";
+  /** What steps may emit: lowercase words joined by underscores, up to 200. */
+  eventNames?: string[];
 }
 
 export interface Characters<State = Record<string, any>, Input = Record<string, any>> extends Simulated<State, Input> {
@@ -325,7 +397,7 @@ export interface Characters<State = Record<string, any>, Input = Record<string, 
    * relay. Only the fields given change; a press counts once, at the next step. A value a field can't hold (a stick a
    * hair past its range) is held to what it can be, never thrown; a field that isn't one throws PieceError "bad_value".
    */
-  setInput(input: Partial<Input>, setOptions?: { characterId?: string }): boolean;
+  setInput(input: Partial<Input>, setOptions?: { characterId?: string; viewTickNumber?: number }): boolean;
   /**
    * On the relay: adds a character this game is the word on: the own one (playerCharacterMode "by_game"), or with
    * another id a bot, by the host. With a game server, characters are added there (throws PieceError "not_in_charge").
@@ -371,6 +443,8 @@ export interface WorldStepContext {
   isReplay: boolean;
   /** Whether this place is the word on the world now (the game server, or the host's game on the relay): what only the word may do, like deciding a pick-up or putting back what fell out of the world, goes behind this. */
   isInCharge: boolean;
+  /** Says something happened in this step, from the world's eventNames, as a character's step does (CharacterStepContext.emit); entityId names whose it was. */
+  emit(eventName: string, payload?: unknown, emitOptions?: { entityId?: string }): void;
 }
 
 /**
@@ -405,6 +479,14 @@ export interface OpenedSimulation {
   write(entityId: string, state: Record<string, any>, writeInfo: { isResting: boolean; isTeleport: boolean }): void;
   step(stepContext: WorldStepContext & { inputOf(entityId: string): Record<string, any> | null }): void;
   isResting?(entityId: string): boolean;
+  /**
+   * true: after every step the core puts each thing it read on its fields' steps and writes that back, so this
+   * simulation steps on exactly the numbers the wire carries, as every other place does. Without it a player's game
+   * steps on full numbers between words and the game server on the wire's: an engine with contacts drifts apart
+   * within a step or two and every word is a correction. A world given through open must step exactly alike
+   * everywhere on the wire's numbers: one going back to the word runs everything again.
+   */
+  isStateOnSteps?: boolean;
   drawnWith?(entityId: string): string | null;
   close?(): void;
   [own: string]: any;
@@ -414,13 +496,21 @@ export interface WorldDeclaration {
   /** The kind's name: a room with two worlds gives each its own; default "world". */
   name?: string;
   /** Each kind of thing in the world, by name, with what it shares. hasInput: a player's (or a bot's) inputs move it. */
-  entityKinds: Record<string, { stateFields: FieldDeclaration[]; hasInput?: boolean }>;
+  entityKinds: Record<string, { stateFields: (FieldDeclaration | FieldGroupDeclaration)[]; hasInput?: boolean }>;
   /** What an input holds. Needed when an entity kind has hasInput. */
   inputFields?: FieldDeclaration[];
   /** One fixed step of everything, the core keeping each thing's state as a plain object. Give this or open. */
   step?(world: SteppedWorld, stepContext: WorldStepContext): void;
   /** Opens a simulation of the game's own (a physics engine's): the core reads and writes it. Give this or step. */
-  open?(openContext: { tickDurationSec: number; ticksPerSec: number; isServer: boolean; settings: Settings<NetSettingValues> }): OpenedSimulation;
+  /**
+   * Opens a simulation of the game's own (a physics engine's): the core reads and writes it. Give this or step. room is
+   * the room it opens in (on a game server, its room, with readDataFile for a level's data), or null alone. Memory
+   * outside it (a module's) is shared by every room a version's game server runs: keep a room's own things in what
+   * open answers.
+   */
+  open?(openContext: { tickDurationSec: number; ticksPerSec: number; isServer: boolean; settings: Settings<NetSettingValues>; room: any }): OpenedSimulation;
+  /** What steps may emit: lowercase words joined by underscores, up to 200. */
+  eventNames?: string[];
   /** The things there from the start, the same in every game and on the game server: nobody is ever sent one that hasn't changed. Up to 2,048. */
   entities?: { id: string; entityKindName: string; state?: Record<string, any>; controllerPlayerId?: string | null; entityData?: unknown }[];
   /** Gives every player a thing of this entity kind as they join, with their id. */

@@ -398,6 +398,8 @@ export async function startLocalPlay(givenOptions) {
       : { sub: player.id, name: player.name, aud: gameSlug, iss: issuerUrl, pass_version_number: PASS_VERSION_NUMBER, kind: "guest", owned_item_names: [], iat: nowSec, exp: nowSec + PASS_DURATION_SEC };
     const pass = await signPass(passSigning, claims);
     passPlayerNumbers.set(pass, playerNumber);
+    // A player the bench's API opened is a script's: "Still there?" stays off for them unless their game turns it on.
+    if (scriptedPlayerNumbers.has(playerNumber) && entry()) void askRunner({ askKind: "idle_check_off", playerId: player.id });
     return { pass, player, expiresAt: isoOf((nowSec + PASS_DURATION_SEC) * 1000) };
   }
 
@@ -682,6 +684,10 @@ export async function startLocalPlay(givenOptions) {
   });
   const noNumbers = { callCount: 0, cpuDurationMs: 0, slowestCallCpuDurationMs: 0, slowestCallHandlerName: null, overCpuCallCount: 0, stoppedCount: 0 };
 
+  /** Joins asked through the API, by player number, until the tab picks them up; and the players the API opened, for scripts. */
+  const movesByPlayer = new Map();
+  const scriptedPlayerNumbers = new Set();
+
   async function answerApi(request, response, url) {
     const reply = (status, body, headers = {}) => {
       response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
@@ -761,6 +767,21 @@ export async function startLocalPlay(givenOptions) {
       if (answer.errorMessage) return fail(500, "game_server_error", answer.errorMessage, "Fix what it says and save the file: the game server starts again by itself.");
       return reply(200, { restart_kind: "copy", room_count: answer.roomCount });
     }
+    // A version published, as Zaisma publishes one: match_update_mode now (the default here: a notice, onVersionUpdate, the switch, players
+    // reconnecting and, with is_reloading, their games reloading) or next_match (onVersionAvailable). The files stay the bench's own.
+    if (path === "/bench/api/version-updates" && method === "POST") {
+      const unknown = Object.keys(body).find((field) => !["match_update_mode", "is_reloading"].includes(field));
+      if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of a version update.`, "Give match_update_mode and is_reloading, or neither.");
+      const matchUpdateMode = body.match_update_mode ?? "now";
+      if (!["now", "next_match"].includes(matchUpdateMode)) return fail(400, "bad_match_update_mode", "match_update_mode isn't now or next_match.", "Give now to switch running matches, or next_match for onVersionAvailable.");
+      if (body.is_reloading !== undefined && typeof body.is_reloading !== "boolean") return fail(400, "bad_is_reloading", "is_reloading isn't true or false.", "Give true when the update changes files players' games load, so they reload.");
+      if (!entry()) return fail(409, "no_game_server", "This game has no game server of its own, so its rooms have nothing to switch.", "Add zaisma-server/index.js or zaisma-server.js.");
+      const answer = await askRunner({ askKind: "version_update", matchUpdateMode, isReloading: body.is_reloading === true });
+      if (!answer) return fail(503, "game_unavailable", "Your game server isn't running.", "Fix what its output says and save the file: it starts again by itself.");
+      if (answer.errorMessage) return fail(500, "game_server_error", answer.errorMessage, "Fix what it says and save the file: the game server starts again by itself.");
+      log(`A version update (${matchUpdateMode}${body.is_reloading === true ? ", reloading" : ""}) went to ${answer.roomCount} room${answer.roomCount === 1 ? "" : "s"}, as ${answer.versionId}.`);
+      return reply(201, { version_id: answer.versionId, match_update_mode: matchUpdateMode, is_reloading: body.is_reloading === true, room_count: answer.roomCount });
+    }
     // A room message to one room (room_code) or every room with someone in it, as send_room_message and send_to_every_room send on Zaisma (senderKind "developer").
     if (path === "/bench/api/room-messages" && method === "POST") {
       const roomCode = body.room_code === undefined || body.room_code === null ? null : String(body.room_code).toUpperCase();
@@ -788,6 +809,7 @@ export async function startLocalPlay(givenOptions) {
       const account = body.player_id ? accountOfPlayer(body.player_id) : null;
       if (body.player_id && !account) return noPlayer();
       const playerNumber = claimPlayer();
+      scriptedPlayerNumbers.add(playerNumber);
       if (account) signInAs(playerNumber, account);
       const room = typeof body.room_code === "string" && /^[A-Z0-9]{6}$/.test(body.room_code) ? body.room_code : null;
       return reply(201, { ...apiOpenPlayer(playerNumber), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}${room ? `&room=${room}` : ""}` });
@@ -805,7 +827,7 @@ export async function startLocalPlay(givenOptions) {
       });
       return answer.error ? fail(400, answer.error.code, answer.error.message, answer.error.fix) : reply(201, answer);
     }
-    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops)?$/.exec(path);
+    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops|\/moves)?$/.exec(path);
     if (openMatch) {
       const playerNumber = Number(openMatch[1]);
       const refused = (error) => (error instanceof BenchInputError ? fail(400, error.code, error.message, error.fix) : Promise.reject(error));
@@ -835,8 +857,20 @@ export async function startLocalPlay(givenOptions) {
         log(`${tabNameOf(playerNumber)} (player ${playerNumber}) lost their connection for ${dropDurationSec} s.`);
         return reply(201, apiOpenPlayer(playerNumber));
       }
+      // A Join the player picks while playing (a friend's Join, an invite), as the game page asks it on Zaisma: a game that handles moves
+      // switches rooms in place; any other reloads into the room. The tab does it within a second.
+      if (openMatch[2] === "/moves" && method === "POST") {
+        const unknown = Object.keys(body).find((field) => field !== "room_code");
+        if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of a move.`, "Give room_code alone.");
+        if (typeof body.room_code !== "string" || !/^[A-Z0-9]{6}$/.test(body.room_code)) return fail(400, "bad_room_code", "room_code isn't a room's 6-character code.", "Give the code of the room to join, as GET /bench/api lists them.");
+        if (!openPlayerNumbers().includes(playerNumber)) return fail(409, "no_open_player", `Player ${playerNumber} has no open tab to move.`, "Open the player's url in a browser first (GET /bench/api/open-players), then ask again.");
+        movesByPlayer.set(playerNumber, body.room_code);
+        log(`${tabNameOf(playerNumber)} (player ${playerNumber}) picks Join on room ${body.room_code}.`);
+        return reply(202, { ...apiOpenPlayer(playerNumber), moving_to_room_code: body.room_code });
+      }
       // A pass for the player, as the game gets one: for a script that joins the game server's rooms itself, over a WebSocket with the game site's Origin.
-      if (openMatch[2] && method === "POST") {
+      if (openMatch[2] === "/pass" && method === "POST") {
+        scriptedPlayerNumbers.add(playerNumber);
         const given = await passFor(asOf(playerNumber), playerNumber);
         return reply(200, { pass: given.pass, player: given.player, expires_at: given.expiresAt, game_slug: gameSlug, rooms_url: issuerUrl, game_site_url: localhostOrigin(ports.game) });
       }
@@ -1336,7 +1370,9 @@ export async function startLocalPlay(givenOptions) {
       const roomCode = playerNumber ? roomOfPlayerId(playerIdOf(playerNumber)) : null;
       if (roomCode) lastRoomCodes.set(playerNumber, roomCode);
       const clipRequest = clipRequests.get(playerNumber);
-      return reply(200, { reloadNumber, roomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
+      const moveRoomCode = movesByPlayer.get(playerNumber) ?? null;
+      movesByPlayer.delete(playerNumber);
+      return reply(200, { reloadNumber, roomCode, moveRoomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
     }
     if (path === "/bench/claim" && request.method === "POST") {
       const given = await readJson(request);

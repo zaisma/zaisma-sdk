@@ -42,6 +42,18 @@ npx @zaisma/game-server@1 ./server.ts --game <your-game-slug> --port 8080 --webt
 
 Games join it with `Zaisma.joinRoom({ serverUrl, transport: "webtransport" })`, and fall back to the WebSocket by themselves where it doesn't connect.
 
+To test a game server in your own tests, with no network and no waiting, `@zaisma/game-server/testing` runs it in a room in memory with players over links that delay, jitter, lose and stall what they carry, on a clock the test moves:
+
+```ts
+import { createTestRoom } from "@zaisma/game-server/testing";
+
+const world = createTestRoom({ gameServer, delayMs: 75, jitterMs: 15, datagramLossPct: 1, tickLateMs: 20 });
+const ana = world.join("ana");             // a stand-in for Zaisma.joinRoom()'s room, for your game's own code
+world.run(1000);                           // a second of play: deliveries, the server's ticks, every player's frames
+world.setStalled("ana", true, "down");     // her connection stalls; false passes on what waited, all at once
+world.traffic("ana");                      // the bytes and frames each way, to measure what a second costs
+```
+
 A mistake in your game server's code becomes a coded error in the game's logs, never a silent success, and the Node runner behaves the same as Zaisma's rooms. Versions follow semver: within 1.x the package only gains things.
 
 - The game server, handler by handler: the "Multiplayer" section of the [README](https://github.com/zaisma/zaisma-sdk#multiplayer) and [`docs/DEVELOPER-API.md`](https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md).
@@ -280,7 +292,7 @@ A player whose connection drops stays in the match first, as away with reason `l
 
 A player who walks away, or whose connection stays lost, leaves the match (`onLeave` with `leaveInfo.reason`) and the room holds their seat for 5 minutes: they come straight back to it with any input, or by reconnecting, and `onJoin` gets `joinInfo.isReturning`. Held seats count toward `maximumPlayerCount`, but players who walked away don't count as playing now or toward how full a room looks, and a room where everyone's away stops ticking. Once the seat runs out, the SDK offers their old room again if it has space. Zaisma never covers your game or sends anyone away from it for being idle.
 
-When Zaisma restarts its rooms (every update to Zaisma does), a real-time match comes back where it was a few seconds before, and its players reconnect into it: the room saves its state every `stateSaveIntervalSec` (5 by default, 1 to 60), and `onRestored(state, restoreInfo, room)` runs once with `restoreInfo.lostDurationSec`, the seconds of play lost, so you can resync clocks or tell your players. Turn-based rooms save after every move, so they lose nothing. Publishing with `match_update_mode: "now"` moves every live match to the new version the same way, within seconds; your game server can hold it until the end of a round with `onVersionUpdate` ([Updates](docs/DEVELOPER-API.md#updates)).
+When Zaisma restarts its rooms (every update to Zaisma does), a real-time match comes back where it was a few seconds before, and its players reconnect into it: the room saves its state every `stateSaveIntervalSec` (5 by default, 1 to 60), and `onRestored(state, restoreInfo, room)` runs once with `restoreInfo.lostDurationSec`, the seconds of play lost, so you can resync clocks or tell your players. Turn-based rooms save after every move, so they lose nothing. Publishing with `match_update_mode: "now"` moves every live match to the new version the same way, within seconds; your game server can hold it until the end of a round with `onVersionUpdate` ([Updates](docs/DEVELOPER-API.md#updates)). A room that never ends (a kept world, a lobby) hears of a `next_match` version with `onVersionAvailable`, within about a minute, and moves to it at a break of its own with `room.applyVersionUpdate()`. After a switch that reloads it, a game knows why: `Zaisma.page.reloadReason` is `"version_update"` (or `"player"` for the player's own reload, `null` on a first load), and `Zaisma.page.previousRoomCodes` lists the rooms it was in, to join each again.
 
 Your game server picks what happens:
 
@@ -297,6 +309,7 @@ export default {
   stateSaveIntervalSec: 5,   // how often a real-time room saves its state, for a restart to come back with (default 5, 1 to 60)
   onRestored(state, restoreInfo, room) {}, // the room restarted with its saved state: restoreInfo.savedAt, lostDurationSec and savedVersionId
   onVersionUpdate(state, versionUpdate, room) {}, // a version published "now" is coming: call room.applyVersionUpdate() at a good moment, or it switches at versionUpdate.appliesAt
+  onVersionAvailable(state, versionAvailable, room) {}, // a version published "next_match" is live while this match runs on: room.applyVersionUpdate() moves to it, for a room that never ends
   onPurchase(state, player, room, purchase) {}, // with purchase_delivery "game_server": a purchase to hand over, once; a throw tries again at the player's next join
   onRefund(state, player, room, purchase) {},   // a purchase handed over before was refunded or charged back: take back what you decide
 };
@@ -450,9 +463,11 @@ A version you publish (or roll back to) reaches running matches at their next ma
 - **Now, in a match:** every live room of the game hears it within seconds (a room that slept through it finds it within a minute of waking). Players' games get the room's `versionUpdate` event, `{ versionId, appliesAt, isReloading }`, to show a countdown or save. Without `onVersionUpdate`, the match switches 10 seconds later. With `onVersionUpdate(state, versionUpdate, room)`, the room waits for your game server: call `room.applyVersionUpdate()` at a good moment, like the end of a round, or it switches at `versionUpdate.appliesAt`, 5 minutes on.
 - **The switch:** the room saves, its connections close with code `4004`, and the new version's game server starts from the saved state: `onRestored(state, restoreInfo, room)` runs with `restoreInfo.savedVersionId`, the version that saved it, so you can bring an older state up to date (or `room.end()` the match if you can't). When only the game server changed, players' games reconnect by themselves in a second or two. When the game's own files changed (`isReloading`), the game page reloads the game in place at the new version, with its save, and `Zaisma.joinRoom()` with no code brings the player back into the same room. Players come back as dropped players do (away, reason `lost`, for `reconnectTimeoutSec`, then a held seat), so a slow reload still finds its place. The game page's bar says Updating meanwhile; nothing covers the game.
 - **Now, not in a match** (a single-player game, or a menu): never forced. The game page notices within 2 minutes. A game listening to `Zaisma.versions.on("update", (update) => …)` switches when it says, with `update.apply()` (at a checkpoint, back at its menu), and the page reloads it with its save; otherwise the bar beside the game shows Update, and the player taps it when they're ready, or gets the new version the next time they open the game.
-- **Next match:** nothing changes for running matches: a room keeps the version it started on until its match ends.
+- **Next match:** nothing changes for running matches: a room keeps the version it started on until its match ends. A room that never ends (a kept world, a lobby) can move anyway: its game server's `onVersionAvailable(state, versionAvailable, room)` hears the version within about a minute of the publish, `{ versionId, isReloading }`, and `room.applyVersionUpdate()` then switches it as a `now` update does, at a moment the game picks.
 - **A room on another version:** a player always plays the version their room runs. A Zaisma room whose game server runs another version than the player's game (an open tab from before a publish, or a friend's match still finishing on the version before) turns a newcomer away with `other_version`, and on the game's Zaisma page the game reloads at the room's version, with its save, and joins it; your game never sees it. While the room runs it, the game's address serves that version's files to the room's players, as long as it's one you could roll back to (the live version and the last 5 that passed), and not held or taken down. Players already in the room are never turned away this way, and rooms with a built-in game server have no version of their own. Outside Zaisma, through a tester link, or when that version is no longer kept, the join fails with `other_version`.
-- **On your own server** `onVersionUpdate` never runs and `room.applyVersionUpdate()` does nothing: the game page still reloads players' games after a `now` publish when they're not in a match, and you restart your server to switch it (the Node runner brings its matches back, below).
+- **After a reload,** a game knows why: `Zaisma.page.reloadReason` is `version_update` when an update reloaded it, `player` for the player's own reload and `null` on a first load, and `Zaisma.page.previousRoomCodes` lists the rooms it was in, to join each again.
+- **On the bench,** `POST /bench/api/version-updates` plays either mode on your own computer.
+- **On your own server** `onVersionUpdate` and `onVersionAvailable` never run and `room.applyVersionUpdate()` does nothing: the game page still reloads players' games after a `now` publish when they're not in a match, and you restart your server to switch it (the Node runner brings its matches back, below).
 
 ### Restarts
 

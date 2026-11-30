@@ -1,46 +1,33 @@
-// The simulation: one physics world, stepped a fixed step at a time. It holds the world's bodies, the characters
-// that walk, jump and push in it, and the hands that carry: a character holds a body by a spring from its hands to
-// the point it grabbed, pulling as hard as the character is strong and no harder, so several characters on one
-// heavy thing lift what one can't. Everything a step depends on is in what readBody and readCharacter answer, so any side can be put where
-// another says it is and carry on from there: a player's game from the game server's word, a game server from its
-// room's saved state. The same code steps in a player's game, on a game server and in a game played alone.
+// The simulation: one physics world, stepped a fixed step at a time, the same code in a player's game, on a game
+// server and in a game played alone. It holds the world's bodies (moving, kinematic or fixed), its ground (laid in
+// tiles only near what moves, so a valley kilometres across costs what its busy corners cost), the joints that hold
+// bodies together, the wheels of what drives, the seats characters ride in, and the characters themselves.
+//
+// A character is a capsule whose movement is someone else's: a character kind (characters.js has the piece's own
+// walk; @zaisma/physics-party has hands that grab and carry; a game gives its own) steps it each fixed step with the
+// world's queries in reach. Everything a step depends on is in what readBody, readCharacter and readJoint answer, so
+// any side can be put where another says it is and carry on from there: a player's game from the game server's word,
+// a game server from its room's saved state.
+//
+// The engine's index of where things are (what rays, sweeps and a character's move search) is only made again inside
+// a world step. So a character kind steps just after the first of each fixed step's engine steps (or, if it asks,
+// just before the first), when the index is where everything stood: the same in every game and on the game server,
+// whatever was written in since.
+import { MOTION_KINDS, RIDING_LAYER_NAME } from "./declare.js";
+import { dataOf } from "./data.js";
 
-/** Numbers readBody writes for one body: its place, its rotation, how fast it moves and how fast it turns. */
-export const BODY_NUMBER_COUNT = 13;
-/**
- * Numbers readCharacter writes for one character: its place and speed (6), where it faces, whether it stands, the
- * steps since it last stood, the body it holds (-1 for none) and where on it (3), whether its hands just threw
- * and must be let down before they hold again, and the body it was refused (-1 for none) while its hands stay out.
- */
-export const CHARACTER_NUMBER_COUNT = 15;
-/** What a character does with no input. */
-export const IDLE_INPUT = Object.freeze({ moveX: 0, moveY: 0, viewYawRad: 0, liftPct: 50, isGrabbing: false, jump: false, throw: false });
-
-/** How far below its feet a character feels for ground. */
-const GROUND_PROBE_M = 0.12;
-/** The steepest ground a character stands on: its normal's rise. */
-const MINIMUM_GROUND_NORMAL_Y = 0.55;
-/** Steps after walking off an edge in which a jump still counts. */
-const COYOTE_TICK_COUNT = 4;
-/** How far the hands' spring stretches under a character's full strength: past it the arms give instead of pulling harder. */
-const FULL_STRETCH_M = 0.3;
-/** The stiffest a hand's spring and its damping may be for what it holds and stay steady at one push a step. */
-const STEADY_SPRING_NUMBER = 0.3;
-const STEADY_DAMPING_NUMBER = 0.7;
-/** How far past its reach a held thing may get before the hands let go. */
-const LET_GO_BEYOND_REACH_M = 0.9;
-/** How big a hand is: what's this near a wall isn't behind it. */
-const HAND_RADIUS_M = 0.18;
-/** A character's hands pull this many times the weight it carries with ease: what it carries alone, it lifts briskly. */
-const HOLD_FORCE_PER_CARRY_STRENGTH_NUMBER = 1.6;
-/** A character pushes what's in its way this many times harder than the weight it carries with ease. */
-const PUSH_FORCE_PER_CARRY_STRENGTH_NUMBER = 2;
-/** Speed lost in one step to something in the way, past which a character is pushing and no longer just running. */
-const RESISTED_ABOVE_M_PER_SEC = 0.05;
 /** A hit slower than this isn't told. */
 const MINIMUM_TOLD_HIT_SPEED_M_PER_SEC = 1.2;
+/** How many steps a touch is remembered for: a pushed body leaves its pusher for a moment at every shove. */
+const TOUCH_MEMORY_STEP_COUNT = 15;
+/** Cells a side in one tile of laid ground. */
+const GROUND_TILE_CELL_COUNT = 32;
+/** How long laid ground nothing came near is kept before it's taken up, in steps. */
+const GROUND_KEPT_STEP_COUNT = 90;
+/** The gap a character's controller keeps from what it touches. */
+const CHARACTER_SKIN_M = 0.02;
+const NO_TURN = Object.freeze({ x: 0, y: 0, z: 0, w: 1 });
 
-const clampNumber = (given, minimumNumber, maximumNumber) => Math.min(Math.max(given, minimumNumber), maximumNumber);
 /** An angle in radians, wrapped into -PI up to PI. */
 export function wrapAngleRad(angleRad) {
   const turnRad = Math.PI * 2;
@@ -59,45 +46,54 @@ export function turned(point, rotation) {
     z: z + 2 * (rotation.w * crossZ + rotation.x * crossY - rotation.y * crossX),
   };
 }
-const turnedBack = (point, rotation) => turned(point, { x: -rotation.x, y: -rotation.y, z: -rotation.z, w: rotation.w });
-
-/** How many steps a touch is remembered for: a pushed body leaves its pusher for a moment at every shove. */
-const TOUCH_MEMORY_STEP_COUNT = 15;
+export const turnedBack = (point, rotation) => turned(point, { x: -rotation.x, y: -rotation.y, z: -rotation.z, w: rotation.w });
+/** Which way a rotation faces about +Y, in radians: 0 along +Z. */
+export const yawOf = (rotation) => {
+  const forward = turned({ x: 0, y: 0, z: 1 }, rotation);
+  return Math.atan2(forward.x, forward.z);
+};
+const rotationAboutYOf = (yawRad) => ({ x: 0, y: Math.sin(yawRad / 2), z: 0, w: Math.cos(yawRad / 2) });
 
 /**
- * Makes a simulation of a world (definePhysicsWorld's answer) on the engine, stepped tickDurationSec at a time and
- * behaving as tuning says (tuningOf's answer). Bodies and characters are known by an index from 0, which is what
- * the wire carries; ids are for the game. simulationOptions.canGrab(characterIndex, bodyIndex), when given, is asked
- * before each grab.
+ * Makes a simulation of a world (definePhysicsWorld's answer) on the engine, stepped tickDurationSec at a time.
+ * characterKind is how characters move (characters.js); tuning is the world's numbers (gravity, how surfaces grip and
+ * bounce, how motion dies away); readDataFile reads a data file where the world opens on a game server. Bodies and
+ * characters are known by an index from 0, which is what the wire carries; ids are for the game.
  */
-export function createSimulation(engine, world, tuning, tickDurationSec, simulationOptions = {}) {
-  /** Asked before a character holds a body, by whoever runs the world: (characterIndex, bodyIndex) answering whether it may. */
-  const canGrab = simulationOptions.canGrab ?? null;
-  /** Whether to keep which characters each body touched lately: a player's game draws by it, a game server has no use for it. */
-  const tracksTouches = simulationOptions.tracksTouches === true;
-  /** Steps run so far, replays included: only for how lately something happened. */
+export function createSimulation(engine, world, { tickDurationSec, characterKind, tuning, readDataFile = null, tracksTouches = false }) {
+  let currentTuning = tuning;
   let stepCount = 0;
-  const rapierWorld = new engine.World({ x: 0, y: -tuning.gravityMPerSecPerSec, z: 0 });
-  rapierWorld.timestep = tickDurationSec;
+  const substepDurationSec = tickDurationSec / world.substepCount;
+  const rapierWorld = new engine.World({ x: 0, y: -currentTuning.gravityMPerSecPerSec, z: 0 });
+  rapierWorld.timestep = substepDurationSec;
   const eventQueue = new engine.EventQueue(true);
-  /** Every body by its index; a removed one leaves null. */
   const bodies = [];
   const bodyIndexById = new Map();
-  /** Every character by its index; a removed one leaves null. */
   const characters = [];
   const characterIndexById = new Map();
-  /** Who a collider belongs to: { isCharacter, index }. */
+  /** Who a collider belongs to: { isCharacter, index }, or { isGround } for laid ground. */
   const ownerByColliderHandle = new Map();
   const movingBodyByHandle = new Map();
-  /** Hits since they were last taken: { bodyIndex, otherBodyIndex, otherCharacterIndex, speedMPerSec }. */
+  const joints = new Map();
   let hits = [];
-  /** Grabs made and let go since they were last taken: { characterIndex, bodyIndex, isGrabbed, isThrown }. */
-  let grabChanges = [];
-  let currentTuning = tuning;
-  const footBall = new engine.Ball(world.character.radiusM * 0.92);
-  const NO_TURN = { x: 0, y: 0, z: 0, w: 1 };
-  /** Half the straight part of a character's capsule. */
-  const characterHalfSegmentM = world.character.heightM / 2 - world.character.radiusM;
+  /** Whether bodies were put somewhere since their colliders last followed. */
+  let isPropagationOwed = false;
+  const propagateIfOwed = () => {
+    if (!isPropagationOwed) return;
+    isPropagationOwed = false;
+    rapierWorld.propagateModifiedBodyPositionsToColliders();
+  };
+
+  // ---- Collision layers: each a bit; a collider is in its layer's and touches the layers it touches ----
+  const layerIndexByName = new Map(world.collisionLayers.map((layer, layerIndex) => [layer.name, layerIndex]));
+  const groupsOfLayer = world.collisionLayers.map((layer) => {
+    let touchedLayerNumber = 0;
+    for (const touchedName of layer.touchedNames) touchedLayerNumber |= 1 << layerIndexByName.get(touchedName);
+    return ((1 << layerIndexByName.get(layer.name)) << 16) | touchedLayerNumber;
+  });
+  const ridingLayerIndex = layerIndexByName.get(RIDING_LAYER_NAME);
+  const characterLayerIndex = layerIndexByName.get("character");
+  const groupsOf = (layerIndex) => groupsOfLayer[layerIndex] >>> 0;
 
   const gripNumberOf = (declaration) => (declaration.gripPct ?? currentTuning.gripPct) / 100;
   const bounceNumberOf = (declaration) => (declaration.bouncePct ?? currentTuning.bouncePct) / 100;
@@ -109,11 +105,94 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
     else if (shape.shapeKind === "capsule") description = engine.ColliderDesc.capsule(shape.heightM / 2 - shape.radiusM, shape.radiusM);
     else if (shape.shapeKind === "cylinder") description = engine.ColliderDesc.cylinder(shape.heightM / 2, shape.radiusM);
     else if (shape.shapeKind === "hull") description = engine.ColliderDesc.convexHull(new Float32Array(shape.pointsM));
-    else description = engine.ColliderDesc.trimesh(new Float32Array(shape.pointsM), new Uint32Array(shape.triangleIndices));
+    else {
+      const mesh = dataOf(shape, readDataFile);
+      description = engine.ColliderDesc.trimesh(mesh.pointsM, mesh.triangleIndices);
+    }
     // A hull of points all in one plane has no inside: a small ball stands in, so the body is still there.
     if (!description) description = engine.ColliderDesc.ball(0.05);
     return description.setTranslation(shape.positionM.x, shape.positionM.y, shape.positionM.z).setRotation(shape.rotation);
   }
+
+  // ---- Ground: a heightfield laid in tiles near whatever moves, taken up when nothing comes near ----
+  const grounds = [];
+  /** Places the game wants ground under though nothing moves there (a camera looking past), this step. */
+  let keptPoints = [];
+
+  function addGround(body, shape) {
+    const { heightsM } = dataOf(shape, readDataFile);
+    // The heightfield's first height is at the shape's place; rows run along +z, columns along +x, as the body turns them.
+    grounds.push({ body, shape, heightsM, tiles: new Map(), rowTileCount: Math.ceil((shape.rowCount - 1) / GROUND_TILE_CELL_COUNT), columnTileCount: Math.ceil((shape.columnCount - 1) / GROUND_TILE_CELL_COUNT) });
+  }
+
+  function layTile(ground, rowTileIndex, columnTileIndex) {
+    const { shape, heightsM, body } = ground;
+    const firstRowIndex = rowTileIndex * GROUND_TILE_CELL_COUNT;
+    const firstColumnIndex = columnTileIndex * GROUND_TILE_CELL_COUNT;
+    const rowCellCount = Math.min(GROUND_TILE_CELL_COUNT, shape.rowCount - 1 - firstRowIndex);
+    const columnCellCount = Math.min(GROUND_TILE_CELL_COUNT, shape.columnCount - 1 - firstColumnIndex);
+    // The engine's heights: (rows + 1) by (columns + 1), rows along its z, stored column after column.
+    const tileHeights = new Float32Array((rowCellCount + 1) * (columnCellCount + 1));
+    for (let columnStepIndex = 0; columnStepIndex <= columnCellCount; columnStepIndex += 1) {
+      for (let rowStepIndex = 0; rowStepIndex <= rowCellCount; rowStepIndex += 1) tileHeights[columnStepIndex * (rowCellCount + 1) + rowStepIndex] = heightsM[(firstRowIndex + rowStepIndex) * shape.columnCount + firstColumnIndex + columnStepIndex];
+    }
+    const widthM = columnCellCount * shape.cellSizeM;
+    const depthM = rowCellCount * shape.cellSizeM;
+    const centerM = turned({ x: shape.positionM.x + (firstColumnIndex * shape.cellSizeM + widthM / 2), y: shape.positionM.y, z: shape.positionM.z + (firstRowIndex * shape.cellSizeM + depthM / 2) }, NO_TURN);
+    const description = engine.ColliderDesc.heightfield(rowCellCount, columnCellCount, tileHeights, { x: widthM, y: 1, z: depthM })
+      .setTranslation(centerM.x, centerM.y, centerM.z)
+      .setRotation(shape.rotation)
+      .setFriction(gripNumberOf(body.declaration))
+      .setRestitution(bounceNumberOf(body.declaration))
+      .setCollisionGroups(groupsOf(body.layerIndex));
+    const collider = rapierWorld.createCollider(description, body.rigidBody);
+    ownerByColliderHandle.set(collider.handle, { isCharacter: false, index: body.index, isGround: true });
+    return { collider, keptUntilStepCount: 0 };
+  }
+
+  /** Lays the ground near a point (in the world), keeping it a while: every tile within reach of it. */
+  function keepGroundAround(point, reachM, untilStepCount) {
+    for (const ground of grounds) {
+      const bodyM = ground.body.rigidBody.translation();
+      const local = turnedBack({ x: point.x - bodyM.x, y: point.y - bodyM.y, z: point.z - bodyM.z }, ground.body.rigidBody.rotation());
+      const tileSizeM = GROUND_TILE_CELL_COUNT * ground.shape.cellSizeM;
+      const firstColumnTileIndex = Math.max(Math.floor((local.x - ground.shape.positionM.x - reachM) / tileSizeM), 0);
+      const lastColumnTileIndex = Math.min(Math.floor((local.x - ground.shape.positionM.x + reachM) / tileSizeM), ground.columnTileCount - 1);
+      const firstRowTileIndex = Math.max(Math.floor((local.z - ground.shape.positionM.z - reachM) / tileSizeM), 0);
+      const lastRowTileIndex = Math.min(Math.floor((local.z - ground.shape.positionM.z + reachM) / tileSizeM), ground.rowTileCount - 1);
+      for (let rowTileIndex = firstRowTileIndex; rowTileIndex <= lastRowTileIndex; rowTileIndex += 1) {
+        for (let columnTileIndex = firstColumnTileIndex; columnTileIndex <= lastColumnTileIndex; columnTileIndex += 1) {
+          const tileNumber = rowTileIndex * 65536 + columnTileIndex;
+          let tile = ground.tiles.get(tileNumber);
+          if (!tile) ground.tiles.set(tileNumber, (tile = layTile(ground, rowTileIndex, columnTileIndex)));
+          tile.keptUntilStepCount = Math.max(tile.keptUntilStepCount, untilStepCount);
+        }
+      }
+    }
+  }
+
+  /** Before each step: ground under everything that moves (asleep too, so it never wakes over a hole), and where the game asked. */
+  function layGround() {
+    if (!grounds.length) return;
+    const untilStepCount = stepCount + GROUND_KEPT_STEP_COUNT;
+    for (const body of bodies) if (body && body.motionIndex !== 2) keepGroundAround(body.rigidBody.translation(), world.groundReachM, untilStepCount);
+    for (const character of characters) if (character && !character.isWaiting) keepGroundAround(character.rigidBody.translation(), world.groundReachM, untilStepCount);
+    for (const point of keptPoints) keepGroundAround(point, world.groundReachM, untilStepCount);
+    keptPoints = [];
+    if (stepCount % 30 !== 0) return;
+    for (const ground of grounds) {
+      for (const [tileNumber, tile] of ground.tiles) {
+        if (tile.keptUntilStepCount >= stepCount) continue;
+        ownerByColliderHandle.delete(tile.collider.handle);
+        rapierWorld.removeCollider(tile.collider, false);
+        ground.tiles.delete(tileNumber);
+      }
+    }
+  }
+
+  // ---- Bodies ----
+
+  const bodyTypeOf = (motionIndex) => (motionIndex === 0 ? engine.RigidBodyType.Dynamic : motionIndex === 1 ? engine.RigidBodyType.KinematicVelocityBased : engine.RigidBodyType.Fixed);
 
   /** Adds a body (checkBody's answer) at an index: the next free one, or the one given. Answers the index. */
   function addBody(declaration, givenIndex = null) {
@@ -123,28 +202,35 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
       if (index === -1) index = bodies.length;
     }
     while (bodies.length <= index) bodies.push(null);
-    const isMoving = declaration.motionKind === "moving";
-    const description = (isMoving ? engine.RigidBodyDesc.dynamic() : engine.RigidBodyDesc.fixed())
+    const motionIndex = MOTION_KINDS.indexOf(declaration.motionKind);
+    const description = (motionIndex === 0 ? engine.RigidBodyDesc.dynamic() : motionIndex === 1 ? engine.RigidBodyDesc.kinematicVelocityBased() : engine.RigidBodyDesc.fixed())
       .setTranslation(declaration.positionM.x, declaration.positionM.y, declaration.positionM.z)
       .setRotation(declaration.rotation)
       .setLinearDamping(currentTuning.linearDampingNumber)
       .setAngularDamping(currentTuning.angularDampingNumber);
     const rigidBody = rapierWorld.createRigidBody(description);
-    const colliders = declaration.shapes.map((shape) => {
-      const collider = rapierWorld.createCollider(colliderDescriptionOf(shape).setDensity(1).setFriction(gripNumberOf(declaration)).setRestitution(bounceNumberOf(declaration)).setActiveEvents(isMoving ? engine.ActiveEvents.COLLISION_EVENTS : engine.ActiveEvents.NONE), rigidBody);
+    const layerIndex = layerIndexByName.get(declaration.collisionLayerName);
+    const body = { index, declaration, rigidBody, colliders: [], motionIndex, declaredMotionIndex: motionIndex, layerIndex, velocityBefore: { x: 0, y: 0, z: 0 }, vehicle: null };
+    bodies[index] = body;
+    for (const shape of declaration.shapes) {
+      if (shape.shapeKind === "heightfield") {
+        addGround(body, shape);
+        continue;
+      }
+      const collider = rapierWorld.createCollider(colliderDescriptionOf(shape).setDensity(1).setFriction(gripNumberOf(declaration)).setRestitution(bounceNumberOf(declaration)).setCollisionGroups(groupsOf(layerIndex)).setActiveEvents(motionIndex === 0 ? engine.ActiveEvents.COLLISION_EVENTS : engine.ActiveEvents.NONE), rigidBody);
       ownerByColliderHandle.set(collider.handle, { isCharacter: false, index });
-      return collider;
-    });
-    if (isMoving) {
+      body.colliders.push(collider);
+    }
+    if (motionIndex === 0) {
       // The shapes share the body's mass by how much room each takes.
       const massAtUnitDensityKg = rigidBody.mass();
       const densityNumber = massAtUnitDensityKg > 0 ? declaration.massKg / massAtUnitDensityKg : 1;
-      for (const collider of colliders) collider.setDensity(densityNumber);
+      for (const collider of body.colliders) collider.setDensity(densityNumber);
       // A small thing thrown hard would pass through a wall between two steps.
       rigidBody.enableCcd(declaration.massKg < 8);
       movingBodyByHandle.set(rigidBody.handle, index);
     }
-    bodies[index] = { index, declaration, rigidBody, colliders, isMoving, holderCount: 0, velocityBefore: { x: 0, y: 0, z: 0 } };
+    if (declaration.wheels.length) body.vehicle = addVehicle(body);
     bodyIndexById.set(declaration.id, index);
     return index;
   }
@@ -152,13 +238,151 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
   function removeBody(index) {
     const body = bodies[index];
     if (!body) return false;
-    for (const character of characters) if (character?.grab?.bodyIndex === index) letGo(character, false);
+    characterKind.onBodyRemoved?.(index, stepTools);
+    for (const [jointId, joint] of joints) if (joint.bodyIndexes.includes(index)) removeJoint(jointId);
+    for (const character of characters) if (character?.rideBodyIndex === index) unseat(character);
+    if (body.vehicle) rapierWorld.removeVehicleController(body.vehicle.controller);
     for (const collider of body.colliders) ownerByColliderHandle.delete(collider.handle);
+    for (const ground of grounds.filter((each) => each.body === body)) for (const tile of ground.tiles.values()) ownerByColliderHandle.delete(tile.collider.handle);
+    for (let groundIndex = grounds.length - 1; groundIndex >= 0; groundIndex -= 1) if (grounds[groundIndex].body === body) grounds.splice(groundIndex, 1);
     movingBodyByHandle.delete(body.rigidBody.handle);
     rapierWorld.removeRigidBody(body.rigidBody);
     bodyIndexById.delete(body.declaration.id);
     bodies[index] = null;
     return true;
+  }
+
+  /** Changes how a body moves while playing: a parked cart made fixed, a lift made kinematic, and back. */
+  function setBodyMotion(body, motionIndex) {
+    if (body.motionIndex === motionIndex || body.declaredMotionIndex === 2) return;
+    body.motionIndex = motionIndex;
+    body.rigidBody.setBodyType(bodyTypeOf(motionIndex), true);
+    if (motionIndex === 0) movingBodyByHandle.set(body.rigidBody.handle, body.index);
+    else movingBodyByHandle.delete(body.rigidBody.handle);
+  }
+
+  function setBodyLayer(body, layerIndex) {
+    if (body.layerIndex === layerIndex) return;
+    body.layerIndex = layerIndex;
+    for (const collider of body.colliders) collider.setCollisionGroups(groupsOf(layerIndex));
+  }
+
+  // ---- Vehicles: a body on wheels, driven by whoever sits in its first seat ----
+
+  function addVehicle(body) {
+    const controller = rapierWorld.createVehicleController(body.rigidBody);
+    controller.indexUpAxis = 1;
+    controller.setIndexForwardAxis = 2;
+    const { vehicle } = body.declaration;
+    body.declaration.wheels.forEach((wheel, wheelIndex) => {
+      controller.addWheel(wheel.positionM, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, wheel.suspensionRestM, wheel.radiusM);
+      controller.setWheelSuspensionStiffness(wheelIndex, vehicle.suspensionStiffnessNumber);
+      controller.setWheelSuspensionCompression(wheelIndex, vehicle.suspensionDampingNumber);
+      controller.setWheelSuspensionRelaxation(wheelIndex, vehicle.suspensionDampingNumber * 1.2);
+      controller.setWheelMaxSuspensionTravel(wheelIndex, wheel.suspensionTravelM);
+      controller.setWheelFrictionSlip(wheelIndex, vehicle.frictionSlipNumber);
+      controller.setWheelSideFrictionStiffness(wheelIndex, vehicle.sideFrictionNumber);
+    });
+    return { controller, engineNumber: 0, steerNumber: 0, brakeNumber: 0 };
+  }
+
+  /** Sets each vehicle's controls from its driver's input, or lets it roll with none. */
+  function driveVehicles(inputOf) {
+    for (const body of bodies) {
+      if (!body?.vehicle) continue;
+      const driver = characters.find((character) => character && character.rideBodyIndex === body.index && character.seatIndex === 0);
+      const controls = driver ? characterKind.vehicleControls(inputOf(driver.id) ?? characterKind.idleInput, body) : { engineNumber: 0, steerNumber: 0, brakeNumber: 0 };
+      const { vehicle } = body.declaration;
+      const { controller } = body.vehicle;
+      const engineNumber = Math.min(Math.max(controls.engineNumber, -1), 1);
+      const steerRad = (Math.min(Math.max(controls.steerNumber, -1), 1) * vehicle.maximumSteerDeg * Math.PI) / 180;
+      const brakeNumber = Math.min(Math.max(controls.brakeNumber, 0), 1);
+      const drivenCount = body.declaration.wheels.filter((wheel) => wheel.isDriven).length || 1;
+      body.declaration.wheels.forEach((wheel, wheelIndex) => {
+        controller.setWheelEngineForce(wheelIndex, wheel.isDriven ? (engineNumber * vehicle.maximumEngineForceNewtons) / drivenCount : 0);
+        controller.setWheelSteering(wheelIndex, wheel.isSteered ? steerRad : 0);
+        // A vehicle nobody drives holds a little brake, so it doesn't roll away on a slope.
+        controller.setWheelBrake(wheelIndex, (driver ? brakeNumber : 0.05) * vehicle.maximumBrakeForceNewtons);
+      });
+      if (engineNumber !== 0 || brakeNumber !== 0) body.rigidBody.wakeUp();
+      body.vehicle.steerNumber = controls.steerNumber;
+    }
+  }
+
+  function updateVehicles() {
+    for (const body of bodies) {
+      if (!body?.vehicle || body.motionIndex !== 0 || body.rigidBody.isSleeping()) continue;
+      body.vehicle.controller.updateVehicle(substepDurationSec, engine.QueryFilterFlags.EXCLUDE_SENSORS, groupsOf(body.layerIndex), (collider) => ownerByColliderHandle.get(collider.handle)?.index !== body.index || ownerByColliderHandle.get(collider.handle)?.isCharacter);
+    }
+  }
+
+  // ---- Joints ----
+
+  /** The engine body a joint end names: a body's, or a character's, by id. */
+  const endOf = (id) => {
+    if (bodyIndexById.has(id)) return { rigidBody: bodies[bodyIndexById.get(id)].rigidBody, bodyIndex: bodyIndexById.get(id), characterIndex: -1 };
+    if (characterIndexById.has(id)) return { rigidBody: characters[characterIndexById.get(id)].rigidBody, bodyIndex: -1, characterIndex: characterIndexById.get(id) };
+    return null;
+  };
+  let worldAnchor = null;
+
+  /** Adds a joint (checkJoint's answer). Answers false when an end isn't here (yet). */
+  function addJoint(declaration, isEnabled = true) {
+    if (joints.has(declaration.id)) return true;
+    const first = endOf(declaration.bodyId);
+    const second = declaration.otherBodyId === null ? null : endOf(declaration.otherBodyId);
+    if (!first || (declaration.otherBodyId !== null && !second)) return false;
+    worldAnchor ??= rapierWorld.createRigidBody(engine.RigidBodyDesc.fixed());
+    const joint = { declaration, rapierJoint: null, isEnabled: false, bodyIndexes: [first.bodyIndex, second?.bodyIndex ?? -1], characterIndexes: [first.characterIndex, second?.characterIndex ?? -1], first, second };
+    joints.set(declaration.id, joint);
+    setJointEnabled(joint, isEnabled);
+    return true;
+  }
+
+  function setJointEnabled(joint, isEnabled) {
+    if (joint.isEnabled === isEnabled) return;
+    joint.isEnabled = isEnabled;
+    if (!isEnabled) {
+      if (joint.rapierJoint) rapierWorld.removeImpulseJoint(joint.rapierJoint, true);
+      joint.rapierJoint = null;
+      return;
+    }
+    const { declaration } = joint;
+    const { anchorM, otherAnchorM, axis } = declaration;
+    const otherRigidBody = joint.second?.rigidBody ?? worldAnchor;
+    let jointData;
+    if (declaration.jointKind === "fixed") jointData = engine.JointData.fixed(anchorM, NO_TURN, otherAnchorM, NO_TURN);
+    else if (declaration.jointKind === "ball") jointData = engine.JointData.spherical(anchorM, otherAnchorM);
+    else if (declaration.jointKind === "hinge") jointData = engine.JointData.revolute(anchorM, otherAnchorM, axis);
+    else if (declaration.jointKind === "slider") jointData = engine.JointData.prismatic(anchorM, otherAnchorM, axis);
+    else if (declaration.jointKind === "spring") jointData = engine.JointData.spring(declaration.restLengthM, declaration.stiffnessNumber, declaration.dampingNumber, anchorM, otherAnchorM);
+    else jointData = engine.JointData.rope(declaration.restLengthM, anchorM, otherAnchorM);
+    joint.rapierJoint = rapierWorld.createImpulseJoint(jointData, joint.first.rigidBody, otherRigidBody, true);
+    if ((declaration.jointKind === "hinge" || declaration.jointKind === "slider") && declaration.minimumNumber !== null && declaration.maximumNumber !== null) joint.rapierJoint.setLimits(declaration.minimumNumber, declaration.maximumNumber);
+  }
+
+  function removeJoint(jointId) {
+    const joint = joints.get(jointId);
+    if (!joint) return false;
+    setJointEnabled(joint, false);
+    joints.delete(jointId);
+    return true;
+  }
+
+  // ---- Characters ----
+
+  const characterHalfSegmentM = world.character.heightM / 2 - world.character.radiusM;
+  const isKinematicKind = characterKind.bodyKind === "kinematic";
+  const controller = isKinematicKind ? rapierWorld.createCharacterController(CHARACTER_SKIN_M) : null;
+  if (controller) {
+    controller.setUp({ x: 0, y: 1, z: 0 });
+    controller.setSlideEnabled(true);
+    if (world.character.stepHeightM > 0) controller.enableAutostep(world.character.stepHeightM, world.character.radiusM * 0.5, false);
+    controller.setMaxSlopeClimbAngle((world.character.maximumSlopeDeg * Math.PI) / 180);
+    controller.setMinSlopeSlideAngle?.(((world.character.maximumSlopeDeg + 5) * Math.PI) / 180);
+    controller.enableSnapToGround(world.character.stepHeightM > 0 ? world.character.stepHeightM : 0.1);
+    controller.setApplyImpulsesToDynamicBodies(true);
+    controller.setCharacterMass(currentTuning.characterMassKg ?? 70);
   }
 
   /**
@@ -173,29 +397,45 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
       if (index === -1) index = characters.length;
     }
     while (characters.length <= index) characters.push(null);
-    const rigidBody = rapierWorld.createRigidBody(
-      engine.RigidBodyDesc.dynamic()
-        .setTranslation(feetPositionM.x, feetPositionM.y + world.character.heightM / 2, feetPositionM.z)
-        .lockRotations()
-        .setLinearDamping(0)
-        .setCcdEnabled(true),
-    );
+    const description = (isKinematicKind ? engine.RigidBodyDesc.kinematicPositionBased() : engine.RigidBodyDesc.dynamic().lockRotations().setLinearDamping(0).setCcdEnabled(true)).setTranslation(feetPositionM.x, feetPositionM.y + world.character.heightM / 2, feetPositionM.z);
+    const rigidBody = rapierWorld.createRigidBody(description);
     // No grip of its own, so a character never sticks to a wall it walks along: its feet's hold is in how it's moved.
-    const collider = rapierWorld.createCollider(
-      engine.ColliderDesc.capsule(characterHalfSegmentM, world.character.radiusM).setMass(currentTuning.characterMassKg).setFriction(0).setFrictionCombineRule(engine.CoefficientCombineRule.Min).setRestitution(0).setActiveEvents(engine.ActiveEvents.COLLISION_EVENTS),
-      rigidBody,
-    );
+    // A kinematic character's capsule sits its controller's gap above the body's place: the controller keeps that gap
+    // from the ground, so the body stands exactly on it (and one placed exactly on the ground isn't already too close).
+    const colliderDescription = engine.ColliderDesc.capsule(characterHalfSegmentM, world.character.radiusM).setTranslation(0, isKinematicKind ? CHARACTER_SKIN_M : 0, 0).setFriction(0).setFrictionCombineRule(engine.CoefficientCombineRule.Min).setRestitution(0).setCollisionGroups(groupsOf(characterLayerIndex)).setActiveEvents(engine.ActiveEvents.COLLISION_EVENTS);
+    if (!isKinematicKind) colliderDescription.setMass(currentTuning.characterMassKg ?? 70);
+    const collider = rapierWorld.createCollider(colliderDescription, rigidBody);
     ownerByColliderHandle.set(collider.handle, { isCharacter: true, index });
     if (isWaiting) rigidBody.setEnabled(false);
-    characters[index] = { index, id: characterId, isWaiting, rigidBody, collider, facingYawRad: 0, isGrounded: false, airTickCount: 0, lastSetVelocity: null, hasThrown: false, refusedBodyIndex: -1, grab: null, handPositionM: null, loadPct: 0, input: { ...IDLE_INPUT }, isFallScaled: false };
+    const character = {
+      index,
+      id: characterId,
+      isWaiting,
+      rigidBody,
+      collider,
+      /** A kinematic character's speed: the engine doesn't keep one for it. */
+      velocity: { x: 0, y: 0, z: 0 },
+      facingYawRad: 0,
+      isGrounded: false,
+      airTickCount: 0,
+      rideBodyIndex: -1,
+      seatIndex: 0,
+      layerIndex: characterLayerIndex,
+      ownLayerIndex: characterLayerIndex,
+      /** The character kind's own fields, by name. */
+      own: characterKind.startOwn(stepTools),
+    };
+    characters[index] = character;
     characterIndexById.set(characterId, index);
+    characterKind.onCharacterAdded?.(character, stepTools);
     return index;
   }
 
   function removeCharacter(index) {
     const character = characters[index];
     if (!character) return false;
-    letGo(character, false);
+    characterKind.onCharacterRemoved?.(character, stepTools);
+    for (const [jointId, joint] of joints) if (joint.characterIndexes.includes(index)) removeJoint(jointId);
     ownerByColliderHandle.delete(character.collider.handle);
     rapierWorld.removeRigidBody(character.rigidBody);
     characterIndexById.delete(character.id);
@@ -203,226 +443,159 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
     return true;
   }
 
-  /** Sets what a character holds (or null), keeping count of each body's holders: a held body turns less freely. */
-  function setGrab(character, grab) {
-    const earlier = character.grab ? bodies[character.grab.bodyIndex] : null;
-    const next = grab && bodies[grab.bodyIndex]?.isMoving ? bodies[grab.bodyIndex] : null;
-    character.grab = next ? grab : null;
-    if (earlier === next) return;
-    if (earlier) {
-      earlier.holderCount -= 1;
-      if (earlier.holderCount === 0) earlier.rigidBody.setAngularDamping(currentTuning.angularDampingNumber);
-    }
-    if (next) {
-      next.holderCount += 1;
-      next.rigidBody.setAngularDamping(currentTuning.heldAngularDampingNumber);
-    }
-    if (!next) {
-      character.handPositionM = null;
-      character.loadPct = 0;
-    }
+  function setCharacterLayer(character, layerIndex) {
+    if (character.layerIndex === layerIndex) return;
+    character.layerIndex = layerIndex;
+    character.collider.setCollisionGroups(groupsOf(layerIndex));
   }
 
-  function letGo(character, isThrown) {
-    if (!character.grab) return;
-    const bodyIndex = character.grab.bodyIndex;
-    setGrab(character, null);
-    grabChanges.push({ characterIndex: character.index, bodyIndex, isGrabbed: false, isThrown });
+  /** Puts a character in a body's seat: it rides there, touching nothing, until it's let out. */
+  function seat(character, bodyIndex, seatIndex) {
+    const body = bodies[bodyIndex];
+    if (!body || !body.declaration.seats[seatIndex]) return false;
+    character.rideBodyIndex = bodyIndex;
+    character.seatIndex = seatIndex;
+    setCharacterLayer(character, ridingLayerIndex);
+    if (!isKinematicKind) character.rigidBody.setGravityScale(0, false);
+    placeRider(character);
+    return true;
   }
 
-  /** Where a character's hands aim, as a direction: level at liftPct 50, down toward its feet at 0, up at 100. */
-  function aimOf(viewYawRad, liftPct) {
-    const pitchRad = ((liftPct - 50) / 50) * 0.95;
-    const levelNumber = Math.cos(pitchRad);
-    return { x: Math.sin(viewYawRad) * levelNumber, y: Math.sin(pitchRad), z: Math.cos(viewYawRad) * levelNumber };
+  function unseat(character) {
+    if (character.rideBodyIndex < 0) return;
+    character.rideBodyIndex = -1;
+    character.seatIndex = 0;
+    setCharacterLayer(character, character.ownLayerIndex);
+    if (!isKinematicKind) character.rigidBody.setGravityScale(1, true);
   }
 
-  /** Where a character means its hands to be: out in front, from by its shins to over its head as liftPct goes from 0 to 100. */
-  function handsOf(centerM, viewYawRad, liftPct) {
-    const forwardM = world.character.radiusM + 0.4;
-    const heightM = world.character.heightM;
-    return { x: centerM.x + Math.sin(viewYawRad) * forwardM, y: centerM.y + (-0.3 + (liftPct / 100) * 0.95) * heightM, z: centerM.z + Math.cos(viewYawRad) * forwardM };
+  /** A rider goes where its seat went, facing where it faces, moving as it moves. */
+  function placeRider(character) {
+    const body = bodies[character.rideBodyIndex];
+    const seatDeclaration = body?.declaration.seats[character.seatIndex];
+    if (!seatDeclaration) return void unseat(character);
+    const bodyM = body.rigidBody.translation();
+    const rotation = body.rigidBody.rotation();
+    const offset = turned(seatDeclaration.positionM, rotation);
+    const centerM = { x: bodyM.x + offset.x, y: bodyM.y + offset.y + world.character.heightM / 2, z: bodyM.z + offset.z };
+    character.rigidBody.setTranslation(centerM, true);
+    const velocity = body.rigidBody.velocityAtPoint(centerM);
+    if (isKinematicKind) character.velocity = { x: velocity.x, y: velocity.y, z: velocity.z };
+    else character.rigidBody.setLinvel(velocity, true);
+    character.facingYawRad = wrapAngleRad(yawOf(rotation) + seatDeclaration.facingYawRad);
+    character.isGrounded = true;
+    character.airTickCount = 0;
   }
 
-  /** Takes hold of the nearest thing to where a character's hands reach: in front of it, within its reach, and not behind a wall. */
-  function tryGrab(character, centerM, input) {
-    const meantM = handsOf(centerM, input.viewYawRad, input.liftPct);
-    const nearest = rapierWorld.projectPoint(meantM, false, engine.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, character.rigidBody, (collider) => {
-      const owner = ownerByColliderHandle.get(collider.handle);
-      // What it was refused is passed over while its hands stay out: they take the next nearest thing.
-      return Boolean(owner) && !owner.isCharacter && owner.index !== character.refusedBodyIndex && bodies[owner.index].declaration.canBeGrabbed;
-    });
-    if (!nearest) return;
-    const touchM = nearest.point;
-    const chestM = { x: centerM.x, y: centerM.y + world.character.heightM * 0.12, z: centerM.z };
-    const toTouch = { x: touchM.x - chestM.x, y: touchM.y - chestM.y, z: touchM.z - chestM.z };
-    const touchDistanceM = Math.hypot(toTouch.x, toTouch.y, toTouch.z);
-    const aheadM = toTouch.x * Math.sin(input.viewYawRad) + toTouch.z * Math.cos(input.viewYawRad);
-    if (touchDistanceM > currentTuning.reachM + world.character.radiusM || aheadM < 0) return;
-    // The fixed world between the chest and the thing is a wall in the way.
-    if (touchDistanceM > 1e-3) {
-      const blocked = rapierWorld.castRay(new engine.Ray(chestM, { x: toTouch.x / touchDistanceM, y: toTouch.y / touchDistanceM, z: toTouch.z / touchDistanceM }), touchDistanceM - HAND_RADIUS_M, true, engine.QueryFilterFlags.EXCLUDE_DYNAMIC | engine.QueryFilterFlags.EXCLUDE_SENSORS);
-      if (blocked) return;
-    }
-    const owner = ownerByColliderHandle.get(nearest.collider.handle);
-    const body = bodies[owner.index];
-    if (canGrab && !canGrab(character.index, owner.index)) {
-      // Refused where the world is run: said as part of the character, so every game that runs it ahead leaves the thing alone too.
-      character.refusedBodyIndex = owner.index;
-      return;
-    }
-    // The point it touched, as the body holds it.
-    const bodyPositionM = body.rigidBody.translation();
-    const anchorM = turnedBack({ x: touchM.x - bodyPositionM.x, y: touchM.y - bodyPositionM.y, z: touchM.z - bodyPositionM.z }, body.rigidBody.rotation());
-    setGrab(character, { bodyIndex: owner.index, anchorM });
-    grabChanges.push({ characterIndex: character.index, bodyIndex: owner.index, isGrabbed: true, isThrown: false });
-  }
+  // ---- Queries, as a character kind and a game ask them ----
+
+  /** Who a collider is: { bodyId, characterId }, or null for something not the world's own. */
+  const whoOf = (collider) => {
+    const owner = ownerByColliderHandle.get(collider.handle);
+    if (!owner) return null;
+    return owner.isCharacter ? { bodyId: null, characterId: characters[owner.index]?.id ?? null } : { bodyId: bodies[owner.index]?.declaration.id ?? null, characterId: null };
+  };
+  /** The groups a query searches with: the layers named (all, when none), as a layer that touches them. */
+  const queryGroupsOf = (layerNames) => {
+    if (!layerNames) return 0xffffffff;
+    let layerMaskNumber = 0;
+    for (const name of layerNames) if (layerIndexByName.has(name)) layerMaskNumber |= 1 << layerIndexByName.get(name);
+    return ((0xffff << 16) | layerMaskNumber) >>> 0;
+  };
+  const excludedOf = (exclude) => {
+    if (!exclude) return null;
+    if (characterIndexById.has(exclude)) return characters[characterIndexById.get(exclude)].rigidBody;
+    if (bodyIndexById.has(exclude)) return bodies[bodyIndexById.get(exclude)].rigidBody;
+    return null;
+  };
+
+  const queries = {
+    /** The first thing a ray meets: { bodyId, characterId, pointM, normal, distanceM }, or null. */
+    castRay({ fromM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null }) {
+      const lengthNumber = Math.hypot(directionM.x, directionM.y, directionM.z) || 1;
+      const direction = { x: directionM.x / lengthNumber, y: directionM.y / lengthNumber, z: directionM.z / lengthNumber };
+      const hit = rapierWorld.castRayAndGetNormal(new engine.Ray(fromM, direction), maximumDistanceM, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
+      if (!hit) return null;
+      const distanceM = hit.timeOfImpact;
+      return { ...whoOf(hit.collider), pointM: { x: fromM.x + direction.x * distanceM, y: fromM.y + direction.y * distanceM, z: fromM.z + direction.z * distanceM }, normal: { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z }, distanceM };
+    },
+    /** The first thing a ball meets moving along a direction: { bodyId, characterId, pointM, normal, distanceM }, or null. */
+    castBall({ fromM, radiusM, directionM, maximumDistanceM, collisionLayerNames = null, excludedId = null }) {
+      const lengthNumber = Math.hypot(directionM.x, directionM.y, directionM.z) || 1;
+      const direction = { x: directionM.x / lengthNumber, y: directionM.y / lengthNumber, z: directionM.z / lengthNumber };
+      const hit = rapierWorld.castShape(fromM, NO_TURN, direction, new engine.Ball(radiusM), 0, maximumDistanceM, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
+      if (!hit) return null;
+      // The ball turns nothing, so its own space is the world's turned no way: its witness is from its centre where it stopped.
+      const distanceM = hit.time_of_impact;
+      const centerM = { x: fromM.x + direction.x * distanceM, y: fromM.y + direction.y * distanceM, z: fromM.z + direction.z * distanceM };
+      return { ...whoOf(hit.collider), pointM: { x: centerM.x + hit.witness1.x, y: centerM.y + hit.witness1.y, z: centerM.z + hit.witness1.z }, normal: { x: -hit.normal1.x, y: -hit.normal1.y, z: -hit.normal1.z }, distanceM };
+    },
+    /** Everything a ball overlaps: [{ bodyId, characterId }]. */
+    overlapBall({ centerM, radiusM, collisionLayerNames = null, excludedId = null }) {
+      const found = [];
+      rapierWorld.intersectionsWithShape(centerM, NO_TURN, new engine.Ball(radiusM), (collider) => {
+        const who = whoOf(collider);
+        if (who && !found.some((each) => each.bodyId === who.bodyId && each.characterId === who.characterId)) found.push(who);
+        return true;
+      }, engine.QueryFilterFlags.EXCLUDE_SENSORS, queryGroupsOf(collisionLayerNames), undefined, excludedOf(excludedId) ?? undefined);
+      return found;
+    },
+  };
 
   /**
-   * Pulls a held thing toward where the character means its hands, and the character toward the thing, as a spring
-   * that gives way past the hands' full pull: so what one character can't lift, several can, their pulls adding up.
+   * Moves a kinematic character by as much of desiredM as the world lets it: sliding along walls, up steps and
+   * slopes it can climb, snapped down to the ground under it. Answers { movedM, isGrounded }.
    */
-  function holdOn(character, centerM, input) {
-    const body = bodies[character.grab.bodyIndex];
-    if (!body) return void letGo(character, false);
-    const bodyPositionM = body.rigidBody.translation();
-    const offsetM = turned(character.grab.anchorM, body.rigidBody.rotation());
-    const grabbedM = { x: bodyPositionM.x + offsetM.x, y: bodyPositionM.y + offsetM.y, z: bodyPositionM.z + offsetM.z };
-    const meantM = handsOf(centerM, input.viewYawRad, input.liftPct);
-    const stretch = { x: meantM.x - grabbedM.x, y: meantM.y - grabbedM.y, z: meantM.z - grabbedM.z };
-    const stretchM = Math.hypot(stretch.x, stretch.y, stretch.z);
-    if (stretchM > currentTuning.reachM + LET_GO_BEYOND_REACH_M) return void letGo(character, false);
-    const pulledNumber = Math.min(stretchM / FULL_STRETCH_M, 1);
-    character.loadPct = pulledNumber * 100;
-    // The hands are drawn as far toward where they're meant as the arms give.
-    const drawnNumber = stretchM > FULL_STRETCH_M ? FULL_STRETCH_M / stretchM : 1;
-    character.handPositionM = { x: grabbedM.x + stretch.x * drawnNumber, y: grabbedM.y + stretch.y * drawnNumber, z: grabbedM.z + stretch.z * drawnNumber };
-
-    const fullPullNumber = currentTuning.carryStrengthKg * HOLD_FORCE_PER_CARRY_STRENGTH_NUMBER * currentTuning.strengthGravityMPerSecPerSec;
-    const bodyMassKg = body.declaration.massKg;
-    // A light thing gets a softer spring than the hands' own, or a step would throw it past where it's pulled to.
-    const stiffnessNumber = Math.min(fullPullNumber / FULL_STRETCH_M, (STEADY_SPRING_NUMBER * bodyMassKg) / 4 / (tickDurationSec * tickDurationSec));
-    const pullNumber = Math.min(stiffnessNumber * stretchM, fullPullNumber);
-    const sharedMassKg = (currentTuning.characterMassKg * bodyMassKg) / (currentTuning.characterMassKg + bodyMassKg);
-    const dampingNumber = Math.min((2 * Math.sqrt(stiffnessNumber * sharedMassKg) * currentTuning.holdDampingPct) / 100, (STEADY_DAMPING_NUMBER * Math.min(bodyMassKg / 4, sharedMassKg)) / tickDurationSec);
-    const pointVelocity = body.rigidBody.velocityAtPoint(grabbedM);
-    const handVelocity = character.rigidBody.linvel();
-    const directionNumber = stretchM > 1e-6 ? pullNumber / stretchM : 0;
-    // The push over this step: the spring's pull, less what damps the thing's movement against the hands.
-    const push = {
-      x: (stretch.x * directionNumber - (pointVelocity.x - handVelocity.x) * dampingNumber) * tickDurationSec,
-      y: (stretch.y * directionNumber - (pointVelocity.y - handVelocity.y) * dampingNumber) * tickDurationSec,
-      z: (stretch.z * directionNumber - (pointVelocity.z - handVelocity.z) * dampingNumber) * tickDurationSec,
-    };
-    body.rigidBody.applyImpulseAtPoint(push, grabbedM, true);
-    character.rigidBody.applyImpulse({ x: -push.x, y: -push.y, z: -push.z }, true);
+  function moveAndSlide(character, desiredM) {
+    if (!controller) return { movedM: { x: 0, y: 0, z: 0 }, isGrounded: false };
+    controller.computeColliderMovement(character.collider, desiredM, engine.QueryFilterFlags.EXCLUDE_SENSORS, groupsOf(character.layerIndex), (collider) => collider.handle !== character.collider.handle);
+    const moved = controller.computedMovement();
+    const atM = character.rigidBody.translation();
+    character.rigidBody.setTranslation({ x: atM.x + moved.x, y: atM.y + moved.y, z: atM.z + moved.z }, true);
+    // Its collider goes with it at once: the next character's move (and its own next) sees where it is.
+    rapierWorld.propagateModifiedBodyPositionsToColliders();
+    return { movedM: { x: moved.x, y: moved.y, z: moved.z }, isGrounded: controller.computedGrounded() };
   }
 
-  /** One step of a character from its input: where it stands, how it moves, its jump, where it faces and what it holds. */
-  function control(character) {
-    if (character.isWaiting) return;
-    const input = character.input;
-    const rigidBody = character.rigidBody;
-    const isAsked = input.moveX !== 0 || input.moveY !== 0 || input.jump || input.isGrabbing || input.throw || character.grab !== null;
-    // A character at rest that's asked nothing stays at rest, and costs nothing.
-    if (!isAsked && rigidBody.isSleeping()) return;
-    const centerM = rigidBody.translation();
-    const velocity = rigidBody.linvel();
+  /** What a character kind's step reaches: the world's queries, the move, the bodies and characters by id. */
+  const stepTools = {
+    engine,
+    rapierWorld,
+    world,
+    tickDurationSec,
+    get tuning() {
+      return currentTuning;
+    },
+    ...queries,
+    moveAndSlide,
+    bodies,
+    characters,
+    bodyIndexById,
+    characterIndexById,
+    ownerOf: (collider) => ownerByColliderHandle.get(collider.handle) ?? null,
+    characterHalfSegmentM,
+    get stepCount() {
+      return stepCount;
+    },
+    /** The character kind's own memory for this world (what's held, what changed): its startKindState's answer. */
+    kindState: null,
+  };
+  stepTools.kindState = characterKind.startKindState?.(stepTools) ?? {};
 
-    const footM = { x: centerM.x, y: centerM.y - characterHalfSegmentM, z: centerM.z };
-    const ground = rapierWorld.castShape(footM, NO_TURN, { x: 0, y: -1, z: 0 }, footBall, 0, GROUND_PROBE_M + world.character.radiusM * 0.08, true, engine.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, rigidBody);
-    let groundVelocity = { x: 0, y: 0, z: 0 };
-    let isGrounded = false;
-    if (ground && ground.normal1.y >= MINIMUM_GROUND_NORMAL_Y && velocity.y <= currentTuning.jumpSpeedMPerSec * 0.5 + 0.5) {
-      isGrounded = true;
-      const owner = ownerByColliderHandle.get(ground.collider.handle);
-      const groundBody = owner && !owner.isCharacter ? bodies[owner.index] : owner ? characters[owner.index] : null;
-      // What it stands on carries it along, unless that's the very thing in its hands.
-      if (groundBody && groundBody.rigidBody.isDynamic() && !(owner && !owner.isCharacter && character.grab?.bodyIndex === owner.index)) groundVelocity = groundBody.rigidBody.velocityAtPoint({ x: footM.x, y: footM.y - world.character.radiusM, z: footM.z });
+  function stepCharacters(stepContext) {
+    for (const character of characters) {
+      if (!character || character.isWaiting || character.rideBodyIndex >= 0) continue;
+      characterKind.step(character, stepContext.inputOf(character.id) ?? characterKind.idleInput, stepContext);
     }
-    character.isGrounded = isGrounded;
-    character.airTickCount = isGrounded ? 0 : Math.min(character.airTickCount + 1, 250);
-
-    // Where the player pushes, in the world: moveY forward along the view, moveX to the view's right.
-    const forward = { x: Math.sin(input.viewYawRad), z: Math.cos(input.viewYawRad) };
-    let wishX = -forward.z * input.moveX + forward.x * input.moveY;
-    let wishZ = forward.x * input.moveX + forward.z * input.moveY;
-    const wishNumber = Math.hypot(wishX, wishZ);
-    if (wishNumber > 1) {
-      wishX /= wishNumber;
-      wishZ /= wishNumber;
-    }
-    const speedMPerSec = currentTuning.walkSpeedMPerSec * (1 - (currentTuning.carrySlowdownPct / 100) * (character.loadPct / 100));
-    const targetX = wishX * speedMPerSec + groundVelocity.x;
-    const targetZ = wishZ * speedMPerSec + groundVelocity.z;
-    let nextX = velocity.x;
-    let nextZ = velocity.z;
-    // In the air with nothing asked, a character keeps the speed it left the ground with.
-    if (isGrounded || wishNumber > 0.01) {
-      const missingX = targetX - velocity.x;
-      const missingZ = targetZ - velocity.z;
-      const missingMPerSec = Math.hypot(missingX, missingZ);
-      let accelerationMPerSecPerSec = isGrounded ? currentTuning.groundAccelerationMPerSecPerSec : currentTuning.airAccelerationMPerSecPerSec;
-      // Speed it was given last step and no longer has went into something in its way: it's pushing, and then it
-      // pushes as hard as it's strong, however quick it is on its feet.
-      const lastSet = character.lastSetVelocity;
-      if (lastSet && Math.hypot(lastSet.x - velocity.x, lastSet.z - velocity.z) > RESISTED_ABOVE_M_PER_SEC) {
-        accelerationMPerSecPerSec = Math.min(accelerationMPerSecPerSec, (currentTuning.carryStrengthKg * PUSH_FORCE_PER_CARRY_STRENGTH_NUMBER * currentTuning.strengthGravityMPerSecPerSec) / currentTuning.characterMassKg);
-      }
-      const reachedNumber = missingMPerSec > 0 ? Math.min(1, (accelerationMPerSecPerSec * tickDurationSec) / missingMPerSec) : 0;
-      nextX = velocity.x + missingX * reachedNumber;
-      nextZ = velocity.z + missingZ * reachedNumber;
-    }
-    let nextY = velocity.y;
-    if (input.jump && character.airTickCount <= COYOTE_TICK_COUNT && velocity.y <= currentTuning.jumpSpeedMPerSec * 0.5) {
-      nextY = currentTuning.jumpSpeedMPerSec + Math.max(groundVelocity.y, 0);
-      character.airTickCount = COYOTE_TICK_COUNT + 1;
-      character.isGrounded = false;
-    }
-    // A change too small to see is left alone, so a character standing still comes to rest and costs nothing.
-    if (Math.abs(nextX - velocity.x) > 1e-3 || Math.abs(nextY - velocity.y) > 1e-3 || Math.abs(nextZ - velocity.z) > 1e-3) rigidBody.setLinvel({ x: nextX, y: nextY, z: nextZ }, true);
-    character.lastSetVelocity = { x: nextX, z: nextZ };
-    // A character falls faster than it rises, by as much as the feel says.
-    const isFalling = !character.isGrounded && nextY < -0.1;
-    if (isFalling !== character.isFallScaled) {
-      character.isFallScaled = isFalling;
-      rigidBody.setGravityScale(isFalling ? currentTuning.fallGravityPct / 100 : 1, false);
-    }
-
-    // It faces where it looks while its hands are out, and where it's going otherwise.
-    const wantedYawRad = input.isGrabbing || character.grab ? input.viewYawRad : wishNumber > 0.1 ? Math.atan2(wishX, wishZ) : character.facingYawRad;
-    const turnRad = wrapAngleRad(wantedYawRad - character.facingYawRad);
-    const mostTurnRad = currentTuning.turnSpeedRadPerSec * tickDurationSec;
-    character.facingYawRad = wrapAngleRad(character.facingYawRad + clampNumber(turnRad, -mostTurnRad, mostTurnRad));
-
-    if (character.grab && (!input.isGrabbing || input.throw)) {
-      const body = bodies[character.grab.bodyIndex];
-      const isThrown = input.throw && Boolean(body);
-      if (isThrown) {
-        const aim = aimOf(input.viewYawRad, Math.max(input.liftPct, 62));
-        // A thing heavier than the character is strong leaves the hands slower.
-        const leavingMPerSec = currentTuning.throwSpeedMPerSec * Math.min(1, (currentTuning.carryStrengthKg * 1.5) / body.declaration.massKg);
-        const pushNumber = body.declaration.massKg * leavingMPerSec;
-        body.rigidBody.applyImpulse({ x: aim.x * pushNumber, y: aim.y * pushNumber, z: aim.z * pushNumber }, true);
-      }
-      letGo(character, isThrown);
-      // Hands that just threw hold nothing again until they're let down.
-      character.hasThrown = isThrown && input.isGrabbing;
-    } else if (!input.isGrabbing) {
-      character.hasThrown = false;
-      character.refusedBodyIndex = -1;
-    }
-    else if (!character.grab && !character.hasThrown && !input.throw) tryGrab(character, centerM, input);
-    if (character.grab) holdOn(character, centerM, input);
   }
 
   /** Notes, for every moving body a character is touching now, that it did: what a character pushes is drawn with it. */
   function noteTouches() {
     for (const character of characters) {
-      if (!character || character.isWaiting || character.rigidBody.isSleeping()) continue;
+      if (!character || character.isWaiting) continue;
       rapierWorld.contactPairsWith(character.collider, (otherCollider) => {
         const owner = ownerByColliderHandle.get(otherCollider.handle);
-        if (!owner || owner.isCharacter || !bodies[owner.index]?.isMoving) return;
+        if (!owner || owner.isCharacter || bodies[owner.index]?.motionIndex !== 0) return;
         let isTouching = false;
         rapierWorld.contactPair(character.collider, otherCollider, (manifold) => {
           if (manifold.numContacts() > 0) isTouching = true;
@@ -432,128 +605,167 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
     }
   }
 
-  /** One fixed step: every character acts on its input, then the world moves. A press in an input counts for this step only. */
-  function step() {
-    for (const character of characters) {
-      if (!character) continue;
-      control(character);
-      if (character.input.jump || character.input.throw) character.input = { ...character.input, jump: false, throw: false };
-    }
-    rapierWorld.forEachActiveRigidBody((rigidBody) => {
-      const bodyIndex = movingBodyByHandle.get(rigidBody.handle);
-      if (bodyIndex === undefined) return;
-      const velocity = rigidBody.linvel();
-      const before = bodies[bodyIndex].velocityBefore;
-      before.x = velocity.x;
-      before.y = velocity.y;
-      before.z = velocity.z;
-    });
-    rapierWorld.step(eventQueue);
-    stepCount += 1;
-    if (tracksTouches) noteTouches();
+  function noteHits() {
     eventQueue.drainCollisionEvents((firstHandle, secondHandle, isStarted) => {
       if (!isStarted) return;
       const first = ownerByColliderHandle.get(firstHandle);
       const second = ownerByColliderHandle.get(secondHandle);
       if (!first || !second) return;
       for (const [own, other] of [[first, second], [second, first]]) {
-        if (own.isCharacter || !bodies[own.index]?.isMoving) continue;
+        if (own.isCharacter || bodies[own.index]?.motionIndex !== 0) continue;
         const before = bodies[own.index].velocityBefore;
-        const otherBefore = other.isCharacter ? characters[other.index].rigidBody.linvel() : bodies[other.index].isMoving ? bodies[other.index].velocityBefore : { x: 0, y: 0, z: 0 };
+        const otherBefore = other.isCharacter ? (characters[other.index]?.rigidBody.linvel() ?? { x: 0, y: 0, z: 0 }) : bodies[other.index]?.motionIndex === 0 ? bodies[other.index].velocityBefore : { x: 0, y: 0, z: 0 };
         const hitSpeedMPerSec = Math.hypot(before.x - otherBefore.x, before.y - otherBefore.y, before.z - otherBefore.z);
         if (hitSpeedMPerSec >= MINIMUM_TOLD_HIT_SPEED_M_PER_SEC) hits.push({ bodyIndex: own.index, otherBodyIndex: other.isCharacter ? -1 : other.index, otherCharacterIndex: other.isCharacter ? other.index : -1, speedMPerSec: hitSpeedMPerSec });
       }
     });
   }
 
-  /** Writes a body's place, rotation, speed and spin as BODY_NUMBER_COUNT numbers. */
-  function readBody(index, numbers, startIndex = 0) {
-    const rigidBody = bodies[index].rigidBody;
+  /**
+   * One fixed step: ground laid under what moves; vehicles take their drivers' controls; the engine steps the
+   * world's substeps, the character kind stepping its characters after the first (or before it, if it asks); riders
+   * go where their seats went. stepContext: { tickIndex, isReplay, isInCharge, inputOf(id), emit }.
+   */
+  function step(stepContext) {
+    const worldStepContext = { ...stepTools, ...stepContext };
+    // What was written since the last step (the word, a teleport) moves its colliders before anything searches them.
+    propagateIfOwed();
+    layGround();
+    characterKind.beforeWorldStep?.(worldStepContext);
+    if (characterKind.isSteppedBeforeWorld) stepCharacters(worldStepContext);
+    driveVehicles(stepContext.inputOf);
+    for (let substepIndex = 0; substepIndex < world.substepCount; substepIndex += 1) {
+      rapierWorld.forEachActiveRigidBody((rigidBody) => {
+        const bodyIndex = movingBodyByHandle.get(rigidBody.handle);
+        if (bodyIndex === undefined) return;
+        const velocity = rigidBody.linvel();
+        const before = bodies[bodyIndex].velocityBefore;
+        before.x = velocity.x;
+        before.y = velocity.y;
+        before.z = velocity.z;
+      });
+      updateVehicles();
+      rapierWorld.step(eventQueue);
+      noteHits();
+      if (substepIndex === 0 && !characterKind.isSteppedBeforeWorld) stepCharacters(worldStepContext);
+    }
+    stepCount += 1;
+    for (const character of characters) if (character && !character.isWaiting && character.rideBodyIndex >= 0) placeRider(character);
+    if (tracksTouches) noteTouches();
+    characterKind.afterWorldStep?.(worldStepContext);
+  }
+
+  // ---- What's shared: each thing's fields, read after a step and written when the word differs ----
+
+  /** A body's fields: its place, rotation, speed and spin, its layer and how it moves now. */
+  function readBody(index) {
+    const body = bodies[index];
+    const { rigidBody } = body;
     const position = rigidBody.translation();
     const rotation = rigidBody.rotation();
     const velocity = rigidBody.linvel();
     const spin = rigidBody.angvel();
-    numbers[startIndex] = position.x;
-    numbers[startIndex + 1] = position.y;
-    numbers[startIndex + 2] = position.z;
-    numbers[startIndex + 3] = rotation.x;
-    numbers[startIndex + 4] = rotation.y;
-    numbers[startIndex + 5] = rotation.z;
-    numbers[startIndex + 6] = rotation.w;
-    numbers[startIndex + 7] = velocity.x;
-    numbers[startIndex + 8] = velocity.y;
-    numbers[startIndex + 9] = velocity.z;
-    numbers[startIndex + 10] = spin.x;
-    numbers[startIndex + 11] = spin.y;
-    numbers[startIndex + 12] = spin.z;
-    return numbers;
+    return {
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
+      velocityX: velocity.x,
+      velocityY: velocity.y,
+      velocityZ: velocity.z,
+      spinX: spin.x,
+      spinY: spin.y,
+      spinZ: spin.z,
+      layerNumber: body.layerIndex,
+      motionNumber: body.motionIndex,
+      steerNumber: body.vehicle ? body.vehicle.steerNumber : 0,
+    };
   }
 
-  /** Puts a body where readBody's numbers say, moving so; at rest when isResting. */
-  function writeBody(index, numbers, startIndex = 0, isResting = false) {
+  /** Puts a body where readBody's fields say, moving so; at rest when isResting. Its colliders go with it at once. */
+  function writeBody(index, fields, isResting = false) {
     const body = bodies[index];
-    if (!body || !body.isMoving) return;
-    const rigidBody = body.rigidBody;
-    rigidBody.setTranslation({ x: numbers[startIndex], y: numbers[startIndex + 1], z: numbers[startIndex + 2] }, false);
-    rigidBody.setRotation({ x: numbers[startIndex + 3], y: numbers[startIndex + 4], z: numbers[startIndex + 5], w: numbers[startIndex + 6] }, false);
-    if (isResting) {
+    if (!body || body.declaredMotionIndex === 2) return;
+    if (fields.layerNumber !== undefined && fields.layerNumber < world.collisionLayers.length) setBodyLayer(body, fields.layerNumber);
+    if (fields.motionNumber !== undefined && fields.motionNumber >= 0 && fields.motionNumber <= 2) setBodyMotion(body, fields.motionNumber);
+    const { rigidBody } = body;
+    rigidBody.setTranslation({ x: fields.x, y: fields.y, z: fields.z }, false);
+    rigidBody.setRotation(fields.rotation, false);
+    if (body.vehicle && fields.steerNumber !== undefined) body.vehicle.steerNumber = fields.steerNumber;
+    isPropagationOwed = true;
+    if (body.motionIndex === 2) return;
+    if (isResting && body.motionIndex === 0) {
       rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, false);
       rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, false);
       rigidBody.sleep();
     } else {
-      rigidBody.setLinvel({ x: numbers[startIndex + 7], y: numbers[startIndex + 8], z: numbers[startIndex + 9] }, true);
-      rigidBody.setAngvel({ x: numbers[startIndex + 10], y: numbers[startIndex + 11], z: numbers[startIndex + 12] }, true);
+      // Written every step (the wire's numbers), so it mustn't wake what's settling down: only what's asleep and moving now.
+      const isMovingNow = fields.velocityX !== 0 || fields.velocityY !== 0 || fields.velocityZ !== 0 || fields.spinX !== 0 || fields.spinY !== 0 || fields.spinZ !== 0;
+      const isWoken = rigidBody.isSleeping() && isMovingNow;
+      rigidBody.setLinvel({ x: fields.velocityX, y: fields.velocityY, z: fields.velocityZ }, isWoken);
+      rigidBody.setAngvel({ x: fields.spinX, y: fields.spinY, z: fields.spinZ }, isWoken);
     }
   }
 
-  /** Writes a character as CHARACTER_NUMBER_COUNT numbers: everything its next step depends on but its input. */
-  function readCharacter(index, numbers, startIndex = 0) {
+  /** A character's fields: the piece's own (its place, speed, facing, footing, seat and layer) and its kind's. */
+  function readCharacter(index) {
     const character = characters[index];
     const position = character.rigidBody.translation();
-    const velocity = character.rigidBody.linvel();
-    numbers[startIndex] = position.x;
-    numbers[startIndex + 1] = position.y;
-    numbers[startIndex + 2] = position.z;
-    numbers[startIndex + 3] = velocity.x;
-    numbers[startIndex + 4] = velocity.y;
-    numbers[startIndex + 5] = velocity.z;
-    numbers[startIndex + 6] = character.facingYawRad;
-    numbers[startIndex + 7] = character.isGrounded ? 1 : 0;
-    numbers[startIndex + 8] = character.airTickCount;
-    numbers[startIndex + 9] = character.grab ? character.grab.bodyIndex : -1;
-    numbers[startIndex + 10] = character.grab ? character.grab.anchorM.x : 0;
-    numbers[startIndex + 11] = character.grab ? character.grab.anchorM.y : 0;
-    numbers[startIndex + 12] = character.grab ? character.grab.anchorM.z : 0;
-    numbers[startIndex + 13] = character.hasThrown ? 1 : 0;
-    numbers[startIndex + 14] = character.refusedBodyIndex;
-    return numbers;
+    const velocity = isKinematicKind ? character.velocity : character.rigidBody.linvel();
+    return {
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      velocityX: velocity.x,
+      velocityY: velocity.y,
+      velocityZ: velocity.z,
+      facingYawRad: character.facingYawRad,
+      isGrounded: character.isGrounded,
+      airTickCount: character.airTickCount,
+      rideBodyNumber: character.rideBodyIndex + 1,
+      seatIndex: character.seatIndex,
+      layerNumber: character.ownLayerIndex,
+      ...characterKind.readOwn(character, stepTools),
+    };
   }
 
-  /** Puts a character where readCharacter's numbers say, holding what they say; at rest when isResting. */
-  function writeCharacter(index, numbers, startIndex = 0, isResting = false) {
+  /** Puts a character where readCharacter's fields say; at rest when isResting. */
+  function writeCharacter(index, fields, isResting = false) {
     const character = characters[index];
     if (!character) return;
-    const rigidBody = character.rigidBody;
+    const { rigidBody } = character;
     if (character.isWaiting) {
       character.isWaiting = false;
       rigidBody.setEnabled(true);
     }
-    rigidBody.setTranslation({ x: numbers[startIndex], y: numbers[startIndex + 1], z: numbers[startIndex + 2] }, false);
-    character.facingYawRad = numbers[startIndex + 6];
-    character.isGrounded = numbers[startIndex + 7] === 1;
-    character.airTickCount = numbers[startIndex + 8];
-    character.lastSetVelocity = null;
-    character.hasThrown = numbers[startIndex + 13] === 1;
-    character.refusedBodyIndex = numbers[startIndex + 14] ?? -1;
-    const heldBodyIndex = numbers[startIndex + 9];
-    setGrab(character, heldBodyIndex >= 0 ? { bodyIndex: heldBodyIndex, anchorM: { x: numbers[startIndex + 10], y: numbers[startIndex + 11], z: numbers[startIndex + 12] } } : null);
-    if (isResting && !character.grab) {
+    if (fields.layerNumber !== undefined && fields.layerNumber < world.collisionLayers.length && fields.layerNumber !== ridingLayerIndex) character.ownLayerIndex = fields.layerNumber;
+    rigidBody.setTranslation({ x: fields.x, y: fields.y, z: fields.z }, false);
+    isPropagationOwed = true;
+    character.facingYawRad = fields.facingYawRad;
+    character.isGrounded = fields.isGrounded;
+    character.airTickCount = fields.airTickCount;
+    const rideBodyIndex = (fields.rideBodyNumber ?? 0) - 1;
+    if (rideBodyIndex >= 0 && bodies[rideBodyIndex]) {
+      character.rideBodyIndex = rideBodyIndex;
+      character.seatIndex = fields.seatIndex ?? 0;
+      setCharacterLayer(character, ridingLayerIndex);
+      if (!isKinematicKind) rigidBody.setGravityScale(0, false);
+    } else {
+      unseat(character);
+      setCharacterLayer(character, character.ownLayerIndex);
+    }
+    characterKind.writeOwn(character, fields, stepTools);
+    if (isKinematicKind) character.velocity = isResting ? { x: 0, y: 0, z: 0 } : { x: fields.velocityX, y: fields.velocityY, z: fields.velocityZ };
+    else if (isResting && characterKind.canRest?.(character, stepTools) !== false) {
       rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, false);
       rigidBody.sleep();
-    } else rigidBody.setLinvel({ x: numbers[startIndex + 3], y: numbers[startIndex + 4], z: numbers[startIndex + 5] }, true);
+    } else {
+      const isMovingNow = fields.velocityX !== 0 || fields.velocityY !== 0 || fields.velocityZ !== 0;
+      rigidBody.setLinvel({ x: fields.velocityX, y: fields.velocityY, z: fields.velocityZ }, rigidBody.isSleeping() && isMovingNow);
+    }
   }
 
-  /** Takes another tuning (a setting changed): gravity, how surfaces hold and bounce, how characters weigh, how hands hold. */
+  /** Takes other numbers for the world (a setting changed): gravity, how surfaces hold and bounce, how motion dies away. */
   function setTuning(nextTuning) {
     currentTuning = nextTuning;
     rapierWorld.gravity = { x: 0, y: -nextTuning.gravityMPerSecPerSec, z: 0 };
@@ -563,47 +775,72 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
         collider.setFriction(gripNumberOf(body.declaration));
         collider.setRestitution(bounceNumberOf(body.declaration));
       }
-      if (!body.isMoving) continue;
+      if (body.motionIndex !== 0) continue;
       body.rigidBody.setLinearDamping(nextTuning.linearDampingNumber);
-      body.rigidBody.setAngularDamping(body.holderCount > 0 ? nextTuning.heldAngularDampingNumber : nextTuning.angularDampingNumber);
+      body.rigidBody.setAngularDamping(nextTuning.angularDampingNumber);
       body.rigidBody.wakeUp();
     }
-    for (const character of characters) {
-      if (!character) continue;
-      character.collider.setMass(nextTuning.characterMassKg);
-      character.isFallScaled = false;
-      character.rigidBody.setGravityScale(1, true);
-    }
+    controller?.setCharacterMass(nextTuning.characterMassKg ?? 70);
+    characterKind.onTuning?.(nextTuning, stepTools);
   }
 
   for (const declaration of world.bodies) addBody(declaration);
+  for (const declaration of world.joints) addJoint(declaration);
   // Fixed bodies never move, and moving ones start where they're declared: a step settles what the engine knows of them.
+  const savedTimestep = rapierWorld.timestep;
+  rapierWorld.timestep = 0;
   rapierWorld.step(eventQueue);
+  rapierWorld.timestep = savedTimestep;
   eventQueue.clear();
 
-  return {
+  const simulation = {
     world,
     bodies,
     characters,
+    joints,
     bodyIndexById,
     characterIndexById,
     get tuning() {
       return currentTuning;
     },
     tickDurationSec,
+    stepTools,
     addBody,
     removeBody,
     addCharacter,
     removeCharacter,
+    addJoint,
+    removeJoint,
+    /** Whether a joint holds now. */
+    isJointEnabled: (jointId) => Boolean(joints.get(jointId)?.isEnabled),
+    setJointEnabled(jointId, isEnabled) {
+      const joint = joints.get(jointId);
+      if (joint) setJointEnabled(joint, isEnabled);
+    },
+    seat,
+    unseat,
     step,
     readBody,
     writeBody,
     readCharacter,
     writeCharacter,
     setTuning,
-    /** Whether a body is at rest: asleep, so nothing about it changes until something touches it. */
-    isBodyResting: (index) => bodies[index].rigidBody.isSleeping(),
-    isCharacterResting: (index) => characters[index].rigidBody.isSleeping(),
+    ...queries,
+    /** Lays the ground near a place for the next step, though nothing moves there: a camera looking past, a query far off. */
+    keepGroundNear(point) {
+      keptPoints.push({ x: point.x, y: point.y, z: point.z });
+      keepGroundAround(point, world.groundReachM, stepCount + GROUND_KEPT_STEP_COUNT);
+    },
+    /** How many tiles of ground are laid now. */
+    laidGroundTileCount: () => grounds.reduce((total, ground) => total + ground.tiles.size, 0),
+    /** Whether a body is at rest: asleep, so nothing about it changes until something touches it. A fixed one always is. */
+    isBodyResting: (index) => bodies[index].motionIndex === 2 || (bodies[index].motionIndex === 0 && bodies[index].rigidBody.isSleeping()),
+    isCharacterResting(index) {
+      const character = characters[index];
+      if (character.rideBodyIndex >= 0) return bodies[character.rideBodyIndex]?.rigidBody.isSleeping() ?? true;
+      if (isKinematicKind) return character.isGrounded && character.velocity.x === 0 && character.velocity.y === 0 && character.velocity.z === 0 && characterKind.isResting?.(character, stepTools) !== false;
+      return character.rigidBody.isSleeping();
+    },
     /** The characters that touched a body in its last quarter second of steps, oldest first; empty where touches aren't kept. */
     touchingCharacterIndexes(index) {
       const touches = bodies[index]?.touchStepCountByCharacterIndex;
@@ -622,25 +859,10 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
         if (bodyIndex !== undefined) listener(bodyIndex);
       });
     },
-    /** Pushes a body: a sudden change of speed, as a hit gives. */
-    pushBody(index, pushMPerSec) {
-      const body = bodies[index];
-      if (!body?.isMoving) return false;
-      body.rigidBody.applyImpulse({ x: pushMPerSec.x * body.declaration.massKg, y: pushMPerSec.y * body.declaration.massKg, z: pushMPerSec.z * body.declaration.massKg }, true);
-      return true;
-    },
-    /** Makes a character let go of what it holds. */
-    letGo: (index) => characters[index] && letGo(characters[index], false),
     /** Hits since the last call. */
     takeHits() {
       const taken = hits;
       hits = [];
-      return taken;
-    },
-    /** Grabs made and let go since the last call. */
-    takeGrabChanges() {
-      const taken = grabChanges;
-      grabChanges = [];
       return taken;
     },
     /** Frees the engine's memory: the simulation is over. */
@@ -649,4 +871,5 @@ export function createSimulation(engine, world, tuning, tickDurationSec, simulat
       rapierWorld.free();
     },
   };
+  return simulation;
 }

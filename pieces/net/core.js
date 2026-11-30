@@ -5,7 +5,7 @@ import statement from "./piece.json.js";
 import { openPiece } from "../piece/index.js";
 import { createSimulationRuntime } from "./simulation.js";
 import { createSyncEngine } from "./sync.js";
-import { MAXIMUM_TICKS_PER_SEC } from "./timing.js";
+import { MAXIMUM_TICKS_PER_SEC, createClockShelf } from "./timing.js";
 import { FRAME_KIND_BYTES_CODE, FRAME_SYNC_CODE, frameCodeOf, refuse, refuseUnknown, unwrapKindBytes, unwrapMessage, wrapKindBytes, wrapMessage } from "./wire.js";
 
 const AUTHORITY_KINDS = ["host", "server"];
@@ -63,6 +63,8 @@ export function createNet(room, given = {}) {
     nowMs: () => room.serverTimeMs(),
     pingDurationMs: () => (typeof room.pingDurationMs === "number" ? room.pingDurationMs : null),
     durable: null,
+    room,
+    clockFor: createClockShelf(ticksPerSec, settings),
     sendFrame(viewerPlayerId, bytes, isReliable) {
       if (isSpectator) return;
       room.sendBytes(bytes, isReliable ? undefined : { delivery: "latest_only", latestKey: FRAME_LATEST_KEY });
@@ -141,8 +143,13 @@ export function createNet(room, given = {}) {
     get tickIndex() {
       return engine?.tickIndex ?? null;
     },
-    /** Adds a kind of sync to this room and answers what the game calls on it. Each kind is added once, before the first net.update(). */
-    use(kind) {
+    /**
+     * Adds a kind of sync to this room and answers what the game calls on it. Each kind is added once, before the
+     * first net.update(). useOptions.simulation: for a world opened with open, a simulation the game already opened
+     * (to look around before it joined) for the kind to take instead of opening its own.
+     */
+    use(kind, useOptions) {
+      refuseUnknown(useOptions, ["simulation"], "useOptions");
       if (isDisposed) refuse("net_disposed", "This net was disposed.", null, "Make a new one with createNet for the room.");
       if (!kind || typeof kind.name !== "string" || (typeof kind.client !== "function" && !kind.simulation)) refuse("not_a_kind", "use takes a kind of sync.", "kind", "Give one made by charactersKind, worldKind, objectsKind, eventsKind, turnsKind or defineKind.");
       if (kinds.has(kind.name)) refuse("kind_already_used", `The kind "${kind.name}" is already in use on this room.`, "kind", "Call use once for each kind and keep what it answers. Two worlds in one room each need their own name.");
@@ -179,8 +186,10 @@ export function createNet(room, given = {}) {
         onTick: listen(tickListeners),
         onFrame: listen(frameListeners),
       };
+      if (useOptions?.simulation !== undefined && (!kind.simulation || !kind.simulation.isOpenedByGame || !useOptions.simulation || typeof useOptions.simulation.step !== "function")) refuse("bad_argument", "useOptions.simulation is for a world given through open, and takes what its open answers.", "simulation", "Give the simulation your world's open answers (with add, remove, read, write and step), or leave it out.");
       if (kind.simulation) {
         const runtime = createSimulationRuntime(kind.simulation, place);
+        if (useOptions?.simulation) runtime.offerSimulation(useOptions.simulation);
         runtimes.push(runtime);
         runtime.start(0);
         entry.api = kind.clientApi(runtime, kindContext);

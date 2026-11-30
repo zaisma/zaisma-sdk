@@ -40,15 +40,19 @@ export function checkKindName(name) {
   return name;
 }
 
-/** Each kind's game server, once defineNetServer has taken it: how the core is opened for a room whose state it hasn't seen in this memory yet. */
-export const openers = new WeakMap();
+/**
+ * Where a kind keeps how its game server opens the core for a room whose state it hasn't seen in this memory yet, once
+ * defineNetServer has taken it. On the kind itself, under a key every copy of these files shares, so a kind made with
+ * one copy (the game's, in code both sides import) is opened by another's defineNetServer (the game server's).
+ */
+export const OPENER = Symbol.for("zaisma.net.opener.2");
 
 /**
  * In a game server's own code: what defineNetServer opened for the room's state (opening it now, when the server's
  * memory was lost since), or a refusal saying the kind isn't one of its kinds.
  */
 export function openedOrRefuse(state, name, kind, room) {
-  const opened = state?.net?.[OPENED] ?? (state && room ? openers.get(kind)?.(state, room) : undefined);
+  const opened = state?.net?.[OPENED] ?? (state && room ? kind?.[OPENER]?.(state, room) : undefined);
   if (!opened || !(name in state.net)) refuse("kind_not_on_server", `The kind "${name}" isn't one of this game server's kinds.`, null, "List it in defineNetServer's kinds, and call onServer with the state the handler got.");
   return opened;
 }

@@ -44,6 +44,8 @@ const SILENT_VIEWER_FIRST_DURATION_MS = 30_000;
 const SILENT_VIEWER_RETELL_MS = 30_000;
 
 const playerHashNumber = (playerId) => hashNumberOf(playerId) & 0xffff;
+/** Which way of writing frames this is. */
+const PROTOCOL_TEXT = "net-2.1";
 
 /**
  * Makes the engine for one place. place is what the runtimes get (simulation.js) plus sendFrame(viewerPlayerId,
@@ -52,7 +54,9 @@ const playerHashNumber = (playerId) => hashNumberOf(playerId) & 0xffff;
  */
 export function createSyncEngine(place, givenRuntimes) {
   const runtimes = [...givenRuntimes].sort((first, second) => (first.name < second.name ? -1 : 1));
-  const schemaHashNumber = hashNumberOf(runtimes.map((runtime) => runtime.hashText).join("|")) & 0xffff;
+  // The way frames are written is part of what both sides must share: a game and its game server on different
+  // versions of the core say so (mismatch) instead of misreading each other.
+  const schemaHashNumber = hashNumberOf(`${PROTOCOL_TEXT}|${runtimes.map((runtime) => runtime.hashText).join("|")}`) & 0xffff;
   const tickLine = place.isServer ? null : createTickLine({ ticksPerSec: place.ticksPerSec });
   const writer = createBitWriter(2048);
   const partWriter = createBitWriter(2048);
@@ -299,7 +303,10 @@ export function createSyncEngine(place, givenRuntimes) {
       if (wantsAcknowledgement) stream.hasNewToAcknowledge = true;
       if (feedback && feedback.newestTickIndex >= 0) {
         for (const runtime of runtimes) runtime.noteInputAcknowledged(feedback.newestTickIndex);
-        if (feedback.marginTickCount !== NO_MARGIN_TICK_COUNT) tickLine?.steer(feedback.marginTickCount, feedback.newestTickIndex);
+        if (feedback.marginTickCount !== NO_MARGIN_TICK_COUNT) {
+          if (feedback.marginTickCount < 0 && place.hasHandlers("inputsLate")) place.tell("inputsLate", { lateTickCount: -feedback.marginTickCount });
+          tickLine?.steer(feedback.marginTickCount, feedback.newestTickIndex);
+        }
       }
       runtimes.forEach((runtime, index) => tableKeys[index] !== null && runtime.noteArrival(tableKeys[index], senderTickIndex, nowMs));
     }
@@ -495,11 +502,20 @@ export function createSyncEngine(place, givenRuntimes) {
      * anything to say.
      */
     serverTick() {
+      engine.serverStep();
+      engine.serverSend();
+    },
+    /** On a game server: every kind steps once. What the game's own tick changes after this goes out in this step's snapshot (serverSend). */
+    serverStep() {
       tickIndex = tickIndex === null ? 0 : tickIndex + 1;
       for (const runtime of runtimes) runtime.localTick(tickIndex);
+    },
+    /** On a game server, after serverStep and the game's own tick: when a snapshot is due each view gets one, if there's anything to say. */
+    serverSend() {
       let hasUrgentNews = false;
       for (const runtime of runtimes) if (runtime.takeUrgentNews()) hasUrgentNews = true;
       if (hasUrgentNews || lastSnapshotTickIndex === null || tickIndex - lastSnapshotTickIndex >= snapshotEveryTickCount()) sendSnapshots();
+      for (const runtime of runtimes) runtime.noteSnapshotSent();
     },
     /**
      * In a player's game, every frame: runs the fixed steps that are due and sends this game's frame. onTick is

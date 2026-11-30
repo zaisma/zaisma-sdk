@@ -38,6 +38,22 @@ export function simulatedKind({ name, definition, clientApi, serverApi }) {
   return kind;
 }
 
+/** Where a thing added while playing starts: its kind's defaults, then the kind's startState, then what was given. */
+function startingState(runtime, entityKind, entityId, entityKindName, givenState) {
+  const shape = entityKind.shape;
+  const started = shape.merged(shape.defaults(), runtime.definition.startState?.(entityId, entityKindName) ?? {});
+  return shape.merged(started, givenState);
+}
+
+/** Checks a kind's eventNames: the closed list of what its steps may emit. */
+export function checkEventNames(eventNames) {
+  if (eventNames === null || eventNames === undefined) return null;
+  if (!Array.isArray(eventNames) || eventNames.length > 200 || eventNames.some((eventName) => typeof eventName !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(eventName)) || new Set(eventNames).size !== eventNames.length) {
+    refuse("bad_event_names", "eventNames isn't a list of up to 200 different names.", "eventNames", 'Give lowercase words joined by underscores, like ["shot_fired", "landed"]: what the kind\'s steps may emit.');
+  }
+  return [...eventNames];
+}
+
 /** What a simulated kind's calls in a player's game share, whatever its things are called. */
 export function simulatedClientApi(runtime, kindContext, { noun, defaultEntityKindName }) {
   const { inputShape } = runtime;
@@ -55,11 +71,11 @@ export function simulatedClientApi(runtime, kindContext, { noun, defaultEntityKi
      * The input for this player's own thing from now on, or with an id a thing this game moves itself (a bot the
      * host moves on the relay). Only the fields given change; a press (valueKind "press") counts once, at the next step.
      */
-    setInput(input, entityId) {
+    setInput(input, entityId, viewTickNumber) {
       if (!inputShape) refuse("no_input", `This kind has no inputFields, so nothing takes an input.`, "input", "Declare inputFields, or leave setInput out.");
       if (entityId === undefined || entityId === kindContext.myPlayerId) {
         if (kindContext.isSpectator) return false;
-        runtime.setOwnInput(input);
+        runtime.setOwnInput(input, viewTickNumber);
         return true;
       }
       const entity = entityOf(entityId);
@@ -95,7 +111,7 @@ export function simulatedClientApi(runtime, kindContext, { noun, defaultEntityKi
       const entityKindName = addOptions?.entityKindName ?? defaultEntityKindName;
       const entityKind = runtime.kindByName.get(entityKindName);
       if (!entityKind) refuse("unknown_entity_kind", `There's no entity kind ${JSON.stringify(entityKindName)}.`, "entityKindName", `Use: ${[...runtime.kindByName.keys()].join(", ")}.`);
-      if (addOptions?.state !== undefined) entityKind.shape.check(addOptions.state, "state");
+      const givenState = addOptions?.state === undefined ? {} : entityKind.shape.held(addOptions.state, "state", `${noun} ${entityId} of the kind ${runtime.name}`);
       if (typeof entityId !== "string" || !SHARED_ID_PATTERN.test(entityId)) refuse("bad_id", `${JSON.stringify(entityId)} isn't an id.`, "entityId", 'Give 1 to 64 letters, digits, "_", ".", ":" or "-", like "bot:1".');
       if (kindContext.authorityKind === "server") refuse("not_in_charge", `With a game server, ${noun}s are added there.`, "entityId", `Add it in the game server's code, with the kind's onServer(state, room).add(...).`);
       if (kindContext.isSpectator || runtime.entitiesById.has(entityId)) return false;
@@ -104,7 +120,7 @@ export function simulatedClientApi(runtime, kindContext, { noun, defaultEntityKi
       const isOwn = runtime.definition.relayAuthorityKind === "controller" && controllerPlayerId === kindContext.myPlayerId;
       if (!isOwn && !kindContext.isAuthority()) return false;
       if (runtime.definition.relayAuthorityKind === "controller" && controllerPlayerId !== null && !isOwn) return false;
-      return Boolean(runtime.addOwn(entityId, entityKindName, { ...entityKind.shape.defaults(), ...(runtime.definition.startState?.(entityId, entityKindName) ?? {}), ...(addOptions?.state ?? {}) }, controllerPlayerId, addOptions?.entityData ?? null));
+      return Boolean(runtime.addOwn(entityId, entityKindName, startingState(runtime, entityKind, entityId, entityKindName, givenState), controllerPlayerId, addOptions?.entityData ?? null));
     },
     /** What a thing is made of, as it was given when it was added (or declared): plain JSON, or null. */
     entityData: (entityId) => entityOf(entityId)?.entityData ?? null,
@@ -123,13 +139,25 @@ export function simulatedClientApi(runtime, kindContext, { noun, defaultEntityKi
     set(entityId, changes, setOptions) {
       refuseUnknown(setOptions, ["isTeleport"], "setOptions");
       const entity = runtime.entityOrRefuse(entityId);
-      entity.shape.check(changes, "changes");
+      const heldChanges = entity.shape.held(changes, "changes", `${noun} ${entityId} of the kind ${runtime.name}`);
       if (!mayChange(entity)) return false;
-      runtime.setState(entity, changes, setOptions?.isTeleport !== false);
+      runtime.setState(entity, heldChanges, setOptions?.isTeleport !== false);
       return true;
     },
-    /** Hears "added" or "removed": listener(id). Answers a function that stops listening. */
-    on: (eventName, listener) => runtime.on(eventName, listener),
+    /**
+     * The step of the newest snapshot this game holds for a thing it follows (how far ahead of it the thing may be
+     * drawn while the next is late), or null for one this game is the word on, or that isn't here.
+     */
+    newestTickIndex(entityId) {
+      const entity = entityOf(entityId);
+      return entity ? runtime.newestTickIndex(entity) : null;
+    },
+    /**
+     * Hears "added" or "removed": listener(id); or "emitted": listener(emitted), what a step said happened, once, as
+     * this game first runs it ({ entityId, eventName, payload, tickIndex }), never on a replay. Answers a function
+     * that stops listening.
+     */
+    on: (eventName, listener) => (eventName === "emitted" ? runtime.onEmitted(listener) : runtime.on(eventName, listener)),
   };
 }
 
@@ -155,9 +183,9 @@ export function simulatedServerApi(runtime, kindContext, { defaultEntityKindName
       const entityKindName = addOptions?.entityKindName ?? defaultEntityKindName;
       const entityKind = runtime.kindByName.get(entityKindName);
       if (!entityKind) refuse("unknown_entity_kind", `There's no entity kind ${JSON.stringify(entityKindName)}.`, "entityKindName", `Use: ${[...runtime.kindByName.keys()].join(", ")}.`);
-      if (addOptions?.state !== undefined) entityKind.shape.check(addOptions.state, "state");
+      const givenState = addOptions?.state === undefined ? {} : entityKind.shape.held(addOptions.state, "state", `${entityId} of the kind ${runtime.name}`);
       const controllerPlayerId = addOptions?.controllerPlayerId !== undefined ? addOptions.controllerPlayerId : kindContext.playerIds().includes(entityId) ? entityId : null;
-      return Boolean(runtime.addOwn(entityId, entityKindName, { ...entityKind.shape.defaults(), ...(runtime.definition.startState?.(entityId, entityKindName) ?? {}), ...(addOptions?.state ?? {}) }, controllerPlayerId, addOptions?.entityData ?? null));
+      return Boolean(runtime.addOwn(entityId, entityKindName, startingState(runtime, entityKind, entityId, entityKindName, givenState), controllerPlayerId, addOptions?.entityData ?? null));
     },
     /** What a thing is made of, as it was given when it was added (or declared): plain JSON, or null. */
     entityData: (entityId) => runtime.entitiesById.get(entityId)?.entityData ?? null,
@@ -172,10 +200,15 @@ export function simulatedServerApi(runtime, kindContext, { defaultEntityKindName
     set(entityId, changes, setOptions) {
       refuseUnknown(setOptions, ["isTeleport"], "setOptions");
       const entity = runtime.entityOrRefuse(entityId);
-      entity.shape.check(changes, "changes");
-      runtime.setState(entity, changes, setOptions?.isTeleport !== false);
+      runtime.setState(entity, entity.shape.held(changes, "changes", `${entityId} of the kind ${runtime.name}`), setOptions?.isTeleport !== false);
       return true;
     },
+    /**
+     * What steps said happened since this was last asked (emit), oldest first, each with the step it happened in
+     * and, for a player's thing, viewTickNumber: the step that player was seeing everyone else at when they made the
+     * input (for judging a hit by what they saw). Ask in the game server's own onTick.
+     */
+    takeEmitted: () => runtime.takeEmitted(),
     /** The input of a thing the server moves, from now on: only the fields given change; a press counts once. Answers false for a player's. */
     setInput(entityId, input) {
       if (!inputShape) refuse("no_input", "This kind has no inputFields, so nothing takes an input.", "input", "Declare inputFields, or leave setInput out.");
@@ -206,7 +239,7 @@ export function simulatedServerApi(runtime, kindContext, { defaultEntityKindName
  * starting at startState(playerId). name tells two worlds in one room apart.
  */
 export function worldKind(given) {
-  refuseUnknown(given, ["name", "entityKinds", "inputFields", "step", "open", "entities", "playerEntityKindName", "startState", "toleranceStepCount", "drawnWith", "calls", "serverCalls"], "worldKind");
+  refuseUnknown(given, ["name", "entityKinds", "inputFields", "step", "open", "entities", "playerEntityKindName", "startState", "toleranceStepCount", "drawnWith", "calls", "serverCalls", "eventNames"], "worldKind");
   const { name = "world", step = null, open = null, entities = [], playerEntityKindName = null, startState = null, toleranceStepCount = open ? 2 : 0, drawnWith = null, calls = null, serverCalls = null } = given ?? {};
   for (const [optionName, option] of Object.entries({ drawnWith, calls, serverCalls })) if (option !== null && typeof option !== "function") refuse("bad_argument", `${optionName} isn't a function.`, optionName, "Give a function, or leave it out.");
   if (drawnWith && open) refuse("bad_argument", "drawnWith goes with step; a simulation given through open answers its own.", "drawnWith", "Answer drawnWith(entityId) from what open answers instead.");
@@ -215,7 +248,10 @@ export function worldKind(given) {
   const entityKinds = Object.entries(given.entityKinds).map(([entityKindName, declared]) => {
     if (!ENTITY_KIND_NAME_PATTERN.test(entityKindName)) refuse("bad_entity_kinds", `"${entityKindName}" isn't an entity kind's name.`, `entityKinds.${entityKindName}`, 'Give lowercase words joined by underscores, like "crate".');
     refuseUnknown(declared, ["stateFields", "hasInput"], `entityKinds.${entityKindName}`);
-    return { name: entityKindName, shape: defineShape(declared?.stateFields, { what: `entityKinds.${entityKindName}.stateFields`, isPressAllowed: false }), hasInput: Boolean(declared?.hasInput) };
+    const shape = defineShape(declared?.stateFields, { what: `entityKinds.${entityKindName}.stateFields`, isPressAllowed: false });
+    // In a world every player's game runs everyone's things ahead, so each needs every field: none can be one player's alone.
+    if (shape.hasOwnFields) refuse("bad_fields", `entityKinds.${entityKindName}.stateFields has a field with audience "own" (${shape.ownFields[0].key}).`, `entityKinds.${entityKindName}.stateFields`, "In a world every player's game runs every thing, so every field goes to everyone: leave audience out. A character (charactersKind) can keep fields to its own player.");
+    return { name: entityKindName, shape, hasInput: Boolean(declared?.hasInput) };
   });
   const hasInputs = entityKinds.some((entityKind) => entityKind.hasInput);
   const inputShape = hasInputs || given?.inputFields !== undefined ? defineShape(given?.inputFields, { what: "inputFields", isPressAllowed: true }) : null;
@@ -245,6 +281,8 @@ export function worldKind(given) {
     playerEntityKindName,
     startState,
     declaredEntities,
+    eventNames: checkEventNames(given?.eventNames),
+    isOpenedByGame: Boolean(open),
     open(openContext) {
       if (!open) return createObjectAdaptor({ stepWorld: step, drawnWith, idleInput });
       const opened = open(openContext);

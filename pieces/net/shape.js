@@ -8,7 +8,16 @@ import { hashNumberOf, isPlainObject, refuse } from "./wire.js";
 
 const VALUE_KINDS = ["number", "integer", "angle", "boolean", "choice", "rotation", "press"];
 const FIELD_NAME_PATTERN = /^[a-z][A-Za-z0-9]{0,39}$/;
-const FIELD_KEYS = ["name", "valueKind", "minimumNumber", "maximumNumber", "stepSizeNumber", "choices", "defaultValue", "snapAboveNumber", "toleranceNumber", "componentBitCount"];
+const FIELD_KEYS = ["name", "valueKind", "minimumNumber", "maximumNumber", "stepSizeNumber", "choices", "defaultValue", "snapAboveNumber", "toleranceNumber", "componentBitCount", "audience", "idleMode"];
+const GROUP_KEYS = ["name", "fields", "copyCount"];
+/** Fields one shape holds at most, a group's counted once for each of its copies. */
+export const MAXIMUM_FIELD_COUNT = 256;
+/** Copies one group holds at most. */
+const MAXIMUM_GROUP_COUNT = 64;
+/** Who a state's field is sent to: everyone, or only the player whose inputs move the thing. */
+const AUDIENCES = ["all", "own"];
+/** What an input's field is while a player's inputs have stopped coming: its default, or the last it was. */
+const IDLE_MODES = ["default", "hold"];
 const RADIAN_COUNT_PER_TURN = Math.PI * 2;
 const ANGLE_BIT_COUNT = 16;
 const ANGLE_STEP_COUNT = 2 ** ANGLE_BIT_COUNT;
@@ -108,8 +117,7 @@ function settle(field, given) {
   return fits(field, given) ? given : field.defaultValue;
 }
 
-function checkField(field, index, what, isPressAllowed, names) {
-  const fieldPath = `${what}[${index}]`;
+function checkField(field, index, what, isPressAllowed, names, fieldPath = `${what}[${index}]`) {
   const bad = (message, fix) => refuse("bad_fields", message, fieldPath, fix);
   if (!isPlainObject(field)) bad(`${fieldPath} isn't a field.`, "Give { name, valueKind, ... } for each field.");
   for (const key of Object.keys(field)) if (!FIELD_KEYS.includes(key)) bad(`${fieldPath} has no "${key}".`, `A field takes: ${FIELD_KEYS.join(", ")}.`);
@@ -118,7 +126,7 @@ function checkField(field, index, what, isPressAllowed, names) {
   if (names.has(name)) bad(`${what} names "${name}" twice.`, "Give each field once.");
   names.add(name);
   if (!VALUE_KINDS.includes(valueKind) || (valueKind === "press" && !isPressAllowed)) bad(`${fieldPath}'s valueKind is "${valueKind}".`, `Use: ${VALUE_KINDS.filter((kind) => kind !== "press" || isPressAllowed).join(", ")}.`);
-  const shaped = { name, valueKind, minimumNumber: null, maximumNumber: null, stepSizeNumber: null, choices: null, defaultValue: null, snapAboveNumber: null, toleranceNumber: null, toleranceStepCount: null, firstSlotIndex: 0, slotCount: 1, bitCount: 1, smallBitCount: 0, maximumStepCount: 1, isWrapping: false };
+  const shaped = { name, key: name, groupName: null, groupIndex: 0, fieldIndex: 0, audience: "all", idleMode: "default", valueKind, minimumNumber: null, maximumNumber: null, stepSizeNumber: null, choices: null, defaultValue: null, snapAboveNumber: null, toleranceNumber: null, toleranceStepCount: null, firstSlotIndex: 0, slotCount: 1, bitCount: 1, smallBitCount: 0, maximumStepCount: 1, isWrapping: false };
   const hasRange = valueKind === "number" || valueKind === "integer";
   if (hasRange) {
     const { minimumNumber, maximumNumber } = field;
@@ -174,6 +182,14 @@ function checkField(field, index, what, isPressAllowed, names) {
     if (valueKind === "number" && shaped.stepSizeNumber !== null) shaped.toleranceStepCount = Math.ceil(field.toleranceNumber / shaped.stepSizeNumber - 1e-9);
     if (valueKind === "angle") shaped.toleranceStepCount = Math.ceil((field.toleranceNumber / RADIAN_COUNT_PER_TURN) * ANGLE_STEP_COUNT - 1e-9);
   }
+  if (field.audience !== undefined) {
+    if (isPressAllowed || !AUDIENCES.includes(field.audience)) bad(`${fieldPath} ("${name}")'s audience is ${JSON.stringify(field.audience)}.`, isPressAllowed ? "An input goes only to whoever is in charge: leave audience out." : `Use: ${AUDIENCES.join(", ")}. "own" sends a field only to the player whose inputs move the thing (ammo, cooldowns); everyone else gets what they draw.`);
+    shaped.audience = field.audience;
+  }
+  if (field.idleMode !== undefined) {
+    if (!isPressAllowed || !IDLE_MODES.includes(field.idleMode) || (valueKind === "press" && field.idleMode !== "default")) bad(`${fieldPath} ("${name}")'s idleMode is ${JSON.stringify(field.idleMode)}.`, !isPressAllowed ? "idleMode is for an input's fields: leave it out of a state." : `Use: ${IDLE_MODES.join(", ")}. "hold" keeps the last value while a player's inputs have stopped coming (where they aim, a chosen weapon); a press never holds.`);
+    shaped.idleMode = field.idleMode;
+  }
   const rangeDefaultNumber = hasRange ? Math.min(Math.max(0, shaped.minimumNumber), shaped.maximumNumber) : 0;
   const fallback = { number: rangeDefaultNumber, integer: rangeDefaultNumber, angle: 0, boolean: false, press: false, choice: shaped.choices?.[0], rotation: IDENTITY_ROTATION }[valueKind];
   if (field.defaultValue === undefined) shaped.defaultValue = fallback;
@@ -185,24 +201,94 @@ function checkField(field, index, what, isPressAllowed, names) {
 /**
  * Checks a declared list of fields and answers the shape the rest of the core works from. what names the
  * declaration in errors ("stateFields"); isPressAllowed says whether "press" fields may be in it (inputs only).
- * A shape's value lives as whole numbers (slots), one for most fields and four for a rotation: toSlots puts a
- * value there and fromSlots reads it back, so every side holds the very same value after its trip.
+ * A field may be a group, { name, fields, copyCount }: copyCount copies of its fields, held as a list of objects on the
+ * value (two weapon slots, four abilities). A shape's value lives as whole numbers (slots), one for most fields and
+ * four for a rotation: toSlots puts a value there and fromSlots reads it back, so every side holds the very same
+ * value after its trip.
  */
 export function defineShape(fields, { what, isPressAllowed }) {
-  if (!Array.isArray(fields) || !fields.length || fields.length > 64) refuse("bad_fields", `${what} is a list of 1 to 64 fields.`, what, 'Give fields like [{ name: "x", valueKind: "number", minimumNumber: -500, maximumNumber: 500, stepSizeNumber: 0.01 }].');
+  if (!Array.isArray(fields) || !fields.length) refuse("bad_fields", `${what} is a list of 1 to ${MAXIMUM_FIELD_COUNT} fields.`, what, 'Give fields like [{ name: "x", valueKind: "number", minimumNumber: -500, maximumNumber: 500, stepSizeNumber: 0.01 }].');
   const names = new Set();
-  const shapeFields = fields.map((field, index) => checkField(field, index, what, isPressAllowed, names));
+  const shapeFields = [];
+  /** The groups, each with its copies' count and its fields as declared (one copy's). */
+  const groups = [];
+  fields.forEach((declared, index) => {
+    const fieldPath = `${what}[${index}]`;
+    if (isPlainObject(declared) && declared.fields !== undefined) {
+      for (const key of Object.keys(declared)) if (!GROUP_KEYS.includes(key)) refuse("bad_fields", `${fieldPath} is a group, which has no "${key}".`, fieldPath, `A group takes: ${GROUP_KEYS.join(", ")}.`);
+      const { name, copyCount } = declared;
+      if (typeof name !== "string" || !FIELD_NAME_PATTERN.test(name)) refuse("bad_fields", `${fieldPath}'s name "${name}" isn't a field's name.`, fieldPath, 'Give a name in JavaScript\'s style, up to 40 characters, like "weapons".');
+      if (names.has(name)) refuse("bad_fields", `${what} names "${name}" twice.`, fieldPath, "Give each field once.");
+      names.add(name);
+      if (!Number.isInteger(copyCount) || copyCount < 1 || copyCount > MAXIMUM_GROUP_COUNT) refuse("bad_fields", `${fieldPath} ("${name}")'s copyCount is ${JSON.stringify(copyCount)}.`, `${fieldPath}.copyCount`, `Give how many copies of its fields it holds, from 1 to ${MAXIMUM_GROUP_COUNT}.`);
+      if (!Array.isArray(declared.fields) || !declared.fields.length) refuse("bad_fields", `${fieldPath} ("${name}") has no fields.`, `${fieldPath}.fields`, "Give the fields one copy holds, like [{ name: \"ammoCount\", valueKind: \"integer\", minimumNumber: 0, maximumNumber: 200 }].");
+      const groupNames = new Set();
+      const copyFields = declared.fields.map((inner, innerIndex) => {
+        if (isPlainObject(inner) && inner.fields !== undefined) refuse("bad_fields", `${fieldPath}.fields[${innerIndex}] is a group inside a group.`, `${fieldPath}.fields[${innerIndex}]`, "Groups hold fields only: give the inner group's fields here, or make it a group of its own beside this one.");
+        const checked = checkField(inner, innerIndex, what, isPressAllowed, groupNames, `${fieldPath}.fields[${innerIndex}]`);
+        if (checked.valueKind === "press") refuse("bad_fields", `${fieldPath}.fields[${innerIndex}] ("${checked.name}") is a press inside a group.`, `${fieldPath}.fields[${innerIndex}]`, "Put presses at the top of the input, beside the group.");
+        return inner;
+      });
+      groups.push({ name, copyCount, fieldCount: copyFields.length });
+      for (let groupIndex = 0; groupIndex < copyCount; groupIndex += 1) {
+        copyFields.forEach((inner, innerIndex) => {
+          const shaped = checkField(inner, innerIndex, what, isPressAllowed, new Set(), `${fieldPath}.fields[${innerIndex}]`);
+          shaped.key = `${name}[${groupIndex}].${shaped.name}`;
+          shaped.groupName = name;
+          shaped.groupIndex = groupIndex;
+          shapeFields.push(shaped);
+        });
+      }
+      return;
+    }
+    shapeFields.push(checkField(declared, index, what, isPressAllowed, names, fieldPath));
+  });
+  if (shapeFields.length > MAXIMUM_FIELD_COUNT) refuse("bad_fields", `${what} holds ${shapeFields.length} fields, a group's counted once for each copy: at most ${MAXIMUM_FIELD_COUNT}.`, what, "Leave out what nobody needs to share, or pack small values into one integer field.");
   let slotCount = 0;
   let wholeBitCount = 0;
-  for (const field of shapeFields) {
+  shapeFields.forEach((field, fieldIndex) => {
+    field.fieldIndex = fieldIndex;
     field.firstSlotIndex = slotCount;
     slotCount += field.slotCount;
     wholeBitCount += field.valueKind === "rotation" ? 2 + 3 * field.bitCount : field.bitCount;
-  }
-  const byName = new Map(shapeFields.map((field) => [field.name, field]));
+  });
+  const byName = new Map(shapeFields.filter((field) => field.groupName === null).map((field) => [field.name, field]));
+  const groupByName = new Map(groups.map((group) => [group.name, group]));
+  const topNames = [...names];
   const pressNames = shapeFields.filter((field) => field.valueKind === "press").map((field) => field.name);
-  const warnedNames = new Set();
+  const warnedKeys = new Set();
   const easedFields = shapeFields.filter((field) => field.valueKind === "number" || field.valueKind === "angle" || field.valueKind === "rotation");
+  /** The fields only the thing's own player gets: never sent to anyone else. */
+  const ownFields = shapeFields.filter((field) => field.audience === "own");
+  const hasOwnFields = ownFields.length > 0;
+  const holdFields = shapeFields.filter((field) => field.idleMode === "hold");
+  const isSentTo = (field, isOwnerView) => isOwnerView || field.audience === "all";
+  const publicFieldCount = shapeFields.length - ownFields.length;
+
+  /** A field's value on a value as the game holds it (a group's copy is an object in a list). */
+  const valueOf = (field, shapedValue) => (field.groupName === null ? shapedValue?.[field.name] : shapedValue?.[field.groupName]?.[field.groupIndex]?.[field.name]);
+  /** Puts a field's value on a value, making its group's list and copy when they aren't there. */
+  const putValue = (field, shapedValue, fieldValue) => {
+    if (field.groupName === null) shapedValue[field.name] = fieldValue;
+    else {
+      let copies = shapedValue[field.groupName];
+      if (!Array.isArray(copies)) copies = shapedValue[field.groupName] = [];
+      let copy = copies[field.groupIndex];
+      if (!isPlainObject(copy)) copy = copies[field.groupIndex] = {};
+      copy[field.name] = fieldValue;
+    }
+  };
+  /** A value with every group's list and copies in place, ready to fill. */
+  const blankValue = () => {
+    const shapedValue = {};
+    for (const group of groups) shapedValue[group.name] = Array.from({ length: group.copyCount }, () => ({}));
+    return shapedValue;
+  };
+  /** A field's offset (a difference, a correction) is kept by its key: its name, or its group's place and its name. */
+  const offsetOf = (field, offset) => offset[field.key];
+
+  /** The slots every field holds at its default: what a viewer has of a field it's never sent. */
+  const defaultSlots = new Int32Array(slotCount);
 
   /** One field's value as its whole numbers. */
   function fieldToSlots(field, fieldValue, slots, firstIndex) {
@@ -238,6 +324,7 @@ export function defineShape(fields, { what, isPressAllowed }) {
       }
     } else slots[slotIndex] = fieldValue ? 1 : 0;
   }
+  for (const field of shapeFields) fieldToSlots(field, field.defaultValue, defaultSlots, 0);
 
   /** One field's value read back from its whole numbers. */
   function fieldFromSlots(field, slots, firstIndex) {
@@ -263,11 +350,14 @@ export function defineShape(fields, { what, isPressAllowed }) {
     return stored === 1;
   }
 
-  /** A slot's change from a value the reader has: nothing when it's the same, half the bits when it's small, else whole. */
-  function writeSlotChange(writer, field, stored, base) {
-    if (field.bitCount === 1) return writer.bits(stored, 1);
-    if (stored === base) return writer.flag(false);
-    writer.flag(true);
+  /** Whether a field's slots differ from base's. */
+  const isFieldChanged = (field, slots, slotIndex, baseSlots, baseIndex) => {
+    for (let offsetIndex = 0; offsetIndex < field.slotCount; offsetIndex += 1) if (slots[slotIndex + offsetIndex] !== baseSlots[baseIndex + offsetIndex]) return true;
+    return false;
+  };
+
+  /** A slot's new value, known to differ from base: half the bits when the change is small, else whole. */
+  function writeChangedSlot(writer, field, stored, base) {
     if (!field.smallBitCount) return writer.bits(stored, field.bitCount);
     let changeNumber = stored - base;
     if (field.isWrapping) changeNumber = ((((changeNumber + ANGLE_STEP_COUNT / 2) % ANGLE_STEP_COUNT) + ANGLE_STEP_COUNT) % ANGLE_STEP_COUNT) - ANGLE_STEP_COUNT / 2;
@@ -278,13 +368,25 @@ export function defineShape(fields, { what, isPressAllowed }) {
     else writer.bits(stored, field.bitCount);
   }
 
-  function readSlotChange(reader, field, base) {
-    if (field.bitCount === 1) return reader.bits(1);
-    if (!reader.flag()) return base;
+  function readChangedSlot(reader, field, base) {
     if (!field.smallBitCount) return reader.bits(field.bitCount) | 0;
     if (!reader.flag()) return reader.bits(field.bitCount);
     const changed = base + reader.signed(field.smallBitCount);
     return field.isWrapping ? ((changed % ANGLE_STEP_COUNT) + ANGLE_STEP_COUNT) % ANGLE_STEP_COUNT : changed;
+  }
+
+  /** A slot's change from a value the reader has: nothing when it's the same, half the bits when it's small, else whole. */
+  function writeSlotChange(writer, field, stored, base) {
+    if (field.bitCount === 1) return writer.bits(stored, 1);
+    if (stored === base) return writer.flag(false);
+    writer.flag(true);
+    writeChangedSlot(writer, field, stored, base);
+  }
+
+  function readSlotChange(reader, field, base) {
+    if (field.bitCount === 1) return reader.bits(1);
+    if (!reader.flag()) return base;
+    return readChangedSlot(reader, field, base);
   }
 
   /** Holds a slot read from someone else within what its field can be. */
@@ -294,84 +396,143 @@ export function defineShape(fields, { what, isPressAllowed }) {
     return Math.min(Math.max(stored, 0), field.maximumStepCount);
   };
 
+  /** Where a field is, in words for an error: its name, and its place in the declaration. */
+  const placeOf = (field) => `${field.key} (field ${field.fieldIndex + 1} of ${shapeFields.length})`;
+
+  /** A value's fields, settled one by one into a value with every group in place: what the game's own code and the steps read. */
+  function settledValue(given, into) {
+    const source = isPlainObject(given) ? given : {};
+    const shapedValue = into ?? blankValue();
+    for (const field of shapeFields) putValue(field, shapedValue, settle(field, valueOf(field, source)));
+    return shapedValue;
+  }
+
+  /** Checks the names in the game's own changes: a top field, or a group as a list of objects of its fields. */
+  function checkNames(changes, changesName) {
+    if (!isPlainObject(changes)) refuse("bad_value", `${changesName} isn't an object of fields.`, changesName, `Give fields of ${what}, like { ${shapeFields[0].key}: ${JSON.stringify(shapeFields[0].defaultValue)} }.`);
+    for (const [name, given] of Object.entries(changes)) {
+      const group = groupByName.get(name);
+      if (group) {
+        if (!Array.isArray(given) || given.length > group.copyCount || given.some((copy) => copy !== undefined && copy !== null && !isPlainObject(copy))) refuse("bad_value", `${changesName}.${name} isn't a list of up to ${group.copyCount} objects.`, `${changesName}.${name}`, `Give ${name} as a list of ${group.copyCount} objects of its fields.`);
+        given.forEach((copy, groupIndex) => {
+          for (const innerName of Object.keys(copy ?? {})) if (!shapeFields.some((field) => field.groupName === name && field.groupIndex === groupIndex && field.name === innerName)) refuse("bad_value", `${what}'s group "${name}" has no field "${innerName}".`, `${changesName}.${name}[${groupIndex}].${innerName}`, `Its fields: ${shapeFields.filter((field) => field.groupName === name && field.groupIndex === 0).map((field) => field.name).join(", ")}.`);
+        });
+        continue;
+      }
+      if (!byName.has(name)) refuse("bad_value", `${what} has no field "${name}".`, `${changesName}.${name}`, `Its fields: ${topNames.join(", ")}. A state the game's own simulation holds more of: pass it through pick(state) first, which keeps only these.`);
+    }
+  }
+
+  /** The fields given in changes, each with its value: a group's only where a copy gives it. */
+  function* givenFields(changes) {
+    for (const field of shapeFields) {
+      if (field.groupName === null) {
+        if (Object.hasOwn(changes, field.name)) yield [field, changes[field.name]];
+      } else {
+        const copy = changes[field.groupName]?.[field.groupIndex];
+        if (isPlainObject(copy) && Object.hasOwn(copy, field.name)) yield [field, copy[field.name]];
+      }
+    }
+  }
+
   const shape = {
     what,
     fields: shapeFields,
+    groups,
     byName,
     pressNames,
+    /** The fields only a thing's own player gets (audience "own"). */
+    ownFields,
+    hasOwnFields,
     /** How many whole numbers one value takes. */
     slotCount,
     /** How many bits one value takes sent whole. */
     wholeBitCount,
-    /** What two sides must agree on to read each other: every field's name, kind, range and steps. */
-    hashNumber: hashNumberOf(JSON.stringify(shapeFields.map((field) => [field.name, field.valueKind, field.minimumNumber, field.maximumNumber, field.stepSizeNumber, field.choices, field.valueKind === "rotation" ? field.bitCount : 0]))),
+    /** Each field at its default, as whole numbers. */
+    defaultSlots,
+    /** What two sides must agree on to read each other: every field's name, kind, range, steps and audience. */
+    hashNumber: hashNumberOf(JSON.stringify(shapeFields.map((field) => [field.key, field.valueKind, field.minimumNumber, field.maximumNumber, field.stepSizeNumber, field.choices, field.valueKind === "rotation" ? field.bitCount : 0, field.audience === "own" ? 1 : 0]))),
 
     /** Every field at its default. */
     defaults() {
-      const shapedValue = {};
-      for (const field of shapeFields) shapedValue[field.name] = field.valueKind === "rotation" ? { ...field.defaultValue } : field.defaultValue;
+      const shapedValue = blankValue();
+      for (const field of shapeFields) putValue(field, shapedValue, field.valueKind === "rotation" ? { ...field.defaultValue } : field.defaultValue);
       return shapedValue;
+    },
+    /** Only the fields this shape has, from a value that may hold more (a simulation's own): nothing is checked or changed. */
+    pick(given) {
+      const picked = {};
+      if (!isPlainObject(given)) return picked;
+      for (const name of topNames) if (Object.hasOwn(given, name)) picked[name] = given[name];
+      return picked;
     },
     /**
      * A value from someone else (another player, or the game's own step answering), made one the shape can hold:
      * every field there, numbers held in range, anything unknown left out, anything that doesn't fit its default.
      * It never throws: what's sent by others is never trusted.
      */
-    settle(given) {
-      const source = isPlainObject(given) ? given : {};
-      const shapedValue = {};
-      for (const field of shapeFields) shapedValue[field.name] = settle(field, source[field.name]);
-      return shapedValue;
-    },
+    settle: (given) => settledValue(given),
     /** Checks the game's own changes to a value, so a mistake is said at once: throws on a field it doesn't have or a value it can't hold. */
     check(changes, changesName) {
-      if (!isPlainObject(changes)) refuse("bad_value", `${changesName} isn't an object of fields.`, changesName, `Give fields of ${what}, like { ${shapeFields[0].name}: ${JSON.stringify(shapeFields[0].defaultValue)} }.`);
-      for (const [name, given] of Object.entries(changes)) {
-        const field = byName.get(name);
-        if (!field) refuse("bad_value", `${what} has no field "${name}".`, `${changesName}.${name}`, `Its fields: ${shapeFields.map((each) => each.name).join(", ")}.`);
-        if (!fits(field, given)) refuse("bad_value", `${changesName}.${name} is ${JSON.stringify(given)}.`, `${changesName}.${name}`, `Give ${describe(field)}.`);
+      checkNames(changes, changesName);
+      for (const [field, given] of givenFields(changes)) {
+        if (!fits(field, given)) refuse("bad_value", `${changesName}.${field.key} is ${JSON.stringify(given)}.`, `${changesName}.${field.key}`, `Give ${describe(field)}.`);
       }
       return changes;
     },
     /**
-     * The game's own changes to a value that's set every frame (an input): a field it doesn't have is a mistake, said
-     * at once; a value a field can't hold (a stick a hair past its range, a number that isn't one) is held to what
-     * the field can be, with a word in the console the first time, never thrown: an input set sixty times a second
-     * mustn't stop a game.
+     * The game's own changes to a value: a field it doesn't have is a mistake, said at once; a value a field can't
+     * hold (a stick a hair past its range, a shield past its most) is held to what the field can be, with a word in
+     * the console the first time for each field, never thrown. ownerText says whose it is in that word ("the
+     * character bot:1 of the kind soldiers"). Answers the changes as they'll be held, groups as lists.
      */
-    held(changes, changesName) {
-      if (!isPlainObject(changes)) refuse("bad_value", `${changesName} isn't an object of fields.`, changesName, `Give fields of ${what}, like { ${shapeFields[0].name}: ${JSON.stringify(shapeFields[0].defaultValue)} }.`);
+    held(changes, changesName, ownerText = null) {
+      checkNames(changes, changesName);
       const heldChanges = {};
-      for (const [name, given] of Object.entries(changes)) {
-        const field = byName.get(name);
-        if (!field) refuse("bad_value", `${what} has no field "${name}".`, `${changesName}.${name}`, `Its fields: ${shapeFields.map((each) => each.name).join(", ")}.`);
-        if (!fits(field, given) && !warnedNames.has(name)) {
-          warnedNames.add(name);
-          console.warn(`@zaisma/net: ${changesName}.${name} was ${JSON.stringify(given)}, which isn't ${describe(field)}; it's held to what the field can be. (Said once.)`);
+      for (const [field, given] of givenFields(changes)) {
+        if (!fits(field, given) && !warnedKeys.has(field.key)) {
+          warnedKeys.add(field.key);
+          console.warn(`@zaisma/net: ${changesName}.${field.key} was ${JSON.stringify(given)}${ownerText ? ` for ${ownerText}` : ""}, which isn't ${describe(field)}: ${placeOf(field)} of ${what}. It's held to what the field can be. (Said once.)`);
         }
-        heldChanges[name] = settle(field, given);
+        putValue(field, heldChanges, settle(field, given));
       }
       return heldChanges;
+    },
+    /** A value's changes laid over a whole value: groups copy by copy, field by field. */
+    merged(whole, changes) {
+      const next = settledValue(whole);
+      for (const [field, given] of givenFields(changes)) putValue(field, next, given);
+      return next;
     },
     /** A value (settled first) as whole numbers, written into slots from firstIndex on. */
     toSlots(given, slots, firstIndex = 0) {
       const source = isPlainObject(given) ? given : {};
-      for (const field of shapeFields) fieldToSlots(field, settle(field, source[field.name]), slots, firstIndex);
+      for (const field of shapeFields) fieldToSlots(field, settle(field, valueOf(field, source)), slots, firstIndex);
       return slots;
     },
-    /** The value its whole numbers stand for. */
-    fromSlots(slots, firstIndex = 0) {
-      const shapedValue = {};
-      for (const field of shapeFields) shapedValue[field.name] = fieldFromSlots(field, slots, firstIndex);
+    /** The value its whole numbers stand for. With into, that value is filled again instead of a new one made: whoever reads it mustn't keep it. */
+    fromSlots(slots, firstIndex = 0, into = null) {
+      const shapedValue = into ?? blankValue();
+      for (const field of shapeFields) {
+        const fieldValue = fieldFromSlots(field, slots, firstIndex);
+        if (field.groupName === null) shapedValue[field.name] = fieldValue;
+        else putValue(field, shapedValue, fieldValue);
+      }
       return shapedValue;
     },
     /** A value as it is after its trip: settled and on the shape's steps. */
     onSteps(given) {
       return shape.fromSlots(shape.toSlots(given, new Int32Array(slotCount)));
     },
-    /** Writes a value's whole numbers whole. */
-    writeWhole(writer, slots, firstIndex = 0) {
+    /** Whether two values' fields everyone gets (audience "all") have the same whole numbers. */
+    isPublicSame(firstSlots, firstIndex, secondSlots, secondIndex) {
+      for (const field of shapeFields) if (field.audience === "all" && isFieldChanged(field, firstSlots, firstIndex + field.firstSlotIndex, secondSlots, secondIndex + field.firstSlotIndex)) return false;
+      return true;
+    },
+    /** Writes a value's whole numbers whole. A view that isn't the thing's own player's (isOwnerView false) is sent only the fields everyone gets. */
+    writeWhole(writer, slots, firstIndex = 0, isOwnerView = true) {
       for (const field of shapeFields) {
+        if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
         if (field.valueKind === "rotation") {
           writer.bits(slots[slotIndex], 2);
@@ -379,27 +540,59 @@ export function defineShape(fields, { what, isPressAllowed }) {
         } else writer.bits(slots[slotIndex], field.bitCount);
       }
     },
-    /** Reads what writeWhole wrote, held within what each field can be. */
-    readWhole(reader, slots, firstIndex = 0) {
+    /** Reads what writeWhole wrote, held within what each field can be; a field not sent to this view is its default. */
+    readWhole(reader, slots, firstIndex = 0, isOwnerView = true) {
       for (const field of shapeFields) {
         const slotIndex = firstIndex + field.firstSlotIndex;
+        if (!isSentTo(field, isOwnerView)) {
+          for (let offsetIndex = 0; offsetIndex < field.slotCount; offsetIndex += 1) slots[slotIndex + offsetIndex] = defaultSlots[field.firstSlotIndex + offsetIndex];
+          continue;
+        }
         if (field.valueKind === "rotation") {
           slots[slotIndex] = reader.bits(2);
           for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = heldSlot(field, offsetIndex, reader.bits(field.bitCount));
         } else slots[slotIndex] = heldSlot(field, 0, reader.bits(field.bitCount));
       }
     },
-    /** Writes only what changed since base: a value the reader is known to have. */
-    writeChanges(writer, slots, firstIndex, baseSlots, baseFirstIndex) {
+    /**
+     * Writes only what changed since base: a value the reader is known to have. Field by field (a bit for each that
+     * didn't change), or, when few of many changed, as a list of the ones that did: whichever is shorter.
+     */
+    writeChanges(writer, slots, firstIndex, baseSlots, baseFirstIndex, isOwnerView = true) {
+      let changedCount = 0;
+      const sentFieldCount = isOwnerView ? shapeFields.length : publicFieldCount;
+      for (const field of shapeFields) if (isSentTo(field, isOwnerView) && isFieldChanged(field, slots, firstIndex + field.firstSlotIndex, baseSlots, baseFirstIndex + field.firstSlotIndex)) changedCount += 1;
+      // A list costs about ten bits a changed field, a field by field pass a bit for each field that didn't.
+      const isListed = 5 + changedCount * 10 < sentFieldCount;
+      writer.flag(isListed);
+      if (isListed) {
+        writer.smallCount(changedCount);
+        let previousFieldIndex = -1;
+        for (const field of shapeFields) {
+          if (!isSentTo(field, isOwnerView)) continue;
+          const slotIndex = firstIndex + field.firstSlotIndex;
+          const baseIndex = baseFirstIndex + field.firstSlotIndex;
+          if (!isFieldChanged(field, slots, slotIndex, baseSlots, baseIndex)) continue;
+          writer.smallCount(field.fieldIndex - previousFieldIndex - 1);
+          previousFieldIndex = field.fieldIndex;
+          if (field.bitCount === 1) writer.bits(slots[slotIndex], 1);
+          else if (field.slotCount === 1) writeChangedSlot(writer, field, slots[slotIndex], baseSlots[baseIndex]);
+          else {
+            writer.bits(slots[slotIndex], 2);
+            for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) writeSlotChange(writer, field, slots[slotIndex + offsetIndex], baseSlots[baseIndex + offsetIndex]);
+          }
+        }
+        return;
+      }
       for (const field of shapeFields) {
+        if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
         const baseIndex = baseFirstIndex + field.firstSlotIndex;
         if (field.slotCount === 1) {
           writeSlotChange(writer, field, slots[slotIndex], baseSlots[baseIndex]);
           continue;
         }
-        let isChanged = false;
-        for (let offsetIndex = 0; offsetIndex < 4; offsetIndex += 1) if (slots[slotIndex + offsetIndex] !== baseSlots[baseIndex + offsetIndex]) isChanged = true;
+        const isChanged = isFieldChanged(field, slots, slotIndex, baseSlots, baseIndex);
         writer.flag(isChanged);
         if (!isChanged) continue;
         writer.bits(slots[slotIndex], 2);
@@ -408,23 +601,47 @@ export function defineShape(fields, { what, isPressAllowed }) {
     },
     /**
      * Reads what writeChanges wrote on top of base. Without base (baseSlots null: this side never got it) it
-     * still reads past the changes, so what follows them can be read, and answers false.
+     * still reads past the changes, so what follows them can be read, and answers false. A field not sent to this
+     * view keeps base's value (its default, since it's never been sent).
      */
-    readChanges(reader, slots, firstIndex, baseSlots, baseFirstIndex) {
+    readChanges(reader, slots, firstIndex, baseSlots, baseFirstIndex, isOwnerView = true) {
+      const baseAt = (field, offsetIndex) => (baseSlots ? baseSlots[baseFirstIndex + field.firstSlotIndex + offsetIndex] : defaultSlots[field.firstSlotIndex + offsetIndex]);
+      // Everything starts as base; what's read changes it.
+      for (const field of shapeFields) for (let offsetIndex = 0; offsetIndex < field.slotCount; offsetIndex += 1) slots[firstIndex + field.firstSlotIndex + offsetIndex] = baseAt(field, offsetIndex);
+      if (reader.flag()) {
+        const changedCount = reader.smallCount();
+        if (changedCount > shapeFields.length) {
+          reader.fail();
+          return false;
+        }
+        let fieldIndex = -1;
+        for (let changedIndex = 0; changedIndex < changedCount; changedIndex += 1) {
+          fieldIndex += reader.smallCount() + 1;
+          const field = shapeFields[fieldIndex];
+          if (!field || !isSentTo(field, isOwnerView)) {
+            reader.fail();
+            return false;
+          }
+          const slotIndex = firstIndex + field.firstSlotIndex;
+          if (field.bitCount === 1) slots[slotIndex] = reader.bits(1);
+          else if (field.slotCount === 1) slots[slotIndex] = heldSlot(field, 0, readChangedSlot(reader, field, baseAt(field, 0)));
+          else {
+            slots[slotIndex] = reader.bits(2);
+            for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = heldSlot(field, offsetIndex, readSlotChange(reader, field, baseAt(field, offsetIndex)));
+          }
+        }
+        return baseSlots !== null;
+      }
       for (const field of shapeFields) {
+        if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
-        const baseIndex = baseFirstIndex + field.firstSlotIndex;
-        const baseAt = (offsetIndex) => (baseSlots ? baseSlots[baseIndex + offsetIndex] : 0);
         if (field.slotCount === 1) {
-          slots[slotIndex] = heldSlot(field, 0, readSlotChange(reader, field, baseAt(0)));
+          slots[slotIndex] = heldSlot(field, 0, readSlotChange(reader, field, baseAt(field, 0)));
           continue;
         }
-        if (!reader.flag()) {
-          for (let offsetIndex = 0; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = baseAt(offsetIndex);
-          continue;
-        }
+        if (!reader.flag()) continue;
         slots[slotIndex] = reader.bits(2);
-        for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = heldSlot(field, offsetIndex, readSlotChange(reader, field, baseAt(offsetIndex)));
+        for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = heldSlot(field, offsetIndex, readSlotChange(reader, field, baseAt(field, offsetIndex)));
       }
       return baseSlots !== null;
     },
@@ -474,36 +691,41 @@ export function defineShape(fields, { what, isPressAllowed }) {
      * numbers, choices and yes-or-no fields stay at earlier until later is reached.
      */
     blend(earlier, later, fractionNumber) {
-      const blendedValue = {};
+      const blendedValue = blankValue();
       for (const field of shapeFields) {
-        const from = earlier[field.name];
-        const to = later[field.name];
-        if (field.valueKind === "number") blendedValue[field.name] = Math.min(Math.max(from + (to - from) * fractionNumber, field.minimumNumber), field.maximumNumber);
-        else if (field.valueKind === "angle") blendedValue[field.name] = wrapAngle(from + wrapAngle(to - from) * fractionNumber);
-        else if (field.valueKind === "rotation") blendedValue[field.name] = blendRotations(from, to, fractionNumber);
-        else blendedValue[field.name] = fractionNumber >= 1 ? to : from;
+        const from = valueOf(field, earlier);
+        const to = valueOf(field, later);
+        let blended;
+        if (field.valueKind === "number") blended = Math.min(Math.max(from + (to - from) * fractionNumber, field.minimumNumber), field.maximumNumber);
+        else if (field.valueKind === "angle") blended = wrapAngle(from + wrapAngle(to - from) * fractionNumber);
+        else if (field.valueKind === "rotation") blended = blendRotations(from, to, fractionNumber);
+        else blended = fractionNumber >= 1 ? to : from;
+        putValue(field, blendedValue, blended);
       }
       return blendedValue;
     },
-    /** How far apart two values are in the fields that ease: from minus to (for a rotation, what turns to into from). */
+    /** How far apart two values are in the fields that ease: from minus to (for a rotation, what turns to into from), by each field's key. */
     difference(from, to) {
       const offset = {};
       for (const field of easedFields) {
-        if (field.valueKind === "number") offset[field.name] = from[field.name] - to[field.name];
-        else if (field.valueKind === "angle") offset[field.name] = wrapAngle(from[field.name] - to[field.name]);
-        else offset[field.name] = multiplyRotations(from[field.name], invertedRotation(to[field.name]));
+        const fromValue = valueOf(field, from);
+        const toValue = valueOf(field, to);
+        if (field.valueKind === "number") offset[field.key] = fromValue - toValue;
+        else if (field.valueKind === "angle") offset[field.key] = wrapAngle(fromValue - toValue);
+        else offset[field.key] = multiplyRotations(fromValue, invertedRotation(toValue));
       }
       return offset;
     },
     /** A value moved by an offset (a difference, or a fading correction), kept in range. */
     moved(shapedValue, offset) {
-      const moved = { ...shapedValue };
+      const moved = shape.merged(shapedValue, {});
       for (const field of easedFields) {
-        const by = offset[field.name];
+        const by = offsetOf(field, offset);
         if (!by) continue;
-        if (field.valueKind === "number") moved[field.name] = Math.min(Math.max(shapedValue[field.name] + by, field.minimumNumber), field.maximumNumber);
-        else if (field.valueKind === "angle") moved[field.name] = wrapAngle(shapedValue[field.name] + by);
-        else moved[field.name] = normalizedRotation(multiplyRotations(by, shapedValue[field.name]));
+        const atValue = valueOf(field, shapedValue);
+        if (field.valueKind === "number") putValue(field, moved, Math.min(Math.max(atValue + by, field.minimumNumber), field.maximumNumber));
+        else if (field.valueKind === "angle") putValue(field, moved, wrapAngle(atValue + by));
+        else putValue(field, moved, normalizedRotation(multiplyRotations(by, atValue)));
       }
       return moved;
     },
@@ -512,11 +734,11 @@ export function defineShape(fields, { what, isPressAllowed }) {
       const sum = {};
       for (const field of easedFields) {
         if (field.valueKind === "rotation") {
-          const total = normalizedRotation(multiplyRotations(first[field.name] ?? IDENTITY_ROTATION, second[field.name] ?? IDENTITY_ROTATION));
-          sum[field.name] = field.snapAboveNumber !== null && rotationAngleRad(total) > field.snapAboveNumber ? { ...IDENTITY_ROTATION } : total;
+          const total = normalizedRotation(multiplyRotations(first[field.key] ?? IDENTITY_ROTATION, second[field.key] ?? IDENTITY_ROTATION));
+          sum[field.key] = field.snapAboveNumber !== null && rotationAngleRad(total) > field.snapAboveNumber ? { ...IDENTITY_ROTATION } : total;
         } else {
-          const totalNumber = (first[field.name] ?? 0) + (second[field.name] ?? 0);
-          sum[field.name] = field.snapAboveNumber !== null && Math.abs(totalNumber) > field.snapAboveNumber ? 0 : totalNumber;
+          const totalNumber = (first[field.key] ?? 0) + (second[field.key] ?? 0);
+          sum[field.key] = field.snapAboveNumber !== null && Math.abs(totalNumber) > field.snapAboveNumber ? 0 : totalNumber;
         }
       }
       return sum;
@@ -525,17 +747,17 @@ export function defineShape(fields, { what, isPressAllowed }) {
     scaleOffset(offset, keptFractionNumber) {
       const scaled = {};
       for (const field of easedFields) {
-        const by = offset[field.name];
+        const by = offset[field.key];
         if (by === undefined) continue;
-        if (field.valueKind === "rotation") scaled[field.name] = rotationAngleRad(by) * Math.abs(keptFractionNumber) < 1e-4 ? { ...IDENTITY_ROTATION } : blendRotations(IDENTITY_ROTATION, by, keptFractionNumber);
-        else scaled[field.name] = Math.abs(by * keptFractionNumber) < (field.valueKind === "angle" ? RADIAN_COUNT_PER_TURN / ANGLE_STEP_COUNT : (field.stepSizeNumber ?? 2e-6)) / 2 ? 0 : by * keptFractionNumber;
+        if (field.valueKind === "rotation") scaled[field.key] = rotationAngleRad(by) * Math.abs(keptFractionNumber) < 1e-4 ? { ...IDENTITY_ROTATION } : blendRotations(IDENTITY_ROTATION, by, keptFractionNumber);
+        else scaled[field.key] = Math.abs(by * keptFractionNumber) < (field.valueKind === "angle" ? RADIAN_COUNT_PER_TURN / ANGLE_STEP_COUNT : (field.stepSizeNumber ?? 2e-6)) / 2 ? 0 : by * keptFractionNumber;
       }
       return scaled;
     },
     /** Whether an offset moves anything. */
     isOffsetZero(offset) {
       for (const field of easedFields) {
-        const by = offset[field.name];
+        const by = offset[field.key];
         if (by === undefined) continue;
         if (field.valueKind === "rotation" ? rotationAngleRad(by) > 1e-5 : by !== 0) return false;
       }
@@ -545,12 +767,23 @@ export function defineShape(fields, { what, isPressAllowed }) {
     offsetSizeNumber(offset) {
       let largestNumber = 0;
       for (const field of easedFields) {
-        const by = offset[field.name];
+        const by = offset[field.key];
         if (by === undefined) continue;
         largestNumber = Math.max(largestNumber, field.valueKind === "rotation" ? rotationAngleRad(by) : Math.abs(by));
       }
       return largestNumber;
     },
+    /**
+     * An input while a player's inputs have stopped coming: every field at its default, but those whose idleMode is
+     * "hold", which keep what heldSlots last said.
+     */
+    idleFrom(heldSlots, firstIndex = 0) {
+      const idle = shape.defaults();
+      for (const field of holdFields) putValue(field, idle, fieldFromSlots(field, heldSlots, firstIndex));
+      return idle;
+    },
+    /** Whether any input field holds while inputs stop. */
+    hasHoldFields: holdFields.length > 0,
   };
   return shape;
 }

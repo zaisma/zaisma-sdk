@@ -8,7 +8,7 @@
  *
  *   import { createBody } from "./pieces/@zaisma/body/index.js";
  *
- *   const body = await createBody({ settings: { faceName: "face_05", hairColor: "#7a3b23" } });
+ *   const body = await createBody({ settings: { eyesName: "eyes_05", mouthName: "mouth_12", hairColor: "#7a3b23" } });
  *   scene.add(body.object);
  *   // each frame: how the character is moving, as the game knows it
  *   body.playMovement({ speedMPerSec, isOnGround, riseSpeedMPerSec });
@@ -21,7 +21,8 @@
  * The character standard (standard.js, re-exported here): the body's regions, the shells round it, its landmarks and
  * its body shapes, and the calls that fit a part to them. See standard.d.ts.
  *
- * Settings (piece.json): skinColor, hairColor, faceName ("none", "face_01" to "face_16"), facePopPct,
+ * Settings (piece.json): skinColor, hairColor, faceName ("eyes_and_mouth", "none", "face_01" to "face_16"), eyesName
+ * ("eyes_01" to "eyes_16"), mouthName ("mouth_01" to "mouth_16"), facePopPct,
  * shapeTallPct, shapeSmallPct, shapeBulkyPct, shapeSlimPct, shapeBigHeadPct (0 to 100 each), crossFadeDurationSec,
  * shadowsEnabled. Hooks: animationStarted(name), animationFinished(name).
  *
@@ -45,10 +46,14 @@ export type Picture = string | CanvasImageSource;
 export interface BodySettings {
   /** The skin's colour, "#rrggbb". The body's own shading stays; clothes painted on it don't change. Default: the body's own, STANDARD.skin_color. */
   skinColor: string;
-  /** The colour of the hair, and of any part that takes the hair's colour. Default "#231c1a". */
+  /** The colour of the hair, and of any part that takes the hair's colour. Default: the look's hairstyle's colour. */
   hairColor: string;
-  /** Which of the body's faces is laid on the head, or "none". Default "face_01". */
+  /** Which face is laid on the head: "eyes_and_mouth" (the default) for eyesName with mouthName, a named face ("face_05" is eyes_05 with mouth_05), or "none". */
   faceName: string;
+  /** The eyes set the face wears with faceName "eyes_and_mouth": "eyes_01" to "eyes_16". */
+  eyesName: string;
+  /** The mouth the face wears with faceName "eyes_and_mouth": "mouth_01" to "mouth_16". */
+  mouthName: string;
   /** How much of the face stays as bright as drawn whatever the light: 0 is lit like the skin, 100 never shaded. Default 35. */
   facePopPct: number;
   /** How much of each body shape the body takes, 0 to 100. Default 0. Shapes add up. */

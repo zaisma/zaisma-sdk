@@ -9,7 +9,7 @@ npx @zaisma/cli pieces add @zaisma/body
 ```js
 import { createBody } from "./pieces/@zaisma/body/index.js";
 
-const body = await createBody({ settings: { faceName: "face_05", hairColor: "#7a3b23" } });
+const body = await createBody({ settings: { eyesName: "eyes_05", mouthName: "mouth_12", hairColor: "#7a3b23" } });
 scene.add(body.object);
 
 // each frame: how the character is moving, as your game knows it

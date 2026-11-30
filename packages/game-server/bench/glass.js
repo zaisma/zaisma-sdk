@@ -6323,6 +6323,10 @@ var ERROR_CODES = {
   game_not_private: { httpStatus: 409, meaning: "Only a private or draft game takes invites: a listed or unlisted one opens to everyone already.", fix: "Make the game private with update_game (visibility private) first, or share its page_url.", messageForPeople: "Only a private or draft game takes invites. Make it private first." },
   too_many_game_invites: { httpStatus: 403, meaning: "The game has 200 invited accounts already.", fix: "Remove an invite you don't need with remove_game_invite first, or make tester links for groups (add_tester_link).", messageForPeople: "The game has 200 invited players, the most it can have. Remove one to invite another." },
   no_game_invite: { httpStatus: 404, meaning: "The game has no invite with that ID.", fix: "Call get_game for the game's game_invites with their IDs, then call again with one of them.", messageForPeople: "That invite is gone. Reload the page." },
+  game_not_new_for_jam: { httpStatus: 409, meaning: "The game went live before this week's jam opened; entries are new games.", fix: "Make a new game of the jam's kind (get_jams) and enter that one with enter_jam.", messageForPeople: "This game came out before this week's jam opened. Jam entries are new games." },
+  game_in_other_jam: { httpStatus: 409, meaning: "The game is already another jam's entry; a game enters one jam.", fix: "Make a new game for this week's jam (get_jams) and enter that one.", messageForPeople: "This game is already in an earlier jam. A game enters one jam." },
+  no_jam_entry: { httpStatus: 404, meaning: "The game isn't entered in a jam.", fix: "Call enter_jam to enter it in this week's jam.", messageForPeople: "This game isn't in a jam." },
+  jam_entries_closed: { httpStatus: 409, meaning: "The jam's make week has ended, so its entries stay as they are.", fix: "Nothing to do: the entry is part of the jam's record.", messageForPeople: "This jam's entries are closed, so the game stays in it." },
   cannot_invite_self: { httpStatus: 400, meaning: "The game's own developer can't be invited: they open it already.", fix: "Invite another player's username.", messageForPeople: "You open your own game already. Invite someone else." },
   // Sign in with Zaisma
   bad_redirect_urls: { httpStatus: 400, meaning: "redirect_urls isn't a list of 1 to 10 https URLs (http only for localhost) without #fragments.", fix: "Give redirect_urls as 1 to 10 https addresses without #fragments, or http only for localhost.", messageForPeople: "A sign-in app has 1 to 10 return addresses, each https (http only for localhost) and without a # part." },
@@ -6592,6 +6596,7 @@ var ADMIN_ERROR_CODES = {
   bad_text: { httpStatus: 400, meaning: "text isn't 1 to 200 characters of one or two plain sentences: no markup, links or line breaks.", messageForPeople: "Text is 1 to 200 characters of one or two plain sentences, with no links or line breaks." },
   bad_link_url: { httpStatus: 400, meaning: "link_url isn't an https address or a path on zaisma.com starting with /.", messageForPeople: "A link is an https address or a zaisma.com path starting with /." },
   bad_link_label: { httpStatus: 400, meaning: "link_label isn't 1 to 20 characters.", messageForPeople: "A link's words are 1 to 20 characters." },
+  bad_event_summary: { httpStatus: 400, meaning: "summary isn't 1 to 240 characters.", messageForPeople: "An event's line is 1 to 240 characters." },
   // Page speed
   speed_not_set_up: { httpStatus: 503, meaning: "The site has no CLOUDFLARE_ACCOUNT_ID and ANALYTICS_API_TOKEN to read real visits' speed with.", messageForPeople: "Page speed isn't set up." },
   speed_unreadable: { httpStatus: 502, meaning: "Analytics Engine didn't answer the speed query.", messageForPeople: "Page speed couldn't be read. Try again in a minute." }
@@ -7947,6 +7952,9 @@ async function deleteAccount(database, id) {
     database.prepare("DELETE FROM friend_requests WHERE sender_account_id = ? OR recipient_account_id = ?").bind(id, id),
     database.prepare("DELETE FROM room_invites WHERE sender_account_id = ? OR recipient_account_id = ?").bind(id, id),
     database.prepare("DELETE FROM game_invites WHERE account_id = ?").bind(id),
+    // A jam's record keeps its entries and winners, no longer saying whose they were.
+    database.prepare("UPDATE jam_entries SET account_id = NULL WHERE account_id = ?").bind(id),
+    database.prepare("UPDATE jam_winners SET account_id = NULL WHERE account_id = ?").bind(id),
     database.prepare("DELETE FROM room_visits WHERE player_id = (SELECT player_id FROM accounts WHERE id = ?)").bind(id),
     // Their blocks, both the ones they made and the ones of them.
     database.prepare("DELETE FROM blocks WHERE account_id = ? OR blocked_account_id = ?").bind(id, id),
@@ -8269,6 +8277,8 @@ var SECURITY_EVENT_DESCRIPTIONS = {
   tester_link_changed: "Changed a tester link",
   tester_link_removed: "Turned off a tester link",
   game_invite_added: "Invited a player",
+  jam_entered: "Entered a game in the weekly jam",
+  jam_left: "Took a game out of the weekly jam",
   game_invite_removed: "Removed an invite",
   secret_set: "Set a secret",
   ticket_secret_made: "Made a new ticket secret",
@@ -11053,9 +11063,9 @@ var LIGHT_GLASS = `color-scheme: light;
   /* A file drop's dashed outline, waiting for a file. */
   --drop-dash: rgba(20, 23, 28, 0.3);
   --rail-line: rgba(20, 23, 28, 0.2); --rail-thumb: rgba(24, 28, 36, 0.55); --rail-edge: rgba(255, 255, 255, 0.55); --rail-mark: rgba(20, 23, 28, 0.45); --rail-etch: rgba(255, 255, 255, 0.95); --rail-etch-shade: rgba(20, 30, 50, 0.22);
-  --edge-inner: rgba(255, 255, 255, 0.9); --edge-bevel: 0.4; --edge-rim: 1; --edge-fringe: 0.25;
-  --edge-lit: rgba(236, 240, 246, 1); --edge-shade: rgba(146, 154, 168, 0.6); --edge-corner: rgba(188, 196, 208, 0.75);
-  --edge-spec: rgba(255, 255, 255, 1); --edge-dense: rgba(120, 130, 146, 0.03); --edge-caustic: rgba(255, 252, 244, 0.95);
+  --edge-inner: rgba(255, 255, 255, 0.7); --edge-bevel: 0.22; --edge-rim: 0.7; --edge-fringe: 0.12;
+  --edge-lit: rgba(236, 240, 246, 0.9); --edge-shade: rgba(146, 154, 168, 0.4); --edge-corner: rgba(188, 196, 208, 0.55);
+  --edge-spec: rgba(255, 255, 255, 0.85); --edge-dense: rgba(120, 130, 146, 0.02); --edge-caustic: rgba(255, 252, 244, 0.55);
   /* A step of thicker glass on a thinner sheet (a tray's head): its lip lit along the top, its shade on the thin glass below. */
   --step-lip: rgba(255, 255, 255, 0.95); --step-cast: 0 2px 0 rgba(255, 255, 255, 0.28), 0 9px 10px -7px rgba(20, 30, 50, 0.3);
   /* A warning and a field marked wrong: amber, a yellower hue than the runner's orange, so it never reads as something to press or as focus. */
@@ -11065,7 +11075,9 @@ var LIGHT_GLASS = `color-scheme: light;
   --thick-edge-light: rgb(112, 156, 240); --thick-edge-flood: rgba(112, 156, 240, 0.62); --thick-edge-flood-far: rgba(112, 156, 240, 0.24); --thick-edge-wake: rgba(112, 156, 240, 0.8);
   --raise-top: rgba(255, 255, 255, 0.95); --raise-left: rgba(255, 255, 255, 0.6); --raise-right: rgba(96, 108, 128, 0.22); --raise-bottom: rgba(70, 82, 104, 0.34);
   --carve-rim: transparent; --carve-top: rgba(60, 72, 94, 0.3); --carve-left: rgba(60, 72, 94, 0.2); --carve-right: rgba(255, 255, 255, 0.55); --carve-bottom: rgba(255, 255, 255, 0.9);
-  --backdrop-base: #BACEE6; --backdrop-a: #DCE6F2; --backdrop-b: #9DB0CA; --backdrop-c: #9CBEE4;`;
+  --backdrop-base: #9CC6F1; --backdrop-a: #FFFFFF; --backdrop-b: #FFB04D; --backdrop-c: #5D9FE6;
+  /* Zaisma's own sky (the sign-in page's, without its kingdom): bright blue above, a band of white haze, the sun low on the right. */
+  --sky: radial-gradient(38% 34% at 94% 102%, rgba(255, 176, 77, 0.85), rgba(255, 176, 77, 0) 70%), radial-gradient(20% 18% at 90% 98%, rgba(255, 241, 214, 0.9), rgba(255, 241, 214, 0) 70%), radial-gradient(85% 22% at 38% 52%, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0) 70%), linear-gradient(180deg, #5D9FE6 0%, #9CC6F1 45%, #E6EEF7 100%);`;
 var SMOKED_GLASS = `color-scheme: dark;
   --glass-ground: #121110;
   --backdrop-ink: #F7F9FC; --ink: #F7F9FC; --ink-2: rgba(247, 249, 252, 0.86); --muted: rgba(247, 249, 252, 0.7); --line: rgba(255, 255, 255, 0.2);
@@ -11102,7 +11114,7 @@ var SMOKED_GLASS = `color-scheme: dark;
   /* A light rim on dark glass stands out far more than on light glass, so smoked glass draws it fainter than light glass's. It has no caustics:
      on light glass they're light on light and only round the edge off, but on dark glass they read as a glow fanning in from the rim, which
      blurs the pane's edge against what sits near it. Smoked glass keeps to the edge, as narrow and clean as light glass's. */
-  --edge-inner: rgba(255, 255, 255, 0.22); --edge-bevel: 0.18; --edge-rim: 0.5; --edge-fringe: 0.15;
+  --edge-inner: rgba(255, 255, 255, 0.16); --edge-bevel: 0.1; --edge-rim: 0.36; --edge-fringe: 0.08;
   --edge-lit: rgba(220, 228, 242, 0.68); --edge-shade: rgba(140, 152, 176, 0.12); --edge-corner: rgba(196, 206, 224, 0.34);
   --edge-spec: rgba(255, 255, 255, 0.52); --edge-dense: rgba(255, 255, 255, 0.015); --edge-caustic: transparent;
   --step-lip: rgba(220, 228, 242, 0.42); --step-cast: 0 2px 0 rgba(220, 228, 242, 0.08), 0 9px 10px -7px rgba(0, 0, 0, 0.55);
@@ -11112,7 +11124,9 @@ var SMOKED_GLASS = `color-scheme: dark;
   --thick-edge-light: rgba(214, 228, 255, 0.9); --thick-edge-flood: rgba(206, 222, 255, 0.4); --thick-edge-flood-far: rgba(206, 222, 255, 0.14); --thick-edge-wake: rgba(206, 222, 255, 0.35);
   --raise-top: rgba(255, 255, 255, 0.42); --raise-left: rgba(255, 255, 255, 0.22); --raise-right: rgba(0, 0, 0, 0.3); --raise-bottom: rgba(0, 0, 0, 0.5);
   --carve-rim: rgba(255, 255, 255, 0.16); --carve-top: rgba(0, 0, 0, 0.5); --carve-left: rgba(0, 0, 0, 0.32); --carve-right: rgba(255, 255, 255, 0.1); --carve-bottom: rgba(255, 255, 255, 0.2);
-  --backdrop-base: #0D1622; --backdrop-a: #16263A; --backdrop-b: #05080D; --backdrop-c: #0A1222;`;
+  --backdrop-base: #0C0D12; --backdrop-a: #1D2F57; --backdrop-b: #C8620E; --backdrop-c: #121A2E;
+  /* The same sky at night: near-black, deep blue above, orange embers glowing low. */
+  --sky: radial-gradient(42% 34% at 96% 106%, rgba(200, 98, 14, 0.6), rgba(200, 98, 14, 0) 70%), radial-gradient(28% 22% at 14% 106%, rgba(122, 58, 8, 0.5), rgba(122, 58, 8, 0) 70%), radial-gradient(70% 30% at 20% 0%, rgba(29, 47, 87, 0.7), rgba(29, 47, 87, 0) 70%), linear-gradient(180deg, #121A2E 0%, #0C0D12 60%, #08080A 100%);`;
 var WORDS_HOLDERS = [".glass-pane > .pane-in", ".floating-pane > .floating-body", ".sheet-in", ".playing-card-in", ".tray"];
 var WORDS_SURFACES = [".glass-pane > .pane-in", ".sheet-in", ".playing-card-in", ".banner"];
 var BARE_GROUPS = [".person"];
@@ -11846,7 +11860,12 @@ var LEAD_AND_SIDE_STYLES = `
 @container lead-and-side (min-width: 27.5rem) { .lead-and-side-in { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container lead-and-side (min-width: 50rem) {
   .lead-and-side-in { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  .lead-and-side-side .layout-grid.item-cover.is-one-line { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .lead-and-side:not(.is-even) .lead-and-side-side .layout-grid.item-cover.is-one-line { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+}
+/* Even, a one-line grid with a wide lead in the side shows its lead across the whole side and the rest two across under it (the home's What's on beside Jump back in). */
+@container lead-and-side (min-width: 27.5rem) {
+  .lead-and-side.is-even .lead-and-side-side .layout-grid.item-cover.is-one-line.is-lead-wide { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lead-and-side.is-even .lead-and-side-side .layout-grid.item-cover.is-one-line.is-lead-wide > :first-child { grid-column: 1 / -1; }
 }
 /* Even: half and half, centered on each other, with a pane's room between them; the side first takes the start. Under 40rem they stack, the lead first. */
 .lead-and-side.is-even > .lead-and-side-in { align-items: center; grid-template-columns: minmax(0, 1fr); column-gap: var(--pad-pane); }
@@ -14799,8 +14818,9 @@ var GLASS_SCRIPT = `/* glass */(function () {
     function drawEdge() {
       var size = sizeOf(el), w = size[0], h = size[1];
       if (!w || !h) return;
-      // Any size: a small slab gets smaller cuts and a narrower bevel, so the rim never crowds what's in it.
-      var short = Math.min(w, h), band = Number(el.getAttribute("data-glass-band")) || Math.max(2, Math.min(4, short * 0.04)), at, lights;
+      // Any size: a small slab gets smaller cuts and a narrower bevel, so the rim never crowds what's in it; thinner than it was, so small parts
+      // never look thick (Julius, Nov 30, 2026).
+      var short = Math.min(w, h), band = Number(el.getAttribute("data-glass-band")) || Math.max(1.5, Math.min(3, short * 0.025)), at, lights;
       if (!parts) build();
       if (isControl) {
         var shape = distinct(controlOutline(el, w, h)), key = w + "x" + h + ":" + pointList(shape);
@@ -16146,6 +16166,7 @@ component({
 function backdrop(options = {}) {
   if (options.standInSlug && !STAND_IN_BACKGROUNDS.some((background) => background.slug === options.standInSlug)) throw new Error(`No stand-in background is called ${options.standInSlug}`);
   const isOwn = !options.isScene && !options.fragmentShader && !options.standInSlug, framed = options.isFramed ? " is-framed" : "";
+  if (isOwn) return html`<div class="backdrop is-sky${framed}" aria-hidden="true"></div>`;
   return html`${isOwn ? html`<div class="backdrop backdrop-placeholder is-own${framed}" aria-hidden="true"></div>` : ""}<canvas class="backdrop${isOwn ? " is-own" : ""}${framed}" data-backdrop="${options.isScene ? "scene" : "shader"}"${options.fragmentShader ? html` data-backdrop-shader="${options.fragmentShader}"` : ""}${options.standInSlug ? html` data-backdrop-stand-in="${options.standInSlug}"` : ""}${options.isGlassAdaptive ? raw(" data-adapts-glass") : ""} aria-hidden="true"></canvas>`;
 }
 var backdropPlaceholder = (placeholderDataUrl2, shape) => {
@@ -16182,6 +16203,7 @@ component({
 .backdrop { --backdrop-bleed: 0px; position: fixed; inset: calc(-1 * var(--backdrop-bleed)) 0 auto 0; z-index: -1; display: block; border: 0; width: 100%; height: 100vh; height: calc(100lvh + 2 * var(--backdrop-bleed)); object-fit: cover; pointer-events: none; background: ${BACKDROP_STILL}; }
 @media (pointer: coarse), (max-width: 760px) { .backdrop { --backdrop-bleed: 100px; } }
 .backdrop.is-framed { --backdrop-bleed: 0px; position: absolute; inset: 0; height: 100%; }
+.backdrop.is-sky { background: var(--sky); }
 /* Zaisma's own: its placeholder under its canvas, which fades in once it has drawn. */
 .backdrop.is-own:not(.backdrop-placeholder) { background: none; opacity: 0; transition: opacity var(--motion-world) ease; }
 .backdrop.is-own.is-drawn { opacity: 1; }
@@ -16537,6 +16559,7 @@ var LIST = {
   // Places.
   home: { words: "Home", icon: "home" },
   browse: { words: "Browse", icon: "compass" },
+  jams: { words: "Jams", icon: "calendar" },
   yourGames: { words: "Your games", icon: "gamepad" },
   yourProfile: { words: "Your profile", icon: "person" },
   profile: { words: "Profile", icon: "person" },
@@ -20081,6 +20104,23 @@ component({
     { label: "Two goals, in a narrow pane: one under another", markup: glassPane({ paneWidth: "fit", body: stackOfOne(goals({ label: "What opens links to other sites", goals: [{ label: "Returning players", shownNumber: 37, goalNumber: 50 }, { label: "Days since your account was made", shownNumber: 30, goalNumber: 30 }] })) }) }
   ]
 });
+function badges(options) {
+  return html`<ul class="badges" aria-label="${options.label}">${options.badges.map((badge) => html`<li><a class="badge-link" href="${badge.href}">${tag(badge.words, "glass", { icon: "star" })}</a></li>`)}</ul>`;
+}
+component({
+  name: "Badges",
+  slug: "badges",
+  group: "data",
+  subgroup: "lists",
+  summary: "What a player or developer won on Zaisma, like a weekly jam's 1st place: a starred tag each, side by side, opening where it was won. Shown under who they are on their profile, and on a winning game's page.",
+  styles: `
+.badges { display: flex; flex-wrap: wrap; gap: var(--gap-words-words); margin: 0; padding: 0; list-style: none; }
+.badge-link { text-decoration: none; color: inherit; }
+.badge-link .tag svg { color: var(--run); }
+`,
+  render: badges,
+  examples: [{ label: "A developer who won two jams", markup: badges({ label: "Badges", badges: [{ words: "1st in Jam 1: Tycoon", href: "#jam-1" }, { words: "3rd in Jam 4: Simulator", href: "#jam-4" }] }) }]
+});
 
 // apps/site/src/components/fields.ts
 function cutField(options) {
@@ -23152,7 +23192,9 @@ var cardLabel = (options) => [
   options.facts.reasonText?.toLowerCase() ?? "",
   options.facts.priceText ?? "",
   options.facts.friends?.length ? `${options.facts.friends.map((friend) => friend.username).join(", ")} playing` : "",
-  options.facts.deviceNote ?? ""
+  options.facts.deviceNote ?? "",
+  options.facts.playerCount !== void 0 ? `${options.facts.playerCount.toLocaleString("en-US")} playing now` : "",
+  options.note?.words ?? ""
 ].filter(Boolean).join(", ");
 function gameCardInviteAnswer(nameMarkup, answer, menu = "") {
   return html`<div class="cover-meta">${nameMarkup}<form class="cover-answer" method="post" action="${answer.acceptAction}">${secondaryButton("Accept", { isTiny: true })}</form>${menu}</div>`;
@@ -23176,10 +23218,12 @@ function seeAllMarkup(options) {
 function gameCard(options) {
   if (options.seeAll) return seeAllMarkup({ href: options.href, gameCount: options.seeAll.gameCount, coverPictures: options.seeAll.coverPictures });
   if (options.isPoster && options.picture) return posterMarkup({ title: options.title, picture: options.picture, href: options.href, isEager: options.isEager, state: options.state });
+  const isArtAlone = options.isArtAlone ?? !(options.playHref || options.joinHref || options.inviteAnswer || options.menu || options.facts.whoCanPlay || options.facts.tagTone || options.isGone || options.isCurrent || options.isSquare);
+  options = { ...options, isArtAlone };
   const facts = options.facts, isNameTile = Boolean(options.isArtAlone) && options.picture === null, isPlaceholder = options.picture === null && !isNameTile;
   const hasTint = Boolean(options.tintColor && /^#[0-9a-fA-F]{6}$/.test(options.tintColor));
   const tint = hasTint ? html` style="--card-tint: ${options.tintColor}"` : "";
-  const className = ["cover", isPlaceholder ? "is-placeholder" : "", facts.deviceNote ? "is-other-device" : "", options.isGone ? "is-gone" : "", options.isSquare ? "is-square" : "", options.isArtAlone ? "is-art-alone" : "", isNameTile ? "is-name-tile" : "", hasTint ? "has-tint" : "", options.state ?? ""].filter(Boolean).join(" ");
+  const className = ["cover", isPlaceholder ? "is-placeholder" : "", facts.deviceNote ? "is-other-device" : "", options.isGone ? "is-gone" : "", options.isSquare ? "is-square" : "", options.isArtAlone ? "is-art-alone" : "", options.isArtAlone && options.note ? "has-note" : "", isNameTile ? "is-name-tile" : "", hasTint ? "has-tint" : "", options.state ?? ""].filter(Boolean).join(" ");
   const tagWords = options.isGone ? "Not available" : options.linkOutHost ? `Plays on ${options.linkOutHost}` : facts.tagWords;
   const tagAtEnd = options.linkOutHost && !options.isGone ? html`<span class="cover-link-out">${tag(options.linkOutHost.split(".").slice(-2).join("."), "plain", { icon: "out-of-page" })}</span>` : tagWords ? tag(tagWords, facts.tagTone ?? (/^(Updated|New)$/.test(tagWords) ? "new" : "plain")) : void 0;
   const nameWords = html`<span class="cover-name one-line">${options.title}</span>`;
@@ -23189,10 +23233,10 @@ function gameCard(options) {
   const art = isNameTile ? html`<span class="cover-tile-name"><span>${options.title}</span></span>` : isPlaceholder ? "" : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: options.isEager, hasHighPriority: options.hasHighPriority, ...CARD_ART_SIZES[options.artSize ?? "row"] })}</span>`;
   const playerCountMarkup = facts.playerCount !== void 0 && !options.isGone ? html`<span class="count">${icon("people")}<span>${facts.playerCount.toLocaleString("en-US")}<span class="sr"> playing now</span></span></span>` : "";
   const menu = options.menu ? html`<span class="cover-more">${tertiaryButton(action("more", `More for ${options.title}`), { type: "button", isLabelHidden: true, isTiny: true, controls: options.menu.id, isExpanded: false })}${dropdown({ id: options.menu.id, label: options.menu.label, head: options.isGone ? { title: options.title, note: "Not available right now" } : facts.reasonText ? { title: options.title, note: facts.reasonText } : void 0, items: options.menu.items })}</span>` : "";
-  const well2 = options.isGone || options.inviteAnswer ? html`<span class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square role="img" aria-label="${cardLabel(options)}">${CUT_LINE}${art}</span>` : html`<a class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}"${options.viewTransitionName ? html` data-cover-grow style="--cover-grow-name: ${options.viewTransitionName}"` : ""} aria-label="${cardLabel(options)}"${options.isArtAlone && !isNameTile ? html` title="${options.title}"` : ""}>${CUT_LINE}${art}${EDGE_LIGHT}</a>`;
+  const well2 = options.isGone || options.inviteAnswer ? html`<span class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square role="img" aria-label="${cardLabel(options)}">${CUT_LINE}${art}</span>` : html`<a class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}"${options.viewTransitionName ? html` data-cover-grow style="--cover-grow-name: ${options.viewTransitionName}"` : ""} aria-label="${cardLabel(options)}"${options.isArtAlone && !isNameTile ? html` title="${cardLabel(options)}"` : ""}>${CUT_LINE}${art}${options.isArtAlone && options.linkOutHost ? html`<span class="cover-leaves glass" aria-hidden="true">${icon("out-of-page")}</span>` : ""}${EDGE_LIGHT}</a>`;
   const line = options.inviteAnswer && !options.isGone ? gameCardInviteAnswer(nameMarkup, options.inviteAnswer, menu) : options.playHref && !options.linkOutHost ? gameCardActions(nameMarkup, options.playHref, options.href) : options.joinHref && !options.linkOutHost ? gameCardJoin(nameMarkup, options.joinHref, menu) : html`<div class="cover-meta">${nameMarkup}${endMarkup ?? playerCountMarkup}${menu}</div>`;
   const dataAttributeMarkup = options.dataAttributes ? html`${Object.entries(options.dataAttributes).map(([name, text4]) => html` data-${name}="${text4}"`)}` : "";
-  return html`<div class="${className} sleek-cast"${tint}${dataAttributeMarkup}${options.isCurrent ? raw(' aria-current="true"') : ""}><div class="cover-glass glass sleek" data-cut-line="0">${well2}${options.isArtAlone ? "" : html`<div class="cover-plate${options.menu ? " has-more" : ""}">${line}</div>`}</div></div>`;
+  return html`<div class="${className} sleek-cast"${tint}${dataAttributeMarkup}${options.isCurrent ? raw(' aria-current="true"') : ""}><div class="cover-glass glass sleek" data-cut-line="0">${well2}${options.isArtAlone ? options.note ? html`<div class="cover-plate is-note"><div class="cover-meta"><span class="cover-name-line">${options.note.friends?.length ? pictureRow(options.note.friends, "xs", { shownPictureCount: 2 }) : ""}<span class="cover-note one-line">${options.note.words}</span></span></div></div>` : "" : html`<div class="cover-plate${options.menu ? " has-more" : ""}">${line}</div>`}</div></div>`;
 }
 var PLACE_SCRIPT = `/* place */(function () {
   // Whether a pane opened from this button can ride the page as it scrolls: neither the button nor the pane sits in something fixed or
@@ -23646,6 +23690,13 @@ var COVER_STYLES = `
 .cover.is-square .cover-art { aspect-ratio: 1; }
 /* Art alone (isArtAlone): no line under the art. A game with no picture has its name where the art would be, in the middle, three lines at most. */
 .cover.is-art-alone > .cover-glass { grid-template-rows: 1fr; }
+/* A cover-only card with a note (the home's This week): the art, then one line under it on the glass saying why it's here. */
+.cover.is-art-alone.has-note > .cover-glass { grid-template-rows: 1fr auto; }
+.cover-note { font: var(--type-note); color: var(--ink); min-width: 0; }
+/* A game that plays on another site, as a cover alone: the leaving icon on a small piece of glass in its art's top corner, so it never passes for
+   a game that plays here (Julius, Nov 30, 2026); its site is in its label and on pointing at it. */
+.cover-leaves { position: absolute; top: var(--pad-frame); right: var(--pad-frame); z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: var(--control-height-tiny, 24px); height: var(--control-height-tiny, 24px); --glass-tint: var(--glass-thick); color: var(--ink); }
+.cover-leaves svg { width: 14px; height: 14px; }
 .cover-tile-name { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--pad-frame); text-align: center; font: var(--type-label); color: var(--ink); }
 .cover-tile-name > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .cover.is-square .cover-tile-name { font: var(--type-note); }
@@ -24060,12 +24111,9 @@ var cardSample = (options) => html`<div class="cover-sample">${gameCard(options)
 function gameGrid(options) {
   const { isHidden, secondGroup, ...first2 } = options;
   const firstGrid = grid({ ...first2, itemSize: "cover" });
-  if (!secondGroup) return carving({ kind: "game-grid", body: firstGrid });
+  if (!secondGroup) return html`<div class="game-grid">${firstGrid}</div>`;
   const hiddenAttribute = (isGroupHidden) => isGroupHidden ? raw(" hidden") : "";
-  return carving({
-    kind: "game-grid has-groups",
-    body: html`<div class="game-grid-group"${hiddenAttribute(isHidden)}>${firstGrid}</div><div class="game-grid-group is-after-line"${hiddenAttribute(secondGroup.isHidden)}>${divider({ words: secondGroup.dividerWords })}${grid({ ...secondGroup.grid, itemSize: "cover" })}</div>`
-  });
+  return html`<div class="game-grid has-groups"><div class="game-grid-group"${hiddenAttribute(isHidden)}>${firstGrid}</div><div class="game-grid-group is-after-line"${hiddenAttribute(secondGroup.isHidden)}>${divider({ words: secondGroup.dividerWords })}${grid({ ...secondGroup.grid, itemSize: "cover" })}</div></div>`;
 }
 var STAND_IN_GAME_GRID_ITEMS = ["kestrel", "hollow-tide", "neon-drift", "verdant", "ashen-crown", "frostline"].filter((slug2) => STAND_IN_COVER_PICTURES[slug2]).map((slug2) => ({ kind: "block", markup: gameCard({ title: slug2.split("-").map((word) => word[0].toUpperCase() + word.slice(1)).join(" "), picture: STAND_IN_COVER_PICTURES[slug2], href: `#${slug2}`, facts: { playerCount: 412 } }) }));
 component({
@@ -24077,13 +24125,13 @@ component({
   styles: `
 /* The frame gap round the cards and between them, as in a Game row's well. */
 /* It fills what holds it, wherever that is: its cards measure their own width (their plates are containers), so it never shrinks to them. */
-.carving.game-grid { width: 100%; box-sizing: border-box; padding: var(--pad-frame); --rail-inset: var(--pad-frame); }
-.carving.game-grid > .layout-grid, .carving.game-grid > :is(.grid-one-line, .grid-lead-cell) > .layout-grid { gap: var(--pad-frame); padding-inline: 0; }
-.carving.game-grid > .grid-lead-cell > .layout-grid { --lead-cell-gap: var(--pad-frame); }
+.game-grid { width: 100%; box-sizing: border-box; padding: var(--pad-frame); --rail-inset: var(--pad-frame); }
+.game-grid > .layout-grid, .game-grid > :is(.grid-one-line, .grid-lead-cell) > .layout-grid { gap: var(--pad-frame); padding-inline: 0; }
+.game-grid > .grid-lead-cell > .layout-grid { --lead-cell-gap: var(--pad-frame); }
 /* Two groups in one well: the second after a line across it, the line the frame gap from the well's sides and from the cards round it. */
-.carving.game-grid.has-groups { display: flex; flex-direction: column; gap: var(--pad-frame); }
-.carving.game-grid.has-groups > .game-grid-group[hidden] { display: none; }
-.carving.game-grid.has-groups > .game-grid-group > .layout-grid { gap: var(--pad-frame); padding-inline: 0; }
+.game-grid.has-groups { display: flex; flex-direction: column; gap: var(--pad-frame); }
+.game-grid.has-groups > .game-grid-group[hidden] { display: none; }
+.game-grid.has-groups > .game-grid-group > .layout-grid { gap: var(--pad-frame); padding-inline: 0; }
 .game-grid-group.is-after-line { display: flex; flex-direction: column; gap: var(--pad-frame); }
 /* The line between the groups reads as their heading, in a card's name's ink and size, twice the frame gap from the cards round it, so on a
    phone, between cards the screen's width, it isn't missed. */
@@ -24968,37 +25016,102 @@ component({
     }
   ]
 });
-function eventBanner(options) {
-  const artAt = (imageUrl, side) => picture({ imageUrl, widthPx: 2400, heightPx: 88, placeholderDataUrl: null }, { label: options.title, className: `event-banner-picture ${side}`, isEager: true });
-  const pictureMarkup = html`${artAt(options.widePicture, "is-wide")}${options.narrowPicture ? artAt(options.narrowPicture, "is-narrow") : ""}`;
-  const art = html`<a class="event-banner-art carving-art" data-cut-line="0" href="${options.action.href}">${pictureMarkup}</a>`;
-  return html`<div class="event-banner">${glassPane({ paneWidth: "full", isCompact: true, label: options.title, body: stackOfOne(well({ kind: "event-banner-well holds-art", body: art, end: secondaryButton(options.action.label, { href: options.action.href, isSmall: true }) })) })}</div>`;
+function eventPoster(options) {
+  const art = options.picture ? html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { label: options.title, isEager: true, shownSizes: "(max-width: 760px) 100vw, 360px", largestPx: 1248 })}</span>` : html`<span class="cover-tile-name"><span>${options.title}</span></span>`;
+  return html`<div class="event-poster sleek-cast"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.action.href}" aria-label="${options.title}">${CUT_LINE}${art}${EDGE_LIGHT}</a><div class="event-poster-bar">${row({ widths: "lead-fills", items: [{ kind: "words", markup: html`<p class="event-poster-words">${options.barWords}</p>` }, { kind: "control", markup: primaryButton(options.action.label, { href: options.action.href, isSmall: true }) }] })}</div></div></div>`;
 }
 component({
-  name: "Event banner",
-  slug: "event-banner",
+  name: "Event poster",
+  slug: "event-poster",
   group: "panes",
   subgroup: "layers",
-  summary: "A slim pane across the top of the home for an event Zaisma runs, like a themed weekend, with a well carved into it that the art shows from. The art carries the title; its one button sits at the well's end. All of it opens the event, and it stays until the event ends.",
+  summary: "An event Zaisma runs, like the weekly jam, among a player's games on the home: an upright poster, unlike any game's card, its art carrying the event's own lettering, and one bar of glass along its foot with what's left and its button.",
   styles: `
-/* A compact pane, a thin frame of glass round the well, so an event never turns into a poster. */
-.event-banner { width: 100%; min-width: 0; container-type: inline-size; }
-/* Opening a page, it hangs from the header at the frame gap (the header's own gap is --header-gap), so it reads as the header's, not as one more block. */
-main .layout-stack:not(.glass *) > .stack-cell:first-child > .event-banner { margin-top: calc(var(--pad-frame) - var(--header-gap, var(--gap-block-block))); }
-/* Its art, the link, sits in from the carving's rim (2px a side, materials.ts), so the well is that much taller than a touch target. */
-/* As tall as a control and its margin, and taller when bigger text makes its button taller: its button sits in the flow at the end, the
-   carving's margin from its edges, and the art fills the well either way. */
-.event-banner-well { position: relative; min-height: calc(var(--touch-target) + var(--pad-frame-compact)); }
-.event-banner-well > .carving-end { position: relative; top: auto; right: auto; margin: var(--pad-frame-compact); margin-inline-start: auto; }
-.event-banner-well > .well-body { position: absolute; inset: 0; padding: 0; }
-.event-banner-picture img { object-position: left center; }
-.event-banner-art:has(.is-narrow) .event-banner-picture.is-narrow { display: none; }
-@container (max-width: 559px) { .event-banner-art:has(.is-narrow) .event-banner-picture.is-wide { display: none; } .event-banner-art:has(.is-narrow) .event-banner-picture.is-narrow { display: block; } }
+.event-poster { width: 100%; min-width: 0; height: 100%; }
+.event-poster > .cover-glass { display: grid; grid-template-rows: 1fr auto; height: 100%; }
+.event-poster .cover-art { display: block; position: relative; aspect-ratio: 2 / 3; min-height: 100%; }
+.event-poster .cover-picture, .event-poster .cover-picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.event-poster-bar { padding: var(--pad-frame) var(--pad-frame) var(--pad-frame) var(--pad-inside-words); }
+.event-poster-words { margin: 0; font: var(--type-note); color: var(--ink); }
+.event-poster-words strong { font: var(--type-name); }
 `,
-  render: eventBanner,
+  render: eventPoster,
+  examples: [{ label: "This week's jam", markup: html`<div style="max-width: 260px">${eventPoster({ title: "Weekly jam: Overnight Success", picture: { imageUrl: "/jams/1-overnight-success-poster.webp", widthPx: 1152, heightPx: 1728, placeholderDataUrl: null }, barWords: html`<strong>7 days</strong> to make one`, action: { label: "See the jam", href: "#jam" } })}</div>` }]
+});
+function gameLines(options) {
+  return html`<ul class="game-lines" aria-label="${options.label}">${options.lines.map((line) => html`<li class="game-line"><a class="game-line-cover" href="${line.href}" data-cut-line="0" aria-hidden="true" tabindex="-1">${line.picture ? picture(line.picture, { shownSizes: "128px", largestPx: 480 }) : html`<span class="game-line-name-tile">${line.title}</span>`}</a><a class="game-line-words" href="${line.href}"><span class="game-line-title one-line">${line.title}</span><span class="game-line-note one-line">${line.words}</span></a><span class="game-line-end">${line.action}</span></li>`)}</ul>`;
+}
+component({
+  name: "Game lines",
+  slug: "game-lines",
+  group: "data",
+  subgroup: "lists",
+  summary: "A few games as lines under something bigger, like the home's hero: each its cover, its name over one line saying why it's here, and Play or Join at its end, on the words line with nothing inset.",
+  styles: `
+.game-lines { display: flex; flex-direction: column; gap: var(--gap-words-control); margin: 0; padding: 0; list-style: none; }
+.game-line { display: grid; grid-template-columns: 128px minmax(0, 1fr) auto; align-items: center; column-gap: var(--gap-words-beside-control); }
+.game-line-cover { display: block; aspect-ratio: 16 / 9; overflow: hidden; background: var(--well); text-decoration: none; }
+.game-line-cover .picture, .game-line-cover img { width: 100%; height: 100%; object-fit: cover; }
+.game-line-name-tile { display: flex; height: 100%; align-items: center; justify-content: center; padding: 4px; font: var(--type-note); color: var(--ink); text-align: center; }
+.game-line-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-decoration: none; color: inherit; }
+.game-line-title { font: var(--type-name); color: var(--ink); }
+.game-line-note { font: var(--type-note); color: var(--ink-2); }
+@media (max-width: 400px) { .game-line { grid-template-columns: 96px minmax(0, 1fr) auto; } }
+`,
+  render: gameLines,
+  examples: [{ label: "The hero's next games", markup: gameLines({ label: "Your other games", lines: [{ title: "Cave Crew", picture: null, words: "Liam is in a room", href: "#", action: secondaryButton("Join", { href: "#", isSmall: true }) }, { title: "Tiny Farm", picture: null, words: "Updated since you played", href: "#", action: secondaryButton(action("play"), { href: "#", isSmall: true }) }] }) }]
+});
+function eventSpot(options) {
+  const name = options.isPageHeading ? html`<h1 class="event-spot-title">${options.title}</h1>` : html`<h2 class="event-spot-title">${options.title}</h2>`;
+  const words5 = stack({
+    items: [
+      ...options.people?.length ? [{ kind: "block", markup: pictureRow(options.people, "md", { shownPictureCount: 4 }) }] : [],
+      { kind: "words", markup: html`${options.lead ? html`<p class="event-spot-lead">${options.lead}</p>` : ""}${name}` },
+      { kind: "words", markup: html`<p class="event-spot-summary">${options.summary}</p>` },
+      ...options.details.length ? [{ kind: "block", markup: keyDetails({ details: options.details, label: `${options.title}'s dates` }) }] : [],
+      ...options.actions.length ? [{ kind: "block", markup: row({ widths: "fit", items: options.actions.map((markup) => ({ kind: "control", markup })) }) }] : [],
+      ...options.more ? [{ kind: "block", markup: options.more }] : []
+    ]
+  });
+  const art = options.picture ? well({ kind: "event-spot-well holds-art", body: picture(options.picture, { label: options.title, isEager: true, hasHighPriority: true, shownSizes: "(max-width: 760px) 100vw, 62vw", largestPx: 1600 }) }) : null;
+  return html`<div class="event-spot${options.isGameArt ? " is-game-art" : ""}">${glassPane({ paneWidth: "full", label: options.title, body: art ? stackOfOne(leadAndSide({ lead: { kind: "block", markup: art }, side: { kind: "block", markup: words5 } })) : words5 })}</div>`;
+}
+component({
+  name: "Event spot",
+  slug: "event-spot",
+  group: "panes",
+  subgroup: "layers",
+  summary: "An event Zaisma runs, like the weekly jam, on a pane of its own with room to breathe: its art in a well carved into the pane, and beside it which event, its name big, what it is, its dates and its buttons. Its own page opens with it.",
+  styles: `
+.event-spot { width: 100%; min-width: 0; }
+/* The art shows whole at its own shape, filling the well's width. */
+.event-spot-well { aspect-ratio: 3 / 2; width: 100%; }
+.event-spot.is-game-art .event-spot-well { aspect-ratio: 16 / 9; }
+/* A game's small cover at the start of a row beside the hero (its next few games). */
+
+/* A game's hero speaks in a sentence ("Mia and Noah are playing Shard Dodge"), so its name runs a size down from an event's. */
+.event-spot.is-game-art .event-spot-title { font-size: clamp(26px, 2.8vw, 38px); line-height: 1.1; }
+.event-spot-well > .well-body { position: absolute; inset: 0; padding: 0; }
+.event-spot-well .picture, .event-spot-well img { width: 100%; height: 100%; object-fit: cover; }
+.event-spot .lead-and-side-side { align-self: center; }
+.event-spot-lead { margin: 0; font: var(--type-note); color: var(--ink-2); }
+.event-spot .event-spot-title { margin: 0; font: var(--type-display, var(--type-heading)); font-size: clamp(32px, 4vw, 48px); line-height: 1.05; color: var(--ink); }
+.event-spot-summary { margin: 0; font: var(--type-words); color: var(--ink-2); }
+/* The same art in the one-time sheet that announces it (event-sheet.ts): whole, at its shape, its name big under it. */
+/* An announcement, not a form: wide, its art beside its words where there's room, all of it in view without scrolling. */
+.sheet.is-picture:has(.event-sheet-body) { width: min(1040px, calc(100% - 2 * var(--pad-pane))); max-width: min(1040px, calc(100% - 2 * var(--pad-pane))); }
+.event-sheet-body .lead-and-side-side { align-self: center; }
+.event-sheet-well { aspect-ratio: 3 / 2; width: 100%; }
+@media (max-width: 760px) { .event-sheet-well { aspect-ratio: 2 / 1; } }
+.event-sheet-summary { margin: 0; font: var(--type-words); color: var(--ink-2); }
+.event-sheet-well > .well-body { position: absolute; inset: 0; padding: 0; }
+.event-sheet-well .picture, .event-sheet-well img { width: 100%; height: 100%; object-fit: cover; }
+.sheet .event-sheet-title { margin: 0; font: var(--type-display, var(--type-heading)); font-size: clamp(30px, 5vw, 52px); line-height: 1.05; color: var(--ink); }
+`,
+  render: eventSpot,
   examples: [
-    { label: "An event", isWide: true, markup: eventBanner({ title: "Zombie weekend", widePicture: "/event-example.svg", action: { label: "Go play", href: "#" } }) },
-    { label: "Where it's narrow: the art and its button", markup: eventBanner({ title: "Zombie weekend", widePicture: "/event-example.svg", action: { label: "Go play", href: "#" } }) }
+    { label: "The weekly jam in its make week", isWide: true, markup: eventSpot({ lead: "Weekly jam 1 \xB7 Tycoon", title: "Overnight Success", summary: "Build a business from nothing: earn, upgrade and expand.", picture: { imageUrl: "/jams/1-overnight-success.webp", widthPx: 1728, heightPx: 1152, placeholderDataUrl: null }, details: [{ label: "Make by", detailValue: "Mon, Dec 7" }, { label: "Entries", detailValue: "12" }, { label: "Winners", detailValue: "Dec 14" }], actions: [primaryButton("See the jam", { href: "#jam" }), secondaryButton("How to enter", { href: "#enter" })] }) },
+    { label: "With no art yet", markup: eventSpot({ lead: "Weekly jam 2", title: "Parkour", summary: "A world to run, climb, wall-run and fly through.", picture: null, details: [], actions: [primaryButton("See the jam", { href: "#jam" })] }) }
   ]
 });
 function backdropWords(options) {
@@ -25369,6 +25482,7 @@ function header(options) {
   const tabs = options.ownTabs ?? [
     { ...tab(action("home").label, "/", options.current === "home"), icon: action("home").icon },
     { ...tab(action("browse").label, "/games", options.current === "browse"), icon: action("browse").icon },
+    { ...tab(action("jams").label, "/jams", options.current === "jams"), icon: action("jams").icon },
     ...options.yourGamesHref ? [{ ...tab(action("yourGames").label, options.yourGamesHref, options.current === "your-games"), icon: action("yourGames").icon }] : [],
     { ...tab(action("developer").label, account ? "/dashboard" : "/developers", options.current === "developer", true, isOpen), icon: action("developer").icon },
     { ...tab(action("forum").label, options.forumUnreadTopicCount ? "/forum?tab=yours" : "/forum", options.current === "forum", true, isOpen), icon: action("forum").icon, badgeCount: options.forumUnreadTopicCount || void 0 },
@@ -26506,20 +26620,13 @@ function gameRow(options) {
   const pictures = options.seeAll?.coverPictures ?? [];
   const seeAllCard = options.seeAll && options.seeAll.gameCount > shown.length && shown.length ? gameCard({ title: "See all", picture: null, href: options.seeAll.href, facts: {}, seeAll: { gameCount: options.seeAll.gameCount, coverPictures: [...pictures.slice(shown.length), ...pictures.slice(0, shown.length)] } }) : void 0;
   const items = seeAllCard ? [...shown, { kind: "block", markup: seeAllCard }] : shown;
-  return glassPane({ paneWidth: "full", label: options.title, body: stackOfOne(html`<section class="game-row${options.sortTabs ? " has-sorts" : ""}" id="${options.id}" aria-labelledby="${titleId}">${stack({
-    items: [
-      options.sortTabs ? {
-        kind: "block",
-        isEdgeToEdge: true,
-        markup: row({
-          widths: "lead-fills",
-          // Where the sort doesn't fit beside the heading it goes under it, filling the line.
-          items: [{ kind: "words", markup: title }, { kind: "block", markup: row({ widths: "lead-fills", items: [{ kind: "control", markup: tabSwitch({ label: "Sort", switchSize: "small", tabs: options.sortTabs }) }] }) }]
-        })
-      } : seeAll ? { kind: "block", isEdgeToEdge: true, markup: row({ widths: "lead-fills", items: [{ kind: "words", markup: title }, { kind: "control", markup: seeAll }] }) } : { kind: "block", isEdgeToEdge: true, markup: row({ widths: "lead-fills", items: [{ kind: "words", markup: title }] }) },
-      isEmpty ? { kind: "block", isEdgeToEdge: true, markup: stateNote({ stateKind: "empty", text: options.emptyText }) } : options.inLines ? { kind: "block", isEdgeToEdge: true, markup: gameGrid({ id: options.trackId, label: options.title, isAtLeastTwoAcross: true, hasLeadCell: options.inLines.hasLeadCell, whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), items }) } : options.allInView ? { kind: "block", isEdgeToEdge: true, markup: gameGrid({ isAllOnOneLine: true, isAtLeastTwoAcross: true, isLeadWideAtTwoAcross: options.allInView.isLeadWide, whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), items: shown }) } : { kind: "block", isEdgeToEdge: true, markup: carving({ kind: "game-row-well", body: track({ whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), id: options.trackId, itemSize: "cover", items }) }) }
-    ]
-  })}</section>`) });
+  const headEnd = options.sortTabs ? { kind: "block", markup: row({ widths: "lead-fills", items: [{ kind: "control", markup: tabSwitch({ label: "Sort", switchSize: "small", tabs: options.sortTabs }) }] }) } : seeAll ? { kind: "control", markup: seeAll } : null;
+  const head = row({ widths: "lead-fills", items: [{ kind: "words", markup: title }, ...headEnd ? [headEnd] : []] });
+  const body = isEmpty ? stateNote({ stateKind: "empty", text: options.emptyText }) : options.inLines ? gameGrid({ id: options.trackId, label: options.title, isAtLeastTwoAcross: true, hasLeadCell: options.inLines.hasLeadCell, whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), items }) : options.allInView ? gameGrid({ isAllOnOneLine: true, isAtLeastTwoAcross: true, isLeadWideAtTwoAcross: options.allInView.isLeadWide, whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), items: shown }) : html`<div class="game-row-well">${track({ whenEmpty: stateNote({ stateKind: "empty", text: options.emptyText ?? "" }), id: options.trackId, itemSize: "cover", items })}</div>`;
+  return gameRowTray({ id: options.id, titleId, label: options.title, head, body, hasSorts: Boolean(options.sortTabs) });
+}
+function gameRowTray(options) {
+  return html`<section class="game-row${options.hasSorts ? " has-sorts" : ""}" id="${options.id}" aria-labelledby="${options.titleId}">${tray({ label: options.label, head: options.head, body: stackOfOne(options.body) })}</section>`;
 }
 component({
   name: "Game row",
@@ -26550,7 +26657,28 @@ component({
 /* Its rail runs along the well's foot, the frame gap from its sides, its foot and the covers above it: that gap is the rail script's alone
    (--rail-inset, kept from the well's corner cuts), so its channel fills the bar from end to end. */
 .game-row-well > .track-holder > .rail.sideways { height: var(--rail-width); margin-top: 0; }
-.game-row-well > .track-holder > .rail.sideways > .rail-line { left: 0; right: 0; }
+/* A poster beside a few covers (the home's This week): the poster a narrow column at the start, as tall as two rows of covers beside it,
+   so its 2:3 art shows near whole (the title is in the art); two across, the covers past four wait for a wider screen. Under 40rem, the
+   poster first across the whole width, at its upright shape, and the covers two across under it. */
+.poster-beside { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pad-frame); }
+.poster-beside > .poster-beside-covers .layout-grid.item-cover { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (min-width: 40rem) {
+  .poster-beside { grid-template-columns: minmax(0, 0.42fr) minmax(0, 1fr); align-items: stretch; }
+  .poster-beside .event-poster .cover-art { aspect-ratio: auto; height: 100%; }
+  .poster-beside .event-poster .cover-picture img { object-position: center top; }
+}
+@container (min-width: 40rem) and (max-width: 63.99rem) {
+  .poster-beside > .poster-beside-covers .layout-grid.item-cover > :nth-child(n + 5) { display: none; }
+}
+@container (min-width: 64rem) {
+  .poster-beside { grid-template-columns: minmax(0, 0.3fr) minmax(0, 1fr); }
+  .poster-beside > .poster-beside-covers .layout-grid.item-cover { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* Its tray's step a touch softer than a section's: a lighter head and a gentler lip and shade, so a page of rows stays calm. */
+.game-row > .tray-group > .glass.tray-head { --glass-tint: var(--glass-thin); --step-cast: 0 1px 0 rgba(255, 255, 255, 0.2), 0 7px 8px -7px rgba(20, 30, 50, 0.18); }
+/* A row's few cards all in view (What's on, Jump back in's smaller games) sit on the same line as a scrolling row's cards and its heading. */
+/* With no well round it, the rail's channel starts and ends where the cards do: the track's own room in from the holder each side. */
+.game-row-well > .track-holder > .rail.sideways > .rail-line { left: var(--pad-frame); right: var(--pad-frame); }
 .game-row .game-row-title { box-sizing: border-box; min-height: var(--control-height-small); display: flex; align-items: center; width: max-content; max-width: calc(100cqi - 2 * var(--game-row-words-inset)); margin: 0; font: var(--type-heading); color: var(--ink); text-wrap: balance; }
 /* Under the heading, the sort fills its line, never wider than it: the sort gives up room round its tabs' words to fit
    (Switch), so its cell may be narrower than its words at their roomiest (the heading's row has wrapped: is-wrapped, layout.ts). */
@@ -29162,9 +29290,9 @@ function gameMediaViewer(options) {
   const itemCount = options.items.length;
   const strip = options.items.map((mediaItem, itemIndex) => html`<button type="button" class="media-thumb cover-art carving holds-art${iconClass(mediaItem)}" data-cut-line="0" data-cut-square data-media-to="${String(itemIndex)}"${itemIndex ? "" : raw(' aria-current="true"')} aria-label="${itemLabel(mediaItem, itemIndex, itemCount)}">${CUT_LINE}<span class="cover-picture carving-art" data-cut-line="0">${smallArt(mediaItem, { shownSizes: "(max-width: 520px) 96px, 128px", largestPx: 384 })}</span>${groove({ kind: "media-thumb-time", filledPct: 0 })}</button>`);
   const close = tertiaryButton(action("close"), { type: "submit", formMethod: "dialog", isLabelHidden: true, isSmall: true });
-  const placeWords = itemCount > 1 ? html`<span class="media-count" aria-live="polite"><span data-media-at>1</span> of ${String(itemCount)}</span>` : "";
+  const placeWords2 = itemCount > 1 ? html`<span class="media-count" aria-live="polite"><span data-media-at>1</span> of ${String(itemCount)}</span>` : "";
   const parts2 = paneParts({
-    head: { words: html`<div class="media-head"><h2 class="media-title">${options.gameTitle}</h2>${placeWords}</div>`, end: close },
+    head: { words: html`<div class="media-head"><h2 class="media-title">${options.gameTitle}</h2>${placeWords2}</div>`, end: close },
     body: html`<div class="media-shown">${options.items.map((mediaItem, itemIndex) => mediaSlide(options, mediaItem, itemIndex))}</div>`,
     foot: itemCount > 1 ? { start: { kind: "block", markup: html`<div class="media-strip" data-fades-sideways data-side-rail>${strip}</div>` } } : void 0
   });
@@ -33946,6 +34074,8 @@ var WRONG_SIGN_IN = { username: "Nobody_Here", password: "not the password", ...
 var CLOSED_ACCOUNT_SIGN_IN = { username: "Closed_Player", password: "preview password", ...BOT_CHECK_PASSED };
 var CHECKED_PAGE_LIST = [
   { name: "Home", area: "Playing", path: "/", mainActionShows: "nowhere", isCoverAboveFold: true },
+  { name: "A jam", area: "Playing", path: "/jams/1", mainActionShows: "nowhere" },
+  { name: "Every jam", area: "Playing", path: "/jams", mainActionShows: "nowhere" },
   { name: "Home, signed in", area: "Playing", path: "/", account: "Chat_Owl", mainActionShows: "nowhere", isCoverAboveFold: true },
   { name: "Home, returning", area: "Playing", path: "/", account: "Moss_Runner", mainActionShows: "nowhere", isCoverAboveFold: true },
   { name: "Home, long names", area: "Playing", path: "/", account: "Longest_Names_Here", shownStateName: "Home, signed in", mainActionShows: "nowhere", isCoverAboveFold: true },
@@ -60839,6 +60969,32 @@ var ZAISMA_LISTS_WAIT = object(
   },
   "Where a live game waiting for Zaisma's lists stands; null when it isn't waiting (is_waiting_for_zaisma_lists) or isn't live (review_status)."
 );
+var JAM_ENTRY = object({
+  jam_number: countOf("Which jam, from 1: jam 1 opened Nov 30, 2026, and a new one opens every Monday at 00:00 UTC."),
+  title: text2("The jam's own name, like Overnight Success."),
+  theme: text2("The jam's theme, a kind of game, like Tycoon."),
+  entered_at: isoTime2("When the developer entered it."),
+  make_ends_at: isoTime2("When the jam's make week ends: until then leave_jam takes the entry back, and after it the entry is part of the jam's record.")
+});
+var JAM = object({
+  jam_number: countOf("Which jam, from 1."),
+  title: text2("Its own name, like Overnight Success; its theme's name when it has none."),
+  theme: text2("Its theme: a kind of game players already know, like Tycoon, wide enough for every entry to be its own."),
+  theme_summary: text2("What the kind of game is, in a line."),
+  jam_status: choice({ making: "its make week: new games of its kind are made and entered (enter_jam)", playing: "its play week: players' counted time in its entries decides the winners", winners: "its winners week: its winners show on Zaisma's home", over: "over; kept for good on zaisma.com/jams" }),
+  make_starts_at: isoTime2("When its make week started. A game that first goes live from then until make_ends_at can enter."),
+  make_ends_at: isoTime2("When its make week ends and its play week starts."),
+  play_ends_at: isoTime2("When its play week ends and its winners are picked: the three entries with the most counted play time that week."),
+  winners_end_at: isoTime2("When its winners leave the home. The jam and its winners stay on zaisma.com/jams."),
+  page_url: text2("Its page: a path on zaisma.com."),
+  entry_count: countOf("Games entered so far."),
+  winners: list2(object({ place_number: countOf("1, 2 or 3."), slug: text2("The game's link name when it won."), title: text2("The game's name when it won."), play_duration_min: countOf("Its counted play time in the play week, in minutes.") }), "Its winners, first place first; empty until its play week ends.")
+});
+var JAMS_FIELDS = {
+  open_jam: JAM,
+  playing_jam: nullable(JAM),
+  winners_jam: nullable(JAM)
+};
 var GAME = object({
   slug: text2("The game's link name, as in zaisma.com/g/<slug>"),
   page_url: url(),
@@ -60848,6 +61004,7 @@ var GAME = object({
   visibility: VISIBILITY,
   is_waiting_for_zaisma_lists: yes("Listed, and not yet in Zaisma's own lists (home, browsing, search on Zaisma): a new developer's game shows there once it has had real players and a few quiet days, and a report can take a game that plays online on its own servers out until a person decides. Its link and tester links play either way."),
   zaisma_lists_wait: nullable(ZAISMA_LISTS_WAIT),
+  jam_entry: nullable(JAM_ENTRY),
   review_status: REVIEW_STATUS,
   review_reason: nullable(reviewReason3("Why it's held or removed; null while it's pending or live.")),
   erases_at: nullable(isoTime2("When a game its developer deleted is erased for good; null for any other game. Until then bring_back_game brings it back.")),
@@ -62518,7 +62675,7 @@ var WHATS_ON_FIELDS = {
       title: text2("The game's name, the event's or the news."),
       cover_url: nullable(text2("Its cover, or an event's poster or news's picture: an address on zaisma.com; null with none.")),
       link_url: text2("Where the card goes: a game's page, or an https address or a path on zaisma.com starting with /."),
-      tag: nullable(choice({ Pick: "a person picked it", Updated: "a big update in the last 14 days", New: "first went live in the last 14 days", Trending: "more players than usual", News: "news for players" }))
+      tag: nullable(choice({ Pick: "a person picked it", "Jam winner": "it won last week's jam: the most counted play time in its play week", Updated: "a big update in the last 14 days", New: "first went live in the last 14 days", Trending: "more players than usual", News: "news for players" }))
     }),
     "What's on's cards, up to 3, in order: Zaisma's own first (events, then news, never all 3 while there are games), then games. They change with the week and are the same for everyone."
   )
@@ -63085,9 +63242,95 @@ var PROTECT_ACCOUNT_SCRIPT = pageScript("protect-account", `(() => {
   if (dialog && !dialog.open) dialog.showModal();
 })();`);
 
+// apps/site/src/event-sheet.ts
+var EVENT_SHEET_ID = "event-sheet";
+var sheetIdOf = (eventKey) => `${EVENT_SHEET_ID}-${eventKey.replace(/[^a-z0-9-]/gi, "-")}`;
+var EVENT_SHEET = gallerySheet({
+  name: "New event",
+  slug: "event-sheet",
+  summary: "Once per event, on the home: a new jam theme or event, big, with its art, what it is and its way in.",
+  states: [{ stateValue: "shown", label: "This week's jam", options: { eventKey: "jam-1", lead: "This week's jam: tycoon", title: "Overnight Success", summary: "Build a business from nothing: earn, upgrade and expand. Entries are new games made this week. The week after, the three with the most play time win.", details: [{ label: "Make one by", detailValue: "Mon, Dec 7", under: "7 days left" }, { label: "Entries so far", detailValue: "12" }, { label: "Winners", detailValue: "Dec 14" }], picture: { imageUrl: "/jams/1-overnight-success.webp", widthPx: 1728, heightPx: 1152, placeholderDataUrl: null }, action: { label: "See the jam", href: "/jams/1" } } }],
+  make: (options, isShown) => sheet({
+    id: sheetIdOf(options.eventKey),
+    title: options.lead,
+    isPicture: true,
+    closeLabel: "Close",
+    isShown,
+    body: stackOfOne(html`<div class="event-sheet-body">${options.picture ? leadAndSide({ lead: { kind: "block", markup: well({ kind: "event-sheet-well holds-art", body: picture(options.picture, { label: options.title, isEager: true, shownSizes: "(max-width: 760px) 100vw, 640px", largestPx: 1728 }) }) }, side: { kind: "block", markup: eventWords(options) } }) : eventWords(options)}</div>`),
+    buttons: [secondaryButton("Not now", { type: "submit", formMethod: "dialog" }), primaryButton(options.action.label, { href: options.action.href })]
+  })
+});
+function eventWords(options) {
+  return stack({
+    items: [
+      { kind: "words", markup: html`<p class="event-sheet-title">${options.title}</p>` },
+      ...options.summary ? [{ kind: "words", markup: html`<p class="event-sheet-summary">${options.summary}</p>` }] : [],
+      ...options.details.length ? [{ kind: "block", markup: keyDetails({ details: options.details, label: `${options.title}'s dates` }) }] : []
+    ]
+  });
+}
+var EVENT_SHEET_SCRIPT = pageScript("event-sheet", `(() => {
+  if (document.querySelector("dialog[open]")) return;
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem("zaisma-seen-events") || "[]"); } catch (error) {}
+  // The first event this browser hasn't been shown, one a visit; the next waits for the next visit.
+  const holder = [...document.querySelectorAll("[data-event-key]")].find((each) => !seen.includes(each.getAttribute("data-event-key")));
+  const dialog = holder?.querySelector("dialog");
+  if (!holder || !dialog) return;
+  try { localStorage.setItem("zaisma-seen-events", JSON.stringify([holder.getAttribute("data-event-key"), ...seen].slice(0, 50))); } catch (error) {}
+  dialog.showModal();
+})();`);
+
+// apps/site/src/jams.ts
+var DAY_MS10 = 864e5;
+var WEEK_MS = 7 * DAY_MS10;
+var FIRST_JAM_MAKE_STARTS_AT_MS = Date.UTC(2026, 10, 30);
+var FIRST_JAM_MAKE_ENDS_AT_MS = Date.UTC(2026, 11, 7);
+var JAM_NAMES = {
+  1: { title: "Overnight Success", art_path: "/jams/1-overnight-success.webp", poster_path: "/jams/1-overnight-success-poster.webp" }
+};
+var JAM_THEMES = [
+  { title: "Tycoon", summary: "Build a business from nothing: earn, upgrade and expand." },
+  { title: "Parkour", summary: "Run, climb and wall-run across a world, alone or with others." },
+  { title: "Survival sandbox", summary: "Gather, craft and build to survive." },
+  { title: "Simulator", summary: "Repeat one task, earn, upgrade, and do it at a bigger scale." },
+  { title: "Tower defense", summary: "Place and upgrade towers to stop waves of enemies." },
+  { title: "Party games", summary: "Short rounds for a group of players." },
+  { title: "Racing", summary: "Race to the finish line." },
+  { title: "Life in town", summary: "Live in a town: jobs, homes, cars and other players." },
+  { title: "Battle arena", summary: "Fight other players until one is left." },
+  { title: "Horror escape", summary: "Find the way out while something hunts you." }
+];
+function jamOf(jamNumber) {
+  const makeEndsAtMs = FIRST_JAM_MAKE_ENDS_AT_MS + (jamNumber - 1) * WEEK_MS;
+  const theme = JAM_THEMES[(jamNumber - 1) % JAM_THEMES.length];
+  const named = JAM_NAMES[jamNumber] ?? null;
+  return {
+    jamNumber,
+    title: named?.title ?? theme.title,
+    theme,
+    artPath: named?.art_path ?? null,
+    posterPath: named?.poster_path ?? null,
+    makeStartsAtMs: jamNumber === 1 ? FIRST_JAM_MAKE_STARTS_AT_MS : makeEndsAtMs - WEEK_MS,
+    makeEndsAtMs,
+    playEndsAtMs: makeEndsAtMs + WEEK_MS,
+    winnersEndAtMs: makeEndsAtMs + 2 * WEEK_MS
+  };
+}
+var jamPath = (jamNumber) => `/jams/${jamNumber}`;
+async function jamEntryOf(env2, gameId) {
+  return env2.DB.prepare("SELECT * FROM jam_entries WHERE game_id = ?").bind(gameId).first();
+}
+var placeWords = (placeNumber) => placeNumber === 1 ? "1st" : placeNumber === 2 ? "2nd" : "3rd";
+function jamEntryJson(entry) {
+  if (!entry) return null;
+  const jam = jamOf(entry.jam_number);
+  return { jam_number: jam.jamNumber, title: jam.title, theme: jam.theme.title, entered_at: iso(entry.entered_at_ms), make_ends_at: iso(jam.makeEndsAtMs) };
+}
+
 // apps/site/src/backgrounds.ts
 function backgroundMarkup(background) {
-  if (background.source === "zaisma") return html`<canvas class="backdrop" data-backdrop="shader" aria-hidden="true"></canvas>`;
+  if (background.source === "zaisma") return html`<div class="backdrop is-sky" aria-hidden="true"></div>`;
   const tone = background.tone ? html` data-glass-kind="${background.tone.isGlassSmoked ? "smoked" : "light"}" data-glass-tint="${background.tone.glassTint}" data-backdrop-color="${background.tone.averageColor}"` : "";
   if (background.source === "image") return html`${backdropPlaceholder(background.placeholderDataUrl, background.widthPx > 0 ? background : void 0)}<img class="backdrop reveals" data-backdrop="picture" data-adapts-glass${tone} src="${background.imageUrl}" alt="" decoding="async" fetchpriority="high">`;
   return html`${backdropPlaceholder(background.placeholderDataUrl)}<iframe class="backdrop world" data-backdrop="frame" data-shows-once-drawn data-adapts-glass${tone} data-backdrop-still="${background.stillUrl}" src="${background.frameUrl}" sandbox="allow-scripts allow-same-origin" allow="" loading="eager" tabindex="-1" aria-hidden="true" title="Background"></iframe>`;
@@ -63200,11 +63443,12 @@ function friendsHere(here) {
 }
 
 // apps/site/src/whats-on.ts
-var DAY_MS10 = 864e5;
-var WEEK_MS = 7 * DAY_MS10;
-var NEWS_DURATION_MS = 14 * DAY_MS10;
+var DAY_MS11 = 864e5;
+var WEEK_MS2 = 7 * DAY_MS11;
+var NEWS_DURATION_MS = 14 * DAY_MS11;
 var MAXIMUM_EVENT_TITLE_CHARACTER_COUNT = 60;
 var MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT = 20;
+var MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT = 240;
 var MAXIMUM_EVENT_LINK_URL_CHARACTER_COUNT = 500;
 var MAXIMUM_ENTRY_DURATION_DAYS = 60;
 var MAXIMUM_ENTRY_START_DELAY_DAYS = 90;
@@ -63221,9 +63465,9 @@ function readTime(given, field) {
 }
 function readDates(startsAt, endsAt, nowMs) {
   const startsAtMs = startsAt === void 0 ? nowMs : readTime(startsAt, "starts_at");
-  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS10) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
+  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS11) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
   const endsAtMs = readTime(endsAt, "ends_at");
-  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS10;
+  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS11;
   if (endsAtMs <= startsAtMs || endsAtMs <= nowMs || endsAtMs > latestEndAtMs) throw new ApiError("bad_time", { message: `ends_at ${iso(endsAtMs)} isn't after starts_at and now, within ${MAXIMUM_ENTRY_DURATION_DAYS} days of starts_at.`, field: "ends_at", fix: `Give a time after starts_at and now, by ${iso(latestEndAtMs)}.` });
   return { startsAtMs, endsAtMs };
 }
@@ -63263,6 +63507,8 @@ async function postEvent(env2, toPost, actor) {
   const linkUrl = checkEventLink(toPost.linkUrl);
   const linkLabel = toPost.linkLabel?.trim() || null;
   if (linkLabel && linkLabel.length > MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT) throw new ApiError("bad_link_label", { message: `link_label is ${linkLabel.length} characters, not 1 to ${MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT}.`, field: "link_label", fix: "Give a short label for its button." });
+  const summary = toPost.summary?.trim() || null;
+  if (summary && summary.length > MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT) throw new ApiError("bad_event_summary", { message: `summary is ${summary.length} characters, not 1 to ${MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT}.`, field: "summary", fix: "Say what the event is in a sentence or two." });
   const { startsAtMs, endsAtMs } = readDates(toPost.startsAt, toPost.endsAt, nowMs);
   const wideArt = readArt(toPost.wideArtBase64, "wide_art_base64");
   const narrowArt = toPost.narrowArtBase64 === void 0 ? null : readArt(toPost.narrowArtBase64, "narrow_art_base64");
@@ -63271,7 +63517,7 @@ async function postEvent(env2, toPost, actor) {
   await env2.GAMES.put(whatsOnArtKey(id, "wide"), wideArt.bytes, { httpMetadata: { contentType: wideArt.contentType } });
   if (narrowArt) await env2.GAMES.put(whatsOnArtKey(id, "narrow"), narrowArt.bytes, { httpMetadata: { contentType: narrowArt.contentType } });
   if (cardArt) await env2.GAMES.put(whatsOnArtKey(id, "card"), cardArt.bytes, { httpMetadata: { contentType: cardArt.contentType } });
-  await env2.DB.prepare("INSERT INTO whats_on_entries (id, entry_kind, title, wide_art_key, narrow_art_key, card_art_key, link_url, link_label, starts_at_ms, ends_at_ms, created_at_ms, created_by) VALUES (?, 'event', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, title, whatsOnArtKey(id, "wide"), narrowArt ? whatsOnArtKey(id, "narrow") : null, cardArt ? whatsOnArtKey(id, "card") : null, linkUrl, linkLabel, startsAtMs, endsAtMs, nowMs, actor).run();
+  await env2.DB.prepare("INSERT INTO whats_on_entries (id, entry_kind, title, wide_art_key, narrow_art_key, card_art_key, link_url, link_label, summary, starts_at_ms, ends_at_ms, created_at_ms, created_by) VALUES (?, 'event', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, title, whatsOnArtKey(id, "wide"), narrowArt ? whatsOnArtKey(id, "narrow") : null, cardArt ? whatsOnArtKey(id, "card") : null, linkUrl, linkLabel, summary, startsAtMs, endsAtMs, nowMs, actor).run();
   await audit(env2.DB, null, "whats-on-event-posted", `${id}: ${title}`, actor);
   return entryById(env2, id);
 }
@@ -63304,7 +63550,7 @@ async function entryById(env2, id) {
   return entry;
 }
 async function listEntries(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS10).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS11).all();
   return results;
 }
 async function endEntry(env2, id, actor) {
@@ -64022,7 +64268,7 @@ var BACKUP_LIMITS = {
   /** Failed keys a night's alert names; the rest are counted. */
   toldFailedKeyCount: 10
 };
-var DAY_MS11 = 24 * 60 * 60 * 1e3;
+var DAY_MS12 = 24 * 60 * 60 * 1e3;
 
 // apps/site/src/stripe-account-api.ts
 var CONNECT_STATE_DURATION_MS = 10 * 6e4;
@@ -64270,6 +64516,7 @@ var API_ROUTES = [
   call({ method: "GET", path: "/access", answers: fromTool("get_access"), reaches: "nothing_private", access: anyKey }),
   call({ method: "GET", path: "/playing-now", answers: fromTool("get_playing_now"), reaches: "nothing_private", access: anyKey }),
   call({ method: "GET", path: "/whats-on", answers: fromTool("get_whats_on"), reaches: "nothing_private", access: anyKey }),
+  call({ method: "GET", path: "/jams", answers: fromTool("get_jams"), reaches: "nothing_private", access: anyKey }),
   call({ method: "GET", path: "/activity", answers: fromTool("get_activity"), reaches: "account", access: anyKey, isAccountWide: true, isFullKeyOnly: true, query: plainInputs("cursor") }),
   // The inbox (inbox-api.ts): the account's own, so a full key for every game reads it, as the page shows it; a change needs the key to write too.
   call({ method: "GET", path: "/inbox", answers: fromTool("list_inbox"), reaches: "account", access: anyKey, isAccountWide: true, isFullKeyOnly: true, query: plainInputs("inbox_section", "is_archived", "cursor") }),
@@ -64349,6 +64596,8 @@ var API_ROUTES = [
   call({ method: "DELETE", path: "/games/:slug/testers/:tester_id", answers: fromTool("remove_tester_link"), reaches: "game", access: needs("game_access", "write"), pathParts: { slug: "game", tester_id: "in_game" } }),
   call({ method: "GET", path: "/games/:slug/invites", answers: fieldsAnswer("game_invites"), reaches: "game", access: needs("game_access", "read"), pathParts: atGame }),
   call({ method: "POST", path: "/games/:slug/invites", answers: fromTool("add_game_invite"), reaches: "game", access: needs("game_access", "write"), pathParts: atGame, body: { inputs: plainInputs("username") } }),
+  call({ method: "PUT", path: "/games/:slug/jam-entry", answers: fromTool("enter_jam"), reaches: "game", access: needs("game_access", "write"), pathParts: atGame }),
+  call({ method: "DELETE", path: "/games/:slug/jam-entry", answers: fromTool("leave_jam"), reaches: "game", access: needs("game_access", "write"), pathParts: atGame }),
   call({ method: "DELETE", path: "/games/:slug/invites/:game_invite_id", answers: fromTool("remove_game_invite"), reaches: "game", access: needs("game_access", "write"), pathParts: { slug: "game", game_invite_id: "in_game" } }),
   call({ method: "GET", path: "/games/:slug/database", answers: fromTool("get_database"), reaches: "game", access: needs("database_access", "read"), pathParts: atGame }),
   call({ method: "POST", path: "/games/:slug/database/query", answers: fromTool("query_database"), reaches: "game", access: needs("database_access", "write"), pathParts: atGame, body: { inputs: plainInputs("sql", "values"), maximumSizeBytes: MAXIMUM_DATABASE_BODY_SIZE_BYTES } }),
@@ -64633,6 +64882,7 @@ async function gameJson(env2, game) {
     is_waiting_for_zaisma_lists: isWaiting,
     // Only a live game: one held or taken down says why on its own, and waits for nothing from players.
     zaisma_lists_wait: isWaiting && game.review_status === "live" ? await zaismaListsWaitJson(env2, game) : null,
+    jam_entry: jamEntryJson(await jamEntryOf(env2, game.id)),
     // Ours, separate from visibility: pending (no version has passed review yet), live, held or removed, and why.
     review_status: game.review_status,
     review_reason: reasonAnswer(game.review_reason),
@@ -64790,7 +65040,7 @@ async function eraseDuePlayers(env2) {
     );
   }
 }
-var DAY_MS12 = 24 * 3600 * 1e3;
+var DAY_MS13 = 24 * 3600 * 1e3;
 async function sendAll(env2, webhooks, deliveries) {
   const sendToGameServer = gameServerSender(env2);
   const tries = await Promise.allSettled(deliveries.map((delivery, i2) => attemptDelivery(env2.DB, env2, webhooks[i2], delivery, { sendToGameServer })));
@@ -64809,7 +65059,7 @@ function gameServerSender(env2) {
 
 // apps/site/src/security-alerts.ts
 var HOUR_MS4 = 36e5;
-var DAY_MS13 = 24 * HOUR_MS4;
+var DAY_MS14 = 24 * HOUR_MS4;
 async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Date.now()) {
   try {
     const hourNumber = Math.floor(nowMs / HOUR_MS4);
@@ -64833,8 +65083,8 @@ async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Da
   }
 }
 async function securitySpikesAnswer(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS13).all();
-  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS13).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS14).all();
+  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS14).all();
   return {
     answer_cuts: answerCuts,
     security_spikes: results.map((row4) => ({
@@ -64851,7 +65101,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
   const { results } = await env2.DB.prepare(
     `SELECT violated_directive, blocked_source, page_path, SUM(occurrence_count) AS occurrence_count, MIN(first_reported_at_ms) AS first_reported_at_ms, MAX(last_reported_at_ms) AS last_reported_at_ms
      FROM blocked_scripts WHERE last_reported_at_ms > ? GROUP BY violated_directive, blocked_source, page_path ORDER BY occurrence_count DESC LIMIT 100`
-  ).bind(nowMs - 7 * DAY_MS13).all();
+  ).bind(nowMs - 7 * DAY_MS14).all();
   return {
     blocked_scripts: results.map((row4) => ({
       violated_directive: row4.violated_directive,
@@ -64868,7 +65118,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
 var CODE_DURATION_MIN = 10;
 var CODE_DURATION_MS = CODE_DURATION_MIN * 6e4;
 var HOUR_MS5 = 36e5;
-var DAY_MS14 = 24 * HOUR_MS5;
+var DAY_MS15 = 24 * HOUR_MS5;
 async function deliverEmail(env2, email, message2) {
   const isSent = await sendEmail(env2, email, message2);
   if (!isSent) await noteSpike(env2, "emails_not_sent", ACROSS_ZAISMA_NETWORK_NUMBER, null);
@@ -65054,10 +65304,10 @@ var INBOX_NOTICE_KINDS = [...FOR_YOU_NOTICE_KINDS, ...YOUR_GAMES_NOTICE_KINDS];
 
 // apps/site/src/inbox.ts
 var ALWAYS_ON_NOTICE_KINDS = ["account_security", "legal"];
-var DAY_MS15 = 864e5;
+var DAY_MS16 = 864e5;
 var utcDay = (nowMs = Date.now()) => new Date(nowMs).toISOString().slice(0, 10);
 var MAXIMUM_WEEKLY_GAME_NOTICE_COUNT = 3;
-var WEEK_MS2 = 7 * DAY_MS15;
+var WEEK_MS3 = 7 * DAY_MS16;
 var NOTICE_LIMITS = { titleCharacterCount: 120, summaryCharacterCount: 240, bodyTextCharacterCount: 4e3 };
 var clip = (text4, characterCount) => text4.length > characterCount ? `${text4.slice(0, characterCount - 1)}\u2026` : text4;
 async function sendNotice(env2, notice3, nowMs = Date.now()) {
@@ -65100,9 +65350,9 @@ async function sendGameOwnerNotice(env2, gameId, notice3, options = {}, nowMs = 
   return options.isUrgent ? sendUrgentNotice(env2, full, nowMs) : sendNotice(env2, full, nowMs);
 }
 async function gameNoticesThisWeek(env2, gameId, nowMs = Date.now()) {
-  const row4 = await env2.DB.prepare("SELECT COUNT(*) AS sent_count, MIN(sent_at_ms) AS oldest_at_ms FROM inbox_notices WHERE game_id = ? AND account_id IS NULL AND sent_at_ms > ?").bind(gameId, nowMs - WEEK_MS2).first();
+  const row4 = await env2.DB.prepare("SELECT COUNT(*) AS sent_count, MIN(sent_at_ms) AS oldest_at_ms FROM inbox_notices WHERE game_id = ? AND account_id IS NULL AND sent_at_ms > ?").bind(gameId, nowMs - WEEK_MS3).first();
   const sentCount = row4?.sent_count ?? 0;
-  return { sentCount, nextAtMs: sentCount >= MAXIMUM_WEEKLY_GAME_NOTICE_COUNT && row4?.oldest_at_ms ? row4.oldest_at_ms + WEEK_MS2 : null };
+  return { sentCount, nextAtMs: sentCount >= MAXIMUM_WEEKLY_GAME_NOTICE_COUNT && row4?.oldest_at_ms ? row4.oldest_at_ms + WEEK_MS3 : null };
 }
 async function sendGameNotice(env2, notice3, nowMs = Date.now()) {
   const week = await gameNoticesThisWeek(env2, notice3.gameId, nowMs);
@@ -65110,15 +65360,15 @@ async function sendGameNotice(env2, notice3, nowMs = Date.now()) {
     throw new ApiError("too_many_notices", {
       message: `This game sent ${MAXIMUM_WEEKLY_GAME_NOTICE_COUNT} update and event notices in the last 7 days, the most a week takes.`,
       field: null,
-      fix: `Send it after ${new Date(week.nextAtMs ?? nowMs + WEEK_MS2).toISOString()}, or fold it into the next one.`,
-      retryAfterSec: Math.max(1, Math.ceil(((week.nextAtMs ?? nowMs + WEEK_MS2) - nowMs) / 1e3))
+      fix: `Send it after ${new Date(week.nextAtMs ?? nowMs + WEEK_MS3).toISOString()}, or fold it into the next one.`,
+      retryAfterSec: Math.max(1, Math.ceil(((week.nextAtMs ?? nowMs + WEEK_MS3) - nowMs) / 1e3))
     });
   }
   const id = newId("inbox_notice");
   const added = await env2.DB.prepare(
     // The week's count is held by the insert itself, so two sends at once can't both pass the check above.
     "INSERT OR IGNORE INTO inbox_notices (id, account_id, game_id, notice_kind, title, summary, body_text, version_id, image_id, starts_at_ms, ends_at_ms, source_key, sent_at_ms) SELECT ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM inbox_notices WHERE game_id = ? AND account_id IS NULL AND sent_at_ms > ?) < ?"
-  ).bind(id, notice3.gameId, notice3.noticeKind, clip(notice3.title, NOTICE_LIMITS.titleCharacterCount), clip(notice3.summary, NOTICE_LIMITS.summaryCharacterCount), clip(notice3.bodyText, NOTICE_LIMITS.bodyTextCharacterCount), notice3.versionId ?? null, notice3.imageId ?? null, notice3.startsAtMs ?? null, notice3.endsAtMs ?? null, notice3.sourceKey, nowMs, notice3.gameId, nowMs - WEEK_MS2, MAXIMUM_WEEKLY_GAME_NOTICE_COUNT).run();
+  ).bind(id, notice3.gameId, notice3.noticeKind, clip(notice3.title, NOTICE_LIMITS.titleCharacterCount), clip(notice3.summary, NOTICE_LIMITS.summaryCharacterCount), clip(notice3.bodyText, NOTICE_LIMITS.bodyTextCharacterCount), notice3.versionId ?? null, notice3.imageId ?? null, notice3.startsAtMs ?? null, notice3.endsAtMs ?? null, notice3.sourceKey, nowMs, notice3.gameId, nowMs - WEEK_MS3, MAXIMUM_WEEKLY_GAME_NOTICE_COUNT).run();
   if (added.meta.changes) return id;
   const existing = await env2.DB.prepare("SELECT id FROM inbox_notices WHERE game_id = ? AND account_id IS NULL AND source_key = ?").bind(notice3.gameId, notice3.sourceKey).first();
   if (existing) return existing.id;
@@ -66932,7 +67182,7 @@ ${pageData("friend-request-data", { gameOrigin: options.gameOrigin, slug: option
 ${scriptTags(FRIEND_REQUEST_SCRIPT)}`;
 }
 var CARD_SHOWN_MS = 8e3;
-var DAY_MS16 = 864e5;
+var DAY_MS17 = 864e5;
 var NEWS_SHOWN_MS = 5e3;
 var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   const sheet = document.getElementById("friend-request");
@@ -67017,7 +67267,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   // When a card from each sender last showed on this device: { player_id: ms }.
   const CARDED_KEY = "zaisma:friend-request-cards";
   const cardedAt = () => { try { const kept = JSON.parse(localStorage.getItem(CARDED_KEY) || "{}"); return kept && typeof kept === "object" ? kept : {}; } catch { return {}; } };
-  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS16}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
+  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS17}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
   let waiting = [];
   let showing = null;
   let cardTimer = null;
@@ -67063,7 +67313,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
     const seen = shown();
     // One card a day from the same sender, by when Zaisma let it come and when one last showed here: the rest wait quietly in Players and on /friends.
     const carded = cardedAt();
-    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS16}) && !seen.has(each.player_id + ":" + each.created_at_ms));
+    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS17}) && !seen.has(each.player_id + ":" + each.created_at_ms));
     if (!next) return;
     carded[next.player_id] = Date.now();
     keepCarded(carded);
@@ -68712,10 +68962,13 @@ function gamePageResponse(env2, view, partsAsked = "inline") {
   const isLastPlayedHeld = !isLinked && lastPlayedAtMs === null && view.isPlayedOnDevice;
   const latestUpdateAtMs = view.updates[0]?.first_published_at_ms ?? null;
   const newSinceLink = textLink("What's new", "#updates");
+  const jamWin = view.jamWin;
   const titleBlock = stack({
     items: [
       { kind: "words", markup: html`<h1 id="title">${game.title}</h1>` },
       ...developer || genreNames.length ? [{ kind: "words", markup: html`<p>${developer ? html`by ${textLink(developer.name, profilePath(developer.name), { isQuiet: true })}` : ""}${developer && genreNames.length ? " \xB7 " : ""}${genreNames.slice(0, 2).join(", ")}</p>` }] : [],
+      // A weekly jam it won: its badge, opening the jam.
+      ...jamWin ? [{ kind: "block", markup: badges({ label: "Won", badges: [{ words: `${placeWords(jamWin.place_number)} in Jam ${jamWin.jam_number}: ${jamOf(jamWin.jam_number).title}`, href: jamPath(jamWin.jam_number) }] }) }] : [],
       // Not on a phone, as the concept's phone has it: the name, who made it and Play keep its first screen.
       ...gameLine && view.deviceKind !== "phone" ? [{ kind: "words", markup: html`<p>${gameLine}</p>` }] : [],
       // The live line: hidden until it says something (people playing, or friends the page's script finds).
@@ -68798,7 +69051,7 @@ function gamePageResponse(env2, view, partsAsked = "inline") {
     ...parts2.map((part2, partIndex) => ({ kind: "block", id: part2.id, isHidden: partIndex > 0, markup: stack({ items: part2.items }) }))
   ];
   const people = playingPeople({ gameOrigin, slug: game.slug, title: game.title, hasZaismaRooms: game.multiplayer_mode !== "none", isPlayedAlone: !multiplayer, canSignIn: true });
-  const gameLines = [
+  const gameLines2 = [
     // A save that hasn't reached Zaisma, written by the saves script: saving that works says nothing.
     ...saves ? [{ kind: "words", markup: html`<p id="save-line" hidden></p>` }] : [],
     // Guests only: a signed-in player's progress is on their account already.
@@ -68807,7 +69060,7 @@ function gamePageResponse(env2, view, partsAsked = "inline") {
     ...isClosed ? [] : [{ kind: "control", markup: updateButton() }],
     ...pageLinks.length ? [{ kind: "block", markup: html`${developerLinks(pageLinks)}` }] : []
   ];
-  const overlay = gameGuide({ slug: game.slug, title: game.title, gameOrigin, you: viewer.account ? { username: viewer.account.username } : null, roomBlock: people.roomBlock, reportStep: reportStep(game, { isMultiplayer: multiplayer, hasScreenshots: shots.some((shot) => shot.isScreenshot) }), reportHref, lines: gameLines, hasShare: true, isPlayedAlone: !multiplayer, sound: viewer.account ? { gameVolumePct: viewer.account.game_volume_pct, isGameSoundOn: viewer.account.game_sound_enabled === 1, voiceVolumePct: viewer.account.voice_volume_pct } : null });
+  const overlay = gameGuide({ slug: game.slug, title: game.title, gameOrigin, you: viewer.account ? { username: viewer.account.username } : null, roomBlock: people.roomBlock, reportStep: reportStep(game, { isMultiplayer: multiplayer, hasScreenshots: shots.some((shot) => shot.isScreenshot) }), reportHref, lines: gameLines2, hasShare: true, isPlayedAlone: !multiplayer, sound: viewer.account ? { gameVolumePct: viewer.account.game_volume_pct, isGameSoundOn: viewer.account.game_sound_enabled === 1, voiceVolumePct: viewer.account.voice_volume_pct } : null });
   const closedParts = html`${overlay}
 ${people.parts}
 ${multiplayer ? html`${reportScript(game, { gameOrigin })}${blockSheetParts({ gameOrigin })}` : reportScript(game, { gameOrigin })}
@@ -70413,6 +70666,15 @@ var TOOLS2 = [
     run: (_, call3) => call3("GET", "/whats-on")
   },
   {
+    name: "get_jams",
+    title: "See the weekly jam",
+    description: "Zaisma's weekly game jam: a new theme every Monday at 00:00 UTC, a kind of game players already know (a tycoon, a parkour game, a survival sandbox), wide enough for every entry to be its own. A week to make a new game of that kind and enter it (enter_jam), a week in which players' counted time in the entries decides it, then the three played longest show on Zaisma's home and their developers get a badge. Answers the jam open for entries, the one being played and the one whose winners show.",
+    inputSchema: object2({}),
+    outputSchema: object(JAMS_FIELDS),
+    annotations: read,
+    run: (_, call3) => call3("GET", "/jams")
+  },
+  {
     name: "create_game",
     title: "Make a game",
     description: "Make a new game. It starts as a draft only you can see. The link name comes from the title unless you give one.",
@@ -70893,6 +71155,24 @@ Not: { "picked_version_id": "version_8f3k2m9q1x7c4v6b" } on a live or newest_pas
     outputSchema: object({ removed_game_invite_id: idOf("game_invite"), next_steps: NEXT }),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: (toolArguments, call3) => call3("DELETE", `/games/${pathPart(toolArguments.slug)}/invites/${pathPart(toolArguments.game_invite_id)}`)
+  },
+  {
+    name: "enter_jam",
+    title: "Enter the weekly jam",
+    description: "Enter a game in this week's jam (get_jams says its theme and dates). Entries are new games: one that first goes live during the jam's make week, so a draft can enter and goes live by make_ends_at. One jam per game. A game that went live before the jam opened is refused with game_not_new_for_jam. Entering again changes nothing.",
+    inputSchema: object2({ slug }, ["slug"]),
+    outputSchema: object({ jam_entry: JAM_ENTRY, next_steps: NEXT }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: (toolArguments, call3) => call3("PUT", `/games/${pathPart(toolArguments.slug)}/jam-entry`)
+  },
+  {
+    name: "leave_jam",
+    title: "Leave the weekly jam",
+    description: "Take a game out of the jam it entered, while that jam's make week runs; after it the entry is part of the jam's record (jam_entries_closed).",
+    inputSchema: object2({ slug }, ["slug"]),
+    outputSchema: object({ left_jam_number: countOf("The jam it left."), next_steps: NEXT }),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    run: (toolArguments, call3) => call3("DELETE", `/games/${pathPart(toolArguments.slug)}/jam-entry`)
   },
   {
     name: "list_sign_in_apps",
@@ -72796,7 +73076,7 @@ async function pieceReports(env2) {
     held_piece_versions: held.map((version2) => ({ piece_version_id: version2.id, name: version2.name, piece_version: version2.piece_version, maker_username: version2.maker_username, findings: version2.scan_report ? JSON.parse(version2.scan_report).findings : [] }))
   };
 }
-var DAY_MS17 = 864e5;
+var DAY_MS18 = 864e5;
 var read2 = { readOnlyHint: true, openWorldHint: false };
 var change = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 var object3 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -72986,7 +73266,7 @@ var ADMIN_TOOLS = [
     run: async (_, { env: env2 }) => {
       const { results } = await env2.DB.prepare(
         `${QUEUE_SELECT} WHERE reports.report_status != 'open' AND reports.closed_at_ms = reports.triaged_at_ms AND reports.closed_at_ms > ? AND reports.severity_index > 0 ORDER BY reports.closed_at_ms DESC LIMIT 100`
-      ).bind(Date.now() - 7 * DAY_MS17).all();
+      ).bind(Date.now() - 7 * DAY_MS18).all();
       return {
         period_duration_days: 7,
         reports: results.map((report) => {
@@ -73763,7 +74043,7 @@ Not: { "username": "@sam", "ban_scope": "whole_account" } (why is needed: the de
     annotations: read2,
     run: async (_, { env: env2 }) => {
       const nowMs = Date.now();
-      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS17).toISOString().slice(0, 10)).first();
+      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS18).toISOString().slice(0, 10)).first();
       const stopped = await env2.DB.prepare("SELECT COUNT(*) AS stopped_game_count FROM game_hosting_months WHERE month_start_date = ? AND rented_share_stopped_at_ms IS NOT NULL").bind(monthStartDateOf(nowMs)).first();
       const totalSec = played?.total_sec ?? 0;
       const rentedSec = played?.rented_sec ?? 0;
@@ -73906,6 +74186,7 @@ Not: { "ends_at": 1792012345678 } (an ISO time, at most ` + MAXIMUM_ENTRY_DURATI
           card_art_base64: { type: "string", minLength: 1, maxLength: Math.ceil(MAXIMUM_EVENT_ART_SIZE_BYTES * 4 / 3) + 4, description: "An event's poster, for What's on's cards while another event holds the banner: the whole card, about 3 by 2 (like 960 by 640), its name and dates kept inside the middle three quarters; left out, it shows only as the banner." },
           link_url: { type: "string", minLength: 1, maxLength: MAXIMUM_EVENT_LINK_URL_CHARACTER_COUNT, format: "uri-reference", description: 'Where it goes: an https address, or a path on zaisma.com like "/games?genre=survival".' },
           link_label: { type: "string", minLength: 1, maxLength: MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT, description: `Its button's words; "Go play" when left out.` },
+          summary: { type: "string", minLength: 1, maxLength: MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT, description: "What it is, in a sentence or two: the home's one-time sheet shows it under the event's name." },
           starts_at: { type: "string", format: "date-time", maxLength: 40, description: "When it starts, an ISO time from an hour ago to 90 days ahead; now when left out." },
           ends_at: { type: "string", format: "date-time", maxLength: 40, description: "When it stops, an ISO time after now and starts_at, at most 60 days after starts_at." }
         },
@@ -73916,7 +74197,7 @@ Not: { "ends_at": 1792012345678 } (an ISO time, at most ` + MAXIMUM_ENTRY_DURATI
     annotations: change,
     run: async (toolArguments, { env: env2, actor }) => {
       const optional = (name) => toolArguments[name] === void 0 ? void 0 : String(toolArguments[name]);
-      const posted = await postEvent(env2, { title: String(toolArguments.title), wideArtBase64: String(toolArguments.wide_art_base64), narrowArtBase64: optional("narrow_art_base64"), cardArtBase64: optional("card_art_base64"), linkUrl: String(toolArguments.link_url), linkLabel: optional("link_label"), startsAt: optional("starts_at"), endsAt: String(toolArguments.ends_at) }, actor);
+      const posted = await postEvent(env2, { title: String(toolArguments.title), wideArtBase64: String(toolArguments.wide_art_base64), narrowArtBase64: optional("narrow_art_base64"), cardArtBase64: optional("card_art_base64"), linkUrl: String(toolArguments.link_url), linkLabel: optional("link_label"), summary: optional("summary"), startsAt: optional("starts_at"), endsAt: String(toolArguments.ends_at) }, actor);
       return { entry: entryAnswer(posted), next_steps: [{ tool: "list_whats_on", arguments: {}, after_sec: null, reason: "What's showing now and what's coming." }] };
     }
   },
@@ -75307,6 +75588,7 @@ async function playerPage(input) {
     fullGameSlug: null,
     ownedPaidGameIds: /* @__PURE__ */ new Set(),
     lastPlayedAtMs: null,
+    jamWin: null,
     isPlayedOnDevice: false
   }));
 }

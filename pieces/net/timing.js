@@ -199,6 +199,13 @@ export function createStreamClock(given) {
       const targetTickNumber = Math.max(minimumTickNumber, spreadTickNumber + clock.intervalTickCount() + 0.15);
       return clock.maximumDelayMs > 0 ? Math.min(targetTickNumber, Math.max(clock.maximumDelayMs / tickDurationMs, minimumTickNumber)) : targetTickNumber;
     },
+    /**
+     * The step last drawn, with its fraction, and when (the clock's ms): what's on screen, for judging what a player saw
+     * when they acted. null before the first.
+     */
+    lastDrawn() {
+      return drawnTickNumber === null || lastNowMs === null ? null : { tickNumber: drawnTickNumber, atMs: lastNowMs };
+    },
     /** The step to draw now, with its fraction. Call it with the same clock every frame. */
     drawnTickNumber(nowMs) {
       if (!arrivals.length) return null;

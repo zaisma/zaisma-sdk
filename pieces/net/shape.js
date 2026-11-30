@@ -8,7 +8,7 @@ import { hashNumberOf, isPlainObject, refuse } from "./wire.js";
 
 const VALUE_KINDS = ["number", "integer", "angle", "boolean", "choice", "rotation", "press"];
 const FIELD_NAME_PATTERN = /^[a-z][A-Za-z0-9]{0,39}$/;
-const FIELD_KEYS = ["name", "valueKind", "minimumNumber", "maximumNumber", "stepSizeNumber", "choices", "defaultValue", "snapAboveNumber", "toleranceNumber", "componentBitCount", "audience", "idleMode"];
+const FIELD_KEYS = ["name", "valueKind", "minimumNumber", "maximumNumber", "stepSizeNumber", "othersStepSizeNumber", "choices", "defaultValue", "snapAboveNumber", "toleranceNumber", "componentBitCount", "audience", "idleMode"];
 const GROUP_KEYS = ["name", "fields", "copyCount"];
 /** Fields one shape holds at most, a group's counted once for each of its copies. */
 export const MAXIMUM_FIELD_COUNT = 256;
@@ -190,6 +190,20 @@ function checkField(field, index, what, isPressAllowed, names, fieldPath = `${wh
     if (!isPressAllowed || !IDLE_MODES.includes(field.idleMode) || (valueKind === "press" && field.idleMode !== "default")) bad(`${fieldPath} ("${name}")'s idleMode is ${JSON.stringify(field.idleMode)}.`, !isPressAllowed ? "idleMode is for an input's fields: leave it out of a state." : `Use: ${IDLE_MODES.join(", ")}. "hold" keeps the last value while a player's inputs have stopped coming (where they aim, a chosen weapon); a press never holds.`);
     shaped.idleMode = field.idleMode;
   }
+  shaped.others = null;
+  if (field.othersStepSizeNumber !== undefined) {
+    // Exact for the thing's own player (its replay needs every bit), on a coarser grain for everyone else (they only draw it).
+    const othersStepSizeNumber = field.othersStepSizeNumber;
+    if (valueKind !== "number" || isPressAllowed) bad(`${fieldPath} ("${name}") is a ${isPressAllowed ? "an input's field" : valueKind}, which has no othersStepSizeNumber.`, "othersStepSizeNumber is for a state's number: leave it out.");
+    if (!isFiniteNumber(othersStepSizeNumber) || othersStepSizeNumber <= 0 || (shaped.stepSizeNumber !== null && (othersStepSizeNumber <= shaped.stepSizeNumber || Math.abs(othersStepSizeNumber / shaped.stepSizeNumber - Math.round(othersStepSizeNumber / shaped.stepSizeNumber)) > 1e-6))) {
+      bad(`${fieldPath} ("${name}")'s othersStepSizeNumber is ${JSON.stringify(othersStepSizeNumber)}.`, shaped.stepSizeNumber === null ? "Give how fine everyone but its own player gets it, above 0, like 0.015625 for a 1/64 m grid." : `Give a whole number of times its stepSizeNumber (${shaped.stepSizeNumber}), above it: how fine everyone but its own player gets it.`);
+    }
+    if (field.audience === "own") bad(`${fieldPath} ("${name}") has audience "own" and an othersStepSizeNumber.`, "Leave one out: audience \"own\" sends it to its player alone, othersStepSizeNumber sends everyone else a coarser copy.");
+    const othersMaximumStepCount = Math.ceil((shaped.maximumNumber - shaped.minimumNumber) / othersStepSizeNumber - 1e-9);
+    if (othersMaximumStepCount > MAXIMUM_STEP_COUNT) bad(`${fieldPath} ("${name}")'s othersStepSizeNumber makes more than 2,147,483,647 steps in its range.`, "Give a larger othersStepSizeNumber or a smaller range.");
+    const othersBitCount = bitCountFor(othersMaximumStepCount);
+    shaped.others = { valueKind: "number", stepSizeNumber: othersStepSizeNumber, minimumNumber: shaped.minimumNumber, maximumNumber: shaped.maximumNumber, maximumStepCount: othersMaximumStepCount, bitCount: othersBitCount, smallBitCount: othersBitCount >= 8 && othersBitCount < 32 ? Math.ceil(othersBitCount / 2) : 0, slotCount: 1, isWrapping: false };
+  }
   const rangeDefaultNumber = hasRange ? Math.min(Math.max(0, shaped.minimumNumber), shaped.maximumNumber) : 0;
   const fallback = { number: rangeDefaultNumber, integer: rangeDefaultNumber, angle: 0, boolean: false, press: false, choice: shaped.choices?.[0], rotation: IDENTITY_ROTATION }[valueKind];
   if (field.defaultValue === undefined) shaped.defaultValue = fallback;
@@ -257,10 +271,14 @@ export function defineShape(fields, { what, isPressAllowed }) {
   const topNames = [...names];
   const pressNames = shapeFields.filter((field) => field.valueKind === "press").map((field) => field.name);
   const warnedKeys = new Set();
+  const steppedWarnedKeys = new Set();
   const easedFields = shapeFields.filter((field) => field.valueKind === "number" || field.valueKind === "angle" || field.valueKind === "rotation");
   /** The fields only the thing's own player gets: never sent to anyone else. */
   const ownFields = shapeFields.filter((field) => field.audience === "own");
-  const hasOwnFields = ownFields.length > 0;
+  /** Fields everyone but the thing's own player gets on a coarser grain (othersStepSizeNumber). */
+  const coarseFields = shapeFields.filter((field) => field.others !== null);
+  // Whether a record says if it's for the thing's own player: it is when some field goes to them alone, or differently.
+  const hasOwnFields = ownFields.length > 0 || coarseFields.length > 0;
   const holdFields = shapeFields.filter((field) => field.idleMode === "hold");
   const isSentTo = (field, isOwnerView) => isOwnerView || field.audience === "all";
   const publicFieldCount = shapeFields.length - ownFields.length;
@@ -349,6 +367,14 @@ export function defineShape(fields, { what, isPressAllowed }) {
     }
     return stored === 1;
   }
+
+  /** A number field's slot as the coarser grain everyone but its own player gets, and back. */
+  const numberOfSlot = (field, stored) => (field.stepSizeNumber === null ? bitsToFloatNumber(stored) : Math.min(field.minimumNumber + stored * field.stepSizeNumber, field.maximumNumber));
+  const slotOfNumber = (field, numberValue) => (field.stepSizeNumber === null ? floatToBitsNumber(numberValue) : Math.min(Math.max(Math.round((numberValue - field.minimumNumber) / field.stepSizeNumber), 0), field.maximumStepCount));
+  const coarseOf = (field, stored) => Math.min(Math.max(Math.round((numberOfSlot(field, stored) - field.minimumNumber) / field.others.stepSizeNumber), 0), field.others.maximumStepCount);
+  const slotOfCoarse = (field, coarse) => slotOfNumber(field, Math.min(field.minimumNumber + coarse * field.others.stepSizeNumber, field.maximumNumber));
+  /** What goes on the wire of a field for one view: the field itself, or its coarser grain for everyone but its own player. */
+  const wireOf = (field, isOwnerView) => (isOwnerView || field.others === null ? null : field.others);
 
   /** Whether a field's slots differ from base's. */
   const isFieldChanged = (field, slots, slotIndex, baseSlots, baseIndex) => {
@@ -443,6 +469,7 @@ export function defineShape(fields, { what, isPressAllowed }) {
     pressNames,
     /** The fields only a thing's own player gets (audience "own"). */
     ownFields,
+    coarseFields,
     hasOwnFields,
     /** How many whole numbers one value takes. */
     slotCount,
@@ -451,7 +478,7 @@ export function defineShape(fields, { what, isPressAllowed }) {
     /** Each field at its default, as whole numbers. */
     defaultSlots,
     /** What two sides must agree on to read each other: every field's name, kind, range, steps and audience. */
-    hashNumber: hashNumberOf(JSON.stringify(shapeFields.map((field) => [field.key, field.valueKind, field.minimumNumber, field.maximumNumber, field.stepSizeNumber, field.choices, field.valueKind === "rotation" ? field.bitCount : 0, field.audience === "own" ? 1 : 0]))),
+    hashNumber: hashNumberOf(JSON.stringify(shapeFields.map((field) => [field.key, field.valueKind, field.minimumNumber, field.maximumNumber, field.stepSizeNumber, field.choices, field.valueKind === "rotation" ? field.bitCount : 0, field.audience === "own" ? 1 : 0, ...(field.others ? [field.others.stepSizeNumber] : [])]))),
 
     /** Every field at its default. */
     defaults() {
@@ -498,6 +525,20 @@ export function defineShape(fields, { what, isPressAllowed }) {
       }
       return heldChanges;
     },
+    /**
+     * Says once, naming the field, when a step left a value its field can't hold (a fraction in a whole number, a
+     * number past its range): it's held on the wire, so every side quietly differs from what the step meant.
+     */
+    warnUnfit(given, ownerText) {
+      if (!isPlainObject(given)) return;
+      for (const field of shapeFields) {
+        if (steppedWarnedKeys.has(field.key)) continue;
+        const steppedValue = valueOf(field, given);
+        if (steppedValue === undefined || fits(field, steppedValue)) continue;
+        steppedWarnedKeys.add(field.key);
+        console.warn(`@zaisma/net: a step left ${field.key} at ${JSON.stringify(steppedValue)}${ownerText ? ` on ${ownerText}` : ""}, which isn't ${describe(field)}: ${placeOf(field)} of ${what}. Every side holds it to ${JSON.stringify(settle(field, steppedValue))}, so the step's own number never travels: keep it within the field, or declare the field to hold it. (Said once.)`);
+      }
+    },
     /** A value's changes laid over a whole value: groups copy by copy, field by field. */
     merged(whole, changes) {
       const next = settledValue(whole);
@@ -526,7 +567,12 @@ export function defineShape(fields, { what, isPressAllowed }) {
     },
     /** Whether two values' fields everyone gets (audience "all") have the same whole numbers. */
     isPublicSame(firstSlots, firstIndex, secondSlots, secondIndex) {
-      for (const field of shapeFields) if (field.audience === "all" && isFieldChanged(field, firstSlots, firstIndex + field.firstSlotIndex, secondSlots, secondIndex + field.firstSlotIndex)) return false;
+      for (const field of shapeFields) {
+        if (field.audience !== "all") continue;
+        if (field.others !== null) {
+          if (coarseOf(field, firstSlots[firstIndex + field.firstSlotIndex]) !== coarseOf(field, secondSlots[secondIndex + field.firstSlotIndex])) return false;
+        } else if (isFieldChanged(field, firstSlots, firstIndex + field.firstSlotIndex, secondSlots, secondIndex + field.firstSlotIndex)) return false;
+      }
       return true;
     },
     /** Writes a value's whole numbers whole. A view that isn't the thing's own player's (isOwnerView false) is sent only the fields everyone gets. */
@@ -534,7 +580,9 @@ export function defineShape(fields, { what, isPressAllowed }) {
       for (const field of shapeFields) {
         if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
-        if (field.valueKind === "rotation") {
+        const wire = wireOf(field, isOwnerView);
+        if (wire) writer.bits(coarseOf(field, slots[slotIndex]), wire.bitCount);
+        else if (field.valueKind === "rotation") {
           writer.bits(slots[slotIndex], 2);
           for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) writer.bits(slots[slotIndex + offsetIndex], field.bitCount);
         } else writer.bits(slots[slotIndex], field.bitCount);
@@ -548,7 +596,9 @@ export function defineShape(fields, { what, isPressAllowed }) {
           for (let offsetIndex = 0; offsetIndex < field.slotCount; offsetIndex += 1) slots[slotIndex + offsetIndex] = defaultSlots[field.firstSlotIndex + offsetIndex];
           continue;
         }
-        if (field.valueKind === "rotation") {
+        const wire = wireOf(field, isOwnerView);
+        if (wire) slots[slotIndex] = slotOfCoarse(field, heldSlot(wire, 0, reader.bits(wire.bitCount)));
+        else if (field.valueKind === "rotation") {
           slots[slotIndex] = reader.bits(2);
           for (let offsetIndex = 1; offsetIndex < 4; offsetIndex += 1) slots[slotIndex + offsetIndex] = heldSlot(field, offsetIndex, reader.bits(field.bitCount));
         } else slots[slotIndex] = heldSlot(field, 0, reader.bits(field.bitCount));
@@ -561,7 +611,9 @@ export function defineShape(fields, { what, isPressAllowed }) {
     writeChanges(writer, slots, firstIndex, baseSlots, baseFirstIndex, isOwnerView = true) {
       let changedCount = 0;
       const sentFieldCount = isOwnerView ? shapeFields.length : publicFieldCount;
-      for (const field of shapeFields) if (isSentTo(field, isOwnerView) && isFieldChanged(field, slots, firstIndex + field.firstSlotIndex, baseSlots, baseFirstIndex + field.firstSlotIndex)) changedCount += 1;
+      // For a view that gets a field coarser, it changed only when its coarser grain did: what the view has is that.
+      const isChangedFor = (field, slotIndex, baseIndex) => (wireOf(field, isOwnerView) ? coarseOf(field, slots[slotIndex]) !== coarseOf(field, baseSlots[baseIndex]) : isFieldChanged(field, slots, slotIndex, baseSlots, baseIndex));
+      for (const field of shapeFields) if (isSentTo(field, isOwnerView) && isChangedFor(field, firstIndex + field.firstSlotIndex, baseFirstIndex + field.firstSlotIndex)) changedCount += 1;
       // A list costs about ten bits a changed field, a field by field pass a bit for each field that didn't.
       const isListed = 5 + changedCount * 10 < sentFieldCount;
       writer.flag(isListed);
@@ -572,10 +624,12 @@ export function defineShape(fields, { what, isPressAllowed }) {
           if (!isSentTo(field, isOwnerView)) continue;
           const slotIndex = firstIndex + field.firstSlotIndex;
           const baseIndex = baseFirstIndex + field.firstSlotIndex;
-          if (!isFieldChanged(field, slots, slotIndex, baseSlots, baseIndex)) continue;
+          if (!isChangedFor(field, slotIndex, baseIndex)) continue;
           writer.smallCount(field.fieldIndex - previousFieldIndex - 1);
           previousFieldIndex = field.fieldIndex;
-          if (field.bitCount === 1) writer.bits(slots[slotIndex], 1);
+          const wire = wireOf(field, isOwnerView);
+          if (wire) writeChangedSlot(writer, wire, coarseOf(field, slots[slotIndex]), coarseOf(field, baseSlots[baseIndex]));
+          else if (field.bitCount === 1) writer.bits(slots[slotIndex], 1);
           else if (field.slotCount === 1) writeChangedSlot(writer, field, slots[slotIndex], baseSlots[baseIndex]);
           else {
             writer.bits(slots[slotIndex], 2);
@@ -588,6 +642,11 @@ export function defineShape(fields, { what, isPressAllowed }) {
         if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
         const baseIndex = baseFirstIndex + field.firstSlotIndex;
+        const wire = wireOf(field, isOwnerView);
+        if (wire) {
+          writeSlotChange(writer, wire, coarseOf(field, slots[slotIndex]), coarseOf(field, baseSlots[baseIndex]));
+          continue;
+        }
         if (field.slotCount === 1) {
           writeSlotChange(writer, field, slots[slotIndex], baseSlots[baseIndex]);
           continue;
@@ -623,7 +682,9 @@ export function defineShape(fields, { what, isPressAllowed }) {
             return false;
           }
           const slotIndex = firstIndex + field.firstSlotIndex;
-          if (field.bitCount === 1) slots[slotIndex] = reader.bits(1);
+          const wire = wireOf(field, isOwnerView);
+          if (wire) slots[slotIndex] = slotOfCoarse(field, heldSlot(wire, 0, readChangedSlot(reader, wire, coarseOf(field, baseAt(field, 0)))));
+          else if (field.bitCount === 1) slots[slotIndex] = reader.bits(1);
           else if (field.slotCount === 1) slots[slotIndex] = heldSlot(field, 0, readChangedSlot(reader, field, baseAt(field, 0)));
           else {
             slots[slotIndex] = reader.bits(2);
@@ -635,6 +696,11 @@ export function defineShape(fields, { what, isPressAllowed }) {
       for (const field of shapeFields) {
         if (!isSentTo(field, isOwnerView)) continue;
         const slotIndex = firstIndex + field.firstSlotIndex;
+        const wire = wireOf(field, isOwnerView);
+        if (wire) {
+          slots[slotIndex] = slotOfCoarse(field, heldSlot(wire, 0, readSlotChange(reader, wire, coarseOf(field, baseAt(field, 0)))));
+          continue;
+        }
         if (field.slotCount === 1) {
           slots[slotIndex] = heldSlot(field, 0, readSlotChange(reader, field, baseAt(field, 0)));
           continue;

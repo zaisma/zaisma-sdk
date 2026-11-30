@@ -93,6 +93,12 @@ export interface NetSettingValues {
   maximumExtrapolationMs: number;
   /** How quickly a correction eases away, 0 to 1 second; default 0.045 (most of it gone in about 0.1 s). 0 jumps. */
   correctionSmoothingSec: number;
+  /**
+   * In a world, the most work a player's game spends going back and running steps again when the word differs from
+   * what it ran ahead, as a share of the steps it runs forward, 5 to 100; default 50. Past it a correction waits for
+   * the next step with room for it, so a crowded world never starves a game.
+   */
+  maximumReplayPct: number;
   /** How many times a second whoever is the word on something says where it is, 1 to 60; default 20. Never more than the steps a second, and nothing while nothing changes. */
   snapshotsPerSec: number;
   /** The most one snapshot holds, 200 to 16000 bytes; default 1100. What doesn't fit waits for the next and goes first there. */
@@ -137,6 +143,10 @@ export interface NetHookHandlers {
   ticksCaughtUp: (caughtUp: { caughtUpTickCount: number; skippedTickCount: number }) => void;
   /** In a player's game: whoever is in charge says this player's inputs came after their step had run; the game moves further ahead to make up for it. */
   inputsLate: (late: { lateTickCount: number }) => void;
+  /** In a player's game with a game server: its inputs have gone unanswered well past a trip there and back (three pings, at least half a second). A stalled connection, said long before the room gives up on it. */
+  stalled: (stall: { quietMs: number }) => void;
+  /** In a player's game: the game server is heard again after stalled. */
+  resumed: (resumed: { stalledMs: number }) => void;
 }
 
 /** What a step said happened (emit): where and when, and for a player's thing what that player saw. */
@@ -183,6 +193,14 @@ export interface Net {
   readonly isAuthority: boolean;
   /** The newest fixed step this game has run, or null before the first. With someone else in charge, it runs a little ahead of theirs. */
   readonly tickIndex: number | null;
+  /** Whether the game server hasn't answered this game's inputs for well past a trip there and back (hooks "stalled" and "resumed"). */
+  readonly isStalled: boolean;
+  /** The step whoever is in charge is at now, with its fraction (the newest that could have arrived, plus the trip here); null before anything arrived. fromPlayerId: on the relay, the player whose characters to ask about. */
+  serverTickNumber(fromPlayerId?: string): number | null;
+  /** The step, with its fraction, everyone else is drawn at now: what the game drew last this frame. null before anything arrived. */
+  othersDrawnTickNumber(fromPlayerId?: string): number | null;
+  /** How far behind the room's clock everyone else is drawn, in milliseconds: room.smoothedState({ delayMs: net.othersDelayMs() }) draws state sync at the same moment as the characters. */
+  othersDelayMs(fromPlayerId?: string): number | null;
   /**
    * Adds a kind of sync and answers what the game calls on it. Each kind once per room, and every kind right after
    * createNet, before the first net.update(). Throws PieceError "kind_already_used", "not_a_kind", "kind_added_late".
@@ -248,6 +266,12 @@ export interface FieldDeclaration {
    * the character (ammo, cooldowns, timers), while everyone else holds its default. A world's fields are always "all".
    */
   audience?: "all" | "own";
+  /**
+   * A character's number sent exact to its own player (their replay needs every bit) and on this coarser grain to
+   * everyone else, who only draw it: a soldier's place exact for its player, on a 1/64 m grid for the rest. A whole
+   * number of stepSizeNumber, or any size for a number sent whole. Not in a world (every game replays every thing there).
+   */
+  othersStepSizeNumber?: number;
   /** For an input field: while a player's inputs have stopped coming, "default" (the default) gives it its default; "hold" keeps its last value (where they aim, a chosen weapon). */
   idleMode?: "default" | "hold";
 }
@@ -335,6 +359,8 @@ export interface ServerSimulated<State = Record<string, any>, Input = Record<str
   set(entityId: string, changes: Partial<State>, setOptions?: { isTeleport?: boolean }): boolean;
   /** The input of a thing the server moves (a bot), from now on: only the fields given change; a press counts once. Answers false for a player's. */
   setInput(entityId: string, input: Partial<Input>): boolean;
+  /** The input a thing stepped with in the newest step: a player's as it arrived (after beforeInput), or a bot's. A copy. */
+  input(entityId: string): Input | null;
   /**
    * Where a thing was at a step (with a fraction), blended, from the last second or so: to judge a hit by what the
    * attacker saw, ask at viewTickNumber(attackerPlayerId). The oldest or newest held outside it.
@@ -369,6 +395,10 @@ export interface CharacterStepContext {
   emit(eventName: string, payload?: unknown): void;
   /** True when the step is run again after the server's word differed: move the same, but play no sound or effect twice. */
   isReplay: boolean;
+  /** On a game server, the room's own state (one copy of the server runs many rooms); null in a player's game. */
+  roomState: any;
+  /** The room's own fields (roomFields) as the game server set them, read only; null for a kind without. */
+  room: Record<string, any> | null;
 }
 
 export interface CharactersDeclaration<State, Input> {
@@ -387,9 +417,16 @@ export interface CharactersDeclaration<State, Input> {
   playerCharacterMode?: "on_join" | "by_game";
   /** What steps may emit: lowercase words joined by underscores, up to 200. */
   eventNames?: string[];
+  /**
+   * What the whole room shares and every character's step reads as stepContext.room (which arena, where its walls
+   * stand), set by the game server with setRoom and carried to everyone, a late joiner too. Needs a game server.
+   */
+  roomFields?: (FieldDeclaration | FieldGroupDeclaration)[];
 }
 
 export interface Characters<State = Record<string, any>, Input = Record<string, any>> extends Simulated<State, Input> {
+  /** The room's own fields (roomFields) as the game server set them last; null for a kind without. */
+  room(): Record<string, any> | null;
   /** This player's own character's id: their player id. */
   readonly ownCharacterId: string;
   /**
@@ -407,6 +444,10 @@ export interface Characters<State = Record<string, any>, Input = Record<string, 
 }
 
 export interface ServerCharacters<State = Record<string, any>, Input = Record<string, any>> extends ServerSimulated<State, Input> {
+  /** The room's own fields (roomFields); null for a kind without. */
+  room(): Record<string, any> | null;
+  /** Sets the room's own fields for everyone (which arena): every character's step reads them from the next step on. */
+  setRoom(changes: Record<string, any>): boolean;
   /** Adds a character: with a player's id, that player's, moved by their inputs; with another id, a bot the server moves with setInput. Answers false when the id is taken. */
   add(characterId: string, addOptions?: { state?: Partial<State> }): boolean;
 }
@@ -445,6 +486,8 @@ export interface WorldStepContext {
   isInCharge: boolean;
   /** Says something happened in this step, from the world's eventNames, as a character's step does (CharacterStepContext.emit); entityId names whose it was. */
   emit(eventName: string, payload?: unknown, emitOptions?: { entityId?: string }): void;
+  /** On a game server, the room's own state; null in a player's game. */
+  roomState: any;
 }
 
 /**

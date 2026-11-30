@@ -32,6 +32,9 @@ const MINIMUM_RESET_INTERVAL_MS = 1000;
 const NO_MARGIN_TICK_COUNT = 63;
 /** Over a lane that can drop it, how many snapshots apart the word that nothing changed is said again until it's heard. */
 const QUIET_WORD_EVERY_SNAPSHOT_COUNT = 4;
+/** Inputs unanswered this long, or this many pings when that's longer, is a stalled connection. */
+const MINIMUM_STALL_MS = 500;
+const STALL_PING_COUNT = 3;
 
 const VIEW_DELAY_STEP_COUNT_PER_TICK = 16;
 const BROADCAST_VIEW_KEY = "*";
@@ -302,6 +305,11 @@ export function createSyncEngine(place, givenRuntimes) {
       stream.newestTickIndex = senderTickIndex;
       if (wantsAcknowledgement) stream.hasNewToAcknowledge = true;
       if (feedback && feedback.newestTickIndex >= 0) {
+        // Inputs newer than any it said it got before: the game server hears this game.
+        if (feedback.newestTickIndex > stall.acknowledgedTickIndex) {
+          stall.acknowledgedTickIndex = feedback.newestTickIndex;
+          noteHeard(nowMs);
+        }
         for (const runtime of runtimes) runtime.noteInputAcknowledged(feedback.newestTickIndex);
         if (feedback.marginTickCount !== NO_MARGIN_TICK_COUNT) {
           if (feedback.marginTickCount < 0 && place.hasHandlers("inputsLate")) place.tell("inputsLate", { lateTickCount: -feedback.marginTickCount });
@@ -467,8 +475,30 @@ export function createSyncEngine(place, givenRuntimes) {
       lastInputFrameAtMs = nowMs;
     }
     lastFrameAtMs = nowMs;
+    if (isInputDue && place.authorityKind === "server") stall.unansweredSinceMs ??= nowMs;
     // On the relay a frame may carry changes that count as got the moment they're sent, so it must arrive; to a game server it carries only the newest inputs, which replace each other.
     place.sendFrame(null, writer.done(), place.authorityKind === "host");
+  }
+
+  /**
+   * A game server answers every frame of inputs with the newest it got of them, within a trip there and back: this
+   * game's inputs going unanswered well past that (either way: what it sends held up, or what comes back) is a stalled connection, said at once ("stalled"), long before the room
+   * itself gives up on it; the first word back says it's over ("resumed").
+   */
+  const stall = { unansweredSinceMs: null, stalledAtMs: null, acknowledgedTickIndex: -1 };
+  function noteStall(nowMs) {
+    if (stall.unansweredSinceMs === null || stall.stalledAtMs !== null) return;
+    const quietMs = nowMs - stall.unansweredSinceMs;
+    if (quietMs < Math.max(MINIMUM_STALL_MS, (place.pingDurationMs?.() ?? 0) * STALL_PING_COUNT)) return;
+    stall.stalledAtMs = nowMs;
+    if (place.hasHandlers("stalled")) place.tell("stalled", { quietMs });
+  }
+  function noteHeard(nowMs) {
+    stall.unansweredSinceMs = null;
+    if (stall.stalledAtMs === null) return;
+    const stalledMs = nowMs - stall.stalledAtMs;
+    stall.stalledAtMs = null;
+    if (place.hasHandlers("resumed")) place.tell("resumed", { stalledMs });
   }
 
   const engine = {
@@ -529,6 +559,7 @@ export function createSyncEngine(place, givenRuntimes) {
         for (const runtime of runtimes) runtime.rebase(due[0] - 1);
         for (const view of views.values()) resetView(view, nowMs, true);
         lastSnapshotTickIndex = null;
+        stall.acknowledgedTickIndex = -1;
       }
       for (const dueTickIndex of due) {
         tickIndex = dueTickIndex;
@@ -536,7 +567,12 @@ export function createSyncEngine(place, givenRuntimes) {
         onTick?.(dueTickIndex);
       }
       flush(nowMs);
+      noteStall(nowMs);
       return tickLine.fractionNumber;
+    },
+    /** Whether this game's inputs have gone unanswered by the game server past a few trips there and back. */
+    get isStalled() {
+      return stall.stalledAtMs !== null;
     },
     /** The players, or who's in charge, changed. A game that is the word on something says everything again, so whoever just joined has it. */
     playersChanged(isJoin) {
@@ -553,6 +589,7 @@ export function createSyncEngine(place, givenRuntimes) {
       for (const view of views.values()) resetView(view, place.nowMs(), true);
       streams.clear();
       inputStats.clear();
+      Object.assign(stall, { unansweredSinceMs: null, stalledAtMs: null, acknowledgedTickIndex: -1 });
     },
   };
   return engine;

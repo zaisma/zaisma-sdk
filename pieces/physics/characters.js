@@ -9,7 +9,7 @@ import { refuse } from "./declare.js";
 const BODY_KINDS = ["kinematic", "dynamic"];
 /** The fields every character shares whatever its kind: a kind's own fields take other names. */
 export const CHARACTER_BASE_FIELD_NAMES = ["x", "y", "z", "velocityX", "velocityY", "velocityZ", "facingYawRad", "isGrounded", "airTickCount", "rideBodyNumber", "seatIndex", "layerNumber"];
-const KIND_KEYS = ["name", "bodyKind", "stateFields", "inputFields", "step", "vehicleControls", "isSteppedBeforeWorld"];
+const KIND_KEYS = ["name", "bodyKind", "stateFields", "inputFields", "step", "stepRiding", "vehicleControls", "isSteppedBeforeWorld", "canPushBodies"];
 /** What a piece built on physics may give too: hooks into the world's step, and calls of its own. */
 const EXTENSION_KEYS = ["startKindState", "beforeWorldStep", "afterWorldStep", "onBodyRemoved", "onCharacterAdded", "onCharacterRemoved", "canRest", "isResting", "onTuning", "drawnWith", "settings", "settingsStatement", "syncedSettingNames", "tuning", "calls", "serverCalls", "drawnCharacter", "startOwn", "readOwn", "writeOwn"];
 /** The extension keys that aren't functions. */
@@ -45,7 +45,13 @@ export function stickVehicleControls(input) {
  * - step(character, input, stepContext): one fixed step of one character. character has id, own (the kind's fields,
  *   change them in place), velocity { x, y, z } (a kinematic one's), facingYawRad, isGrounded, airTickCount, and
  *   rigidBody and collider (the engine's). stepContext has moveAndSlide(character, movedM), castRay, castBall,
- *   overlapBall, tickDurationSec, tuning (the world's numbers), isInCharge, isReplay and emit.
+ *   overlapBall, bodyState(bodyId), characterState(characterId), setJoint(jointId, { isEnabled }),
+ *   setLayer(character, collisionLayerName), tickDurationSec, tuning (the world's numbers), isInCharge, isReplay and emit.
+ *   A field with isShared: false is the kind's own memory in each game, never sent nor compared: set by each step
+ *   afresh, read by drawnCharacter and characterState (sprinting, stopped at deep water). It isn't put back on a replay.
+ * - stepRiding(character, input, stepContext): one fixed step of a character sitting in a seat, to keep its own fields
+ *   going (stamina back on a drive); it goes where its seat goes. Left out, a rider isn't stepped.
+ * - canPushBodies: false for characters that never shove what they walk into (a parked handcart); true by default.
  * - vehicleControls(input, vehicle): how a driver's input drives (answers { engineNumber, steerNumber,
  *   brakeNumber }, each -1 to 1); the stick's by default.
  * - isSteppedBeforeWorld: step before the world's first engine step instead of just after it (a dynamic kind that
@@ -62,7 +68,9 @@ export function defineCharacterKind(given) {
   for (const field of stateFields) if (CHARACTER_BASE_FIELD_NAMES.includes(field.name)) refuse("bad_character_kind", `characters.stateFields names "${field.name}", which every character has already.`, "characters.stateFields", `Give your own fields other names than: ${CHARACTER_BASE_FIELD_NAMES.join(", ")}.`);
   if (!Array.isArray(inputFields) || !inputFields.length) refuse("bad_character_kind", "characters.inputFields isn't a list of fields.", "characters.inputFields", 'Give what moves a character, like [{ name: "moveX", valueKind: "number", minimumNumber: -1, maximumNumber: 1, stepSizeNumber: 0.01 }].');
   if (typeof step !== "function") refuse("bad_character_kind", "characters.step isn't a function.", "characters.step", "Give step(character, input, stepContext): one fixed step of one character.");
-  for (const key of [...EXTENSION_KEYS.filter((each) => !EXTENSION_VALUE_KEYS.includes(each)), "vehicleControls"]) if (given[key] !== undefined && typeof given[key] !== "function") refuse("bad_character_kind", `characters.${key} isn't a function.`, `characters.${key}`, "Give a function, or leave it out.");
+  if (given.canPushBodies !== undefined && typeof given.canPushBodies !== "boolean") refuse("bad_character_kind", "characters.canPushBodies isn't true or false.", "characters.canPushBodies", "Give false for characters that walk into a parked cart without shoving it, or leave it out: they push what they walk into.");
+  for (const field of stateFields) if (field.isShared !== undefined && typeof field.isShared !== "boolean") refuse("bad_character_kind", `characters.stateFields' "${field.name}" has isShared ${JSON.stringify(field.isShared)}.`, "characters.stateFields", "Give isShared: false for a field each step works out afresh and only this game shows (never sent), or leave it out.");
+  for (const key of [...EXTENSION_KEYS.filter((each) => !EXTENSION_VALUE_KEYS.includes(each)), "vehicleControls", "stepRiding"]) if (given[key] !== undefined && typeof given[key] !== "function") refuse("bad_character_kind", `characters.${key} isn't a function.`, `characters.${key}`, "Give a function, or leave it out.");
   const groupNames = stateFields.filter((field) => Array.isArray(field.fields)).map((field) => field.name);
   return {
     ...given,

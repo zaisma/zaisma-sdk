@@ -30,6 +30,7 @@ const MAXIMUM_CAUGHT_UP_TICK_COUNT = 8;
 /** The clock's step count wraps here (timing.js clockTickIndex). */
 const CLOCK_WRAP_TICK_COUNT = 2 ** 30;
 const FRAME_LATEST_KEY = "net";
+const GAME_TICK_MODES = ["every_step", "once_per_call"];
 
 const isThenable = (given) => given !== null && typeof given === "object" && typeof given.then === "function";
 
@@ -39,7 +40,8 @@ const isThenable = (given) => given !== null && typeof given === "object" && typ
  * to export or pass to defineGameServer. The room's state gains one field of the core's own, state.net: leave it be.
  */
 export function defineNetServer(definition) {
-  const { kinds, settings: givenSettings, hooks: givenHooks, ...gameServer } = definition ?? {};
+  const { kinds, settings: givenSettings, hooks: givenHooks, gameTickMode = "every_step", ...gameServer } = definition ?? {};
+  if (!GAME_TICK_MODES.includes(gameTickMode)) refuse("bad_argument", `gameTickMode is ${JSON.stringify(gameTickMode)}.`, "gameTickMode", `Use "every_step" (the game's onTick after each of the room's steps, the default) or "once_per_call" (once after the steps a late call catches up on).`);
   if (!Array.isArray(kinds) || !kinds.length) refuse("kinds_missing", "defineNetServer needs kinds: the kinds of sync this game uses.", "kinds", "Give a list like [walker, eventsKind({ eventNames: [...] }), objectsKind()]: the same kinds the game uses.");
   for (const kind of kinds) {
     if (!kind || typeof kind.name !== "string" || (!kind.simulation && (typeof kind.client !== "function" || !kind.server))) refuse("not_a_kind", "kinds holds something that isn't a kind of sync.", "kinds", "Give kinds made by charactersKind, worldKind, objectsKind, eventsKind, turnsKind or defineKind.");
@@ -217,14 +219,17 @@ export function defineNetServer(definition) {
     wrapped.ticksPerSec = ticksPerSec;
     // One step of the room: the kinds step first, so the game's own tick sees where everything is now; what the game's
     // tick changes goes out in this step's snapshot.
-    const runStep = (state, tickDurationSec, room, rest) => {
+    // tickInfo tells the game's own tick which step this is: { tickIndex, isCatchingUp, stepCount } (isCatchingUp on
+    // every step of a late call but its last, which is now; stepCount how many steps this call of onTick covers).
+    const runStep = (state, tickDurationSec, room, rest, tickInfo, isGameTicked = true) => {
       const opened = withNet(state, room);
       if (opened.engine) {
         opened.engine.serverStep();
         state.net.tick_index = opened.engine.tickIndex;
       }
       eachMessageKind(state, room, opened, "onTick", tickDurationSec);
-      return afterGame(state, gameServer.onTick?.(state, tickDurationSec, room, ...rest), (next) => {
+      const answered = isGameTicked ? gameServer.onTick?.(state, gameTickMode === "once_per_call" ? tickDurationSec * tickInfo.stepCount : tickDurationSec, room, { ...tickInfo, tickIndex: opened.engine?.tickIndex ?? null }, ...rest) : undefined;
+      return afterGame(state, answered, (next) => {
         withNet(next, room).engine?.serverSend();
         return next;
       });
@@ -235,7 +240,7 @@ export function defineNetServer(definition) {
     // count by, and their inputs land on their steps.
     wrapped.onTick = (state, tickDurationSec, room, ...rest) => {
       const opened = withNet(state, room);
-      if (!opened.engine) return runStep(state, tickDurationSec, room, rest);
+      if (!opened.engine) return runStep(state, tickDurationSec, room, rest, { isCatchingUp: false, stepCount: 1 });
       let behindTickNumber = (room.serverTimeMs() * opened.ticksPerSec) / 1000 + opened.clockOffsetTickCount - opened.engine.tickIndex;
       if (behindTickNumber < -CLOCK_WRAP_TICK_COUNT / 2) behindTickNumber += CLOCK_WRAP_TICK_COUNT;
       let owedTickCount = behindTickNumber >= 2 ? Math.floor(behindTickNumber) : behindTickNumber <= -1 ? 0 : 1;
@@ -246,9 +251,12 @@ export function defineNetServer(definition) {
         owedTickCount = MAXIMUM_CAUGHT_UP_TICK_COUNT;
       }
       if (owedTickCount > 1 || skippedTickCount) tell("ticksCaughtUp", { caughtUpTickCount: Math.max(owedTickCount - 1, 0), skippedTickCount });
+      const stepCount = owedTickCount;
       const runOwed = (current, leftCount) => {
         if (leftCount <= 0) return current;
-        const answered = runStep(current, tickDurationSec, room, rest);
+        const isCatchingUp = leftCount > 1;
+        // A game whose own tick does more than keep up (spawns, bots, saves) may ask to run it once, after the steps a late call owes.
+        const answered = runStep(current, tickDurationSec, room, rest, { isCatchingUp, stepCount: gameTickMode === "once_per_call" ? stepCount : 1 }, gameTickMode === "every_step" || !isCatchingUp);
         return isThenable(answered) ? answered.then((next) => runOwed(next, leftCount - 1)) : runOwed(answered, leftCount - 1);
       };
       return runOwed(state, owedTickCount);

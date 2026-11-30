@@ -55,7 +55,17 @@ export interface NetServerDefinition {
   hooks?: Partial<NetHookHandlers>;
   /** Fixed steps a second, 1 to 60: the same as the game's createNet. Left out, a game server with characters or a world ticks 30 a second. */
   ticksPerSec?: number;
-  /** Everything else is the game server's own: maximumPlayerCount, setup, onJoin, onLeave, onMessage, onBytes, onTick, and the rest. */
+  /**
+   * When the game's own onTick runs: "every_step" (the default), after each of the room's steps, a late call's
+   * catch-up steps included (tickInfo.isCatchingUp says which); "once_per_call", once after the steps a call runs,
+   * its tickDurationSec covering them all: for a game tick that does more than keep up (spawns, bots, saves), so a
+   * busy server isn't made busier just when it's behind.
+   */
+  gameTickMode?: "every_step" | "once_per_call";
+  /**
+   * Everything else is the game server's own: maximumPlayerCount, setup, onJoin, onLeave, onMessage, onBytes, and the
+   * rest. Its onTick gets a fourth argument, tickInfo: { tickIndex, isCatchingUp, stepCount }.
+   */
   [gameServerOption: string]: any;
 }
 

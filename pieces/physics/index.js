@@ -1,11 +1,13 @@
 // @zaisma/physics in a player's game: one physics world of bodies and characters, played alone (createPhysics) or
 // shared through a room as a world on the online core (physicsKind), with the same calls either way. The engine
 // under it is Rapier, loaded once with loadPhysics. The reference is index.d.ts. MIT licensed.
-import { defineShape, worldKind } from "../net/index.js";
+import { charactersKind, defineShape, worldKind } from "../net/index.js";
+import { levelCharactersKindFrom } from "./level-characters.js";
 import { checkId, refuse } from "./declare.js";
 import { alonePhysics, physicsKindFrom } from "./sync.js";
 
 export const physicsKind = physicsKindFrom(worldKind);
+export const levelCharactersKind = levelCharactersKindFrom(charactersKind);
 export { definePhysicsWorld } from "./declare.js";
 export { defineCharacterKind, stickVehicleControls, walkStep, walkingCharacters, wishOf } from "./characters.js";
 export { loadPhysics, physicsEngine } from "./engine.js";

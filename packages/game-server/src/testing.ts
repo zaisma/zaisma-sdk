@@ -15,6 +15,25 @@
  */
 import { RoomCore, defineGameServer, type GameServer, type Transport } from "./room.ts";
 import { relay } from "./relay.ts";
+import { applyStateChanges } from "./state-sync.ts";
+import type { GameDatabase } from "./database.ts";
+
+/** What a test room counts of a player's frames: frames and bytes each way. */
+export interface TrafficCount {
+  upFrameCount: number;
+  upSizeBytes: number;
+  downFrameCount: number;
+  downSizeBytes: number;
+}
+export type TrafficKind = "net" | "state" | "messages" | "bytes";
+export interface Traffic extends TrafficCount {
+  byKind: Record<TrafficKind, TrafficCount>;
+}
+const blankCount = (): TrafficCount => ({ upFrameCount: 0, upSizeBytes: 0, downFrameCount: 0, downSizeBytes: 0 });
+const blankTraffic = (): Traffic => ({ ...blankCount(), byKind: { net: blankCount(), state: blankCount(), messages: blankCount(), bytes: blankCount() } });
+/** The first two bytes of the online core's own frames (@zaisma/net's wire.js: its marker, then FRAME_SYNC_CODE). */
+const NET_MARKER_BYTE = 0xa6;
+const NET_SYNC_CODE = 1;
 
 /** A seeded random number from 0 up to 1: the same jitter every run. */
 export function seededRandom(seedNumber: number) {
@@ -48,6 +67,19 @@ export interface TestRoomOptions {
   datagramLossPct?: number;
   /** How late the game server's tick calls may come, at most, as on a busy machine: each one late by up to this, at random. */
   tickLateMs?: number;
+  /**
+   * Of every hundred packets of an in-order send (a message, state, anything not latest-only), how many are lost and
+   * sent again after retransmitDelayMs, holding everything behind them on that connection, as a WebSocket does.
+   */
+  streamLossPct?: number;
+  /** How long a lost packet of an in-order send waits before it's sent again; default twice the delay, and at least 200 ms. */
+  retransmitDelayMs?: number;
+  /** The game server's data files, by their path from its folder, as room.readDataFile reads them (collision, nav meshes, maps). */
+  findDataFile?(dataFilePath: string): ArrayBuffer | null;
+  /** The game's database, as room.database: one from @zaisma/game-server's own SQLite database, or a stand-in. */
+  database?: GameDatabase;
+  /** The game's secrets, as room.secrets. */
+  secrets?: Readonly<Record<string, string>>;
 }
 
 export interface JoinOptions {
@@ -61,7 +93,7 @@ export type StandInRoom = ReturnType<TestRoom["join"]>;
 export type TestRoom = ReturnType<typeof createTestRoom>;
 
 export function createTestRoom(options: TestRoomOptions = {}) {
-  const { delayMs = 40, jitterMs = 0, seedNumber = 7, frameDurationMs = 1000 / 60, datagramLossPct = 0, tickLateMs = 0 } = options;
+  const { delayMs = 40, jitterMs = 0, seedNumber = 7, frameDurationMs = 1000 / 60, datagramLossPct = 0, tickLateMs = 0, streamLossPct = 0 } = options;
   const random = seededRandom(seedNumber);
   let nowMs = 1_800_000_000_000;
   let deliveryIndex = 0;
@@ -71,11 +103,23 @@ export function createTestRoom(options: TestRoomOptions = {}) {
   /** Links that hold everything for now, as a stalled connection does, sent all at once when it moves again. */
   const stalledLinks = new Map<string, (() => void)[]>();
   const delays = new Map<string, { delayMs: number; jitterMs: number }>();
-  const traffic = new Map<string, { upFrameCount: number; upSizeBytes: number; downFrameCount: number; downSizeBytes: number }>();
+  const traffic = new Map<string, Traffic>();
   const trafficOf = (playerId: string) => {
-    if (!traffic.has(playerId)) traffic.set(playerId, { upFrameCount: 0, upSizeBytes: 0, downFrameCount: 0, downSizeBytes: 0 });
+    if (!traffic.has(playerId)) traffic.set(playerId, blankTraffic());
     return traffic.get(playerId)!;
   };
+  /** Counts a frame to or from a player, in all and by what it carried. */
+  const countTraffic = (playerId: string, direction: "up" | "down", trafficKind: TrafficKind, sizeBytes: number) => {
+    const held = trafficOf(playerId);
+    for (const part of [held, held.byKind[trafficKind]]) {
+      part[`${direction}FrameCount`] += 1;
+      part[`${direction}SizeBytes`] += sizeBytes;
+    }
+  };
+  /** What a text carries: the room's state (state sync), or a message. */
+  const textKindOf = (text: string): TrafficKind => (text.startsWith('{"type":"state"') ? "state" : "messages");
+  /** What bytes carry: the online core's frames, or the game's own (a kind's bytes among them). */
+  const bytesKindOf = (bytes: Uint8Array): TrafficKind => (bytes[0] === NET_MARKER_BYTE && bytes[1] === NET_SYNC_CODE ? "net" : "bytes");
 
   /** Players whose connection is gone: what they had on its way to the room is gone with it, and nothing reaches them. */
   const goneConnectionNumbers = new Map<string, number>();
@@ -97,28 +141,58 @@ export function createTestRoom(options: TestRoomOptions = {}) {
       deliveries.push({ atMs: nowMs + linkDelay.delayMs + random() * linkDelay.jitterMs, deliveryIndex: deliveryIndex++, run });
       return;
     }
-    const atMs = Math.max(nowMs + linkDelay.delayMs + random() * linkDelay.jitterMs, linkFreeAtMs.get(link) ?? 0);
+    // A lost packet of an in-order stream is sent again, and everything behind it waits for it.
+    const retransmitMs = streamLossPct > 0 && random() * 100 < streamLossPct ? (options.retransmitDelayMs ?? Math.max(200, linkDelay.delayMs * 2)) : 0;
+    const atMs = Math.max(nowMs + linkDelay.delayMs + random() * linkDelay.jitterMs + retransmitMs, linkFreeAtMs.get(link) ?? 0);
     linkFreeAtMs.set(link, atMs);
     deliveries.push({ atMs, deliveryIndex: deliveryIndex++, run });
   };
 
   const rooms = new Map<string, ReturnType<typeof standIn>>();
-  const transport: Transport = {
-    roomCode: "K7Q2MX",
+  /** Every room of the game in this test, by its code: the first, and any it reserves. Each player is in one at a time. */
+  const cores = new Map<string, RoomCore>();
+  const roomCodeOf = new Map<string, string>();
+  const FIRST_ROOM_CODE = "K7Q2MX";
+  let reservedCount = 0;
+  const coreOf = (playerId: string) => cores.get(roomCodeOf.get(playerId) ?? FIRST_ROOM_CODE)!;
+  /** Tells a player's game to go to another room, as Zaisma does: their game follows it, as the SDK does by default. */
+  const sendMove = (roomCode: string, playerId: string, toRoomCode: string) => {
+    if (roomCodeOf.get(playerId) === roomCode || (!roomCodeOf.has(playerId) && roomCode === FIRST_ROOM_CODE)) transportOf(roomCode).send(playerId, JSON.stringify({ type: "move", roomCode: toRoomCode }));
+  };
+  const transportOf = (roomCode: string): Transport => ({
+    roomCode,
     send: (playerId, text) => {
-      trafficOf(playerId).downFrameCount += 1;
-      trafficOf(playerId).downSizeBytes += text.length;
+      countTraffic(playerId, "down", textKindOf(text), text.length);
       schedule(`down:${playerId}`, () => rooms.get(playerId)?.receiveText(text));
     },
     sendBytes: (playerId, frame, delivery) => {
-      trafficOf(playerId).downFrameCount += 1;
-      trafficOf(playerId).downSizeBytes += frame.length;
+      const fromLengthBytes = frame[0] ?? 0;
+      countTraffic(playerId, "down", bytesKindOf(frame.subarray(1 + fromLengthBytes)), frame.length);
       schedule(`down:${playerId}`, () => rooms.get(playerId)?.receiveFrame(frame), delivery === "latest_only");
     },
     close: () => {},
-  };
+    ...(options.findDataFile ? { findDataFile: options.findDataFile } : {}),
+    ...(options.database ? { database: options.database } : {}),
+    ...(options.secrets ? { secrets: options.secrets } : {}),
+    // A reserved room starts here at once, with the game server's setup, and its players are sent there.
+    reserve: (reservedRoomCode, start) => {
+      cores.set(reservedRoomCode, new RoomCore(gameServer, transportOf(reservedRoomCode), { now: () => nowMs, start: { ...start, lobbyRoomCode: roomCode } }));
+      for (const playerId of start.playerIds) sendMove(roomCode, playerId, reservedRoomCode);
+    },
+    moveTo: (toRoomCode, ask) => {
+      const target = cores.get(toRoomCode);
+      const answered = target ? target.expect({ ...ask, fromRoomCode: roomCode }) : Promise.resolve({ movedPlayerIds: [], refusals: ask.players.map((player) => ({ playerId: player.id, code: "room_not_found" as never, message: "There's no such room in this test." })) });
+      void answered.then((answer) => {
+        for (const playerId of answer.movedPlayerIds) sendMove(roomCode, playerId, toRoomCode);
+        cores.get(roomCode)?.moved(toRoomCode, answer, ask.players);
+      });
+    },
+  });
+  const nextRoomCode = () => `R${String((reservedCount += 1)).padStart(5, "0")}`;
   const gameServer = options.gameServer ? defineGameServer(options.gameServer) : relay;
+  const transport = transportOf(FIRST_ROOM_CODE);
   let core = new RoomCore(gameServer, transport, { now: () => nowMs });
+  cores.set(FIRST_ROOM_CODE, core);
   const tickDurationMs = gameServer.ticksPerSec ? 1000 / gameServer.ticksPerSec : null;
   /** When the game server's next tick call is due by its rhythm, and when it actually comes (late, on a busy machine). */
   let tickDueAtMs = tickDurationMs === null ? Infinity : nowMs + tickDurationMs;
@@ -126,6 +200,8 @@ export function createTestRoom(options: TestRoomOptions = {}) {
   /** Until when the game server makes no tick calls at all (a machine that froze). */
   let ticksPausedUntilMs = -Infinity;
   let nextFrameAtMs = nowMs + frameDurationMs;
+  /** Games that followed a move, waiting to be welcomed in their new room before they hear "moved". */
+  const nextWelcomeChecks: (() => void)[] = [];
   const frameListeners = new Set<(nowMs: number) => void>();
 
   /** The SDK's room as a player's game sees it, enough for the online core. */
@@ -138,10 +214,9 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     let tokensAtMs = nowMs;
     const outbox: string[] = [];
     const sendFrame = (text: string) => {
-      trafficOf(playerId).upFrameCount += 1;
-      trafficOf(playerId).upSizeBytes += text.length;
+      countTraffic(playerId, "up", "messages", text.length);
       schedule(`up:${playerId}`, () => {
-        const code = core.receive(playerId, text);
+        const code = coreOf(playerId).receive(playerId, text);
         if (code) refusals.push({ playerId, code });
       });
     };
@@ -157,6 +232,26 @@ export function createTestRoom(options: TestRoomOptions = {}) {
         tokenCount -= 1;
       }
     };
+    /** Goes to another room on the same room object, as the SDK follows a move: leaves this one, joins that one, and says "moved". */
+    const follow = (toRoomCode: string) => {
+      const target = cores.get(toRoomCode);
+      if (!target) return;
+      const fromCore = coreOf(playerId);
+      goneConnectionNumbers.set(playerId, connectionNumberOf(playerId) + 1);
+      fromCore.leave(playerId);
+      roomCodeOf.set(playerId, toRoomCode);
+      room.isWelcomed = false;
+      const answer = target.join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator });
+      if (!answer.isAllowed) {
+        refusals.push({ playerId, code: answer.code ?? "move_refused" });
+        return;
+      }
+      const waitWelcome = () => {
+        if (room.isWelcomed) emit("moved", { roomCode: toRoomCode });
+        else nextWelcomeChecks.push(waitWelcome);
+      };
+      nextWelcomeChecks.push(waitWelcome);
+    };
     const room = {
       me: { id: playerId, name: playerId.toUpperCase(), kind: "guest" },
       players: [] as { id: string }[],
@@ -164,6 +259,10 @@ export function createTestRoom(options: TestRoomOptions = {}) {
       isSpectator,
       isWelcomed: false,
       sentMessageCount: 0,
+      /** This player's view of the room's state (state sync), as the SDK's room.state: null until the first update. */
+      state: null as unknown,
+      /** The state as it was a moment behind the room's clock, as the SDK's room.smoothedState: here, the newest (no blending). */
+      smoothedState: () => (room.state === null ? null : JSON.parse(JSON.stringify(room.state))),
       get pingDurationMs() {
         return (delays.get(playerId)?.delayMs ?? delayMs) * 2;
       },
@@ -182,12 +281,11 @@ export function createTestRoom(options: TestRoomOptions = {}) {
         // Bytes go on their own, in order after anything waiting.
         flush();
         tokenCount -= 1;
-        trafficOf(playerId).upFrameCount += 1;
-        trafficOf(playerId).upSizeBytes += copy.length;
+        countTraffic(playerId, "up", bytesKindOf(copy), copy.length);
         schedule(
           `up:${playerId}`,
           () => {
-            const code = core.receiveBytes(playerId, copy);
+            const code = coreOf(playerId).receiveBytes(playerId, copy);
             if (code) refusals.push({ playerId, code });
           },
           sendOptions?.delivery === "latest_only",
@@ -214,7 +312,22 @@ export function createTestRoom(options: TestRoomOptions = {}) {
           room.hostPlayerId = message.hostPlayerId;
           emit("players", room.players);
         } else if (message.type === "message") emit("message", message.data, message.fromPlayerId ?? null);
+        else if (message.type === "state") {
+          // As the SDK takes it: a whole view, or what changed since; "state" is heard with the state and the changes.
+          if (Object.prototype.hasOwnProperty.call(message, "full")) {
+            room.state = message.full;
+            emit("state", room.state, null);
+          } else if (Array.isArray(message.changes) && room.state !== null) {
+            room.state = applyStateChanges(room.state, message.changes);
+            emit("state", room.state, message.changes);
+          }
+        }
         else if (message.type === "probe" && !isSpectator) sendFrame(JSON.stringify({ type: "probe_answer", probeNumber: message.probeNumber }));
+        else if (message.type === "move") follow(message.roomCode);
+      },
+      /** The roomCode this game's room is in now. */
+      get roomCode() {
+        return roomCodeOf.get(playerId) ?? FIRST_ROOM_CODE;
       },
       receiveFrame(frame: Uint8Array) {
         const fromLengthBytes = frame[0]!;
@@ -237,11 +350,12 @@ export function createTestRoom(options: TestRoomOptions = {}) {
       nowMs = nextAtMs;
       if (nextDeliveryAtMs === nextAtMs) deliveries.shift()!.run();
       else if (nextTickAtMs === nextAtMs) {
-        if (nowMs >= ticksPausedUntilMs) core.tick(tickDurationMs! / 1000);
+        if (nowMs >= ticksPausedUntilMs) for (const each of cores.values()) each.tick(tickDurationMs! / 1000);
         tickDueAtMs += tickDurationMs!;
         nextTickAtMs = Math.max(tickDueAtMs + random() * tickLateMs, nowMs + 0.001);
       } else {
         for (const room of rooms.values()) if (!room.isSpectator) room.flush();
+        for (const check of nextWelcomeChecks.splice(0)) check();
         for (const listener of [...frameListeners]) listener(nowMs);
         nextFrameAtMs += frameDurationMs;
       }
@@ -265,8 +379,11 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     get nowMs() {
       return nowMs;
     },
-    /** What went to and from a player's game so far: frames and bytes each way. */
-    traffic: trafficOf,
+    /**
+     * What went to and from a player's game so far: frames and bytes each way, in all and byKind (net: the online
+     * core's frames; state: state sync; messages; bytes: the game's own). A copy: take one before and one after.
+     */
+    traffic: (playerId: string): Traffic => JSON.parse(JSON.stringify(trafficOf(playerId))),
     /** Moves the clock on, running everything due on the way. */
     run(durationMs: number) {
       runUntil(nowMs + durationMs);
@@ -282,7 +399,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
       const room = standIn(playerId, Boolean(joinOptions.isSpectator));
       if (joinOptions.delayMs !== undefined) delays.set(playerId, { delayMs: joinOptions.delayMs, jitterMs: joinOptions.jitterMs ?? 0 });
       rooms.set(playerId, room);
-      const answer = core.join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator: joinOptions.isSpectator });
+      const answer = coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator: joinOptions.isSpectator });
       if (!answer.isAllowed) throw new Error(`${playerId} couldn't join: ${answer.code}`);
       this.runUntilTrue(() => room.isWelcomed);
       return room;
@@ -291,18 +408,18 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     leave(playerId: string) {
       rooms.delete(playerId);
       goneConnectionNumbers.set(playerId, connectionNumberOf(playerId) + 1);
-      core.leave(playerId);
+      coreOf(playerId).leave(playerId);
     },
     /** A player's connection is lost: nothing reaches them or comes from them until they're back, and the room holds their place. */
     drop(playerId: string) {
       goneConnectionNumbers.set(playerId, connectionNumberOf(playerId) + 1);
-      core.leave(playerId, "lost");
+      coreOf(playerId).leave(playerId, "lost");
     },
     /** A dropped player is back, on the same room object as the SDK keeps it. */
     comeBack(playerId: string) {
       const room = rooms.get(playerId)!;
       room.isWelcomed = false;
-      const answer = core.join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" });
+      const answer = coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" });
       if (!answer.isAllowed) throw new Error(`${playerId} couldn't come back: ${answer.code}`);
       this.runUntilTrue(() => room.isWelcomed);
     },
@@ -328,6 +445,20 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     restart(savedState: unknown = JSON.parse(JSON.stringify((core as any).state))) {
       const players = [...((core as any).players as Map<string, { id: string; name: string; kind: string }>).values()];
       core = new RoomCore(gameServer, transport, { now: () => nowMs, state: savedState as never, players: players as never, restoreInfo: { lostDurationSec: 1, savedAt: new Date(nowMs).toISOString() } as never });
+      cores.set(FIRST_ROOM_CODE, core);
+    },
+    /** Every room's code in this test: the first, then the ones it reserved, in order. */
+    roomCodes: () => [...cores.keys()],
+    /** Another room of the game as the game server's handlers get it (a reserved one, or a test's own made with addRoom), and its state. */
+    roomOf(roomCode: string) {
+      const held = cores.get(roomCode) as any;
+      return held ? { core: held, serverRoom: held.api, get serverState() { return held.state; } } : null;
+    },
+    /** Starts another room of the same game, empty, as a lobby's match room or the next map; answers its code. Players go there with the first room's moveTo, or join it with joinRoom. */
+    addRoom() {
+      const roomCode = nextRoomCode();
+      cores.set(roomCode, new RoomCore(gameServer, transportOf(roomCode), { now: () => nowMs }));
+      return roomCode;
     },
     /** A copy of the room's state as plain JSON, as Zaisma saves it. */
     saveState: () => JSON.parse(JSON.stringify((core as any).state)),

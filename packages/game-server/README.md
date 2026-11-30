@@ -49,8 +49,10 @@ const world = createTestRoom({ gameServer, delayMs: 75, jitterMs: 15, datagramLo
 const ana = world.join("ana");             // a stand-in for Zaisma.joinRoom()'s room, for your game's own code
 world.run(1000);                           // a second of play: deliveries, the server's ticks, every player's frames
 world.setStalled("ana", true, "down");     // her connection stalls; false passes on what waited, all at once
-world.traffic("ana");                      // the bytes and frames each way, to measure what a second costs
+world.traffic("ana");                      // a copy of the bytes and frames each way, in all and byKind (net, state, messages, bytes)
 ```
+
+It runs your real game server: give it `findDataFile` (its data files: maps, collision), `database` and `secrets`, and `streamLossPct` to lose packets of in-order sends, each sent again and holding what's behind it as a WebSocket does. A game with `stateSyncEnabled` gets `room.state` and its "state" events. A room that reserves another, or moves players to one (`addRoom` starts one), runs it in the same test: each player's game follows the move and hears "moved", and `roomCodes()` and `roomOf(roomCode)` reach every room. A room where every player is away (dropped, or their game hidden) stops ticking, as Zaisma's rooms do, so a drop test of one player shows nothing moving.
 
 A mistake in your game server's code becomes a coded error in the game's logs, never a silent success, and the Node runner behaves the same as Zaisma's rooms. Versions follow semver: within 1.x the package only gains things.
 

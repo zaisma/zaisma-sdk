@@ -913,7 +913,7 @@
         room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = false;
         room.awayReason = null;
         room._isQueueFullSaid = false;
-        if (!room.isSpectator) notePageRoom(room.roomCode, true);
+        if (!room.isSpectator) notePageRoom(room.roomCode, true, room.labels);
         // In: coming back after a lost connection never turns the player away for someone they blocked.
         room._avoidsBlockedPlayers = false;
         // A new connection: the room tells this one its blocks afresh, and hears this tab's.
@@ -975,6 +975,7 @@
         if (typeof message.spectatorCount === "number") room.spectatorCount = message.spectatorCount;
         if (room.friendJoinsEnabled !== wasTakingFriendJoins) room._sayOwnRoom();
         room._emit("settings", { isListed: room.isListed, isOpen: room.isOpen, friendJoinsEnabled: room.friendJoinsEnabled, name: room.name, labels: room.labels, spectatorCount: room.spectatorCount });
+        if (!room.isSpectator) notePageRoom(room.roomCode, true, room.labels);
         room._tellPage();
       } else if (message.type === "move") {
         if ((room._on.move || []).length) room._emit("move", room._move(message));
@@ -3145,35 +3146,43 @@
   /** How old the word that a version update reloads the page may be when it loads, and still be why. */
   var RELOAD_WORD_MS = 60000;
   var pageLoad = (function () {
-    var loaded = { reloadReason: null, previousRoomCodes: [] };
+    var loaded = { reloadReason: null, previousRooms: [] };
     try {
       var told = JSON.parse(sessionStorage.getItem(PAGE_RELOAD_KEY) || "null");
       var kept = JSON.parse(sessionStorage.getItem(PAGE_ROOMS_KEY) || "[]");
       sessionStorage.removeItem(PAGE_RELOAD_KEY);
       sessionStorage.setItem(PAGE_ROOMS_KEY, "[]");
       var navigation = typeof performance === "object" && performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
-      var codesOf = function (given) {
-        return Array.isArray(given) ? given.filter(function (code) { return typeof code === "string" && ROOM_CODE.test(code); }).slice(0, 8) : [];
+      // Each room as it was kept: { roomCode, labels } (or a bare code, as an older load kept it).
+      var roomsOf = function (given) {
+        if (!Array.isArray(given)) return [];
+        return given
+          .map(function (each) { return typeof each === "string" ? { roomCode: each, labels: {} } : each && typeof each === "object" ? { roomCode: each.roomCode, labels: each.labels && typeof each.labels === "object" && !Array.isArray(each.labels) ? each.labels : {} } : null; })
+          .filter(function (each) { return each && typeof each.roomCode === "string" && ROOM_CODE.test(each.roomCode); })
+          .slice(0, 8);
       };
-      if (told && told.reason === "version_update" && typeof told.atMs === "number" && Date.now() - told.atMs < RELOAD_WORD_MS) loaded = { reloadReason: "version_update", previousRoomCodes: codesOf(told.roomCodes) };
-      else if (navigation && navigation.type === "reload") loaded = { reloadReason: "player", previousRoomCodes: codesOf(kept) };
+      if (told && told.reason === "version_update" && typeof told.atMs === "number" && Date.now() - told.atMs < RELOAD_WORD_MS) loaded = { reloadReason: "version_update", previousRooms: roomsOf(told.rooms || told.roomCodes) };
+      else if (navigation && navigation.type === "reload") loaded = { reloadReason: "player", previousRooms: roomsOf(kept) };
     } catch (error) {
       // No storage (a blocked third-party frame): nothing is known of before.
     }
     return loaded;
   })();
-  /** The rooms this page is in now, by code, kept for the next load to read. */
-  var pageRoomCodes = [];
-  function notePageRoom(code, isIn) {
+  /** The rooms this page is in now, in the order joined, each with its labels as the room has them, kept for the next load to read. */
+  var pageRooms = [];
+  function notePageRoom(code, isIn, labels) {
     if (!code) return;
-    var codeIndex = pageRoomCodes.indexOf(code);
-    if (isIn && codeIndex === -1) pageRoomCodes.push(code);
-    else if (!isIn && codeIndex !== -1) pageRoomCodes.splice(codeIndex, 1);
-    try { sessionStorage.setItem(PAGE_ROOMS_KEY, JSON.stringify(pageRoomCodes)); } catch (error) { /* no storage */ }
+    var roomIndex = -1;
+    pageRooms.forEach(function (each, eachIndex) { if (each.roomCode === code) roomIndex = eachIndex; });
+    var kept = { roomCode: code, labels: labels && typeof labels === "object" ? JSON.parse(JSON.stringify(labels)) : {} };
+    if (isIn && roomIndex === -1) pageRooms.push(kept);
+    else if (isIn) pageRooms[roomIndex] = kept;
+    else if (roomIndex !== -1) pageRooms.splice(roomIndex, 1);
+    try { sessionStorage.setItem(PAGE_ROOMS_KEY, JSON.stringify(pageRooms)); } catch (error) { /* no storage */ }
   }
   /** A version update is about to reload the page: the next load says so, with every room it was in. */
   function notePageReloadingForVersion() {
-    try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), roomCodes: pageRoomCodes.slice() })); } catch (error) { /* no storage */ }
+    try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), rooms: pageRooms.slice() })); } catch (error) { /* no storage */ }
   }
 
   var zaismaPage = {
@@ -3193,7 +3202,8 @@
   };
   Object.defineProperty(zaismaPage, "coveredBy", { enumerable: true, get: function () { return coveredBy; } });
   Object.defineProperty(zaismaPage, "reloadReason", { enumerable: true, value: pageLoad.reloadReason });
-  Object.defineProperty(zaismaPage, "previousRoomCodes", { enumerable: true, get: function () { return pageLoad.previousRoomCodes.slice(); } });
+  Object.defineProperty(zaismaPage, "previousRoomCodes", { enumerable: true, get: function () { return pageLoad.previousRooms.map(function (each) { return each.roomCode; }); } });
+  Object.defineProperty(zaismaPage, "previousRooms", { enumerable: true, get: function () { return pageLoad.previousRooms.map(function (each) { return { roomCode: each.roomCode, labels: JSON.parse(JSON.stringify(each.labels)) }; }); } });
   if (config.site && window.parent !== window) {
     window.addEventListener("message", function (event) {
       if (event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:covered") return;

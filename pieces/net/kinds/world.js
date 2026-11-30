@@ -209,6 +209,11 @@ export function simulatedServerApi(runtime, kindContext, { defaultEntityKindName
      * input (for judging a hit by what they saw). Ask in the game server's own onTick.
      */
     takeEmitted: () => runtime.takeEmitted(),
+    /** The input a thing stepped with in the newest step: a player's as it arrived (after beforeInput), or a bot's. A copy; null for a thing that takes none. */
+    input(entityId) {
+      const entity = runtime.entityOrRefuse(entityId);
+      return entity.steppedInput ? { ...entity.steppedInput } : inputShape && entity.entityKind.hasInput ? inputShape.defaults() : null;
+    },
     /** The input of a thing the server moves, from now on: only the fields given change; a press counts once. Answers false for a player's. */
     setInput(entityId, input) {
       if (!inputShape) refuse("no_input", "This kind has no inputFields, so nothing takes an input.", "input", "Declare inputFields, or leave setInput out.");
@@ -250,7 +255,7 @@ export function worldKind(given) {
     refuseUnknown(declared, ["stateFields", "hasInput"], `entityKinds.${entityKindName}`);
     const shape = defineShape(declared?.stateFields, { what: `entityKinds.${entityKindName}.stateFields`, isPressAllowed: false });
     // In a world every player's game runs everyone's things ahead, so each needs every field: none can be one player's alone.
-    if (shape.hasOwnFields) refuse("bad_fields", `entityKinds.${entityKindName}.stateFields has a field with audience "own" (${shape.ownFields[0].key}).`, `entityKinds.${entityKindName}.stateFields`, "In a world every player's game runs every thing, so every field goes to everyone: leave audience out. A character (charactersKind) can keep fields to its own player.");
+    if (shape.hasOwnFields) refuse("bad_fields", `entityKinds.${entityKindName}.stateFields has a field with audience "own" or othersStepSizeNumber (${(shape.ownFields[0] ?? shape.coarseFields[0]).key}).`, `entityKinds.${entityKindName}.stateFields`, "In a world every player's game runs every thing, so every field goes to everyone, whole: leave audience and othersStepSizeNumber out. A character (charactersKind) can keep fields to its own player, or send them coarser to everyone else.");
     return { name: entityKindName, shape, hasInput: Boolean(declared?.hasInput) };
   });
   const hasInputs = entityKinds.some((entityKind) => entityKind.hasInput);

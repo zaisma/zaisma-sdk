@@ -55,7 +55,7 @@ To keep Godot's RPCs and `MultiplayerSynchronizer`, write a `MultiplayerPeerExte
 
 **Loading in pieces.** Export the levels as their own `.pck` files (an export preset per pack, Export PCK/ZIP), download each with `HTTPRequest` when it's needed, write it outside `user://` (a path like `/tmp/level-2.pck`, kept in memory), and load it with `ProjectSettings.load_resource_pack()`. Godot keeps `user://` in IndexedDB, which cloud saves mirror and cap at 5 MB, so a pack there breaks the player's saves. Test it in play-locally.
 
-**Saves.** Files in `user://` become cloud saves with no code: keep them small.
+**Saves.** Files in `user://` (the `/userfs` database) become cloud saves with no code, up to 5 MB in all: keep only progress there. Screenshots, `.tres` resources, downloads and packs fill it fast: write them to `/tmp`, or to a folder with "cache" in its name, which saves skip, as they skip `.log` files in `user://logs`. Past 5 MB, `get_stats`' `over_limit_saves` names the biggest files by path (saves.md, The 5 MB).
 
 ## Unity
 

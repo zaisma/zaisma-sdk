@@ -27,6 +27,19 @@
   var versionId = typeof __ZAISMA_SAVES__.versionId === "string" ? __ZAISMA_SAVES__.versionId : null;
   // Databases of downloaded game files, not progress (like Unity's UnityCache): never copied.
   var SKIP = /cache/i;
+  /**
+   * Files in an engine's file system that are never progress, never copied and never removed by a save put in place:
+   * in a folder with "cache" in its name, or a .log file in a logs folder (Godot's file logging, user://logs).
+   * An engine's file system is Emscripten's: a FILE_DATA store keyed by path, like Godot's /userfs and Unity's /idbfs.
+   */
+  function isSkippedFile(storeName, key) {
+    if (storeName !== "FILE_DATA" || typeof key !== "string") return false;
+    var folders = key.split("/");
+    var fileName = folders.pop();
+    return folders.some(function (folder) {
+      return SKIP.test(folder) || (/^logs$/i.test(folder) && /\.log$/i.test(fileName));
+    });
+  }
   var VIEWS = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView"];
   var global = typeof globalThis !== "undefined" ? globalThis : window;
   // Records read from IndexedDB at a time, so a read stops soon after a save goes past the limit: 16
@@ -301,9 +314,13 @@
           var keys = store.getAllKeys();
           var values = store.getAll();
           values.onsuccess = function () {
-            copy.records = values.result.map(function (record, i) {
-              return [keys.result[i], record];
-            });
+            copy.records = values.result
+              .map(function (record, i) {
+                return [keys.result[i], record];
+              })
+              .filter(function (record) {
+                return !isSkippedFile(storeName, record[0]);
+              });
           };
           return copy;
         });
@@ -477,7 +494,7 @@
         function nextStore() {
           if (storeIndex === reading.length) return;
           store = transaction.objectStore(reading[storeIndex++]);
-          copy = { shape: shape(store), records: [] };
+          copy = { shape: shape(store), records: [], recordCount: 0 };
           read.push(copy);
           nextBatch(null, FIRST_BATCH_RECORD_COUNT);
         }
@@ -488,7 +505,10 @@
           values.onsuccess = function () {
             var previousByteCount = out.byteCount;
             var blobCharacterCount = pending.blobCharacterCount || 0;
+            // Every record counts, skipped or not, so the count check matches the store's own count.
+            copy.recordCount += values.result.length;
             values.result.forEach(function (record, i) {
+              if (isSkippedFile(store.name, keys.result[i])) return;
               var encoded = encode([keys.result[i], record], pending, []);
               copy.records.push(encoded);
               out.byteCount += byteLength(JSON.stringify(encoded)) + 1;
@@ -515,7 +535,7 @@
                 return JSON.stringify(record);
               });
               var storeText = shapeText.slice(0, -1) + ',"records":[' + recordTexts.join(",") + "]}";
-              out.stores[stored.shape.name] = { text: storeText, byteCount: byteLength(storeText), recordCount: stored.records.length, hasRecords: stored.records.length > 0 };
+              out.stores[stored.shape.name] = { text: storeText, byteCount: byteLength(storeText), recordCount: stored.recordCount, hasRecords: stored.records.length > 0 };
             });
             out.byteCount = 0;
             stores.forEach(function (storeName) {
@@ -541,10 +561,12 @@
 
   /**
    * Every IndexedDB store the save would copy, measured as the save would hold it, for a save past the limit:
-   * [{ storageKind: "indexeddb", name: database, storeName, sizeBytes }]. Nothing is kept but the counts.
+   * [{ storageKind: "indexeddb", name: database, storeName, filePath: null, sizeBytes }], and in an engine's file system
+   * (isSkippedFile) its biggest files too, each with its filePath. Nothing is kept but the counts.
    */
   function measureDatabases() {
     var measured = [];
+    var files = [];
     var totalByteCount = 0;
     var isFull = function () {
       return totalByteCount > MAXIMUM_MEASURED_BYTE_COUNT;
@@ -568,7 +590,7 @@
           function nextStore() {
             if (storeIndex === stores.length || isFull()) return;
             store = transaction.objectStore(stores[storeIndex++]);
-            storedItem = { storageKind: "indexeddb", name: name, storeName: store.name, sizeBytes: 0 };
+            storedItem = { storageKind: "indexeddb", name: name, storeName: store.name, filePath: null, sizeBytes: 0 };
             measured.push(storedItem);
             nextBatch(null);
           }
@@ -582,13 +604,18 @@
               var byteCount = 0;
               try {
                 values.result.forEach(function (record, i) {
-                  byteCount += byteLength(JSON.stringify(encode([keys.result[i], record], pending, []))) + 1;
+                  var key = keys.result[i];
+                  if (isSkippedFile(store.name, key)) return;
+                  var blobCharacterCount = pending.blobCharacterCount || 0;
+                  var recordByteCount = byteLength(JSON.stringify(encode([key, record], pending, []))) + 1 + (pending.blobCharacterCount || 0) - blobCharacterCount;
+                  byteCount += recordByteCount;
+                  // A file in an engine's file system, by its path: what the game's code wrote.
+                  if (store.name === "FILE_DATA" && typeof key === "string") files.push({ storageKind: "indexeddb", name: name, storeName: store.name, filePath: key, sizeBytes: recordByteCount });
                 });
               } catch (error) {
                 // A record the save can't hold: what was measured stands.
                 return nextStore();
               }
-              byteCount += pending.blobCharacterCount || 0;
               storedItem.sizeBytes += byteCount;
               totalByteCount += byteCount;
               if (values.result.length === MAXIMUM_BATCH_RECORD_COUNT && !isFull()) nextBatch(keys.result[keys.result.length - 1]);
@@ -606,7 +633,12 @@
     return names().then(function (list) {
       var index = 0;
       function next() {
-        if (index === list.length || isFull()) return measured;
+        if (index === list.length || isFull()) {
+          files.sort(function (one, other) {
+            return other.sizeBytes - one.sizeBytes;
+          });
+          return measured.concat(files.slice(0, BIGGEST_STORED_ITEM_COUNT));
+        }
         return measureDatabase(list[index++]).then(next, next);
       }
       return next();
@@ -722,14 +754,32 @@
       };
       try {
         stores.forEach(function (storeName) {
-          transaction.objectStore(storeName).clear();
-        });
-        (saved ? saved.stores : []).forEach(function (stored) {
-          var store = transaction.objectStore(stored.name);
-          stored.records.forEach(function (record) {
-            if (store.keyPath === null) store.put(record[1], record[0]);
-            else store.put(record[1]);
-          });
+          var store = transaction.objectStore(storeName);
+          var stored = (saved ? saved.stores : []).filter(function (each) {
+            return each.name === storeName;
+          })[0];
+          var putBack = function () {
+            (stored ? stored.records : []).forEach(function (record) {
+              if (store.keyPath === null) store.put(record[1], record[0]);
+              else store.put(record[1]);
+            });
+          };
+          if (storeName !== "FILE_DATA" || store.keyPath !== null) {
+            store.clear();
+            return putBack();
+          }
+          // An engine's file system: this device's own logs and caches stay (isSkippedFile); the rest is the save's.
+          var keys = store.getAllKeys();
+          keys.onsuccess = function () {
+            try {
+              keys.result.forEach(function (key) {
+                if (!isSkippedFile(storeName, key)) store.delete(key);
+              });
+              putBack();
+            } catch (error) {
+              transaction.abort();
+            }
+          };
         });
       } catch (error) {
         transaction.abort();
@@ -950,7 +1000,7 @@
     var local = snapshot();
     var localItems = Object.keys(local).map(function (key) {
       // As the save's text holds it: "key":"value",
-      return { storageKind: "local_storage", name: key, storeName: null, sizeBytes: byteLength(JSON.stringify(key)) + byteLength(JSON.stringify(local[key])) + 2 };
+      return { storageKind: "local_storage", name: key, storeName: null, filePath: null, sizeBytes: byteLength(JSON.stringify(key)) + byteLength(JSON.stringify(local[key])) + 2 };
     });
     var measuring;
     if (worker) {
@@ -970,8 +1020,9 @@
     });
     return measuring.then(function (databaseItems) {
       var items = localItems.concat(databaseItems);
+      // A file is inside its store's size: counted once.
       var saveSizeBytes = items.reduce(function (sizeBytes, storedItem) {
-        return sizeBytes + storedItem.sizeBytes;
+        return storedItem.filePath ? sizeBytes : sizeBytes + storedItem.sizeBytes;
       }, 0);
       items.sort(function (one, other) {
         return other.sizeBytes - one.sizeBytes;
@@ -983,6 +1034,8 @@
             storageKind: storedItem.storageKind,
             name: String(storedItem.name).slice(0, MAXIMUM_STORED_NAME_CHARACTER_COUNT),
             storeName: storedItem.storeName === null ? null : String(storedItem.storeName).slice(0, MAXIMUM_STORED_NAME_CHARACTER_COUNT),
+            // A long path keeps its end, where the file's name is.
+            filePath: storedItem.filePath ? String(storedItem.filePath).slice(-MAXIMUM_STORED_NAME_CHARACTER_COUNT) : null,
             sizeBytes: storedItem.sizeBytes,
           };
         }),

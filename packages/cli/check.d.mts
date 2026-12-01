@@ -52,7 +52,21 @@ export interface GameCheck {
   problems: CheckProblem[];
   omitted_problem_count: number;
   performance_notes: PerformanceNote[];
+  /** The engine the game was exported from, with the guide for porting it; null when it isn't a known engine's export. Never stops an upload. */
+  engine_export: EngineExport | null;
 }
+
+export type EngineKind = "godot" | "unity" | "defold" | "construct" | "gamemaker" | "rust" | "emscripten";
+
+export interface EngineExport {
+  engine_kind: EngineKind;
+  message: string;
+  guide_url: string;
+  fix: string;
+}
+
+export const ENGINE_EXPORTS: Record<EngineKind, { engineName: string; guidePart: string; isExport: (lowercasePaths: Set<string>) => boolean; fix: string }>;
+export function findEngineExport(paths: string[]): EngineExport | null;
 
 export type ReferenceKind = "script" | "module" | "style" | "file" | "import_map";
 

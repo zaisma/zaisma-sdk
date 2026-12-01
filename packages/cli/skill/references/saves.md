@@ -19,6 +19,20 @@ Zaisma keeps up to 5 earlier versions of each player's save: about once an hour 
 - **Progress and settings, not the world.** Unlocked levels, inventory, currency, options, the current checkpoint. Not every enemy's position, and nothing the game can rebuild.
 - **A version number in it.** Store `saveFormatVersion: 1` (or similar) beside the data, and upgrade older saves when the game loads them, so an update never breaks a player's progress.
 - **Small.** A save is up to 5 MB (`save_too_big`). Keep big caches out of it: IndexedDB databases with "cache" in their name are left out of saves.
+
+## The 5 MB
+
+Everything the game's site keeps in `localStorage` and IndexedDB counts, as JSON text: binary data and files as base64, a third bigger than their bytes. Databases with "cache" in their name (any case) are skipped, like Unity's `UnityCache`, so an engine's download cache never counts.
+
+Past 5 MB, copying stops for that player and their progress stays only in that browser. The player sees one line, once. The developer hears once per version (the `saves_over_limit` alert, the inbox and an `alert_raised` webhook), and `get_stats`' `over_limit_saves` counts the players and names the largest save's biggest localStorage keys and IndexedDB stores, with their sizes.
+
+It's rarely progress. What usually fills it:
+
+- **An engine's file system:** Emscripten's `/idbfs` (Unity's `Application.persistentDataPath`, Godot's `user://`) holding downloaded, generated or cached files beside the save file.
+- **Files cached in localForage or IndexedDB:** textures, audio, level data, screenshots.
+- **Logs, replays or history** that only grow, or a key written under a new name every session.
+
+To stay under it: keep downloads and caches in a database with "cache" in its name, or in memory; save progress only (see What goes in a save); delete what the game no longer reads, and cap anything that grows. Then publish a new version: its count starts fresh.
 - **Plain values.** `localStorage` holds text; keep the save's shape simple enough to read back after the game changes.
 
 ## Online games

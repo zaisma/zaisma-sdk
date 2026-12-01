@@ -34,9 +34,14 @@
   var FIRST_BATCH_RECORD_COUNT = 16;
   var MAXIMUM_BATCH_RECORD_COUNT = 1024;
   var SMALL_BATCH_BYTE_COUNT = 1024 * 1024;
+  // Past the limit, what fills the save is measured once for its developer: the biggest localStorage keys and
+  // IndexedDB stores by name. Measuring stops past 256 MB, so a store bigger than that reads as at least what was measured.
+  var MAXIMUM_MEASURED_BYTE_COUNT = 256 * 1024 * 1024;
+  var BIGGEST_STORED_ITEM_COUNT = 10;
+  var MAXIMUM_STORED_NAME_CHARACTER_COUNT = 200;
 
   // Tests check the save format through this (test/node/saves.test.ts).
-  if (__ZAISMA_SAVES__.test) return __ZAISMA_SAVES__.test({ encode: encode, decode: decode, saveText: saveText, putSave: putSave, readDatabases: readDatabases, databasesReader: databasesReader });
+  if (__ZAISMA_SAVES__.test) return __ZAISMA_SAVES__.test({ encode: encode, decode: decode, saveText: saveText, putSave: putSave, readDatabases: readDatabases, databasesReader: databasesReader, measureDatabases: measureDatabases });
   // The same script, started as a worker by the game page below: it reads the databases off the thread that draws the game.
   if (typeof window === "undefined") return serveReads();
   if (window.parent === window) return;
@@ -104,9 +109,9 @@
     if (ArrayBuffer.isView(given)) return { $z: ["view", VIEWS.indexOf(kind) === -1 ? "Uint8Array" : kind, toBase64(new Uint8Array(given.buffer, given.byteOffset, given.byteLength))] };
     if (kind === "Blob" || kind === "File") {
       var tag = kind === "File" ? { $z: ["file", given.type, "", given.name, given.lastModified] } : { $z: ["blob", given.type, ""] };
-      // What the blob adds once read: its bytes in base64.
+      // What the blob adds once read: its bytes in base64. Measuring only counts it, never reads it.
       pending.blobCharacterCount = (pending.blobCharacterCount || 0) + Math.ceil(given.size / 3) * 4;
-      pending.push(
+      if (!pending.isMeasuring) pending.push(
         given.arrayBuffer().then(function (buffer) {
           tag.$z[2] = toBase64(new Uint8Array(buffer));
         }),
@@ -534,11 +539,95 @@
     return database;
   }
 
+  /**
+   * Every IndexedDB store the save would copy, measured as the save would hold it, for a save past the limit:
+   * [{ storageKind: "indexeddb", name: database, storeName, sizeBytes }]. Nothing is kept but the counts.
+   */
+  function measureDatabases() {
+    var measured = [];
+    var totalByteCount = 0;
+    var isFull = function () {
+      return totalByteCount > MAXIMUM_MEASURED_BYTE_COUNT;
+    };
+    function measureDatabase(name) {
+      var created = false;
+      return open(name, 0, function () {
+        created = true;
+      }).then(function (database) {
+        var stores = storeNames(database);
+        if (created || !stores.length) {
+          database.close();
+          if (created) indexedDB.deleteDatabase(name);
+          return null;
+        }
+        return new Promise(function (ok) {
+          var transaction = database.transaction(stores, "readonly");
+          var storeIndex = 0;
+          var store = null;
+          var storedItem = null;
+          function nextStore() {
+            if (storeIndex === stores.length || isFull()) return;
+            store = transaction.objectStore(stores[storeIndex++]);
+            storedItem = { storageKind: "indexeddb", name: name, storeName: store.name, sizeBytes: 0 };
+            measured.push(storedItem);
+            nextBatch(null);
+          }
+          function nextBatch(afterKey) {
+            var range = afterKey === null ? null : IDBKeyRange.lowerBound(afterKey, true);
+            var keys = store.getAllKeys(range, MAXIMUM_BATCH_RECORD_COUNT);
+            var values = store.getAll(range, MAXIMUM_BATCH_RECORD_COUNT);
+            values.onsuccess = function () {
+              var pending = [];
+              pending.isMeasuring = true;
+              var byteCount = 0;
+              try {
+                values.result.forEach(function (record, i) {
+                  byteCount += byteLength(JSON.stringify(encode([keys.result[i], record], pending, []))) + 1;
+                });
+              } catch (error) {
+                // A record the save can't hold: what was measured stands.
+                return nextStore();
+              }
+              byteCount += pending.blobCharacterCount || 0;
+              storedItem.sizeBytes += byteCount;
+              totalByteCount += byteCount;
+              if (values.result.length === MAXIMUM_BATCH_RECORD_COUNT && !isFull()) nextBatch(keys.result[keys.result.length - 1]);
+              else nextStore();
+            };
+          }
+          nextStore();
+          transaction.oncomplete = transaction.onerror = transaction.onabort = function () {
+            database.close();
+            ok(null);
+          };
+        });
+      });
+    }
+    return names().then(function (list) {
+      var index = 0;
+      function next() {
+        if (index === list.length || isFull()) return measured;
+        return measureDatabase(list[index++]).then(next, next);
+      }
+      return next();
+    });
+  }
+
   /** The worker side: reads asked for by the game page, one at a time, each answered with its id. */
   function serveReads() {
     var read = databasesReader();
     addEventListener("message", function (event) {
       var asked = event.data || {};
+      if (asked.isMeasuring) {
+        return measureDatabases().then(
+          function (storedItems) {
+            postMessage({ id: asked.id, storedItems: storedItems });
+          },
+          function () {
+            postMessage({ id: asked.id, storedItems: [] });
+          },
+        );
+      }
       read(asked.changed, asked.maximumByteCount).then(
         function (answer) {
           answer.id = asked.id;
@@ -853,7 +942,56 @@
     });
   }
 
+  /**
+   * What fills a save past the limit: its biggest localStorage keys and IndexedDB stores, largest first, and the
+   * whole save's size as measured. Read in the worker where there is one. Answers { saveSizeBytes, storedItems }.
+   */
+  function measureStored() {
+    var local = snapshot();
+    var localItems = Object.keys(local).map(function (key) {
+      // As the save's text holds it: "key":"value",
+      return { storageKind: "local_storage", name: key, storeName: null, sizeBytes: byteLength(JSON.stringify(key)) + byteLength(JSON.stringify(local[key])) + 2 };
+    });
+    var measuring;
+    if (worker) {
+      var id = ++readNumber;
+      measuring = new Promise(function (ok) {
+        waiting = {
+          id: id,
+          done: function (answer) {
+            waiting = null;
+            ok(answer && Array.isArray(answer.storedItems) ? answer.storedItems : []);
+          },
+        };
+        worker.postMessage({ id: id, isMeasuring: true });
+      });
+    } else measuring = measureDatabases().catch(function () {
+      return [];
+    });
+    return measuring.then(function (databaseItems) {
+      var items = localItems.concat(databaseItems);
+      var saveSizeBytes = items.reduce(function (sizeBytes, storedItem) {
+        return sizeBytes + storedItem.sizeBytes;
+      }, 0);
+      items.sort(function (one, other) {
+        return other.sizeBytes - one.sizeBytes;
+      });
+      return {
+        saveSizeBytes: saveSizeBytes,
+        storedItems: items.slice(0, BIGGEST_STORED_ITEM_COUNT).map(function (storedItem) {
+          return {
+            storageKind: storedItem.storageKind,
+            name: String(storedItem.name).slice(0, MAXIMUM_STORED_NAME_CHARACTER_COUNT),
+            storeName: storedItem.storeName === null ? null : String(storedItem.storeName).slice(0, MAXIMUM_STORED_NAME_CHARACTER_COUNT),
+            sizeBytes: storedItem.sizeBytes,
+          };
+        }),
+      };
+    });
+  }
+
   var syncing = false;
+  var isMeasured = false;
   var last = null;
   var timer = null;
   var localText = null;
@@ -897,8 +1035,17 @@
         if (answer.isOverLimit || localByteCount > saveLimitBytes) {
           // Read again in full next time: what's kept stopped partway.
           idbText = null;
-          post({ step: "over_limit" });
-          return;
+          // Measured once a visit: the page stops syncing on it anyway.
+          if (isMeasured) return post({ step: "over_limit", saveSizeBytes: null, storedItems: [] });
+          isMeasured = true;
+          return measureStored().then(
+            function (measured) {
+              post({ step: "over_limit", saveSizeBytes: measured.saveSizeBytes, storedItems: measured.storedItems });
+            },
+            function () {
+              post({ step: "over_limit", saveSizeBytes: null, storedItems: [] });
+            },
+          );
         }
         idbText = answer.text;
         var text = textOf(localText, answer.text);

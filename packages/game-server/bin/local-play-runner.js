@@ -7,7 +7,7 @@
 // its own variables is gone, and each room carries on from its state (a real-time room's as of its last copy, taken
 // every STATE_COPY_INTERVAL_MS), with no onRestored.
 import { createServer } from "node:net";
-import { GAME_SERVER_LIMITS, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay } from "../src/internal.ts";
+import { GAME_SERVER_LIMITS, MEMORY_RESTART_STOP_COUNT, MEMORY_RESTART_WINDOW_MS, MEMORY_WARNING_PCT, MEMORY_WARNING_SIZE_BYTES, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay, restoreInfoOf } from "../src/internal.ts";
 import { localDatabase, preloadDataFiles } from "./node-parts.js";
 import { startServer } from "./node.js";
 import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZaismaLimits, loadCopy, memoryBaselineBytes, memorySizeBytes } from "./like-zaisma.js";
@@ -17,9 +17,6 @@ const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
 const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
-/** Copies started again for memory in MEMORY_RESTART_WINDOW_MS before the runner stops and waits for a fix, so one that goes over as soon as it starts doesn't start again for good. */
-const MEMORY_RESTART_COUNT = 3;
-const MEMORY_RESTART_WINDOW_MS = 60_000;
 
 const config = JSON.parse(process.argv[2] ?? "{}");
 try {
@@ -65,6 +62,19 @@ try {
       first = null;
       // A real-time room's last copy of its state, as JSON, by room code; and each room's calls in copies that started again since.
       const lastCopies = new Map();
+      let copiedAtMs = Date.now();
+      // The most the game server held since the bench started, and whether its logs said it passed MEMORY_WARNING_PCT yet.
+      let peakMemorySizeBytes = 0;
+      let isMemoryWarned = false;
+      const measureMemory = () => {
+        const sizeBytes = memorySizeBytes(baselineBytes + keptCopyBytes());
+        peakMemorySizeBytes = Math.max(peakMemorySizeBytes, sizeBytes);
+        if (!isMemoryWarned && sizeBytes >= MEMORY_WARNING_SIZE_BYTES && sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) {
+          isMemoryWarned = true;
+          print("warn", `Zaisma: the game server holds ${Math.round(sizeBytes / 1024 / 1024)} MB, past ${MEMORY_WARNING_PCT}% of its ${GAME_SERVER_LIMITS.maximumMemorySizeBytes / 1024 / 1024} MB. Past it, its copy starts again, empty, on Zaisma too. Keep less in memory: load only what a match uses, cap lists and caches.`);
+        }
+        return sizeBytes;
+      };
       const earlierNumbers = new Map();
       const keptCopyBytes = () => [...lastCopies.values()].reduce((sum, text) => sum + text.length, 0);
       const roomsNow = () => running?.[LOCAL_BENCH_ROOMS] ?? new Map();
@@ -83,11 +93,12 @@ try {
           const text = stateText(room.core.state);
           if (text !== undefined) lastCopies.set(code, text);
         }
+        copiedAtMs = Date.now();
       };
       numbersNow = () => {
         const places = new Map([...earlierNumbers].map(([key, numbers]) => [key, { ...numbers }]));
         for (const [key, numbers] of copy.held[NUMBERS]()) places.set(key, addNumbers(places.get(key) ?? emptyNumbers(), numbers));
-        return { copyNumber: copy.copyNumber, startedAt: copy.startedAt, memorySizeBytes: memorySizeBytes(baselineBytes + keptCopyBytes()), maximumMemorySizeBytes: GAME_SERVER_LIMITS.maximumMemorySizeBytes, copyNumbers: Object.fromEntries(copy.held[NUMBERS]()), places: Object.fromEntries(places) };
+        return { copyNumber: copy.copyNumber, startedAt: copy.startedAt, memorySizeBytes: measureMemory(), peakMemorySizeBytes, maximumMemorySizeBytes: GAME_SERVER_LIMITS.maximumMemorySizeBytes, copyNumbers: Object.fromEntries(copy.held[NUMBERS]()), places: Object.fromEntries(places) };
       };
       /** Starts the copy again, as Zaisma's rooms do: line is what its logs say. Answers how many rooms carried on. */
       copyAgain = async (line, level) => {
@@ -110,21 +121,26 @@ try {
         baselineBytes += Math.max(0, oldCopyBytes - stateBytes - dataFileSizeBytes);
         return { roomCount: rooms.size };
       };
+      /** After a restart for memory, as Zaisma's rooms do: each room's onRestored hears why, its players all still here. */
+      const tellRestarted = () => {
+        const nowMs = Date.now();
+        for (const room of roomsNow().values()) room.core.restartedCopy(restoreInfoOf(isRealTime ? copiedAtMs : nowMs, nowMs, null, false, null, "out_of_memory"));
+      };
       let memoryRestartsAtMs = [];
       checkMemory = () => {
         if (copy.isStartingAgain) return;
-        const sizeBytes = memorySizeBytes(baselineBytes + keptCopyBytes());
+        const sizeBytes = measureMemory();
         if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) return;
         copy.isStartingAgain = true;
         const nowMs = Date.now();
         memoryRestartsAtMs = [...memoryRestartsAtMs.filter((atMs) => nowMs - atMs < MEMORY_RESTART_WINDOW_MS), nowMs];
-        if (memoryRestartsAtMs.length > MEMORY_RESTART_COUNT) {
+        if (memoryRestartsAtMs.length >= MEMORY_RESTART_STOP_COUNT) {
           console.error(copyStartedAgainText(sizeBytes));
-          console.error(`Your game server went over its memory ${memoryRestartsAtMs.length} times in a minute, so the bench stopped it. Fix it and save a game server file to start it again.`);
+          console.error(`Your game server went over its memory ${memoryRestartsAtMs.length} times within ${MEMORY_RESTART_WINDOW_MS / 60_000} minutes, so the bench stopped it, as Zaisma's rooms end the match. Fix it and save a game server file to start it again.`);
           void stop(1);
           return;
         }
-        void copyAgain(copyStartedAgainText(sizeBytes), "error").catch((error) => {
+        void copyAgain(copyStartedAgainText(sizeBytes), "error").then(tellRestarted).catch((error) => {
           console.error(error instanceof Error ? error.message : String(error));
           void stop(1);
         });

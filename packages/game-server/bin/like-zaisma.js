@@ -15,7 +15,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
-import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
+import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
 /** Handlers whose call starts a room's game server: setup and onRestored, and a real-time room's first tick after either. */
 const START_HANDLER_NAMES = new Set(["setup", "onRestored"]);
@@ -203,8 +203,14 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     place.numbers.stoppedCount++;
     if (++place.failureCount >= FAILURE_COUNT && room && !place.hasEnded) end(place, room);
   };
+  // Whether the log said a call came near its CPU yet: once, as Zaisma tells a version's developer once.
+  let isCpuWarned = false;
   /** One call's CPU against what Zaisma gives it. */
   const measured = (handlerName, handlerArguments, isStartCall, durationMs) => {
+    if (!isStartCall && !isCpuWarned && durationMs >= CPU_WARNING_DURATION_MS) {
+      isCpuWarned = true;
+      print("warn", `Zaisma: ${handlerName} took ${Math.round(durationMs)} ms of CPU, past ${CPU_WARNING_PCT}% of the ${GAME_SERVER_LIMITS.maximumCallCpuDurationMs} ms a call has. When ${OVER_BUDGET_CALL_COUNT} of a room's calls in a minute go past it, the match ends, on Zaisma too: spread big work over several ticks and cache what doesn't change.`);
+    }
     const room = roomOf(handlerArguments);
     const place = placeOf(room ? room.roomCode : OUTSIDE_ROOMS);
     if (room && !READ_ONLY_HANDLER_NAMES.has(handlerName)) place.room = room;

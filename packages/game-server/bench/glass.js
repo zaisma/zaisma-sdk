@@ -29050,9 +29050,10 @@ html.is-playing :is(.zaisma-shard, .sheet, .notice, .playing-card, .dropdown).gl
 @media (prefers-reduced-motion: reduce) { html.is-playing .game-frame { animation: none; } .sheet.placement-docked:is(:not([open]), .is-leaving, .is-arriving) { transform: none; } @starting-style { .sheet.placement-docked[open] { transform: none; } } }
 
 /* Cloudflare's check: unseen; while it needs a tap (the page's script sets is-asking), at the foot of the screen, over the page or the game.
-   Cloudflare leaves its box up once ticked, so it's hidden here whenever it isn't asking. */
+   Cloudflare leaves its box up once ticked, so it's hidden here whenever it isn't asking: see-through as well as hidden, since Cloudflare's own
+   frame may set its visibility back, and nothing inside can undo an opacity. */
 .playing-check { position: fixed; z-index: 30; left: 50%; bottom: var(--pad-pane); transform: translateX(-50%); }
-.playing-check:not(.is-asking) { visibility: hidden; pointer-events: none; }
+.playing-check:not(.is-asking) { visibility: hidden; opacity: 0; pointer-events: none; }
 `;
 component({
   name: "Stand-in game",

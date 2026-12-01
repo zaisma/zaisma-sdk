@@ -134,9 +134,15 @@
       reader.readAsDataURL(blob);
     });
   }
+  /** Where an error code's page is, on zaisma.com wherever the game runs: what it means, its causes and what to do. */
+  function errorHelpUrl(code) {
+    return "https://zaisma.com/developers/errors/" + encodeURIComponent(String(code));
+  }
+
   function codedError(code, message) {
     var error = new Error(message);
     error.code = code;
+    error.helpUrl = errorHelpUrl(code);
     return error;
   }
 
@@ -1009,7 +1015,7 @@
         room._isReloadingForOtherVersion = room._done = true;
         window.parent.postMessage(room._spectating({ type: "zaisma:reload", code: room.roomCode, versionId: message.versionId }), config.site);
       } else if (message.type === "error") {
-        room._emit("error", { code: message.code, message: message.message });
+        room._emit("error", { code: message.code, message: message.message, helpUrl: errorHelpUrl(message.code) });
         if (message.code === "rented_share_used") tellRentedShareUsed();
         if (room._ready && REFUSED.indexOf(message.code) !== -1) {
           room._done = true;
@@ -1211,7 +1217,7 @@
       this._outbox.splice(this._outbox.indexOf(reliable[0]), 1);
       if (!this._isQueueFullSaid) {
         this._isQueueFullSaid = true;
-        this._emit("error", { code: "send_queue_full", message: "Up to " + MAXIMUM_QUEUED_SEND_COUNT + " sends wait to go; older ones were dropped. Send less often." });
+        this._emit("error", { code: "send_queue_full", message: "Up to " + MAXIMUM_QUEUED_SEND_COUNT + " sends wait to go; older ones were dropped. Send less often.", helpUrl: errorHelpUrl("send_queue_full") });
       }
     }
     if (this._isOutboxDue || this._outboxTimer !== null) return;
@@ -1327,7 +1333,7 @@
     this._queue.shift();
     if (this._isQueueFullSaid) return;
     this._isQueueFullSaid = true;
-    this._emit("error", { code: "send_queue_full", message: "Up to " + MAXIMUM_QUEUED_SEND_COUNT + " sends wait while reconnecting; older ones were dropped." });
+    this._emit("error", { code: "send_queue_full", message: "Up to " + MAXIMUM_QUEUED_SEND_COUNT + " sends wait while reconnecting; older ones were dropped.", helpUrl: errorHelpUrl("send_queue_full") });
   };
   /** Reliable sends that waited for the connection, in order and at the room's pace; then the latest-only ones. */
   Room.prototype._sendQueued = function () {
@@ -2063,7 +2069,7 @@
     this._joinWaiter = null;
     this._close();
     if (waiter) waiter.reject(error);
-    else this._room._emit("error", { code: error.code, message: error.message });
+    else this._room._emit("error", { code: error.code, message: error.message, helpUrl: errorHelpUrl(error.code) });
   };
 
   /** What the room said about voice. */
@@ -2305,7 +2311,7 @@
     var voice = this;
     this.join(ticket ? { isMuted: isMuted, ticket: ticket } : { isMuted: isMuted }).then(function () { if (waiter) waiter.resolve(); }, function (error) {
       if (waiter) waiter.reject(error);
-      else if (voice._wantsJoin) voice._room._emit("error", { code: error.code, message: error.message });
+      else if (voice._wantsJoin) voice._room._emit("error", { code: error.code, message: error.message, helpUrl: errorHelpUrl(error.code) });
     });
   };
   RoomVoice.prototype._close = function () {

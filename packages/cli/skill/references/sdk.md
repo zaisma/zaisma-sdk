@@ -2265,6 +2265,8 @@ interface RoomError {
   code: RoomErrorCode;
   /** What happened, in words. */
   message: string;
+  /** The code's page, `https://zaisma.com/developers/errors/<code>`: what it means, its causes and what to do. */
+  helpUrl: string;
 }
 ```
 
@@ -2297,8 +2299,11 @@ interface RoomError {
  * - already_playing: a player in the room tried to watch it too.
  * - spectator_cannot_send: a spectator tried to send to the room ({@link Room.send}, {@link Room.sendBytes}).
  * - send_queue_full: the SDK's own: more than 60 reliable sends waited while the room wasn't reachable, so the oldest were dropped. Send less while connectionStatus isn't open, or use latest_only for updates that replace each other.
- * - chat_not_allowed, chat_empty, chat_too_long, chat_too_fast: {@link Room.chat} refused (they reject its promise, not the "error" event); chat_not_here: the room's server doesn't take chat.
- * - microphone_refused, voice_not_allowed, voice_unavailable: {@link RoomVoice.join} refused (they reject its promise); after joining, the "error" event says when voice stopped. voice_not_here: the room's server doesn't take voice. voice_ticket_required, voice_ticket_refused: on your own server, join needs a ticket your server signed, for this player and game, not expired.
+ * - chat_not_allowed, chat_empty, chat_too_long, chat_too_fast: {@link Room.chat} refused (they reject its promise, not the "error" event).
+ * - chat_not_here: the room's server doesn't take chat.
+ * - microphone_refused, voice_not_allowed, voice_unavailable: {@link RoomVoice.join} refused (they reject its promise); after joining, the "error" event says when voice stopped.
+ * - voice_not_here: the room's server doesn't take voice.
+ * - voice_ticket_required, voice_ticket_refused: on your own server, voice's join needs a ticket your server signed, for this player and game, not expired.
  *
  * More codes may come within v1: handle one you don't know like an error you can show (its message).
  *
@@ -2390,7 +2395,10 @@ type RequestErrorCode =
 
 /**
  * The codes the SDK's errors have: a room's ({@link RoomErrorCode}), and:
- * - unchecked: no player pass, because the game isn't played on its zaisma.com page or Zaisma couldn't check the browser.
+ * - unchecked: no player pass, so no online play: Cloudflare's check on Play didn't answer (the browser's shields, like Brave's, or a
+ *   blocker extension, or a network that blocks Cloudflare), or the game isn't played on its zaisma.com page (its files opened at their
+ *   own address, or framed by another site). The player turns shields off for zaisma.com and reloads; test online play with
+ *   `npx @zaisma/cli play-locally`, which needs no check.
  * - no_online_play_in_preview: no player pass, because the game is a preview of a version players don't have yet, so a test build never
  *   reaches live rooms. Test online play with `npx @zaisma/cli play-locally`, or publish the version and play it through a tester link.
  * - unknown_option, unknown_event: a call the SDK doesn't take; the message lists what it does.
@@ -2424,6 +2432,12 @@ type RequestErrorCode =
  * - request_failed: Zaisma didn't answer (no connection, or a problem on Zaisma's side); try again.
  * - no_game: {@link Items.buy} named a game that isn't open to play here.
  * - chat_stopped, chat_not_allowed, chat_empty, chat_too_long, chat_too_fast, chat_not_here: {@link Room.chat} didn't send ({@link ChatErrorCode}).
+ * - no_player, bad_player_id: Zaisma.player.getProfile() and the like were given a guest's or deleted account's ID, or something that isn't a player ID.
+ * - unknown_link, bad_link_path, bad_link_query, bad_own_site_url: {@link Links.open} named no link the game has, or gave a path, query or ownSiteUrl it doesn't take.
+ * - needs_player_tap: a call that opens something (a link, the buy sheet, sign-in) wasn't made from the player's own tap or key press.
+ * - bad_item_name, no_item, not_for_sale, bad_item_count, bad_game_account_id: {@link Items} was given an item name that isn't one, an item the game doesn't have or doesn't sell, or a count or game account ID it doesn't take; set_item lists the game's items.
+ * - stripe_not_connected, stripe_cannot_take_payments: the game sells through Stripe, but the developer's Stripe account isn't connected or can't take payments yet (connect_stripe_account, then finish setting it up on Stripe).
+ * - bad_purchase_id, no_purchase, already_handled, handled_by_server: {@link Items.markHandled} was given something that isn't a purchase ID, a purchase that isn't this player's or isn't paid, one another tab or device already marked, or one the game server marks (purchase_delivery isn't "game").
  * - And a request's ({@link RequestErrorCode}).
  *
  * More values may come; treat an unknown one as "request_failed".
@@ -2509,6 +2523,11 @@ type ErrorCode =
  */
 interface SdkError extends Error {
   code: ErrorCode;
+  /**
+   * The code's page, `https://zaisma.com/developers/errors/<code>`, like the developer API's errors' help_url: what it
+   * means, its causes and what to do. Show it to the developer, never to players.
+   */
+  helpUrl: string;
 }
 ```
 

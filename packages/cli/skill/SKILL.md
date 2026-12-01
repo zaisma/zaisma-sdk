@@ -45,6 +45,7 @@ Zaisma hosts everything from a one-file .io game to a PC-grade 3D build. Use onl
 | A turn-based or casual online game | Rooms (`Zaisma.joinRoom()`), a game server for its rules, room links to invite friends. |
 | A real-time online game (a shooter, a racer, a brawler) | Rooms, an authoritative game server with `ticksPerSec`, state sync, and the multiplayer guide's real-time part. |
 | A big 3D build (Unity, Godot, Bevy, Three.js) | The upload command, loading in pieces, compressed textures and audio, and the loading guide. |
+| A port of an engine's game (Godot, Unity, GameMaker, Defold) | The engines guide: online play through Zaisma's rooms or WebSockets, since a browser has no UDP and can't host, threads off, loading in pieces. |
 | A game that sells | Items (`set_item`) and the buy sheet, paid to the developer's own Stripe with no cut; or sell the whole game once (`full_game_item_name`). |
 
 The building blocks, each optional:
@@ -72,6 +73,7 @@ Every error answers `{ "error": { code, message, field, fix, message_for_people,
 - `field` is the input at fault; `retry_after_sec` is how long to wait when waiting helps.
 - `message_for_people` is what Zaisma's pages would show: show it to the developer as it is.
 - `help_url` is the code's page (zaisma.com/developers/errors/<code>): what it means and the general fix. `references/errors.md` lists every code.
+- In a game, the SDK's errors carry the same page as `error.helpUrl`, beside `error.code`. `unchecked` ("Zaisma couldn't check this browser") means no online play: the browser's shields or an extension blocked Cloudflare's check on Play, or the game was opened outside its game page. Test online play with `npx @zaisma/cli play-locally`, which needs no check.
 
 Every hold, rejection and takedown says why, as `review_reason` (on a game, version or image, and in `get_history`) and as a version's findings: a code, a plain message, the `content_rule` it's about and a fix. Tell the developer the message and the fix, and do what the fix says.
 
@@ -91,6 +93,7 @@ Every name in the API, MCP, SDK and game server says what it holds, its kind and
 | `references/loading.md` (`zaisma://loading`) | The game is more than a few MB, or `performance_check` says its first frame is slow. |
 | `references/phones.md` (`zaisma://phones`) | The game should play on phones or tablets. |
 | `references/saves.md` (`zaisma://saves`) | The game keeps progress. |
+| `references/engines.md` (`zaisma://engines`) | The game is a web export from Godot, Unity or another engine (`engine_export` in the check says which). |
 | `references/pieces.md` (`zaisma://pieces`) | Adding a shared piece to the game, moving one to a newer version, changing one through its settings and hooks, finding one on the marketplace, or making and publishing a piece for other games. |
 | `references/sdk.md` (`zaisma://sdk`) | Writing code that calls `Zaisma.*` in the game. |
 | `references/game-server.md` (`zaisma://game-server`) | Writing the game server, running it on the developer's own server, or testing with play-locally. |

@@ -107,6 +107,76 @@ export function isEngineOutput(path, lowercasePaths) {
   return /(^|\/)(mq_js_bundle|gl)\.js$/.test(lowercasePath) && [...lowercasePaths].some((other) => other.startsWith(folder) && !other.slice(folder.length).includes("/") && other.endsWith(".wasm"));
 }
 
+/** Where the skill's engines guide is, read by people and AIs with no MCP: each engine's part is a heading in it. */
+const ENGINES_GUIDE_URL = "https://github.com/zaisma/zaisma-sdk/blob/main/skills/zaisma/references/engines.md";
+
+/**
+ * The engine web exports the check recognises, in the order it tries them, each by its files' paths alone (so the API,
+ * which gets every path, and the scan find the same): its name, the guide's part, and what porting it needs.
+ */
+export const ENGINE_EXPORTS = {
+  godot: {
+    engineName: "Godot",
+    guidePart: "godot",
+    isExport: (paths) => [...paths].some((path) => path.endsWith(".pck") && (paths.has(path.replace(/\.pck$/, ".wasm")) || paths.has(path.replace(/\.pck$/, ".js")))),
+    fix: "Godot's web export runs on Zaisma as it is. For online play: ENet can't run in a browser, and a browser can't host a match (create_server), so use Zaisma's rooms from GDScript through JavaScriptBridge, or WebSocketMultiplayerPeer as a client of a server of your own (listed in own_server_urls); WebRTCMultiplayerPeer works through Zaisma's relay, with its signalling over a room. Export with Thread Support off to reach every browser, and load a big game's .pck in pieces.",
+  },
+  unity: {
+    engineName: "Unity",
+    guidePart: "unity",
+    isExport: (paths) => [...paths].some((path) => path.endsWith(".loader.js")) && [...paths].some((path) => /\.framework\.js(\.gz|\.br|\.unityweb)?$/.test(path)),
+    fix: "Unity's WebGL build runs on Zaisma as it is. For online play: UDP transports can't run in a browser, so use Zaisma's rooms through a .jslib, or a WebSocket transport to a server of your own (listed in own_server_urls). Leave Native C/C++ Multithreading off, and load a big game in pieces with Addressables.",
+  },
+  defold: {
+    engineName: "Defold",
+    guidePart: "other-engines",
+    isExport: (paths) => [...paths].some((path) => /(^|\/)dmloader\.js$/.test(path)),
+    fix: "Defold's HTML5 bundle runs on Zaisma as it is. For online play, use Zaisma's rooms through a native extension's JavaScript, or WebSockets to a server of your own.",
+  },
+  construct: {
+    engineName: "Construct",
+    guidePart: "other-engines",
+    isExport: (paths) => [...paths].some((path) => /(^|\/)c[23]runtime\.js$/.test(path)),
+    fix: "Construct's web export runs on Zaisma as it is. For online play, use Zaisma's rooms from a script, or the Multiplayer plugin, whose WebRTC goes through Zaisma's relay.",
+  },
+  gamemaker: {
+    engineName: "GameMaker",
+    guidePart: "other-engines",
+    isExport: (paths) => [...paths].some((path) => path.startsWith("html5game/")),
+    fix: "GameMaker's HTML5 export runs on Zaisma as it is. For online play, use Zaisma's rooms through a JavaScript extension, or WebSockets to a server of your own; its plain network functions can't run in a browser.",
+  },
+  rust: {
+    engineName: "Rust (Bevy, macroquad or wasm-bindgen)",
+    guidePart: "other-engines",
+    isExport: (paths) => [...paths].some((path) => path.endsWith("_bg.wasm") || /(^|\/)mq_js_bundle\.js$/.test(path)),
+    fix: "A Rust web build runs on Zaisma as it is. For online play, use Zaisma's rooms through wasm-bindgen, or WebSockets to a server of your own; UDP crates can't run in a browser. Build without the atomics target feature to reach every browser.",
+  },
+  emscripten: {
+    engineName: "Emscripten (C or C++: raylib, SDL and the like)",
+    guidePart: "other-engines",
+    isExport: (paths) => [...paths].some((path) => path.endsWith(".wasm") && (paths.has(path.replace(/\.wasm$/, ".js")) || paths.has(path.replace(/\.wasm$/, ".html")))),
+    fix: "An Emscripten build runs on Zaisma as it is. For online play, use Zaisma's rooms from JavaScript, or WebSockets to a server of your own; plain sockets can't run in a browser. Build without -pthread to reach every browser.",
+  },
+};
+
+/**
+ * The engine a game's files were exported from, by their paths, with the guide for porting it: { engine_kind, message,
+ * guide_url, fix }, or null for a game that isn't a known engine's export. A note, never a problem.
+ */
+export function findEngineExport(paths) {
+  const lowercasePaths = new Set(paths.map((path) => path.toLowerCase()));
+  for (const [engineKind, engine] of Object.entries(ENGINE_EXPORTS)) {
+    if (!engine.isExport(lowercasePaths)) continue;
+    return {
+      engine_kind: engineKind,
+      message: `This is a web export from ${engine.engineName}.`,
+      guide_url: `${ENGINES_GUIDE_URL}#${engine.guidePart}`,
+      fix: `${engine.fix} The Zaisma skill's engines guide says how (references/engines.md, the MCP's zaisma://engines, or ${ENGINES_GUIDE_URL}#${engine.guidePart}).`,
+    };
+  }
+  return null;
+}
+
 /** The text with JavaScript comments blanked to spaces (line breaks kept), so indexes into it are the original's. */
 function blankScriptComments(text) {
   const out = text.split("");
@@ -328,8 +398,8 @@ export function buildHasThreads(files) {
  * files (CHECKED_TEXT_EXTENSIONS) and null for the rest, headBytes the first bytes performance.mjs's assetHeadSizes
  * asks for (left out, its notes skip the file). slug names the game in the fixes; ownServerUrls are its own
  * servers, which the code may connect to (null when they aren't known). Answers the API's answer, snake_case:
- * { file_count, size_bytes, problems, omitted_problem_count, performance_notes }, each problem { code,
- * problem_kind, is_fixed_by_upload_command, message, path, quote, fix }; performance_notes never stop an upload.
+ * { file_count, size_bytes, problems, omitted_problem_count, performance_notes, engine_export }, each problem { code,
+ * problem_kind, is_fixed_by_upload_command, message, path, quote, fix }; performance_notes and engine_export never stop an upload.
  */
 export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}) {
   const game = slug ?? "<slug>";
@@ -450,5 +520,5 @@ export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}
       if ((match = found(feature.pattern))) add("blocked_feature", { message: `${path} uses ${feature.name}, which games on Zaisma can't use.`, path, quote: lineAround(text, match.index), sameAs: feature.name, fix: "Leave it out, or make the game work without it when the browser says no." });
     }
   }
-  return { file_count: files.length, size_bytes: sizeBytes, problems, omitted_problem_count: omittedProblemCount, performance_notes: findAssetNotes(files) };
+  return { file_count: files.length, size_bytes: sizeBytes, problems, omitted_problem_count: omittedProblemCount, performance_notes: findAssetNotes(files), engine_export: findEngineExport(files.map((file) => file.path)) };
 }

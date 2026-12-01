@@ -500,7 +500,12 @@ let isJson = false;
 const say = (line) => (isJson ? console.error(line) : console.log(line));
 /** The installed skill copies this run updated (skill_updates), added to a --json answer that's an object. */
 let skillUpdates = [];
-const printJson = (answer) => console.log(JSON.stringify(skillUpdates.length && answer && typeof answer === "object" && !Array.isArray(answer) ? { ...answer, skill_updates: skillUpdates } : answer));
+/** How to install the Zaisma skill, when check, upload or play-locally found none on this computer (skill_hint); else null. */
+let skillHint = null;
+const printJson = (answer) => {
+  const isObject = answer && typeof answer === "object" && !Array.isArray(answer);
+  console.log(JSON.stringify(isObject ? { ...answer, ...(skillUpdates.length ? { skill_updates: skillUpdates } : {}), ...(skillHint ? { skill_hint: skillHint } : {}) } : answer));
+};
 /** --json: the API's answer as-is, compact (docs/NAMING.md, Outputs). */
 const printAnswer = (answer) => {
   printJson(answer);
@@ -772,6 +777,11 @@ function printSmallerNotes(notes) {
   for (const note of notes) say(`  · ${note.message} Fix: ${note.fix}`);
 }
 
+/** The engine the game was exported from, and what porting it needs: a note, so it never changes the exit code. */
+function printEngineExport(engineExport) {
+  if (engineExport) say(`${engineExport.message} ${engineExport.fix}`);
+}
+
 /** zaisma check: the problems, or the answer with --json. Ends with problems_found when one isn't fixed by the upload command. */
 async function checkFolder({ folder }, flags) {
   if ((await stat(join(folder, "image.glsl")).catch(() => null))?.isFile()) return checkShaderFolder(folder, flags);
@@ -785,6 +795,7 @@ async function checkFolder({ folder }, flags) {
     printProblems(answer.problems);
     if (answer.omitted_problem_count) console.log(`…and ${answer.omitted_problem_count} more.`);
     printSmallerNotes(answer.performance_notes);
+    printEngineExport(answer.engine_export);
     console.log(
       hasProblems
         ? "Fix what's above, then check again."
@@ -1372,13 +1383,14 @@ const showProgress = (text) => isJson || process.stdout.write(`\r  ${text}   `);
 async function upload({ folder }, flags) {
   const slug = flags.game;
   const gameFolder = await readGameFolder(folder);
-  const { problems } = await checkGame(gameFolder, slug);
+  const { problems, engine_export: engineExport } = await checkGame(gameFolder, slug);
   const refused = problems.find((problem) => problem.problem_kind === "refused" && !problem.is_fixed_by_upload_command);
   if (refused) {
     printProblems(problems, PROBLEM_GROUPS.slice(0, 2));
     throw new CommandError({ code: refused.code, message: refused.message, field: "folder", fix: refused.fix, retry_after_sec: null }, EXIT_CODES.failed.exitCode);
   }
   printProblems(problems, PROBLEM_GROUPS.slice(1, 2));
+  printEngineExport(engineExport);
   if (gameFolder.hiddenPaths.length) say(`Leaving out hidden files: ${gameFolder.hiddenPaths.slice(0, 5).join(", ")}${gameFolder.hiddenPaths.length > 5 ? "…" : ""}`);
 
   const fixed = await fixUpload(gameFolder.files);
@@ -2395,6 +2407,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
   if (command === "skill") return installSkill(flags);
   if (command === "pieces" || command.startsWith("pieces ")) return pieces(command, values, flags);
   await updateSkillCopies();
+  if (SKILL_HINT_COMMANDS.has(command)) await hintSkill();
   if (command === "games") {
     const answer = await api("GET", "/games");
     if (isJson) return printAnswer(answer);
@@ -2553,6 +2566,49 @@ async function updateSkillCopies() {
     }
   }
   if (skillUpdates.length && !isJson) console.error(`Updated the Zaisma skill in ${skillUpdates.length} ${skillUpdates.length === 1 ? "AI tool" : "AI tools"} to ${CLI_VERSION}.`);
+}
+
+/** The commands an AI porting a game meets first, which say how to install the skill when none is installed. */
+const SKILL_HINT_COMMANDS = new Set(["check", "upload", "play-locally"]);
+/** The line for people says so at most this often; --json carries it every time, as skill_hint. */
+const SKILL_HINT_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const skillHintStampPath = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "zaisma", "skill-hint-shown-at");
+
+/** Whether any Zaisma skill is on this computer: a copy in an AI tool's skills folder (here, above here or in the home folder), or Claude Code's plugin. */
+async function isSkillInstalled() {
+  const folders = [homedir()];
+  for (let folder = resolve(process.cwd()); !folders.includes(folder); folder = dirname(folder)) {
+    folders.push(folder);
+    if (dirname(folder) === folder) break;
+  }
+  for (const folder of folders) {
+    for (const place of skillCopyPlaces(folder)) if ((await skillCopyAt(place.folder)).isThere) return true;
+  }
+  const installedPlugins = await readFile(join(homedir(), ".claude", "plugins", "installed_plugins.json"), "utf8").catch(() => "");
+  return installedPlugins.includes('"zaisma@');
+}
+
+/**
+ * Before check, upload and play-locally: with no Zaisma skill on this computer, how to install it, as skill_hint in a --json answer
+ * every time, and as one line on stderr at most once a week (never a question, so a script never waits on it).
+ */
+async function hintSkill() {
+  try {
+    if (await isSkillInstalled()) return;
+  } catch {
+    return;
+  }
+  skillHint = {
+    message: "No Zaisma skill is installed on this computer, so your AI tool doesn't know Zaisma's workflow.",
+    install_command: "npx @zaisma/cli skill",
+    claude_code_plugin_commands: ["/plugin marketplace add zaisma/zaisma-sdk", "/plugin install zaisma@zaisma"],
+  };
+  if (isJson) return;
+  const stampPath = skillHintStampPath();
+  const shownAtMs = Date.parse(await readFile(stampPath, "utf8").catch(() => ""));
+  if (Date.now() - shownAtMs < SKILL_HINT_INTERVAL_MS) return;
+  console.error("Teach your AI Zaisma: npx @zaisma/cli skill installs the Zaisma skill (in Claude Code, the plugin: /plugin marketplace add zaisma/zaisma-sdk, then /plugin install zaisma@zaisma).");
+  await mkdir(dirname(stampPath), { recursive: true }).then(() => writeFile(stampPath, new Date().toISOString())).catch(() => {});
 }
 
 /** A piece's file from Zaisma's marketplace, as bytes: an error answers as the API's errors do, a key's say over fetching among them. */
@@ -2905,7 +2961,19 @@ async function playLocally(values, flags) {
   let child;
   try {
     // The game server's play-locally checks npm for a newer CLI too, and says so with its own (ZAISMA_CLI_VERSION, ZAISMA_CLI_INSTALL_KIND).
-    child = spawn(file, list, { stdio: "inherit", env: { ...process.env, ZAISMA_CLI_VERSION: CLI_VERSION, ZAISMA_CLI_INSTALL_KIND: cliInstallKind() } });
+    // Under --json with no skill installed, its one answer line gets skill_hint, like every other command's answer.
+    const isAddingHint = isJson && skillHint !== null;
+    child = spawn(file, list, { stdio: isAddingHint ? ["inherit", "pipe", "inherit"] : "inherit", env: { ...process.env, ZAISMA_CLI_VERSION: CLI_VERSION, ZAISMA_CLI_INSTALL_KIND: cliInstallKind() } });
+    if (isAddingHint) {
+      const { createInterface } = await import("node:readline");
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        let answer = null;
+        try {
+          answer = JSON.parse(line);
+        } catch {}
+        console.log(answer && typeof answer === "object" && !Array.isArray(answer) && "bench_url" in answer ? JSON.stringify({ ...answer, skill_hint: skillHint }) : line);
+      });
+    }
   } catch {
     refuse("game_server_not_run", { message: "npx couldn't run @zaisma/game-server.", fix: "Check that Node 22.18 or newer and npm are installed, and that npm can reach its registry once to download the package." }, EXIT_CODES.failed);
   }

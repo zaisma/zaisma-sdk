@@ -60669,6 +60669,10 @@ async function openListsIfEstablished(env2, gameId, nowMs = Date.now()) {
   if (!game || game.lists_opened_at_ms !== null || game.visibility !== "listed") return;
   if (await opensAtOnce(env2, game, nowMs)) await openLists(env2, game.id, "its developer is established", nowMs);
 }
+async function openListsForAccount(env2, accountId, nowMs = Date.now()) {
+  const { results } = await env2.DB.prepare("SELECT games.id FROM games JOIN owners ON owners.id = games.owner_id WHERE owners.account_id = ? AND games.visibility = 'listed' AND games.review_status = 'live' AND games.lists_opened_at_ms IS NULL LIMIT 500").bind(accountId).all();
+  for (const game of results) await openListsIfEstablished(env2, game.id, nowMs);
+}
 async function openLists(env2, gameId, why, nowMs) {
   const opened = await env2.DB.prepare("UPDATE games SET lists_opened_at_ms = ? WHERE id = ? AND lists_opened_at_ms IS NULL").bind(nowMs, gameId).run();
   if (opened.meta.changes) await audit(env2.DB, gameId, "lists-opened", `Shows in Zaisma's lists from now on: ${why}`);
@@ -74011,6 +74015,7 @@ Not: { "decision": "block", "why": "\u2026" } for every country (a game breaking
       const rulingWaitStartedAfterMs = Date.now() - STANDING_LIMITS.rulingWaitDurationDays * 864e5;
       await env2.DB.prepare("UPDATE owners SET is_zaisma_account = ?1, is_established = CASE WHEN ?1 = 1 AND (last_ruling_at_ms IS NULL OR last_ruling_at_ms <= ?2) THEN 1 ELSE 0 END, standing_checked_at_ms = NULL WHERE id = ?3").bind(isZaismaAccount ? 1 : 0, rulingWaitStartedAfterMs, owner.id).run();
       await audit(env2.DB, null, isZaismaAccount ? "zaisma-account-marked" : "zaisma-account-unmarked", `@${account.username}`, actor);
+      if (isZaismaAccount) await openListsForAccount(env2, account.id);
       return { username: account.username, is_zaisma_account: isZaismaAccount, next_steps: [] };
     }
   },
@@ -74568,7 +74573,11 @@ async function adminForm(env2, path, form, actor) {
       if (version2.report_held_at_ms) await closeReports(env2.DB, version2.game_id, "actioned");
       await audit(env2.DB, version2.game_id, "rejected", reason ? `${version2.id}: ${reason}` : version2.id, actor, rejectedReason);
     }
-    if (match[2] === "approve" && await overturnVersionRuling(env2.DB, version2.id, Date.now())) await audit(env2.DB, version2.game_id, "ruling-overturned", version2.id, actor);
+    if (match[2] === "approve" && await overturnVersionRuling(env2.DB, version2.id, Date.now())) {
+      await audit(env2.DB, version2.game_id, "ruling-overturned", version2.id, actor);
+      const owner = await env2.DB.prepare("SELECT owners.account_id FROM games JOIN owners ON owners.id = games.owner_id WHERE games.id = ?").bind(version2.game_id).first();
+      if (owner?.account_id) await openListsForAccount(env2, owner.account_id);
+    }
     await tellWebhooks(env2, "scan_status_changed", version2.game_id, { versionId: version2.id });
     return back(`/admin/games/${version2.game_id}`);
   }

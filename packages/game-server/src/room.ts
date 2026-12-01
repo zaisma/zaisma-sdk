@@ -621,9 +621,11 @@ export interface GameServer<S = any> {
   onEndingCancelled?(state: S, room: Room): HandlerResult<S>;
   /**
    * The room restarted (Zaisma restarts its rooms on every update, and your own server may restart) and
-   * came back with the state it last saved: restoreInfo.savedAt says when, and restoreInfo.lostDurationSec
-   * how many seconds of play since then are lost, so you can resync clocks or tell your players. Runs
-   * once, instead of setup. The players who were in the match come back as away (reason "lost"): onAway
+   * came back with the state it last saved: restoreInfo.savedAt says when, restoreInfo.lostDurationSec
+   * how many seconds of play since then are lost, and restoreInfo.restartReason why, so you can resync
+   * clocks, load less or tell your players. Runs once, instead of setup. After a restart for memory or CPU
+   * (restartReason "out_of_memory" or "out_of_cpu") the room itself never stopped: it runs on the current state, with
+   * everything outside the state (module variables, caches, loaded maps) gone. The players who were in the match come back as away (reason "lost"): onAway
    * runs for each after this, and onBack as each reconnects, or onLeave if they aren't back within
    * reconnectTimeoutSec.
    */
@@ -778,6 +780,8 @@ export interface RestoreInfo {
   savedAt: string;
   lostDurationSec: number;
   savedVersionId: string | null;
+  /** Why the game server started again: see RestartReason. */
+  restartReason: RestartReason;
   /** The developer's restore that put this kept room's world back at an earlier moment, or null for any other restart. Tell your players your own way. */
   keptRoomRestore: KeptRoomRestoreInfo | null;
 }
@@ -799,6 +803,16 @@ export interface KeptRoomRestoreInfo {
 
 
 /**
+ * Why a room's game server started again, as onRestored hears it: "out_of_memory", it went over its memory
+ * (GAME_SERVER_LIMITS.maximumMemorySizeBytes) and a fresh copy carries on from the state; "out_of_cpu", a call ran
+ * on until Cloudflare stopped it (about 2 seconds of CPU) and a fresh copy carries on from the state; "version_switch", the room
+ * moved to a newer version of the game (match_update_mode "now"); "kept_room_restore", the developer put a kept
+ * room's world back at an earlier moment (keptRoomRestore says which); "rooms_restarted", Zaisma restarted its rooms
+ * (an update of its own), or your own server restarted.
+ */
+export type RestartReason = "out_of_memory" | "out_of_cpu" | "version_switch" | "kept_room_restore" | "rooms_restarted";
+
+/**
  * A restored room's restoreInfo, from when its state was saved and the version that saved it. A state
  * saved as the room emptied (isSavedEmpty) lost nothing, however long ago: a kept world waking after a week
  * reads savedAt for the time that passed.
@@ -809,11 +823,13 @@ export function restoreInfoOf(
   savedVersionId: string | null = null,
   isSavedEmpty = false,
   toldRestore: { id: string | null; restoreToAtMs: number; restoredAtMs: number; undoesKeptRoomRestoreId: string | null; erasedPlayerIds: string[] } | null = null,
+  restartReason: Exclude<RestartReason, "kept_room_restore"> = "rooms_restarted",
 ): RestoreInfo {
   return {
     savedAt: new Date(savedAtMs).toISOString(),
     lostDurationSec: isSavedEmpty ? 0 : Math.max(0, Math.round((nowMs - savedAtMs) / 1000)),
     savedVersionId,
+    restartReason: toldRestore ? "kept_room_restore" : restartReason,
     keptRoomRestore: toldRestore && {
       id: toldRestore.id,
       restoreToAt: new Date(toldRestore.restoreToAtMs).toISOString(),
@@ -2335,6 +2351,15 @@ export class RoomCore<S = any> {
    * A restarted room's players who aren't connected are away as lost, with the whole reconnectTimeoutSec
    * from now, whatever they had before the restart; then onRestored runs, and onAway for each.
    */
+  /**
+   * The game server's copy started again under a room that never stopped (it went over its memory): every player is
+   * still here, so only onRestored runs, with the state the room carried on from.
+   */
+  restartedCopy(restoreInfo: RestoreInfo): void {
+    if (this.ended) return;
+    this.run(() => this.server.onRestored?.(this.state, restoreInfo, this.api), "onRestored");
+  }
+
   private restored(restoreInfo: RestoreInfo, lostPlayers: Player[]): void {
     const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
     if (reconnectTimeoutSec > 0) {

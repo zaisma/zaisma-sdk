@@ -18,6 +18,7 @@ export {
   type AwayInfo,
   type AwayMode,
   type AwayReason,
+  type RestartReason,
   type BroadcastOptions,
   type Delivery,
   type GameServer,

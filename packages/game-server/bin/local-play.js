@@ -709,7 +709,7 @@ export async function startLocalPlay(givenOptions) {
         rooms: roomCodes.map((code) => ({ room_code: code, player_count: [...(roomsTracked.get(code)?.sockets ?? [])].filter((each) => !each.isSpectator).length, ...apiNumbers(places[code] ?? noNumbers) })),
         game_server_copy: numbers
           ? {
-              copy_number: numbers.copyNumber, started_at: numbers.startedAt, memory_size_bytes: numbers.memorySizeBytes, maximum_memory_size_bytes: numbers.maximumMemorySizeBytes,
+              copy_number: numbers.copyNumber, started_at: numbers.startedAt, memory_size_bytes: numbers.memorySizeBytes, peak_memory_size_bytes: numbers.peakMemorySizeBytes, maximum_memory_size_bytes: numbers.maximumMemorySizeBytes,
               call_count: copyTotals.callCount, cpu_duration_ms: Math.round(copyTotals.cpuDurationMs * 10) / 10, over_cpu_call_count: copyTotals.overCpuCallCount, stopped_count: copyTotals.stoppedCount,
               outside_rooms: apiNumbers(places.outside_rooms ?? noNumbers),
             }

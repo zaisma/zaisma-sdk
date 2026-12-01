@@ -355,7 +355,7 @@ export function startServer(options) {
       },
       // As in Zaisma's rooms: a room that ticks, or a turn-based one that had players in its match, comes back with its state and
       // onRestored, its match's players away until they reconnect; a turn-based room nobody was in comes back with its state and its room settings alone.
-      saved ? { state: saved.state, room: saved.savedRoom, ...(definition.ticksPerSec || saved.matchPlayers?.length || toldRestore || benchVersions.switchedFrom.has(code) ? { restoreInfo: restoreInfoOf(saved.savedAtMs, Date.now(), benchVersions.takeSwitchedFrom(code), saved.isSavedEmpty, toldRestore), lostPlayers: saved.matchPlayers } : {}) } : { start },
+      saved ? { state: saved.state, room: saved.savedRoom, ...(definition.ticksPerSec || saved.matchPlayers?.length || toldRestore || benchVersions.switchedFrom.has(code) ? { restoreInfo: restoreInfoOf(saved.savedAtMs, Date.now(), benchVersions.switchedFrom.get(code) ?? null, saved.isSavedEmpty, toldRestore, benchVersions.takeSwitchedFrom(code) ? "version_switch" : "rooms_restarted"), lostPlayers: saved.matchPlayers } : {}) } : { start },
     );
     if (saved) core.savedAtMs = saved.savedAtMs;
     // passes: each player's checked pass, newest, for the blocks and friendships between them (passesHaveBlockBetween, passesAreFriends);

@@ -166,6 +166,8 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `piece_image` (a cover or gallery picture of a piece's listing; `image_id` in its calls) | `piece_image_…` |
 | `feedback` (what a player told a game's developer from inside the game; `feedback_id` in its calls) | `feedback_…` |
 | `founder_link` (a personal founder link Zaisma's admin made for one invited developer) | `founder_link_…` |
+| `outreach_person` (only in the admin MCP) | `outreach_person_…` |
+| `outreach_pitch` (only in the admin MCP) | `outreach_pitch_…` |
 
 `ID_KINDS` (`packages/core/src/ids.ts`) is this list, and a test keeps the two in step; a new kind is added to both in the same change. Accounts' and guests' player IDs are both `player_…`, in their passes and everywhere the SDK and game server show them; an account's never changes, and Zaisma's own account ID (the sign-in's) never leaves Zaisma. The developer API and MCP still name a game by its `slug`, the link name developers know. Not IDs, and kept as they are: a `slug`, a `room_code` (six letters players type), API keys (`zsk_…`, a format secret scanners know), connected apps' access and refresh tokens (`zat_…`, `zrt_…`), webhook signing secrets (`whsec_…`, Standard Webhooks' form) and file hashes (`sha256`).
 

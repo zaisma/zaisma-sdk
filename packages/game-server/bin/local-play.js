@@ -315,7 +315,17 @@ export async function startLocalPlay(givenOptions) {
   if (!existsSync(stateFile)) saveState();
   // The game's items are the ones it has on Zaisma, brought in at every start with --game and a key: an item the bench made up would
   // be one the game's code has never heard of. Offline, the bench keeps the ones it brought in last.
+  // The game's microphone, as Zaisma holds it (microphone_enabled): brought in at every start with --game and a key, off otherwise,
+  // so the player's page asks for it only when the game has it on. PATCH /bench/api/game sets it for a run.
+  let microphoneEnabled = false;
   if (givenSlug && zaismaKey) {
+    try {
+      const response = await fetch(`${developerApiUrl}/games/${givenSlug}`, { headers: { authorization: `Bearer ${zaismaKey}` } });
+      if (response.ok) microphoneEnabled = (await response.json())?.game?.microphone_enabled === true;
+      else log(`Couldn't bring in ${givenSlug}'s settings from Zaisma (${response.status}): the game's microphone stays off here.`);
+    } catch {
+      log(`Couldn't reach Zaisma for ${givenSlug}'s settings: the game's microphone stays off here.`);
+    }
     try {
       const response = await fetch(`${developerApiUrl}/games/${givenSlug}/items`, { headers: { authorization: `Bearer ${zaismaKey}` } });
       if (response.ok) {
@@ -714,8 +724,17 @@ export async function startLocalPlay(givenOptions) {
               outside_rooms: apiNumbers(places.outside_rooms ?? noNumbers),
             }
           : null,
+        microphone_enabled: microphoneEnabled,
         items: state.items.map((listedItem) => ({ item_name: listedItem.itemName, title: listedItem.title, item_kind: listedItem.itemKind, price_text: listedItem.priceMinorUnits === null || !listedItem.currencyCode ? null : priceText(listedItem.currencyCode, listedItem.priceMinorUnits) })),
       });
+    }
+    // The game's settings on the bench, as update_game sets them on Zaisma: microphone_enabled, for this run.
+    if (path === "/bench/api/game" && method === "PATCH") {
+      const unknown = Object.keys(body).find((field) => field !== "microphone_enabled");
+      if (unknown) return fail(400, "unknown_field", `${unknown} isn't a setting of the bench's game.`, "Give microphone_enabled.");
+      if (typeof body.microphone_enabled !== "boolean") return fail(400, "bad_microphone_enabled", "microphone_enabled isn't true or false.", "Give true to let the game ask players for the microphone, or false.");
+      microphoneEnabled = body.microphone_enabled;
+      return reply(200, { microphone_enabled: microphoneEnabled });
     }
     // What the bench and the game server said: the newest lines, or with new_lines_cursor the ones said since it, oldest first, and only
     // those with search_text in them when it's given; new_lines_cursor in the answer is where to read on from.
@@ -1177,7 +1196,7 @@ export async function startLocalPlay(givenOptions) {
       }
       const pageUrl = `${game}${url.search}`;
       const soldCategories = [...new Set(state.items.filter((listedItem) => listedItem.priceMinorUnits !== null && listedItem.currencyCode).map((listedItem) => listedItem.itemCategory))];
-      const drawn = await glass.playerPage({ places: placesFor(request), gameSlug, gameTitle, pageUrl, account: account ? { id: account.id, username: account.username } : null, purchaseDelivery: state.purchaseDelivery, soldCategories });
+      const drawn = await glass.playerPage({ places: placesFor(request), gameSlug, gameTitle, pageUrl, account: account ? { id: account.id, username: account.username } : null, purchaseDelivery: state.purchaseDelivery, soldCategories, microphoneEnabled });
       return sendPage(response, drawn, { "Set-Cookie": signedInCookie(playerNumber) });
     }
     if (page) return reply(404, { error: { code: "not_local", message: "A player's address holds only their game page." } });

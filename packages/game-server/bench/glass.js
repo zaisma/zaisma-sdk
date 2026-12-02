@@ -26243,7 +26243,7 @@ var HEADER_SCRIPT = pageScript(
 })();
 `
 );
-var FOOTER_LINKS = [["For game developers", "/developers"], ["Forum", "/forum"], ["Open source", OPEN_SOURCE_URL], ...OFFICIAL_ACCOUNTS.map((account) => [account.label, account.url])];
+var FOOTER_LINKS = [["For game developers", "/developers"], ["Guides", "/developers/guides"], ["Forum", "/forum"], ["Open source", OPEN_SOURCE_URL], ...OFFICIAL_ACCOUNTS.map((account) => [account.label, account.url])];
 var FOOTER_RULES_LINKS = [["Content rules", "/legal/content-rules"], ["Terms", "/legal/terms"], ["Privacy", "/legal/privacy"], ["Security", "/legal/security"], ["DMCA", "/legal/dmca"], ["Defamation", "/legal/defamation"], ["Trademark", "/legal/trademark"]];
 function footer() {
   return html`<footer class="foot glass glass-bar" data-glass data-glass-corners="header">${EDGE}<div class="foot-in words-margin round">
@@ -35273,6 +35273,11 @@ var CHECKED_PAGE_LIST = [
   { name: "A game's export and delete", area: "Developers", path: "/dashboard/tiny-farm/export", account: "Preview_Studio", mainActionShows: "nowhere" },
   { name: "Developer page", area: "Developers", path: "/developers", mainActionShows: "everywhere" },
   { name: "How it works", area: "Developers", path: "/developers/how-it-works", mainActionShows: "nowhere" },
+  { name: "Developer guides", area: "Developers", path: "/developers/guides", mainActionShows: "nowhere" },
+  { name: "Developer question", area: "Developers", path: "/developers/where-to-put-your-game", mainActionShows: "everywhere" },
+  { name: "Developer question, free multiplayer", area: "Developers", path: "/developers/free-multiplayer", mainActionShows: "everywhere" },
+  { name: "Developer question, Godot and Unity", area: "Developers", path: "/developers/godot-and-unity", mainActionShows: "everywhere" },
+  { name: "Developer question, selling", area: "Developers", path: "/developers/sell-with-no-cut", mainActionShows: "everywhere" },
   { name: "Developer reference", area: "Developers", path: "/developers/reference", mainActionShows: "nowhere" },
   { name: "Developer errors", area: "Developers", path: "/developers/errors", mainActionShows: "nowhere" },
   { name: "Developer error", area: "Developers", path: "/developers/errors/key_not_allowed", mainActionShows: "nowhere" },

@@ -6,7 +6,7 @@ Zaisma's developer tools are open source, so your game is never locked in.
 
 | Folder | What it is | On npm |
 | --- | --- | --- |
-| [`packages/sdk`](packages/sdk) | The browser SDK games load with `<script src="_zaisma/v1.js"></script>`. Its reference is its types, [`zaisma.d.ts`](packages/sdk/zaisma.d.ts). | [`@zaisma/sdk`](https://www.npmjs.com/package/@zaisma/sdk) (types) |
+| [`packages/sdk`](packages/sdk) | The browser SDK games load with `<script src="_zaisma/v1.js"></script>`. Its reference is its types, [`zaisma.d.ts`](packages/sdk/zaisma.d.ts). | Comes with every game on Zaisma; nothing to install |
 | [`packages/game-server`](packages/game-server) | Write a game server once; run it in Zaisma's rooms or on your own Node server. | [`@zaisma/game-server`](https://www.npmjs.com/package/@zaisma/game-server) |
 | [`packages/cli`](packages/cli) | The `zaisma` command: check, play locally on a test bench, upload and publish. | [`@zaisma/cli`](https://www.npmjs.com/package/@zaisma/cli) |
 | [`pieces`](pieces) | Shared building blocks a game is made from, and the frame every piece stands on: what a piece states, how it's added and how its settings and hooks are opened ([docs/PIECES.md](docs/PIECES.md)). Anyone publishes pieces. | `npx @zaisma/cli pieces add <name>` |

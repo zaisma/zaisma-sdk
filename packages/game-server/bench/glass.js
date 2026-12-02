@@ -6620,6 +6620,21 @@ var ADMIN_ERROR_CODES = {
   founder_offer_closed: { httpStatus: 409, meaning: "Zaisma lists enough games that the founder offer is closed: no new founder links.", messageForPeople: "The founder offer is closed." },
   bad_developer_name: { httpStatus: 400, meaning: "developer_name isn't 1 to 60 characters on one line.", messageForPeople: "A developer's name is 1 to 60 characters." },
   bad_founder_link_status: { httpStatus: 400, meaning: "founder_link_status isn't waiting, used, revoked or all.", messageForPeople: "Pick waiting, used, revoked or all." },
+  // The outreach desk
+  no_outreach_account: { httpStatus: 404, meaning: "There's no account with that username.", messageForPeople: "There's no account with that username." },
+  outreach_desk_full: { httpStatus: 409, meaning: "The outreach desk holds as many people as it can.", messageForPeople: "The desk is full." },
+  bad_x_handle: { httpStatus: 400, meaning: "x_handle isn't 1 to 15 letters, digits or underscores, without @.", messageForPeople: "An X handle is 1 to 15 letters, digits or underscores." },
+  bad_x_user_id: { httpStatus: 400, meaning: "x_user_id isn't X's number for the account, in digits.", messageForPeople: "An X user ID is digits." },
+  bad_game_title: { httpStatus: 400, meaning: "game_title isn't 1 to 200 characters.", messageForPeople: "A game's title is 1 to 200 characters." },
+  bad_why_invited: { httpStatus: 400, meaning: "why_invited isn't 1 to 200 characters.", messageForPeople: "Why they're invited is 1 to 200 characters." },
+  bad_maker_kind: { httpStatus: 400, meaning: "maker_kind isn't first_time_ai_maker, experienced_developer or demo_maker.", messageForPeople: "Pick the kind of maker." },
+  bad_is_watched: { httpStatus: 400, meaning: "is_watched isn't true or false.", messageForPeople: "Watched is yes or no." },
+  bad_send_order_index: { httpStatus: 400, meaning: "send_order_index isn't a whole number from 0 to 999.", messageForPeople: "The order is a whole number from 0 to 999." },
+  bad_greeting_name: { httpStatus: 400, meaning: "greeting_name isn't text of at most 40 characters.", messageForPeople: "A greeting's name is at most 40 characters." },
+  bad_personal_text: { httpStatus: 400, meaning: "personal_text is empty, names a rival, holds { or }, or is over its limit.", messageForPeople: "The personal part is words alone and names no rival." },
+  bad_own_message_text: { httpStatus: 400, meaning: "own_message_text doesn't say there's no cut, names a rival, doesn't hold {founder_link} once, or is over its limit.", messageForPeople: "The message says there's no cut, names no rival and holds the link once." },
+  bad_pitch_text: { httpStatus: 400, meaning: "pitch_text doesn't say there's no cut, names a rival, doesn't hold {personal} and {founder_link} once each, or is over its limit.", messageForPeople: "The pitch says there's no cut, names no rival, and holds the personal part and the link once each." },
+  bad_adult_evidence: { httpStatus: 400, meaning: "adult_evidence isn't 1 to 200 characters.", messageForPeople: "What shows they're 18 or over is 1 to 200 characters." },
   // Page speed
   speed_not_set_up: { httpStatus: 503, meaning: "The site has no CLOUDFLARE_ACCOUNT_ID and ANALYTICS_API_TOKEN to read real visits' speed with.", messageForPeople: "Page speed isn't set up." },
   speed_unreadable: { httpStatus: 502, meaning: "Analytics Engine didn't answer the speed query.", messageForPeople: "Page speed couldn't be read. Try again in a minute." }
@@ -6655,7 +6670,7 @@ var ApiError = class extends Error {
 };
 
 // packages/core/src/ids.ts
-var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback", "founder_link"];
+var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback", "founder_link", "outreach_person", "outreach_pitch"];
 function newRandomPart() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 20);
@@ -7718,6 +7733,7 @@ function gameRowDeletions(database, gameId) {
     ...[
       "play_days",
       "play_returns",
+      "play_source_days",
       "showcase_entries",
       "showcase_returns",
       "game_returning_players",
@@ -7996,6 +8012,8 @@ async function deleteAccount(database, id) {
     database.prepare("DELETE FROM game_invites WHERE account_id = ?").bind(id),
     // The founder link it used, with the name it was made for.
     database.prepare("DELETE FROM founder_links WHERE used_by_account_id = ?").bind(id),
+    // The outreach desk's row stays, no longer saying which account is theirs.
+    database.prepare("UPDATE outreach_people SET account_id = NULL WHERE account_id = ?").bind(id),
     // A jam's record keeps its entries and winners, no longer saying whose they were.
     database.prepare("UPDATE jam_entries SET account_id = NULL WHERE account_id = ?").bind(id),
     database.prepare("UPDATE showcase_entries SET account_id = NULL WHERE account_id = ?").bind(id),
@@ -8208,6 +8226,179 @@ async function listFounderLinks(database, status = null) {
 async function revokeFounderLink(database, id, nowMs = Date.now()) {
   const revoked = await database.prepare("UPDATE founder_links SET revoked_at_ms = ? WHERE id = ? AND used_at_ms IS NULL AND revoked_at_ms IS NULL").bind(nowMs, id).run();
   return revoked.meta.changes > 0;
+}
+
+// packages/core/src/arrival-sources.ts
+var ARRIVAL_SOURCES = ["x", "reddit", "youtube", "tiktok", "instagram", "discord", "search", "ai_answer", "other_site", "zaisma", "direct"];
+var isArrivalSource = (given) => ARRIVAL_SOURCES.includes(given);
+var ARRIVAL_SOURCE_PART = String.raw`function arrivalSource() {
+  if (!document.referrer) return "direct";
+  var host = "";
+  try { var from = new URL(document.referrer); if (from.origin === location.origin) return "zaisma"; host = from.hostname.replace(/^www\./, ""); } catch (error) { return "direct"; }
+  var kinds = [["x", /(^|\.)(x\.com|twitter\.com|t\.co)$/], ["reddit", /(^|\.)reddit\.com$/], ["youtube", /(^|\.)(youtube\.com|youtu\.be)$/], ["tiktok", /(^|\.)tiktok\.com$/], ["instagram", /(^|\.)instagram\.com$/], ["discord", /(^|\.)(discord\.com|discordapp\.com)$/], ["ai_answer", /(^|\.)(chatgpt\.com|openai\.com|claude\.ai|perplexity\.ai|gemini\.google\.com|copilot\.microsoft\.com|grok\.com)$/], ["search", /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|yahoo\.com|ecosia\.org|search\.brave\.com|kagi\.com|yandex\.[a-z.]+|baidu\.com)$/]];
+  for (var i = 0; i < kinds.length; i++) if (kinds[i][1].test(host)) return kinds[i][0];
+  return "other_site";
+}`;
+
+// packages/core/src/outreach.ts
+var MAKER_KINDS = ["first_time_ai_maker", "experienced_developer", "demo_maker"];
+var INVITE_STATUSES = ["drafted", "sent", "answered", "stuck", "declined"];
+var OUTREACH_LIMITS = {
+  maximumPersonCount: 200,
+  maximumMessageCharacterCount: 2e3,
+  maximumPersonalCharacterCount: 800,
+  maximumGreetingNameCharacterCount: 40,
+  maximumLineCharacterCount: 200,
+  maximumNoteCharacterCount: 500,
+  /** A sent invite with no answer is followed up after this long, unless the admin picks another day. */
+  followUpDelayDays: 5
+};
+var FOUNDER_LINK_PLACE = "{founder_link}";
+var PITCH_PLACES = { name: "{name}", game: "{game}", personal: "{personal}" };
+var RIVAL_NAMES = /\b(opengame|patch\.gg|roblox|itch\.io|vibecode\.game|newgrounds|crazygames|poki|steam)\b/i;
+var rivalProblem = (writtenText) => {
+  const rival = RIVAL_NAMES.exec(writtenText);
+  return rival ? `It names ${rival[0]}: a message never names a rival.` : null;
+};
+var placeCount = (writtenText, place) => writtenText.split(place).length - 1;
+function messageProblem(messageText) {
+  if (!/\bno cut\b|\bcut is 0%/i.test(messageText)) return 'It has to say "no cut" or "our cut is 0%".';
+  if (placeCount(messageText, FOUNDER_LINK_PLACE) !== 1) return `It has to hold ${FOUNDER_LINK_PLACE} once, where their link goes.`;
+  return rivalProblem(messageText);
+}
+function pitchProblem(pitchText) {
+  return messageProblem(pitchText) ?? (placeCount(pitchText, PITCH_PLACES.personal) === 1 ? null : `It has to hold ${PITCH_PLACES.personal} once, where the part written for each developer goes.`);
+}
+function personalProblem(personalText) {
+  if (!personalText.trim()) return "The personal part is empty.";
+  return /[{}]/.test(personalText) ? "It can't hold { or }: the pitch holds the places." : rivalProblem(personalText);
+}
+async function currentPitch(database) {
+  return database.prepare("SELECT * FROM outreach_pitches ORDER BY created_at_ms DESC, rowid DESC LIMIT 1").first();
+}
+async function pitchById(database, id) {
+  return database.prepare("SELECT * FROM outreach_pitches WHERE id = ?").bind(id).first();
+}
+async function setPitch(database, pitchText, createdBy, nowMs = Date.now()) {
+  const current2 = await currentPitch(database);
+  if (current2?.pitch_text === pitchText) return current2;
+  const pitch = { id: newId("outreach_pitch"), pitch_text: pitchText, created_at_ms: nowMs, created_by: createdBy };
+  await database.prepare("INSERT INTO outreach_pitches (id, pitch_text, created_at_ms, created_by) VALUES (?, ?, ?, ?)").bind(pitch.id, pitch.pitch_text, pitch.created_at_ms, pitch.created_by).run();
+  return pitch;
+}
+async function pitchResults(database) {
+  return (await database.prepare("SELECT pitch.*, COUNT(person.id) AS sent_count, COUNT(person.answered_at_ms) AS answered_count FROM outreach_pitches pitch JOIN outreach_people person ON person.sent_pitch_id = pitch.id GROUP BY pitch.id ORDER BY pitch.created_at_ms DESC LIMIT 50").all()).results;
+}
+var SHOWN_SQL = `SELECT person.*, link.founder_link_code, link.used_at_ms AS founder_link_used_at_ms, account.username,
+  (SELECT COUNT(*) FROM games JOIN owners ON owners.id = games.owner_id WHERE owners.account_id = account.id) AS game_count,
+  (SELECT COUNT(*) FROM games JOIN owners ON owners.id = games.owner_id WHERE owners.account_id = account.id AND games.review_status = 'live' AND games.visibility IN ('listed', 'unlisted')) AS live_game_count,
+  (SELECT COUNT(*) FROM versions JOIN games ON games.id = versions.game_id JOIN owners ON owners.id = games.owner_id WHERE owners.account_id = account.id AND versions.first_published_at_ms > games.first_published_at_ms) AS update_count,
+  (SELECT COUNT(DISTINCT friendship.friend_account_id) FROM friendships friendship JOIN games_ever_played ever ON ever.account_id = friendship.friend_account_id JOIN games ON games.id = ever.game_id JOIN owners ON owners.id = games.owner_id WHERE friendship.account_id = account.id AND owners.account_id = account.id) AS friend_player_count
+  FROM outreach_people person
+  LEFT JOIN founder_links link ON link.id = person.founder_link_id AND link.revoked_at_ms IS NULL
+  LEFT JOIN accounts account ON account.id = COALESCE(link.used_by_account_id, person.account_id)`;
+async function outreachPeople(database) {
+  return (await database.prepare(`${SHOWN_SQL} ORDER BY person.send_order_index, person.created_at_ms LIMIT ?`).bind(OUTREACH_LIMITS.maximumPersonCount).all()).results;
+}
+async function outreachPersonById(database, id) {
+  return database.prepare(`${SHOWN_SQL} WHERE person.id = ?`).bind(id).first();
+}
+function notReadyReasons(person2, pitch) {
+  const wordsProblem = person2.own_message_text !== null ? messageProblem(person2.own_message_text) : pitch ? personalProblem(person2.personal_text) ?? pitchProblem(pitch.pitch_text) : "The pitch isn't written yet";
+  return [
+    ...person2.founder_link_code ? person2.founder_link_used_at_ms !== null ? ["Their founder link is used already"] : [] : ["Their founder link isn't made yet"],
+    ...person2.adult_evidence ? [] : ["Nothing says they're 18 or over"],
+    ...person2.is_game_played ? [] : ["You haven't played their game yet"],
+    ...wordsProblem ? [wordsProblem] : []
+  ];
+}
+function filledMessage(person2, pitch, siteOrigin) {
+  if (person2.sent_message_text !== null) return person2.sent_message_text;
+  const founderLink = person2.founder_link_code ? `${siteOrigin.replace(/^https:\/\//, "")}${founderLinkPath(person2.founder_link_code)}` : FOUNDER_LINK_PLACE;
+  const fills = { [PITCH_PLACES.game]: person2.game_title, [PITCH_PLACES.personal]: person2.personal_text, [FOUNDER_LINK_PLACE]: founderLink };
+  return (person2.own_message_text ?? pitch?.pitch_text ?? PITCH_PLACES.personal).replace(
+    / ?\{name\}|\{game\}|\{personal\}|\{founder_link\}/g,
+    (place) => place.endsWith(PITCH_PLACES.name) ? person2.greeting_name ? `${place.startsWith(" ") ? " " : ""}${person2.greeting_name}` : "" : fills[place]
+  );
+}
+async function draftOutreachPerson(database, given, nowMs = Date.now()) {
+  const id = newId("outreach_person");
+  const row4 = await database.prepare(
+    `INSERT INTO outreach_people (id, developer_name, x_handle, x_user_id, game_title, why_invited, maker_kind, is_watched, send_order_index, greeting_name, personal_text, own_message_text, founder_link_id, account_id, adult_evidence, created_at_ms, updated_at_ms)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16 WHERE (SELECT COUNT(*) FROM outreach_people) < ?17 OR EXISTS (SELECT 1 FROM outreach_people WHERE x_handle = ?3)
+       ON CONFLICT (x_handle) DO UPDATE SET developer_name = excluded.developer_name, x_user_id = COALESCE(excluded.x_user_id, x_user_id), game_title = excluded.game_title, why_invited = excluded.why_invited, maker_kind = excluded.maker_kind,
+         is_watched = excluded.is_watched, send_order_index = excluded.send_order_index, greeting_name = excluded.greeting_name, personal_text = excluded.personal_text, own_message_text = excluded.own_message_text,
+         founder_link_id = COALESCE(excluded.founder_link_id, founder_link_id), account_id = COALESCE(excluded.account_id, account_id), adult_evidence = COALESCE(excluded.adult_evidence, adult_evidence), updated_at_ms = excluded.updated_at_ms
+       RETURNING id`
+  ).bind(id, given.developerName, given.xHandle, given.xUserId, given.gameTitle, given.whyInvited, given.makerKind, given.isWatched ? 1 : 0, given.sendOrderIndex, given.greetingName, given.personalText, given.ownMessageText, given.founderLinkId, given.accountId, given.adultEvidence, nowMs, OUTREACH_LIMITS.maximumPersonCount).first();
+  return row4?.id ?? null;
+}
+async function markOutreachPerson(database, id, given, nowMs = Date.now()) {
+  await database.prepare(
+    `UPDATE outreach_people SET invite_status = ?2, follow_up_date = ?3, note = ?4, adult_evidence = ?5, is_game_played = ?6, is_watched = ?7, updated_at_ms = ?8,
+         sent_message_text = CASE WHEN ?2 = 'drafted' THEN NULL WHEN ?2 IN ('sent', 'answered') THEN COALESCE(sent_message_text, ?9) ELSE sent_message_text END,
+         sent_pitch_id = CASE WHEN ?2 = 'drafted' THEN NULL WHEN ?2 IN ('sent', 'answered') AND sent_at_ms IS NULL THEN ?10 ELSE sent_pitch_id END,
+         sent_at_ms = CASE WHEN ?2 = 'drafted' THEN NULL WHEN ?2 IN ('sent', 'answered') THEN COALESCE(sent_at_ms, ?8) ELSE sent_at_ms END,
+         answered_at_ms = CASE WHEN ?2 = 'answered' THEN COALESCE(answered_at_ms, ?8) WHEN ?2 IN ('drafted', 'sent') THEN NULL ELSE answered_at_ms END
+       WHERE id = ?1`
+  ).bind(id, given.inviteStatus, given.followUpDate, given.note, given.adultEvidence, given.isGamePlayed ? 1 : 0, given.isWatched ? 1 : 0, nowMs, given.sentMessageText, given.sentPitchId).run();
+}
+async function setPersonWords(database, id, given, nowMs = Date.now()) {
+  return (await database.prepare("UPDATE outreach_people SET greeting_name = ?, game_title = ?, personal_text = ?, own_message_text = ?, updated_at_ms = ? WHERE id = ? AND sent_at_ms IS NULL").bind(given.greetingName, given.gameTitle, given.personalText, given.ownMessageText, nowMs, id).run()).meta.changes > 0;
+}
+async function deleteOutreachPerson(database, id) {
+  return (await database.prepare("DELETE FROM outreach_people WHERE id = ?").bind(id).run()).meta.changes > 0;
+}
+var DAY_MS2 = 864e5;
+var dateOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+function weekStartDateOf(nowMs) {
+  const dayIndex = (new Date(nowMs).getUTCDay() + 6) % 7;
+  return dateOf(nowMs - dayIndex * DAY_MS2);
+}
+async function outreachReading(database, weekStartDate, nowMs = Date.now()) {
+  const startMs = Date.parse(`${weekStartDate}T00:00:00Z`);
+  const endMs = startMs + 7 * DAY_MS2;
+  const endDate = dateOf(endMs);
+  const monthStartDate = `${dateOf(nowMs).slice(0, 7)}-01`;
+  const one = (sql, ...values) => database.prepare(sql).bind(...values).first();
+  const [sources, plays, returns, month, developers, games, sales] = await Promise.all([
+    database.prepare("SELECT arrival_source, SUM(player_count) AS player_count, SUM(new_player_count) AS new_player_count FROM play_source_days WHERE date >= ? AND date < ? GROUP BY arrival_source ORDER BY player_count DESC").bind(weekStartDate, endDate).all(),
+    one("SELECT COALESCE(SUM(player_count), 0) AS player_count, COALESCE(SUM(new_player_count), 0) AS new_player_count FROM play_days WHERE date >= ? AND date < ?", weekStartDate, endDate),
+    one("SELECT COALESCE(SUM(CASE WHEN after_days = 1 THEN player_count END), 0) AS after_1_count, COALESCE(SUM(CASE WHEN after_days = 7 THEN player_count END), 0) AS after_7_count FROM play_returns WHERE first_play_date >= ? AND first_play_date < ?", weekStartDate, endDate),
+    one("SELECT COALESCE(SUM(real_player_count), 0) AS player_count FROM game_hosting_months WHERE month_start_date = ?", monthStartDate),
+    one(
+      `WITH firsts AS (SELECT owner_id, MIN(created_at_ms) AS first_game_at_ms FROM games WHERE owner_id IS NOT NULL GROUP BY owner_id)
+       SELECT (SELECT COUNT(*) FROM firsts WHERE first_game_at_ms >= ?1 AND first_game_at_ms < ?2) AS new_count,
+         (SELECT COUNT(*) FROM founder_links WHERE used_at_ms >= ?1 AND used_at_ms < ?2) AS founder_count,
+         (SELECT COUNT(DISTINCT games.owner_id) FROM versions JOIN games ON games.id = versions.game_id JOIN firsts ON firsts.owner_id = games.owner_id WHERE firsts.first_game_at_ms < ?1 AND versions.first_published_at_ms >= ?1 AND versions.first_published_at_ms < ?2) AS returning_count`,
+      startMs,
+      endMs
+    ),
+    one("SELECT COUNT(*) AS game_count FROM games WHERE visibility = 'listed' AND review_status = 'live'"),
+    one(
+      `SELECT COUNT(DISTINCT purchases.player_id) AS buyer_count,
+         COALESCE(SUM(CASE WHEN purchases.purchased_at_ms >= ?1 AND purchases.currency_code = 'usd' THEN purchases.paid_minor_units - purchases.refunded_minor_units END), 0) AS month_minor_units
+       FROM purchases LEFT JOIN games ON games.id = purchases.game_id LEFT JOIN owners ON owners.id = games.owner_id LEFT JOIN accounts buyer ON buyer.player_id = purchases.player_id
+       WHERE purchases.purchase_source = 'sale' AND purchases.purchase_status = 'completed' AND (buyer.id IS NULL OR owners.account_id IS NULL OR buyer.id != owners.account_id)`,
+      Date.parse(`${monthStartDate}T00:00:00Z`)
+    )
+  ]);
+  return {
+    week_start_date: weekStartDate,
+    players: sources.results,
+    player_count: plays.player_count,
+    new_player_count: plays.new_player_count,
+    returning_player_count: Math.max(0, plays.player_count - plays.new_player_count),
+    back_after_1_day_count: returns.after_1_count,
+    back_after_7_days_count: returns.after_7_count,
+    month_player_count: month.player_count,
+    new_developer_count: developers.new_count,
+    founder_link_developer_count: developers.founder_count,
+    returning_developer_count: developers.returning_count,
+    listed_game_count: games.game_count,
+    buyer_count: sales.buyer_count,
+    month_sales_cents: sales.month_minor_units
+  };
 }
 
 // packages/core/src/rooms.ts
@@ -9158,12 +9349,12 @@ function readCron(cron) {
   return { cronTimes };
 }
 var SEARCH_DAY_COUNT = 8 * 366;
-var DAY_MS2 = 864e5;
+var DAY_MS3 = 864e5;
 function nextAtMs(cronTimes, afterMs) {
   const firstMs = Math.floor(afterMs / 6e4) * 6e4 + 6e4;
-  const firstDayMs = Math.floor(firstMs / DAY_MS2) * DAY_MS2;
+  const firstDayMs = Math.floor(firstMs / DAY_MS3) * DAY_MS3;
   for (let dayIndex = 0; dayIndex < SEARCH_DAY_COUNT; dayIndex++) {
-    const dayMs = firstDayMs + dayIndex * DAY_MS2;
+    const dayMs = firstDayMs + dayIndex * DAY_MS3;
     const date2 = new Date(dayMs);
     if (!cronTimes.months[date2.getUTCMonth() + 1]) continue;
     const isMonthDay = cronTimes.monthDays[date2.getUTCDate()];
@@ -10098,7 +10289,7 @@ var KEPT_ROOM_RESTORE_LIMITS = {
 
 // packages/core/src/hosting.ts
 var monthStartDateOf = (nowMs = Date.now()) => `${new Date(nowMs).toISOString().slice(0, 7)}-01`;
-var DAY_MS3 = 24 * 36e5;
+var DAY_MS4 = 24 * 36e5;
 var USAGE_FIELDS = {
   room_play_duration_sec: "roomPlayDurationSec",
   room_awake_duration_sec: "roomAwakeDurationSec",
@@ -16844,13 +17035,13 @@ var TOGGLE_SCRIPT = `/* toggle buttons */(function () {
 function secondaryButtonMarkup(label, options, isPressed, pressedIcon) {
   const isToggle = isPressed !== void 0;
   const hasCount = options.reactionCount !== void 0;
-  const countWords = hasCount ? Number(options.reactionCount).toLocaleString("en-US") : "";
+  const countWords2 = hasCount ? Number(options.reactionCount).toLocaleString("en-US") : "";
   const isIconOnly = options.isLabelHidden && !hasCount;
   const tint = options.tint ?? (options.wayIn ? WAY_TINTS[options.wayIn] : void 0);
   const className = classes("cut-btn", isToggle && "toggle-btn", options.isQuietWhenOff && "is-quiet-off", options.isBig && "big", options.isSmall && "small", options.isTiny && "tiny", isToggle && options.isSeen && "is-seen", options.isInWell && "in-well", isIconOnly && "icon-only", options.isFullWidth && "is-full", options.state);
   const extra = html`${disabledAttribute(options)}${isIconOnly ? html` aria-label="${label}"` : ""}${isToggle ? html` aria-pressed="${isPressed ? "true" : "false"}"` : ""}${options.controls ? html` aria-controls="${options.controls}"` : ""}${options.isExpanded !== void 0 ? html` aria-expanded="${options.isExpanded ? "true" : "false"}"` : ""}${options.isHidden ? raw(" hidden") : ""}${tint ? html` data-tint="${tint}"` : ""}`;
   const words5 = !options.isLabelHidden ? html`<span>${options.wayIn === "stripe" ? html`<span class="sr">Stripe </span>` : ""}${label}</span>${leavesZaisma(options.href) ? icon("out-of-page") : ""}` : hasCount ? html`<span class="sr">${label}, </span>` : "";
-  const reactionMarkup = hasCount ? html`<span class="cut-count">${countWords}</span>` : "";
+  const reactionMarkup = hasCount ? html`<span class="cut-count">${countWords2}</span>` : "";
   const cutLineNumber = options.isBig ? 13 : 10;
   const front = isToggle ? html`<span class="toggle-front slab-front" aria-hidden="true"></span>` : "";
   return controlMarkup(html`${opening(className, options, options.isBusy, extra)}${front}<span class="face slab${options.isBig ? " big" : options.isSmall || options.isTiny ? " compact" : ""}" data-cut-line="${cutLineNumber}">${CUT_LINE}${options.wayIn ? html`<span class="way-mark way-${options.wayIn}">${WAY_MARKS[options.wayIn]}</span>` : options.icon && pressedIcon ? iconPair(options.icon, pressedIcon) : options.icon ? icon(options.icon) : ""}${words5}${reactionMarkup}</span>${closing(options)}`, options.isBig ? "big" : options.isTiny ? "tiny" : options.isSmall || options.isInWell ? "small" : "regular");
@@ -18441,9 +18632,9 @@ var PAINT_PICTURE = String.raw`function paint(picture, name) {
   }`;
 var FRAME_PX = { xs: 24, sm: 32, md: 44, lg: 96 };
 function pictureRow(people, pictureSize, options = {}) {
-  const shown = people.slice(0, options.shownPictureCount ?? 3), hiddenCount = people.length - shown.length, placeCount = shown.length + (hiddenCount > 0 ? 1 : 0);
+  const shown = people.slice(0, options.shownPictureCount ?? 3), hiddenCount = people.length - shown.length, placeCount2 = shown.length + (hiddenCount > 0 ? 1 : 0);
   return html`<span class="picture-row ${pictureSize}">${shown.map(
-    (shownPerson, placeIndex) => html`<span class="picture-row-place" style="z-index:${placeCount - placeIndex}">${pictureFrame(shownPerson.username, pictureSize, { picture: shownPerson.picture })}</span>`
+    (shownPerson, placeIndex) => html`<span class="picture-row-place" style="z-index:${placeCount2 - placeIndex}">${pictureFrame(shownPerson.username, pictureSize, { picture: shownPerson.picture })}</span>`
   )}${hiddenCount > 0 ? html`<span class="picture-row-place" style="z-index:1"><span class="frame ${pictureSize} glass more" data-glass data-glass-corners="0 0 0 0" data-glass-band="2" aria-hidden="true">+${hiddenCount}</span></span>` : ""}</span>`;
 }
 var nameList = (names) => names.length === 1 ? names[0] : names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -23407,9 +23598,9 @@ function posterMarkup(options) {
 var SEE_ALL_CARD_COVER_COUNT = 4;
 function seeAllMarkup(options) {
   const tiles = options.coverPictures.slice(0, SEE_ALL_CARD_COVER_COUNT);
-  const countWords = `${options.gameCount.toLocaleString("en-US")} ${options.gameCount === 1 ? "game" : "games"}`;
+  const countWords2 = `${options.gameCount.toLocaleString("en-US")} ${options.gameCount === 1 ? "game" : "games"}`;
   const mosaic = html`<span class="cover-mosaic carving-art" data-cut-line="0">${tiles.map((tilePicture) => html`<span class="cover-mosaic-tile">${tilePicture ? picture(tilePicture, { shownSizes: "(max-width: 760px) 100px, 130px" }) : ""}</span>`)}</span>`;
-  return html`<div class="cover sleek-cast"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" aria-label="See all ${countWords}">${CUT_LINE}${mosaic}${EDGE_LIGHT}</a><div class="cover-plate"><div class="cover-meta"><span class="cover-name-line"><span class="cover-name one-line">See all</span></span><span class="count">${countWords}${icon("chevron-right")}</span></div></div></div></div>`;
+  return html`<div class="cover sleek-cast"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" aria-label="See all ${countWords2}">${CUT_LINE}${mosaic}${EDGE_LIGHT}</a><div class="cover-plate"><div class="cover-meta"><span class="cover-name-line"><span class="cover-name one-line">See all</span></span><span class="count">${countWords2}${icon("chevron-right")}</span></div></div></div></div>`;
 }
 function gameCard(options) {
   if (options.seeAll) return seeAllMarkup({ href: options.href, gameCount: options.seeAll.gameCount, coverPictures: options.seeAll.coverPictures });
@@ -34748,6 +34939,9 @@ var CHECKED_PAGE_LIST = [
   { name: "Admin, chat reviews", area: "Admin", path: "/admin/chat-reviews", mainActionShows: "nowhere" },
   { name: "Admin, NCMEC reports", area: "Admin", path: "/admin/ncmec", mainActionShows: "nowhere" },
   { name: "Admin, approvals", area: "Admin", path: "/admin/approvals", mainActionShows: "nowhere" },
+  { name: "Admin, outreach", area: "Admin", path: "/admin/outreach", mainActionShows: "nowhere" },
+  { name: "Admin, the pitch", area: "Admin", path: "/admin/outreach/pitch", mainActionShows: "nowhere" },
+  { name: "Admin, an invite", area: "Admin", path: "/admin/outreach/outreach_person_preview0", mainActionShows: "nowhere" },
   { name: "Admin, reports", area: "Admin", path: "/admin/reports", mainActionShows: "nowhere" },
   { name: "Admin, precedents", area: "Admin", path: "/admin/precedents", mainActionShows: "nowhere" },
   { name: "Admin, feedback", area: "Admin", path: "/admin/feedback", mainActionShows: "nowhere" },
@@ -35015,6 +35209,7 @@ var OTHER_PAGE_NAME = "other";
 var PAGE_NAMES = /* @__PURE__ */ new Set([...CHECKED_PAGES.map((page) => page.name), OTHER_PAGE_NAME]);
 var SPEED_SCRIPT = pageScript("speed-reports", `(function () {
   if (!window.PerformanceObserver || !navigator.sendBeacon) return;
+  ${ARRIVAL_SOURCE_PART}
   var paintMs = null, isSent = false;
   try { new PerformanceObserver(function (list) { list.getEntries().forEach(function (entry) { if (entry.name === "first-contentful-paint") paintMs = entry.startTime; }); }).observe({ type: "paint", buffered: true }); } catch (error) { return; }
   function send() {
@@ -35028,7 +35223,8 @@ var SPEED_SCRIPT = pageScript("speed-reports", `(function () {
       visit_kind: from === location.origin ? "switched" : "opened",
       first_paint_delay_ms: Math.min(${FIRST_PAINT_DELAY_LIMIT_MS}, Math.max(0, Math.round(paintMs - (navigation.activationStart || 0)))),
       device_kind: matchMedia("(pointer: coarse)").matches ? (Math.min(screen.width, screen.height) < 600 ? "phone" : "tablet") : "computer",
-      connection_kind: connection === "slow-2g" ? "slow_2g" : /^[234]g$/.test(connection || "") ? connection : "unknown"
+      connection_kind: connection === "slow-2g" ? "slow_2g" : /^[234]g$/.test(connection || "") ? connection : "unknown",
+      arrival_source: arrivalSource()
     };
     navigator.sendBeacon("${SPEED_REPORT_PATH}", new Blob([JSON.stringify(report)], { type: "application/json" }));
   }
@@ -35060,6 +35256,22 @@ GROUP BY blob1, blob2${byDevice} ORDER BY report_count DESC LIMIT 500 FORMAT JSO
       p95_first_paint_delay_ms: Math.round(Number(row4.p95_first_paint_delay_ms))
     }))
   };
+}
+async function arrivalCounts(env2, options) {
+  if (!env2.CLOUDFLARE_ACCOUNT_ID || !env2.ANALYTICS_API_TOKEN) return null;
+  const names = options.pageNames?.filter((name) => PAGE_NAMES.has(name) && !name.includes("'")).map((name) => `'${name}'`).join(", ");
+  const sql = `SELECT blob5 AS arrival_source, SUM(_sample_interval) AS visit_count FROM zaisma_page_speed
+WHERE timestamp > NOW() - INTERVAL '${Math.round(options.dayCount)}' DAY AND blob2 = 'opened' AND blob5 != ''${names ? ` AND blob1 IN (${names})` : ""}
+GROUP BY blob5 FORMAT JSON`;
+  try {
+    const answer = await fetch(sqlApiUrl(env2), { method: "POST", headers: { Authorization: `Bearer ${env2.ANALYTICS_API_TOKEN}` }, body: sql });
+    if (!answer.ok) return null;
+    const answered = await answer.json();
+    return new Map((answered["data"] ?? []).filter((row4) => isArrivalSource(row4.arrival_source)).map((row4) => [String(row4.arrival_source), Math.round(Number(row4.visit_count))]));
+  } catch (error) {
+    console.error("Arrivals couldn't be read", error);
+    return null;
+  }
 }
 
 // apps/site/src/html.ts
@@ -35398,9 +35610,9 @@ function encodeHeader(text4) {
 }
 
 // apps/site/src/device-marks.ts
-var DAY_MS4 = 864e5;
+var DAY_MS5 = 864e5;
 var MARK_DURATION_DAYS = 365;
-var MARK_DURATION_MS = MARK_DURATION_DAYS * DAY_MS4;
+var MARK_DURATION_MS = MARK_DURATION_DAYS * DAY_MS5;
 
 // node_modules/acorn/dist/acorn.mjs
 var astralIdentifierCodes = [509, 0, 227, 0, 150, 4, 294, 9, 1368, 2, 2, 1, 6, 3, 41, 2, 5, 0, 166, 1, 574, 3, 9, 9, 7, 9, 32, 4, 318, 1, 31, 4, 33, 15, 71, 10, 50, 3, 123, 2, 54, 14, 32, 10, 3, 1, 11, 3, 46, 10, 8, 0, 46, 9, 7, 2, 37, 13, 2, 9, 6, 1, 45, 0, 13, 2, 49, 13, 9, 3, 2, 11, 83, 11, 7, 0, 3, 0, 158, 11, 6, 9, 7, 3, 56, 1, 2, 6, 3, 1, 3, 2, 10, 0, 11, 1, 3, 6, 4, 4, 68, 8, 2, 0, 3, 0, 2, 3, 2, 4, 2, 0, 15, 1, 83, 17, 10, 9, 5, 0, 82, 19, 13, 9, 214, 6, 3, 8, 28, 1, 83, 16, 16, 9, 82, 12, 9, 9, 7, 19, 58, 14, 5, 9, 243, 14, 166, 9, 71, 5, 2, 1, 3, 3, 2, 0, 2, 1, 13, 9, 120, 6, 3, 6, 4, 0, 29, 9, 41, 6, 2, 3, 9, 0, 10, 10, 47, 15, 199, 7, 137, 9, 54, 7, 2, 7, 17, 9, 57, 21, 2, 13, 123, 5, 4, 0, 2, 1, 2, 6, 2, 0, 9, 9, 49, 4, 2, 1, 2, 4, 9, 9, 55, 9, 7, 0, 259, 3, 10, 1, 2, 0, 49, 6, 4, 4, 14, 10, 5350, 0, 7, 14, 11465, 27, 2343, 9, 87, 9, 39, 4, 60, 6, 26, 9, 535, 9, 470, 0, 2, 54, 8, 3, 82, 0, 12, 1, 19628, 1, 4178, 9, 519, 45, 3, 22, 481, 1, 61, 4, 4, 5, 9, 7, 3, 6, 31, 3, 149, 2, 12, 2, 9, 1, 3, 0, 33, 1, 1357, 49, 513, 54, 5, 49, 9, 0, 15, 0, 23, 4, 2, 14, 1361, 6, 2, 16, 3, 6, 2, 1, 2, 4, 101, 0, 161, 6, 10, 9, 357, 0, 62, 13, 499, 13, 245, 1, 2, 9, 233, 0, 3, 0, 8, 1, 6, 0, 475, 6, 110, 6, 6, 9, 4759, 9, 787719, 239];
@@ -41138,7 +41350,7 @@ var NCMEC_LIMITS = {
   maximumSendAttemptCount: 6,
   keptDurationDays: 365
 };
-var DAY_MS5 = 864e5;
+var DAY_MS6 = 864e5;
 var INCIDENT_TYPES = {
   image_match: "Child Pornography (possession, manufacture, and distribution)",
   chat_review: "Online Enticement of Children for Sexual Acts",
@@ -41277,7 +41489,7 @@ async function sendReport(env2, id, deps = defaultDeps(), nowMs = Date.now()) {
       await client.xml("/fileinfo", fileDetailsXml(reportNumber, fileId, file, details3));
     }
     await client.form("/finish", reportNumber);
-    await env2.DB.prepare("UPDATE ncmec_reports SET ncmec_report_status = 'sent', sent_at_ms = ?, erase_at_ms = ?, last_error = NULL WHERE id = ?").bind(nowMs, nowMs + NCMEC_LIMITS.keptDurationDays * DAY_MS5, id).run();
+    await env2.DB.prepare("UPDATE ncmec_reports SET ncmec_report_status = 'sent', sent_at_ms = ?, erase_at_ms = ?, last_error = NULL WHERE id = ?").bind(nowMs, nowMs + NCMEC_LIMITS.keptDurationDays * DAY_MS6, id).run();
     if (report.chat_review_id) await env2.DB.prepare("UPDATE chat_reviews SET reported_at_ms = COALESCE(reported_at_ms, ?) WHERE id = ?").bind(nowMs, report.chat_review_id).run();
     await audit(env2.DB, report.game_id, "ncmec-report-sent", `${id}: NCMEC report ${reportNumber}`);
   } catch (error) {
@@ -60226,9 +60438,9 @@ var puppeteer = new PuppeteerWorkers();
 var { connect, history, launch, limits, sessions, acquire } = puppeteer;
 
 // apps/site/src/performance-check.ts
-var DAY_MS6 = 24 * 3600 * 1e3;
+var DAY_MS7 = 24 * 3600 * 1e3;
 async function dailyCheckCount(env2, ownerId, nowMs = Date.now()) {
-  const counted = await env2.DB.prepare("SELECT COUNT(*) AS check_count FROM performance_checks WHERE owner_id = ? AND queued_at_ms >= ? AND check_status != 'over_daily_limit'").bind(ownerId, nowMs - nowMs % DAY_MS6).first();
+  const counted = await env2.DB.prepare("SELECT COUNT(*) AS check_count FROM performance_checks WHERE owner_id = ? AND queued_at_ms >= ? AND check_status != 'over_daily_limit'").bind(ownerId, nowMs - nowMs % DAY_MS7).first();
   return counted?.check_count ?? 0;
 }
 async function queuePerformanceCheck(env2, version2) {
@@ -61231,7 +61443,7 @@ var LISTS_WAIT_LIMITS = {
   /** Days before now with no report against the game that a person or triage upheld. A report nobody upheld never holds a game back. */
   quietDurationDays: 3
 };
-var DAY_MS7 = 864e5;
+var DAY_MS8 = 864e5;
 async function opensAtOnce(env2, game, nowMs) {
   return !game.owner_id || (await standingOf(env2.DB, game.owner_id, nowMs)).isEstablishedDeveloper;
 }
@@ -61260,13 +61472,13 @@ async function listsWaitProgress(env2, game, nowMs = Date.now()) {
     env2.DB.prepare("SELECT MAX(COALESCE(closed_at_ms, reported_at_ms)) AS upheld_at_ms FROM reports WHERE game_id = ? AND report_status = 'actioned' AND watcher_kind IS NULL").bind(game.id).first()
   ]);
   const upheldAtMs = upheld?.upheld_at_ms ?? null;
-  const hasRecentUpheldReport = upheldAtMs !== null && upheldAtMs > nowMs - LISTS_WAIT_LIMITS.quietDurationDays * DAY_MS7;
+  const hasRecentUpheldReport = upheldAtMs !== null && upheldAtMs > nowMs - LISTS_WAIT_LIMITS.quietDurationDays * DAY_MS8;
   const quietSinceMs = Math.max(outSinceMs, upheldAtMs ?? outSinceMs);
   return {
-    liveDurationDays: Math.floor((nowMs - outSinceMs) / DAY_MS7),
+    liveDurationDays: Math.floor((nowMs - outSinceMs) / DAY_MS8),
     countedPlayerCount: players?.player_count ?? 0,
     // A report upheld before it went live still counts from when it went live; a recent one restarts the count and holds it below the limit.
-    quietDurationDays: hasRecentUpheldReport ? Math.min(LISTS_WAIT_LIMITS.quietDurationDays - 1, Math.max(0, Math.floor((nowMs - quietSinceMs) / DAY_MS7))) : Math.min(LISTS_WAIT_LIMITS.quietDurationDays, Math.floor((nowMs - quietSinceMs) / DAY_MS7)),
+    quietDurationDays: hasRecentUpheldReport ? Math.min(LISTS_WAIT_LIMITS.quietDurationDays - 1, Math.max(0, Math.floor((nowMs - quietSinceMs) / DAY_MS8))) : Math.min(LISTS_WAIT_LIMITS.quietDurationDays, Math.floor((nowMs - quietSinceMs) / DAY_MS8)),
     hasRecentUpheldReport
   };
 }
@@ -61410,8 +61622,8 @@ async function clearMoneyPause(env2, ownerId, nowMs = Date.now()) {
 }
 
 // apps/site/src/new-payer.ts
-var DAY_MS8 = 864e5;
-var PERIOD_MS = NEW_PAYER_LIMITS.periodDurationDays * DAY_MS8;
+var DAY_MS9 = 864e5;
+var PERIOD_MS = NEW_PAYER_LIMITS.periodDurationDays * DAY_MS9;
 var limitWords = `USD ${(NEW_PAYER_LIMITS.maximumSpendUsdMinorUnits / 100).toFixed(2)}`;
 
 // apps/site/src/credit-plan-api.ts
@@ -63931,6 +64143,66 @@ var FOUNDER_LINK = object({
 });
 var FOUNDER_LINK_LIST = object({ founder_links: list2(FOUNDER_LINK, "Newest first, up to 500.") });
 var FOUNDER_LINK_CHANGED = object({ founder_link: FOUNDER_LINK, next_steps: NEXT });
+var OUTREACH_PERSON = object({
+  id: idOf("outreach_person"),
+  developer_name: text2(),
+  x_handle: text2("Their handle on X, without @."),
+  x_user_id: nullable(text2("X's number for them, which opens the message filled in; null opens their profile.")),
+  game_title: text2(),
+  why_invited: text2("Why their game was picked."),
+  maker_kind: choice({ first_time_ai_maker: "a first-time AI game maker", experienced_developer: "an experienced developer", demo_maker: "has a demo of a store game" }),
+  is_watched: yes("Whether they're one of the makers watched."),
+  send_order_index: { type: "integer", minimum: 0, description: "Where they come in the order to send, from 0." },
+  greeting_name: text2("What the greeting calls them; empty for none."),
+  personal_text: text2("The part written for them alone."),
+  own_message_text: nullable(text2("A whole message of their own, in the pitch's place; null for the pitch.")),
+  sent_message_text: nullable(text2("The message as it was sent; null until then.")),
+  sent_pitch_id: nullable(idOf("outreach_pitch", "The pitch it was sent with; null for a message of their own or none sent.")),
+  founder_link_id: nullable(idOf("founder_link")),
+  adult_evidence: nullable(text2("What shows they're 18 or over; null when nothing does, and the message can't be opened.")),
+  is_game_played: yes("Whether the admin played their game."),
+  invite_status: choice({ drafted: "not sent", sent: "sent, no answer yet", answered: "they answered", stuck: "marked stuck", declined: "they said no" }),
+  is_stuck: yes("Marked stuck, or took their link over a week ago with no live game."),
+  not_ready_reasons: list2(text2(), "Why the message can't be opened yet; empty when it can."),
+  note: text2(),
+  username: nullable(text2("Their Zaisma username once they joined.")),
+  live_game_count: countOf(),
+  game_count: countOf(),
+  update_count: countOf("Versions published after a game's first."),
+  friend_player_count: countOf("Their friends who played a game of theirs."),
+  sent_at: nullable(isoTime2()),
+  answered_at: nullable(isoTime2()),
+  follow_up_date: nullable(date())
+});
+var OUTREACH_READING = object({
+  week_start_date: date("The week's Monday, in UTC."),
+  players: list2(object({ arrival_source: text2("The kind of place they came from."), player_count: countOf(), new_player_count: countOf() })),
+  player_count: countOf("Counted players, a browser once a day a game."),
+  new_player_count: countOf(),
+  returning_player_count: countOf(),
+  back_after_1_day_count: countOf("Of the week's new players, how many played again the next day."),
+  back_after_7_days_count: countOf("And 7 days later."),
+  month_player_count: countOf("Real players this month, summed over games."),
+  new_developer_count: countOf(),
+  founder_link_developer_count: countOf(),
+  returning_developer_count: countOf("Developers from before the week who published an update or another game in it."),
+  listed_game_count: countOf(),
+  buyer_count: countOf("Different people who ever bought something in another developer's game."),
+  month_sales_cents: countOf("What games took this month, in US cents.")
+});
+var OUTREACH_PITCH = object({ id: idOf("outreach_pitch"), pitch_text: text2("Shared by every message not sent yet, with {name}, {game}, {personal} and {founder_link} filled in for each developer."), created_at: isoTime2(), created_by: text2() });
+var OUTREACH_PITCH_CHANGED = object({ pitch: OUTREACH_PITCH, next_steps: NEXT });
+var OUTREACH_DESK = object({
+  pitch: describe({ ...OUTREACH_PITCH, type: ["object", "null"] }, "The pitch in use; null before one is written."),
+  pitch_results: list2(object({ outreach_pitch_id: idOf("outreach_pitch"), pitch_text: text2(), created_at: isoTime2(), sent_count: countOf(), answered_count: countOf() }), "Each wording sent, newest first, and what came of it."),
+  people: list2(OUTREACH_PERSON, "In the order to send."),
+  this_week: OUTREACH_READING,
+  last_week: OUTREACH_READING,
+  developer_page_visits: list2(object({ arrival_source: text2(), visit_count: countOf() }), "Visits to the developer pages in the last 7 days."),
+  marks: list2(object({ by_date: text2("Empty for the direction, which has no day."), mark: text2(), now: text2(), is_met: yes() })),
+  taken_founder_place_count: countOf()
+});
+var OUTREACH_PERSON_CHANGED = object({ person: OUTREACH_PERSON, next_steps: NEXT });
 var ADMIN_WHATS_ON_ENTRY = object({
   id: idOf("whats_on_entry"),
   entry_kind: choice({ event: "art across the top of the home, or a poster among What's on's cards past the newest", pick: "one game among What's on's cards", news: "news for players among What's on's cards" }),
@@ -63974,8 +64246,8 @@ var PAGE_PREVIEW = object({
 });
 
 // apps/site/src/inbox-api.ts
-var DAY_MS9 = 864e5;
-var REPLY_WINDOW_MS = 90 * DAY_MS9;
+var DAY_MS10 = 864e5;
+var REPLY_WINDOW_MS = 90 * DAY_MS10;
 
 // apps/site/src/account-protection.ts
 var PROTECT_WORDS = "Add a passkey or an email so only you can sign in, even if someone learns your password.";
@@ -64058,8 +64330,8 @@ var SHOWCASE_WIN_BADGE = { words: `Winner of ${SHOWCASE.title}`, href: BRING_YOU
 var showcaseEntryJson = (entry) => entry ? { showcase_slug: entry.showcase_slug, title: SHOWCASE.title, entered_at: iso(entry.entered_at_ms), closes_at: iso(SHOWCASE.closesAtMs) } : null;
 
 // apps/site/src/jams.ts
-var DAY_MS10 = 864e5;
-var WEEK_MS = 7 * DAY_MS10;
+var DAY_MS11 = 864e5;
+var WEEK_MS = 7 * DAY_MS11;
 var FIRST_JAM_MAKE_STARTS_AT_MS = Date.UTC(2026, 10, 30);
 var FIRST_JAM_MAKE_ENDS_AT_MS = Date.UTC(2026, 11, 7);
 var JAM_NAMES = {
@@ -64241,6 +64513,7 @@ let roomKey =new Promise((done) => (gotKey = (r) => done(r && r.key ? { key: r.k
 // Once Play has started: a fresh key, for a game whose last one gave no pass (the check refused it, or its passes ran out), as roomKey.
 let askRoomKeyAgain = null;
 const freshRoomKey = (ask) => { roomKey = new Promise((done) => (gotKey = (r) => done(r && r.key ? { key: r.key, playerKind: r.playerKind } : null))); ask(); return roomKey; };
+${ARRIVAL_SOURCE_PART}
 const countPlay = (() => {
 const api = "/api/plays/" + gamePage.slug, KEY = "zaisma:plays", SLUG = gamePage.slug, SITE_KEY = gamePage.turnstile_site_key, TESTER = gamePage.tester_token || "", OWN_PREVIEW = gamePage.is_own_preview === true;
 const post = (body) => fetch(api, { method: "POST", body: JSON.stringify(body), keepalive: true }).then((r) => (r.status === 200 ? r.json() : null)).catch(() => null);
@@ -64316,7 +64589,7 @@ const tick = () => {
   if (ticket && !counted && onScreen() >= 60000) {
     counted = true;
     flush(document.hidden);
-    post({ ticket, counted: true, has_play_mark: Boolean((load()[SLUG] || {}).play_mark) }).then((answer) => { const mine = load()[SLUG] || {}; save({ ...mine, cfirst: mine.cfirst || day(), clast: day(), cprev: mine.clast && mine.clast !== day() ? mine.clast : mine.cprev || null, ...(answer && answer.play_mark ? { play_mark: answer.play_mark } : {}) }); });
+    post({ ticket, counted: true, arrival_source: arrivalSource(), has_play_mark: Boolean((load()[SLUG] || {}).play_mark) }).then((answer) => { const mine = load()[SLUG] || {}; save({ ...mine, cfirst: mine.cfirst || day(), clast: day(), cprev: mine.clast && mine.clast !== day() ? mine.clast : mine.cprev || null, ...(answer && answer.play_mark ? { play_mark: answer.play_mark } : {}) }); });
   }
   if (onScreen() - sent >= 300000) flush(document.hidden);
 };
@@ -64346,7 +64619,8 @@ return () => {
 async function clearCountedDay(database, gameId, date2) {
   await database.batch([
     database.prepare("UPDATE play_days SET play_count = 0, player_count = 0, new_player_count = 0, play_duration_sec = 0 WHERE game_id = ? AND date = ?").bind(gameId, date2),
-    database.prepare("DELETE FROM play_networks WHERE game_id = ? AND date = ?").bind(gameId, date2)
+    database.prepare("DELETE FROM play_networks WHERE game_id = ? AND date = ?").bind(gameId, date2),
+    database.prepare("DELETE FROM play_source_days WHERE game_id = ? AND date = ?").bind(gameId, date2)
   ]);
 }
 
@@ -64465,9 +64739,9 @@ function friendsHere(here) {
 }
 
 // apps/site/src/whats-on.ts
-var DAY_MS11 = 864e5;
-var WEEK_MS2 = 7 * DAY_MS11;
-var NEWS_DURATION_MS = 14 * DAY_MS11;
+var DAY_MS12 = 864e5;
+var WEEK_MS2 = 7 * DAY_MS12;
+var NEWS_DURATION_MS = 14 * DAY_MS12;
 var MAXIMUM_EVENT_TITLE_CHARACTER_COUNT = 60;
 var MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT = 20;
 var MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT = 240;
@@ -64487,9 +64761,9 @@ function readTime(given, field) {
 }
 function readDates(startsAt, endsAt, nowMs) {
   const startsAtMs = startsAt === void 0 ? nowMs : readTime(startsAt, "starts_at");
-  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS11) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
+  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS12) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
   const endsAtMs = readTime(endsAt, "ends_at");
-  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS11;
+  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS12;
   if (endsAtMs <= startsAtMs || endsAtMs <= nowMs || endsAtMs > latestEndAtMs) throw new ApiError("bad_time", { message: `ends_at ${iso(endsAtMs)} isn't after starts_at and now, within ${MAXIMUM_ENTRY_DURATION_DAYS} days of starts_at.`, field: "ends_at", fix: `Give a time after starts_at and now, by ${iso(latestEndAtMs)}.` });
   return { startsAtMs, endsAtMs };
 }
@@ -64572,7 +64846,7 @@ async function entryById(env2, id) {
   return entry;
 }
 async function listEntries(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS11).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS12).all();
   return results;
 }
 async function endEntry(env2, id, actor) {
@@ -65220,7 +65494,7 @@ var BACKUP_LIMITS = {
   /** Failed keys a night's alert names; the rest are counted. */
   toldFailedKeyCount: 10
 };
-var DAY_MS12 = 24 * 60 * 60 * 1e3;
+var DAY_MS13 = 24 * 60 * 60 * 1e3;
 
 // apps/site/src/stripe-account-api.ts
 var CONNECT_STATE_DURATION_MS = 10 * 6e4;
@@ -66009,7 +66283,7 @@ async function eraseDuePlayers(env2) {
     );
   }
 }
-var DAY_MS13 = 24 * 3600 * 1e3;
+var DAY_MS14 = 24 * 3600 * 1e3;
 async function sendAll(env2, webhooks, deliveries) {
   const sendToGameServer = gameServerSender(env2);
   const tries = await Promise.allSettled(deliveries.map((delivery, i2) => attemptDelivery(env2.DB, env2, webhooks[i2], delivery, { sendToGameServer })));
@@ -66028,7 +66302,7 @@ function gameServerSender(env2) {
 
 // apps/site/src/security-alerts.ts
 var HOUR_MS4 = 36e5;
-var DAY_MS14 = 24 * HOUR_MS4;
+var DAY_MS15 = 24 * HOUR_MS4;
 async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Date.now()) {
   try {
     const hourNumber = Math.floor(nowMs / HOUR_MS4);
@@ -66052,8 +66326,8 @@ async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Da
   }
 }
 async function securitySpikesAnswer(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS14).all();
-  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS14).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS15).all();
+  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS15).all();
   return {
     answer_cuts: answerCuts,
     security_spikes: results.map((row4) => ({
@@ -66070,7 +66344,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
   const { results } = await env2.DB.prepare(
     `SELECT violated_directive, blocked_source, page_path, SUM(occurrence_count) AS occurrence_count, MIN(first_reported_at_ms) AS first_reported_at_ms, MAX(last_reported_at_ms) AS last_reported_at_ms
      FROM blocked_scripts WHERE last_reported_at_ms > ? GROUP BY violated_directive, blocked_source, page_path ORDER BY occurrence_count DESC LIMIT 100`
-  ).bind(nowMs - 7 * DAY_MS14).all();
+  ).bind(nowMs - 7 * DAY_MS15).all();
   return {
     blocked_scripts: results.map((row4) => ({
       violated_directive: row4.violated_directive,
@@ -66087,7 +66361,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
 var CODE_DURATION_MIN = 10;
 var CODE_DURATION_MS = CODE_DURATION_MIN * 6e4;
 var HOUR_MS5 = 36e5;
-var DAY_MS15 = 24 * HOUR_MS5;
+var DAY_MS16 = 24 * HOUR_MS5;
 async function deliverEmail(env2, email, message2) {
   const isSent = await sendEmail(env2, email, message2);
   if (!isSent) await noteSpike(env2, "emails_not_sent", ACROSS_ZAISMA_NETWORK_NUMBER, null);
@@ -66273,10 +66547,10 @@ var INBOX_NOTICE_KINDS = [...FOR_YOU_NOTICE_KINDS, ...YOUR_GAMES_NOTICE_KINDS];
 
 // apps/site/src/inbox.ts
 var ALWAYS_ON_NOTICE_KINDS = ["account_security", "legal"];
-var DAY_MS16 = 864e5;
+var DAY_MS17 = 864e5;
 var utcDay = (nowMs = Date.now()) => new Date(nowMs).toISOString().slice(0, 10);
 var MAXIMUM_WEEKLY_GAME_NOTICE_COUNT = 3;
-var WEEK_MS3 = 7 * DAY_MS16;
+var WEEK_MS3 = 7 * DAY_MS17;
 var NOTICE_LIMITS = { titleCharacterCount: 120, summaryCharacterCount: 240, bodyTextCharacterCount: 2e4 };
 function fittedWords(summary, bodyText = "") {
   const whole = summary.trim();
@@ -68259,7 +68533,7 @@ ${pageData("friend-request-data", { gameOrigin: options.gameOrigin, slug: option
 ${scriptTags(FRIEND_REQUEST_SCRIPT)}`;
 }
 var CARD_SHOWN_MS = 8e3;
-var DAY_MS17 = 864e5;
+var DAY_MS18 = 864e5;
 var NEWS_SHOWN_MS = 5e3;
 var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   const sheet = document.getElementById("friend-request");
@@ -68344,7 +68618,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   // When a card from each sender last showed on this device: { player_id: ms }.
   const CARDED_KEY = "zaisma:friend-request-cards";
   const cardedAt = () => { try { const kept = JSON.parse(localStorage.getItem(CARDED_KEY) || "{}"); return kept && typeof kept === "object" ? kept : {}; } catch { return {}; } };
-  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS17}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
+  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS18}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
   let waiting = [];
   let showing = null;
   let cardTimer = null;
@@ -68390,7 +68664,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
     const seen = shown();
     // One card a day from the same sender, by when Zaisma let it come and when one last showed here: the rest wait quietly in Players and on /friends.
     const carded = cardedAt();
-    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS17}) && !seen.has(each.player_id + ":" + each.created_at_ms));
+    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS18}) && !seen.has(each.player_id + ":" + each.created_at_ms));
     if (!next) return;
     carded[next.player_id] = Date.now();
     keepCarded(carded);
@@ -71088,6 +71362,7 @@ var ADMIN_PLACES = [
   { label: "NCMEC reports", href: "/admin/ncmec", icon: action("privacy").icon, checkedPages: ["Admin, NCMEC reports"] },
   { label: "Precedents", href: "/admin/precedents", icon: action("details").icon, checkedPages: ["Admin, precedents"] },
   { label: "Approvals", href: "/admin/approvals", icon: action("keys").icon, checkedPages: ["Admin, approvals"] },
+  { label: "Outreach", href: "/admin/outreach", icon: action("invite").icon, checkedPages: ["Admin, outreach", "Admin, an invite", "Admin, the pitch"] },
   { label: "Audit log", href: "/admin/audit", icon: action("deliveries").icon, checkedPages: ["Admin, audit log"] }
 ];
 function adminLayout(env2, options) {
@@ -71262,6 +71537,127 @@ async function adminNcmecAction(env2, path, actor) {
   }
   return null;
 }
+
+// apps/site/src/admin-outreach.ts
+var DAY_MS19 = 864e5;
+var dateOf2 = (ms) => new Date(ms).toISOString().slice(0, 10);
+var countWords = (thingCount, one, many) => `${thingCount.toLocaleString("en-US")} ${thingCount === 1 ? one : many}`;
+var DEVELOPER_PAGE_NAMES = CHECKED_PAGES.filter((page) => page.path.startsWith("/developers") || page.path.startsWith("/founder/")).map((page) => page.name);
+async function outreachDesk(env2, nowMs = Date.now()) {
+  const weekStartDate = weekStartDateOf(nowMs);
+  const weekStartMs = Date.parse(`${weekStartDate}T00:00:00Z`);
+  const lastWeekStartDate = dateOf2(weekStartMs - 7 * DAY_MS19);
+  const [people, pitch, thisWeek, lastWeek, developerArrivals, links] = await Promise.all([
+    outreachPeople(env2.DB),
+    currentPitch(env2.DB),
+    outreachReading(env2.DB, weekStartDate, nowMs),
+    outreachReading(env2.DB, lastWeekStartDate, nowMs),
+    arrivalCounts(env2, { dayCount: 7, pageNames: DEVELOPER_PAGE_NAMES }),
+    listFounderLinks(env2.DB)
+  ]);
+  return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.revoked_at_ms === null).length };
+}
+var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS19;
+var PITCH_PATH = "/admin/outreach/pitch";
+var personPath = (person2) => `/admin/outreach/${person2.id}`;
+function outreachMarks(desk) {
+  const sentCount = desk.people.filter((person2) => person2.sent_at_ms !== null).length;
+  const watchedCount = desk.people.filter((person2) => person2.is_watched).length;
+  const { buyer_count: buyerCount, month_sales_cents: salesCents, month_player_count: playerCount } = desk.thisWeek;
+  const money = `${(salesCents / 100).toFixed(2)} USD`;
+  const isEverySent = desk.people.length > 0 && desk.people.every((person2) => person2.sent_at_ms !== null || person2.invite_status === "declined");
+  return [
+    { by_date: "2027-01-10", mark: "All invites sent", now: `${sentCount} of ${desk.people.length}`, is_met: isEverySent },
+    { by_date: "2027-01-10", mark: "25 makers watched", now: `${watchedCount} of 25`, is_met: watchedCount >= 25 },
+    { by_date: "2027-01-31", mark: "A stranger buys something", now: countWords(buyerCount, "buyer, friends included", "buyers, friends included"), is_met: false },
+    { by_date: "2027-03-31", mark: "Ten paying people", now: countWords(buyerCount, "buyer", "buyers"), is_met: buyerCount >= 10 },
+    { by_date: "2027-04-30", mark: "200 USD in the month", now: money, is_met: salesCents >= 2e4 },
+    { by_date: "2027-05-31", mark: "1,000 USD in the month", now: money, is_met: salesCents >= 1e5 },
+    { by_date: "2027-06-30", mark: "3,000 USD in the month", now: money, is_met: salesCents >= 3e5 },
+    { by_date: "", mark: "10,000 monthly players", now: countWords(playerCount, "player this month", "players this month"), is_met: playerCount >= 1e4 }
+  ];
+}
+async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) {
+  const line = (name, maximumCharacterCount) => String(form.get(name) ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maximumCharacterCount);
+  const paragraphs2 = (name, maximumCharacterCount) => String(form.get(name) ?? "").replace(/\r\n/g, "\n").trim().slice(0, maximumCharacterCount);
+  if (path === PITCH_PATH) {
+    const pitchText = paragraphs2("pitch_text", OUTREACH_LIMITS.maximumMessageCharacterCount);
+    if (pitchProblem(pitchText)) return `${PITCH_PATH}?done=bad_message`;
+    const pitch2 = await setPitch(env2.DB, pitchText, actor, nowMs);
+    await audit(env2.DB, null, "outreach-pitch-set", pitch2.id, actor);
+    return `${PITCH_PATH}?done=pitch_saved`;
+  }
+  const match = path.match(/^\/admin\/outreach\/([a-z0-9_]+)\/(save|sent|words|delete)$/);
+  if (!match || !isIdOf("outreach_person", match[1])) return null;
+  const person2 = await outreachPersonById(env2.DB, match[1]);
+  if (!person2) return "/admin/outreach";
+  if (match[2] === "delete") {
+    await deleteOutreachPerson(env2.DB, person2.id);
+    await audit(env2.DB, null, "outreach-person-deleted", person2.id, actor);
+    return "/admin/outreach?done=deleted";
+  }
+  if (match[2] === "words") {
+    const personalText = paragraphs2("personal_text", OUTREACH_LIMITS.maximumPersonalCharacterCount);
+    const ownMessageText = paragraphs2("own_message_text", OUTREACH_LIMITS.maximumMessageCharacterCount) || null;
+    const gameTitle = line("game_title", OUTREACH_LIMITS.maximumLineCharacterCount);
+    if (!gameTitle || personalProblem(personalText) || ownMessageText !== null && messageProblem(ownMessageText)) return `${personPath(person2)}?done=bad_message`;
+    await setPersonWords(env2.DB, person2.id, { greetingName: line("greeting_name", OUTREACH_LIMITS.maximumGreetingNameCharacterCount), gameTitle, personalText, ownMessageText }, nowMs);
+    await audit(env2.DB, null, "outreach-words-saved", person2.id, actor);
+    return `${personPath(person2)}?done=saved`;
+  }
+  const isSentPress = match[2] === "sent";
+  const shownPitchId = String(form.get("outreach_pitch_id") ?? "");
+  const pitch = (isIdOf("outreach_pitch", shownPitchId) ? await pitchById(env2.DB, shownPitchId) : null) ?? await currentPitch(env2.DB);
+  if (isSentPress && (person2.invite_status !== "drafted" || notReadyReasons(person2, pitch).length)) return personPath(person2);
+  const given = String(form.get("invite_status") ?? "");
+  const inviteStatus = isSentPress ? "sent" : INVITE_STATUSES.includes(given) ? given : person2.invite_status;
+  const followUp = String(form.get("follow_up") ?? "keep");
+  const isNewlySent = inviteStatus === "sent" && person2.invite_status === "drafted";
+  const followUpDate = followUp === "none" ? null : /^(3|5|14)$/.test(followUp) ? dateOf2(nowMs + Number(followUp) * DAY_MS19) : isNewlySent ? dateOf2(nowMs + OUTREACH_LIMITS.followUpDelayDays * DAY_MS19) : inviteStatus === "declined" ? null : person2.follow_up_date;
+  await markOutreachPerson(env2.DB, person2.id, {
+    inviteStatus,
+    followUpDate,
+    note: isSentPress ? person2.note : line("note", OUTREACH_LIMITS.maximumNoteCharacterCount),
+    adultEvidence: isSentPress ? person2.adult_evidence : line("adult_evidence", OUTREACH_LIMITS.maximumLineCharacterCount) || null,
+    isGamePlayed: isSentPress || form.get("is_game_played") === "yes",
+    isWatched: isSentPress ? person2.is_watched === 1 : form.get("is_watched") === "yes",
+    sentMessageText: filledMessage(person2, pitch, env2.SITE_ORIGIN),
+    sentPitchId: person2.own_message_text === null ? pitch?.id ?? null : null
+  }, nowMs);
+  await audit(env2.DB, null, isNewlySent ? "outreach-sent" : "outreach-saved", person2.id, actor);
+  return isSentPress ? "/admin/outreach?done=sent" : `${personPath(person2)}?done=saved`;
+}
+var outreachPersonAnswer = (person2, pitch) => ({
+  id: person2.id,
+  developer_name: person2.developer_name,
+  x_handle: person2.x_handle,
+  x_user_id: person2.x_user_id,
+  game_title: person2.game_title,
+  why_invited: person2.why_invited,
+  maker_kind: person2.maker_kind,
+  is_watched: person2.is_watched === 1,
+  send_order_index: person2.send_order_index,
+  greeting_name: person2.greeting_name,
+  personal_text: person2.personal_text,
+  own_message_text: person2.own_message_text,
+  sent_message_text: person2.sent_message_text,
+  sent_pitch_id: person2.sent_pitch_id,
+  founder_link_id: person2.founder_link_id,
+  adult_evidence: person2.adult_evidence,
+  is_game_played: person2.is_game_played === 1,
+  invite_status: person2.invite_status,
+  is_stuck: isStuck(person2, Date.now()),
+  not_ready_reasons: notReadyReasons(person2, pitch),
+  note: person2.note,
+  username: person2.username,
+  live_game_count: person2.live_game_count,
+  game_count: person2.game_count,
+  update_count: person2.update_count,
+  friend_player_count: person2.friend_player_count,
+  sent_at: iso(person2.sent_at_ms),
+  answered_at: iso(person2.answered_at_ms),
+  follow_up_date: person2.follow_up_date
+});
 
 // apps/site/src/forum-pages.ts
 var EDITOR_ROUTES = { previewUrl: "/forum/preview", imageUploadUrl: "/forum/media", maximumImageByteCount: FORUM_LIMITS.imageSizeBytes };
@@ -74213,7 +74609,7 @@ async function pieceReports(env2) {
     held_piece_versions: held.map((version2) => ({ piece_version_id: version2.id, name: version2.name, piece_version: version2.piece_version, maker_username: version2.maker_username, findings: version2.scan_report ? JSON.parse(version2.scan_report).findings : [] }))
   };
 }
-var DAY_MS18 = 864e5;
+var DAY_MS20 = 864e5;
 var read2 = { readOnlyHint: true, openWorldHint: false };
 var change = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 var object3 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -74403,7 +74799,7 @@ var ADMIN_TOOLS = [
     run: async (_, { env: env2 }) => {
       const { results } = await env2.DB.prepare(
         `${QUEUE_SELECT} WHERE reports.report_status != 'open' AND reports.closed_at_ms = reports.triaged_at_ms AND reports.closed_at_ms > ? AND reports.severity_index > 0 ORDER BY reports.closed_at_ms DESC LIMIT 100`
-      ).bind(Date.now() - 7 * DAY_MS18).all();
+      ).bind(Date.now() - 7 * DAY_MS20).all();
       return {
         period_duration_days: 7,
         reports: results.map((report) => {
@@ -75181,7 +75577,7 @@ Not: { "username": "@sam", "ban_scope": "whole_account" } (why is needed: the de
     annotations: read2,
     run: async (_, { env: env2 }) => {
       const nowMs = Date.now();
-      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS18).toISOString().slice(0, 10)).first();
+      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS20).toISOString().slice(0, 10)).first();
       const stopped = await env2.DB.prepare("SELECT COUNT(*) AS stopped_game_count FROM game_hosting_months WHERE month_start_date = ? AND rented_share_stopped_at_ms IS NOT NULL").bind(monthStartDateOf(nowMs)).first();
       const totalSec = played?.total_sec ?? 0;
       const rentedSec = played?.rented_sec ?? 0;
@@ -75432,6 +75828,105 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     }
   },
   {
+    name: "list_outreach",
+    reaches: "any_account",
+    title: "The outreach desk",
+    description: "The outreach desk: the shared pitch and what came of each wording; each person invited or watched with the part written for them, what was sent and answered, who is stuck and when to follow up; this week's and last week's reading of where players and developers came from and how many returned; and the marks with what's true now.",
+    inputSchema: object3({}),
+    outputSchema: OUTREACH_DESK,
+    annotations: read2,
+    run: async (_, { env: env2 }) => {
+      const desk = await outreachDesk(env2);
+      return {
+        pitch: desk.pitch ? pitchAnswer(desk.pitch) : null,
+        pitch_results: (await pitchResults(env2.DB)).map((wording) => ({ outreach_pitch_id: wording.id, pitch_text: wording.pitch_text, created_at: iso(wording.created_at_ms), sent_count: wording.sent_count, answered_count: wording.answered_count })),
+        people: desk.people.map((person2) => outreachPersonAnswer(person2, desk.pitch)),
+        this_week: desk.thisWeek,
+        last_week: desk.lastWeek,
+        developer_page_visits: [...desk.developerArrivals ?? []].map(([arrivalSource, visitCount]) => ({ arrival_source: arrivalSource, visit_count: visitCount })),
+        marks: outreachMarks(desk),
+        taken_founder_place_count: desk.takenPlaceCount
+      };
+    }
+  },
+  {
+    name: "set_outreach_pitch",
+    reaches: "zaisma_settings",
+    title: "Change the shared pitch",
+    description: "Change the pitch every message not sent yet shares. It says no cut or our cut is 0%, names no rival, and holds {personal} once where each developer's own part goes and {founder_link} once where their link goes; {name} and {game} are filled in too. Messages already sent stay as sent, and the older wording is kept to compare. Ask the admin first.",
+    inputSchema: object3({ pitch_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "The pitch, with its places." } }, ["pitch_text"]),
+    outputSchema: OUTREACH_PITCH_CHANGED,
+    annotations: change,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const pitchText = String(toolArguments.pitch_text).trim();
+      const problem = pitchProblem(pitchText);
+      if (problem) throw new ApiError("bad_pitch_text", { message: problem, field: "pitch_text", fix: "Change the pitch and ask again." });
+      const pitch = await setPitch(env2.DB, pitchText, actor);
+      await audit(env2.DB, null, "outreach-pitch-set", pitch.id, actor);
+      return { pitch: pitchAnswer(pitch), next_steps: [{ tool: "list_outreach", arguments: {}, after_sec: null, reason: "Every message with the new pitch in it, and what each still needs." }] };
+    }
+  },
+  {
+    name: "draft_outreach_person",
+    reaches: "any_account",
+    title: "Draft an invite on the outreach desk",
+    description: "Put one developer on the outreach desk with the personal part written for them, or change the draft of the one with that x_handle; what the admin marked (sent, answered, played, notes) stays, and so does a message already sent: later wording goes to people not sent to yet. The admin reads the whole message, the shared pitch with this part in it, and sends it on X. The personal part names no rival and holds no { or }. own_message_text replaces the pitch for one person whose message has to differ, and left out, they get the pitch. Fields left out of a change keep what they had only for x_user_id, founder_link_id, username and adult_evidence. Ask the admin first.",
+    inputSchema: object3(
+      {
+        developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name.", examples: ["Emma Walker"] },
+        x_handle: { type: "string", pattern: "^[A-Za-z0-9_]{1,15}$", maxLength: 15, description: "Their handle on X, without @.", examples: ["emmawalker"] },
+        x_user_id: { type: "string", pattern: "^[0-9]{1,20}$", maxLength: 20, description: "X's number for them, so the message opens filled in. Left out, their profile opens and the message is copied.", examples: ["1234567890"] },
+        game_title: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "The game the invite is about.", examples: ["Tiny Farm"] },
+        why_invited: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "Why this game was picked.", examples: ["Most polished of its jam, and multiplayer"] },
+        maker_kind: { enum: [...MAKER_KINDS], description: "first_time_ai_maker, experienced_developer or demo_maker." },
+        is_watched: { type: "boolean", description: "Whether they're one of the makers watched." },
+        send_order_index: { type: "integer", minimum: 0, maximum: 999, description: "Where they come in the order to send, from 0.", examples: [0] },
+        greeting_name: { type: "string", minLength: 0, maxLength: OUTREACH_LIMITS.maximumGreetingNameCharacterCount, description: "What the greeting calls them; empty for none.", examples: ["Emma"] },
+        personal_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumPersonalCharacterCount, description: "The part written for them alone: what the admin liked in their game." },
+        own_message_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "A whole message for them, with {founder_link} once and no cut or our cut is 0% in it." },
+        founder_link_id: idInput2("founder_link", "Their founder link's ID from list_founder_links, once made."),
+        username: { type: "string", minLength: 1, maxLength: 40, description: "Their Zaisma username, for a maker who joined without a founder link." },
+        adult_evidence: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "What shows they're 18 or over. Never guessed: left out when nothing does, and the message can't be opened.", examples: ["On X since 2010, runs a company"] }
+      },
+      ["developer_name", "x_handle", "game_title", "why_invited", "maker_kind", "is_watched", "send_order_index", "greeting_name", "personal_text"]
+    ),
+    outputSchema: OUTREACH_PERSON_CHANGED,
+    annotations: change,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const optional = (name) => toolArguments[name] === void 0 ? null : String(toolArguments[name]);
+      const personalText = String(toolArguments.personal_text).trim();
+      const wrongPersonal = personalProblem(personalText);
+      if (wrongPersonal) throw new ApiError("bad_personal_text", { message: wrongPersonal, field: "personal_text", fix: "Change the personal part and ask again." });
+      const ownMessageText = optional("own_message_text")?.trim() ?? null;
+      const wrongMessage = ownMessageText === null ? null : messageProblem(ownMessageText);
+      if (wrongMessage) throw new ApiError("bad_own_message_text", { message: wrongMessage, field: "own_message_text", fix: "Change the message and ask again." });
+      const founderLinkId = optional("founder_link_id");
+      if (founderLinkId && !await founderLinkById(env2.DB, founderLinkId)) throw new ApiError("no_founder_link", { message: `There's no founder link with the ID ${founderLinkId}.`, field: "founder_link_id", fix: "list_founder_links lists them with their IDs." });
+      const username = optional("username");
+      const account = username ? await env2.DB.prepare("SELECT id, age_band FROM accounts WHERE username = ?").bind(username).first() : null;
+      if (username && !account) throw new ApiError("no_outreach_account", { message: `There's no account named ${username}.`, field: "username", fix: "Check the username on their profile." });
+      const id = await draftOutreachPerson(env2.DB, {
+        developerName: oneLine(toolArguments.developer_name, "developer_name", "bad_developer_name"),
+        xHandle: String(toolArguments.x_handle),
+        xUserId: optional("x_user_id"),
+        gameTitle: oneLine(toolArguments.game_title, "game_title", "bad_game_title"),
+        whyInvited: oneLine(toolArguments.why_invited, "why_invited", "bad_why_invited"),
+        makerKind: toolArguments.maker_kind,
+        isWatched: toolArguments.is_watched === true,
+        sendOrderIndex: Number(toolArguments.send_order_index),
+        greetingName: String(toolArguments.greeting_name).replace(/[\u0000-\u001f\u007f]+/g, " ").trim(),
+        personalText,
+        ownMessageText,
+        founderLinkId,
+        accountId: account?.id ?? null,
+        adultEvidence: optional("adult_evidence")
+      });
+      if (!id) throw new ApiError("outreach_desk_full", { message: `The desk holds ${OUTREACH_LIMITS.maximumPersonCount} people, as many as it can.`, field: null, fix: "The admin takes people off it on /admin/outreach." });
+      await audit(env2.DB, null, "outreach-drafted", id, actor);
+      return { person: outreachPersonAnswer(await outreachPersonById(env2.DB, id), await currentPitch(env2.DB)), next_steps: [{ tool: "list_outreach", arguments: {}, after_sec: null, reason: "The whole desk, and what each invite still needs." }] };
+    }
+  },
+  {
     name: "revoke_founder_link",
     reaches: "zaisma_settings",
     title: "Take back a founder link",
@@ -75449,6 +75944,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     }
   }
 ];
+var pitchAnswer = (pitch) => ({ id: pitch.id, pitch_text: pitch.pitch_text, created_at: iso(pitch.created_at_ms), created_by: pitch.created_by });
 function founderLinkAnswer(env2, link) {
   return {
     id: link.id,
@@ -75593,6 +76089,8 @@ async function adminForm(env2, path, form, actor) {
   if (feedback) return feedback;
   const precedents = await precedentAction(env2, path, form, actor);
   if (precedents) return precedents;
+  const outreachDone = await adminOutreachAction(env2, path, form, actor);
+  if (outreachDone) return redirect2(outreachDone);
   const profileDone = await adminProfileAction(env2, path, actor);
   if (profileDone) return redirect2(profileDone);
   const chatReviewDone = await adminChatReviewAction(env2, path, actor);

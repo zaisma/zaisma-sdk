@@ -93,7 +93,10 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_title` | 400 | A game's, topic's or precedent's title is empty or too long. |
 | `fake_reward_words` | 400 | A game's title or description promises a fake reward: another platform's currency or something of real value, like free Robux, V-Bucks, gift cards or cash. |
 | `title_names_zaisma` | 400 | A game's title holds the whole word Zaisma, which only Zaisma's own games can use. |
-| `bad_description` | 400 | The description isn't text of up to 500 characters. |
+| `bad_description` | 400 | The description (the game page's About) isn't text of up to 4,000 characters. |
+| `bad_short_description` | 400 | The short description isn't one line of up to 140 characters. |
+| `bad_search_title` | 400 | The search title isn't one line of up to 70 characters. |
+| `bad_search_description` | 400 | The search description isn't one line of up to 160 characters. |
 | `bad_visibility` | 400 | visibility isn't draft, listed, unlisted or private. |
 | `bad_devices` | 400 | devices isn't a list of phone, tablet and computer. |
 | `bad_genres` | 400 | genres isn't a list of up to 3 of Zaisma's genres. |
@@ -178,6 +181,20 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_clip_still` | 400 | A clip comes with its still: its first frame, a PNG, JPEG or WebP the clip's size, up to 2 MB. |
 | `clip_refused` | 422 | The clip can't be used. |
 | `no_clip` | 404 | The game has no clip. |
+
+**Trailers**
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `not_a_trailer` | 415 | A trailer is one MP4 file, not fragmented, with one H.264 picture track, sound or not. |
+| `trailer_too_long` | 400 | A trailer runs at most 3 minutes. |
+| `trailer_too_big` | 413 | A trailer file is at most 95 MB. |
+| `bad_trailer_dimensions` | 400 | A trailer is at least 1280 by 720 px and at most 3840 by 2160; 1920 by 1080 shows best. |
+| `trailer_not_received` | 400 | The trailer's bytes didn't match its Content-Length. |
+| `trailer_refused` | 422 | The trailer can't be used. |
+| `bad_youtube_url` | 400 | youtube_url isn't a link to a YouTube video. |
+| `no_youtube_video` | 404 | YouTube has no public or unlisted video at that link. |
+| `no_trailer` | 404 | The game has no trailer. |
 
 **Uploading versions**
 
@@ -747,11 +764,11 @@ Every call is checked before any of it runs, in this order: the key's access, wh
 | Call | What it does |
 | --- | --- |
 | `GET /games` | Your games, each with its `alerts` (see Alerts below), and `unread_topic_count`: how many of your forum topics Zaisma has replied to or changed since you last opened them. |
-| `POST /games` | Make a game: `{"title", "slug"?, "description"?, "glass_tint_color"?, "devices"?, "controls"?, "genres"?, "screen_orientation"?, "play_modes"?, "cloud_saves_enabled"?, "account_offer_enabled"?, "deleted_account_erase_enabled"?, "friend_joins_enabled"?, "performance_measuring_enabled"?, "microphone_enabled"?, "multiplayer_mode"?, "room_browsing"?, "account_requirement"?, "minimum_player_age_years"?, "game_server_allowed_hosts"?, "own_server_urls"?, "links"?, "link_out_url"?}`. It starts as a draft that only you can see. Publishing is never limited, but an account holds at most 50 games that no real players play; a game with players frees its slot. |
+| `POST /games` | Make a game: `{"title", "slug"?, "short_description"?, "description"?, "search_title"?, "search_description"?, "glass_tint_color"?, "devices"?, "controls"?, "genres"?, "screen_orientation"?, "play_modes"?, "cloud_saves_enabled"?, "account_offer_enabled"?, "deleted_account_erase_enabled"?, "friend_joins_enabled"?, "performance_measuring_enabled"?, "microphone_enabled"?, "multiplayer_mode"?, "room_browsing"?, "account_requirement"?, "minimum_player_age_years"?, "game_server_allowed_hosts"?, "own_server_urls"?, "links"?, "link_out_url"?}`. It starts as a draft that only you can see. Publishing is never limited, but an account holds at most 50 games that no real players play; a game with players frees its slot. |
 | `GET /games/:slug` | One game with its `alerts` (see Alerts below), `playing_now_player_count` (the exact number of people playing it now: browsers that pressed Play and still have it on screen, and players in your Zaisma rooms, each counted once however many rooms they sit in, from the last 6 minutes; players see it from 3 up), `in_room_player_count` (players in your Zaisma rooms now: the ones a publish with `match_update_mode` `"now"` drops and reloads), `images`, `clip` (see Clips), `versions` (newest first, each with its `review_reason` and scan `findings`) and `testers`. |
-| `PATCH /games/:slug` | Change any of `new_slug` (the game's link, only while `can_change_slug`: a draft or private game never published, with no tester links or kept rooms; else `slug_locked`), `title`, `description`, `visibility`, `devices`, `controls`, `genres`, `screen_orientation`, `play_modes`, `cloud_saves_enabled`, `account_offer_enabled`, `deleted_account_erase_enabled`, `friend_joins_enabled`, `performance_measuring_enabled`, `microphone_enabled`, `room_browsing`, `multiplayer_mode`, `account_requirement`, `minimum_player_age_years`, `game_server_allowed_hosts`, `own_server_urls`, `links`, `glass_tint_color`, `demo_game_slug`, `full_game_item_name` (the game's price to play, see "Sell your game once" under Items and purchases; it needs `purchase_access` `write`), `monthly_budget_cents` (the game's monthly budget from your hosting credit, see Hosting and credit; it needs `credit_access` `write`, and a first or higher budget answers `confirmation_needed`). Leave out what stays the same; `null` clears it. Answers with the `game`, `review_message` (set when new words wait for review), `game_server_problem` (why the game's own game server can't run yet, or `null`) and `next_steps`. |
+| `PATCH /games/:slug` | Change any of `new_slug` (the game's link, only while `can_change_slug`: a draft or private game never published, with no tester links or kept rooms; else `slug_locked`), `title`, `short_description`, `description`, `search_title`, `search_description`, `visibility`, `devices`, `controls`, `genres`, `screen_orientation`, `play_modes`, `cloud_saves_enabled`, `account_offer_enabled`, `deleted_account_erase_enabled`, `friend_joins_enabled`, `performance_measuring_enabled`, `microphone_enabled`, `room_browsing`, `multiplayer_mode`, `account_requirement`, `minimum_player_age_years`, `game_server_allowed_hosts`, `own_server_urls`, `links`, `glass_tint_color`, `demo_game_slug`, `full_game_item_name` (the game's price to play, see "Sell your game once" under Items and purchases; it needs `purchase_access` `write`), `monthly_budget_cents` (the game's monthly budget from your hosting credit, see Hosting and credit; it needs `credit_access` `write`, and a first or higher budget answers `confirmation_needed`). Leave out what stays the same; `null` clears it. Answers with the `game`, `review_message` (set when new words wait for review), `game_server_problem` (why the game's own game server can't run yet, or `null`) and `next_steps`. |
 
-A game looks like: `slug`, `page_url`, `can_change_slug`, `title`, `description`, `visibility`, `is_waiting_for_zaisma_lists` (a listed game from a new developer who isn't established or a founding developer, waiting for real players and a few quiet days before Zaisma's own lists show it; its link plays meanwhile), `zaisma_lists_wait` (where a live waiting game stands, null when it isn't waiting or isn't live: `is_held_by_reports`, true when reports a person or triage upheld hold it, never who reported or what they wrote, and `progress`, null when only a report holds it: `live_duration_days` of `minimum_live_duration_days`, `counted_player_count` of `minimum_counted_player_count` and `quiet_duration_days` of `minimum_quiet_duration_days`, the same limits that open the lists every hour), `review_status`, `review_reason`, `erases_at`, `is_erase_now_allowed`, `country_blocks`, `devices`, `controls`, `genres`, `screen_orientation`, `play_modes`, `cloud_saves_enabled`, `account_offer_enabled`, `deleted_account_erase_enabled`, `friend_joins_enabled`, `performance_measuring_enabled`, `microphone_enabled`, `multiplayer_mode`, `room_browsing`, `account_requirement`, `minimum_player_age_years`, `game_server_allowed_hosts`, `own_server_urls`, `has_ticket_secret` (whether its own server has a ticket secret for voice, see Voice), `links`, `link_out_url`, `link_out_who_can_open`, `link_out_review_reason`, `details_waiting_for_review` (a title or description from before Nov 25, 2026 still waiting for a person; new words apply at once), `glass_tint_color`, `monthly_budget_cents` (`null`: no paid hosting), `purchase_label` (what the game page says it sells, see In-game purchases), `refund_policy` and `refund_policy_text` (`null` until it states one), `full_game_item_name` (`null`: free to play), `demo_game_slug` (`null`: no demo), `first_published_at` (when it first went live; it never moves), `big_update_at` (the last marked big update; `null`: none yet), `recently_updated_at` (where Browse's Recently updated places it) and `updated_at`.
+A game looks like: `slug`, `page_url`, `can_change_slug`, `title`, `description`, `short_description`, `is_short_description_written`, `search_title`, `search_description`, `visibility`, `is_waiting_for_zaisma_lists` (a listed game from a new developer who isn't established or a founding developer, waiting for real players and a few quiet days before Zaisma's own lists show it; its link plays meanwhile), `zaisma_lists_wait` (where a live waiting game stands, null when it isn't waiting or isn't live: `is_held_by_reports`, true when reports a person or triage upheld hold it, never who reported or what they wrote, and `progress`, null when only a report holds it: `live_duration_days` of `minimum_live_duration_days`, `counted_player_count` of `minimum_counted_player_count` and `quiet_duration_days` of `minimum_quiet_duration_days`, the same limits that open the lists every hour), `review_status`, `review_reason`, `erases_at`, `is_erase_now_allowed`, `country_blocks`, `devices`, `controls`, `genres`, `screen_orientation`, `play_modes`, `cloud_saves_enabled`, `account_offer_enabled`, `deleted_account_erase_enabled`, `friend_joins_enabled`, `performance_measuring_enabled`, `microphone_enabled`, `multiplayer_mode`, `room_browsing`, `account_requirement`, `minimum_player_age_years`, `game_server_allowed_hosts`, `own_server_urls`, `has_ticket_secret` (whether its own server has a ticket secret for voice, see Voice), `links`, `link_out_url`, `link_out_who_can_open`, `link_out_review_reason`, `details_waiting_for_review` (a title or description from before Nov 25, 2026 still waiting for a person; new words apply at once), `glass_tint_color`, `monthly_budget_cents` (`null`: no paid hosting), `purchase_label` (what the game page says it sells, see In-game purchases), `refund_policy` and `refund_policy_text` (`null` until it states one), `full_game_item_name` (`null`: free to play), `demo_game_slug` (`null`: no demo), `first_published_at` (when it first went live; it never moves), `big_update_at` (the last marked big update; `null`: none yet), `recently_updated_at` (where Browse's Recently updated places it) and `updated_at`.
 
 - **visibility:** `draft`, `listed` (home page, search and search engines), `unlisted` (anyone with the link, never in lists or search engines) or `private`. Draft and private games open only through preview links and tester links (below), and on their own page for their developer, signed in. There a multiplayer game plays online while the page plays the live version; a newer version not yet published plays alone, and joining a room says so. A game is listed only with at least one gallery picture, sent or approved: `listed` without one answers `gallery_picture_needed`, and so does removing the last gallery picture of a listed game.
 - **review_status** is ours and separate: `pending` (no version has passed review yet), `live`, `held` or `removed`, and `review_reason` says why it's held or removed (see Holds and takedowns). Changing visibility never undoes a takedown.
@@ -775,6 +792,7 @@ A game looks like: `slug`, `page_url`, `can_change_slug`, `title`, `description`
 - **links:** the game's registered links, which it opens with `Zaisma.links.open` (Registered links, below); `[]` (the default) for none, and the whole list each time.
 - **full_game_item_name** and **demo_game_slug:** a game that sells itself once, and its free demo; see "Sell your game once" under Items and purchases. `null` (the default): free to play, no demo.
 - Titles, descriptions, patch notes, tester link and sign-in app names, and forum titles and posts take any language and emoji, but no invisible characters or characters that flip text direction (zero-width spaces, direction overrides, byte order marks and the like): the call answers `bad_<field>` naming the character as `U+XXXX`.
+- **A listing's words.** `short_description` is one line of up to 140 characters beside the cover, a glance at what the game is: the game page's main card, the home's featured game, search results and shared links show it. Until you write one (`is_short_description_written` false) it's the About's first sentence. `description` is the About, up to 4,000 characters, shown only in the game page's About, in the forum's Markdown: `#` headings, `**bold**`, `*italics*`, `~~strikethrough~~`, lists (`-`, `*`, `1.`), `>` quotes, `` `code` `` and emoji. A link there becomes a link only to a zaisma.com address; any other stays its words, and nothing in it loads from another site (no pictures, no video players). `search_title` (up to 70 characters) and `search_description` (up to 160) are what search engines and link previews show; `null` falls back to the title and the short description. `null` clears any of the three.
 - A new title or description shows at once: no AI reads it. One promising a fake reward (free Robux, V-Bucks, gift cards or cash) is refused when sent (`fake_reward_words`, quoting the words); the rest goes by players' reports.
 
 | Call | What it does |
@@ -1861,7 +1879,7 @@ Invite a player's Zaisma account to a private or draft game: only the accounts y
 
 | Call | What it does |
 | --- | --- |
-| `POST /games/:slug/images?kind=cover`, `?kind=square`, `?kind=gallery_picture` (with `&is_screenshot=true` to tag it a screenshot) or `?kind=share` | Send the image file as the request body. Answers with the `image` (`id`, `kind`, `is_screenshot`, `review_status`, `review_reason`, `width_px`, `height_px`, `size_bytes`, `image_url`, `placeholder_data_url`, `created_at`), a `review_message` and `next_steps`. |
+| `POST /games/:slug/images?kind=cover`, `?kind=square` (either with `&is_small=true` for its small size), `?kind=gallery_picture` (with `&is_screenshot=true` to tag it a screenshot) or `?kind=share` | Send the image file as the request body. Answers with the `image` (`id`, `kind`, `is_small`, `is_screenshot`, `review_status`, `review_reason`, `width_px`, `height_px`, `size_bytes`, `image_url`, `placeholder_data_url`, `created_at`), a `review_message` and `next_steps`. |
 | `DELETE /games/:slug/images/:id` | Remove one; answers `removed_image_id`. |
 
 **Sizes.** Each kind's shape and size, set from where Zaisma draws it largest (the home's Your game card draws a cover 1084 px wide on a 2560 px screen, twice that on a 2x screen):
@@ -1869,21 +1887,25 @@ Invite a player's Zaisma account to a private or draft game: only the accounts y
 | Kind | Shape | Shows sharp on the largest screens | At least |
 | --- | --- | --- | --- |
 | `cover` | landscape, 16:9 shows best | 2560 by 1440 | 1280 by 720 |
+| `cover`, `is_small` | landscape, 16:9 like the large one | 960 by 540 | 640 by 360 |
 | `square` | as wide as it is tall | 1024 by 1024 | 512 by 512 |
+| `square`, `is_small` | as wide as it is tall | 480 by 480 | 256 by 256 |
 | `gallery_picture` | any shape, landscape or portrait | 2560 by 1440 | 1280 by 720 (720 by 1280 upright) |
 | `share` | landscape, 1200 by 630 shows best | 1200 by 630 | 600 by 315 |
 | `background` | landscape, 1.3 to 2.4 times as wide as tall | 3840 by 2160 | 1600 wide |
 | `phone_background` | portrait, 1.6 to 2.4 times as tall as wide | 1440 by 3120 | 1600 tall |
 
+**Large and small covers.** A cover and a square cover each come in a large size and an optional small one (`is_small`). Zaisma picks by the size each card is actually drawn, not by page: wherever a browser needs the picture no wider than the small one's size (960 px for a cover, 480 for a square, counting a sharp screen's extra pixels), it gets the small one, and the large one everywhere bigger. A small cover is read at a glance; a large one has room for art. Without a small one, the large one is drawn at every size, so a game with one cover keeps working as it is. [`docs/COVERS.md`](COVERS.md) lists every place each picture shows and the sizes it's drawn at on a phone and a big screen.
+
 The cover is your game's card everywhere players browse: we show it alone, with no title over or under it, so put your game's name or logo on it. A square cover is optional and as wide as it is tall: it's your game's picture wherever a game is shown small (a player's card in the guide, a search's games), where a wide cover's title can't be read; without one, the middle of your cover shows there. The gallery is yours: any picture of the game, made or captured, with or without words on it, held only for safety and fake rewards like every picture; a listed game has at least one. Tag a capture of the game as it plays a screenshot (`is_screenshot`), and the game page shows the tag; players can report a picture tagged Screenshot that isn't one, and an upheld report counts against the account's standing. A share picture is optional: wherever a link to your game or one of its rooms is shared (chats, social sites, search results), it unfolds into a card with your share picture, or your cover when there isn't one, the game's title and "Play now." (a room link says "Join my room in" the title and "Tap to join."). It's landscape: 1200 by 630 shows best, and the card fits it inside that size. PNG, JPEG or WebP, checked from the file itself; SVG and other types are refused. Up to 10 MB, each kind at least its size above and at most 8,192 px on a side, one cover, one square cover, one share picture and up to 8 gallery pictures. Zaisma keeps each approved picture at the widths pages ask for, up to 3840, never wider than it is. Each image's `review_status` is `pending` until it's checked, usually within a minute, then shows at `https://zaisma.com/img/:id`; a newly approved cover replaces the old one of its kind. Until then only you can see it. One that isn't approved is `rejected`, with its `review_reason`.
 
-**What's checked.** No AI reads a game's covers, gallery pictures, title or description. A picture is approved as soon as image matching has checked it for known abuse material (when matching can't answer, a person looks, usually within a day); new words apply at once. These are the lines covers and titles keep, checked against what's visibly there, never taste; players report one that breaks them, and a person at Zaisma decides:
+**What's checked.** No AI reads a game's covers, gallery pictures, title or description, and nothing judges their style. A picture is approved as soon as image matching has checked it for known abuse material (when matching can't answer, a person looks, usually within a day); new words apply at once. What applies to every picture and title:
 
-- **A cover, square cover or share picture** shows no text but the game's name, a subtitle and the studio's logo (words in the scene, like a sign, are fine); nothing laid over the picture: buttons, menus, shop panels, badges, stickers, arrows or circles.
-- **A title** has no tags: a bracketed tag like [UPDATE], an emoji, or NEW, UPDATE or FREE used as a tag ("+1" and "2x" are names), no list of what the game is ("Neon Rush: Racing Drift Car Driving Simulator"; "Car Mechanic Simulator" is a name). The whole word Zaisma is refused when a title is saved (`title_names_zaisma`), except on Zaisma's own games; "Zaismatic" is fine.
-- **Nothing anywhere** promises a fake reward or real-money bait, like free Robux, V-Bucks or gift cards: a title or description saying so is refused when sent (`fake_reward_words`), and a picture goes by reports.
+- **No fake rewards** or real-money bait, like free Robux, V-Bucks or gift cards: a title or description saying so is refused when sent (`fake_reward_words`), and a picture is taken down when a player reports it and a person at Zaisma agrees.
+- **The content rules:** covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting.
+- **A title** can't use the whole word Zaisma (`title_names_zaisma`), except on Zaisma's own games; "Zaismatic" is fine.
 
-A new developer's game reaches Zaisma's lists (home, All games, browse and search engines) once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands. Style is free: [`docs/COVERS.md`](COVERS.md), also at zaisma.com/developers/covers, shows covers that show their game well, and ones that don't.
+A new developer's game reaches Zaisma's lists (home, All games, browse and search engines) once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands. Everything else is yours: [`docs/COVERS.md`](COVERS.md), also at zaisma.com/developers/covers, is advice on covers that tend to show their game well, all of it optional.
 
 **Placeholders.** Zaisma's pages never show an empty box where a picture goes: each approved cover, square cover, share picture, gallery picture and background, and each shader's still, gets a `placeholder_data_url`, the picture shrunk to 24px wide as a WebP `data:` URL, which pages show blurred in its place until the picture arrives (or the shader draws). It's made when the picture is approved; it's `null` before then, for a shader's texture, and where it couldn't be made. Nothing to send: it's Zaisma's own copy.
 
@@ -1909,7 +1931,7 @@ A clip is up to 6 seconds of your game, silent and looping, that every link to t
 ffmpeg -i in.mp4 -t 6 -an -vf "scale=1200:630:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart clip.mp4
 ```
 
-**What's checked.** The same as a cover: image matching checks the clip's frames and its still for known abuse material and approves it at once (when matching can't answer, a person looks, usually within a day; a match is refused with `clip_refused`); it keeps the cover lines above, and players report one that breaks them. A newly approved clip replaces the old one. A game has one clip, swapped any time. Its size and its still's count toward the account's storage, and sending one passes the day's new-data limit (`storage_full`, `new_data_limit`), like any file; fetches of it are free. It's served at `https://zaisma.com/clips/<id>.mp4` and `/clips/<id>/still` once approved; before that only you can see it.
+**What's checked.** The same as a cover: image matching checks the clip's frames and its still for known abuse material and approves it at once (when matching can't answer, a person looks, usually within a day; a match is refused with `clip_refused`); players report one that breaks the rules above. A newly approved clip replaces the old one. A game has one clip, swapped any time. Its size and its still's count toward the account's storage, and sending one passes the day's new-data limit (`storage_full`, `new_data_limit`), like any file; fetches of it are free. It's served at `https://zaisma.com/clips/<id>.mp4` and `/clips/<id>/still` once approved; before that only you can see it.
 
 **Making one.** `npx @zaisma/cli play-locally`, then press Record a clip on the bench's bar at the moment you choose: it records the game's canvas as it plays, fits it inside the card, plays it back, and sends it to Zaisma with Send to Zaisma when the bench has your key, or says the command. Your AI records too: `POST /bench/api/clips` (the game server README's bench API). Any MP4, made any way, goes with `npx @zaisma/cli clip <file.mp4> --game <slug>`, which takes the still from the first frame in your computer's Chrome (or give `--still <picture>`).
 
@@ -1917,6 +1939,38 @@ ffmpeg -i in.mp4 -t 6 -an -vf "scale=1200:630:force_original_aspect_ratio=decrea
 curl -X PUT "https://zaisma.com/api/dev/games/sky-hopper/clip" \
   -H "Authorization: Bearer $ZAISMA_KEY" -H "Content-Type: application/json" \
   -d "{\"clip_base64\": \"$(base64 < clip.mp4)\", \"still_base64\": \"$(base64 < still.jpg)\"}"
+```
+
+## Trailers
+
+A trailer is the video your game page opens with, first in its gallery. It's one of two kinds:
+
+Either kind plays first in the gallery's large space as the game page opens, in a player of its own, muted (browsers hold sound until a press): your own video with Zaisma's controls (play, a timeline to scrub, its time, sound with its level, and full screen), a YouTube video in YouTube's player with all of YouTube's own controls. The gallery moves on to your pictures when it ends, and it stops and goes quiet when the player presses Play. Pressing a picture under it opens the gallery's light box.
+
+- **A video of your own**, kept by Zaisma. Its size counts toward your storage like any file; sending it to players is free.
+- **A YouTube video**, played in YouTube's cookie-free player. Its still, which Zaisma copies once and keeps, shows until it plays, and where a player asks for less motion.
+
+A trailer isn't the clip (up to 6 silent seconds that shared links unfold into, above) or the share picture (the still picture shared links show).
+
+| Call | What it does |
+| --- | --- |
+| `PUT /games/:slug/trailer` (`set_trailer`) | A YouTube trailer: `{ "youtube_url" }`, a link to one video (`youtube.com/watch?v=…`, `youtu.be/…`, `youtube.com/shorts/…`). Answers with the `trailer`, a `review_message` and `next_steps`. |
+| `PUT /games/:slug/trailer/file` | A trailer of your own: the MP4 as the request body, with its `Content-Length`. Answers the same. |
+| `DELETE /games/:slug/trailer` (`remove_trailer`) | Remove it, waiting or showing; answers `removed_trailer_ids`. |
+
+`GET /games/:slug` answers the game's `trailer` beside its `clip`, or `null`: `id`, `source` (`file` or `youtube`), `review_status`, `review_reason`, `youtube_url`, `trailer_url` (a file's, at `https://zaisma.com/trailers/<id>.mp4`), `poster_url` (a YouTube trailer's kept still), `width_px`, `height_px`, `duration_ms` (`null` for YouTube), `size_bytes` and `created_at`.
+
+**What a trailer file is.** One MP4 with one H.264 picture track, with or without sound (AAC), not fragmented (`not_a_trailer`), 1920 by 1080 px shows best (at least 1280 by 720, at most 3840 by 2160: `bad_trailer_dimensions`), up to 3 minutes (`trailer_too_long`) and 95 MB (`trailer_too_big`), its index at the front so it starts at once. Any video becomes one with:
+
+```bash
+ffmpeg -i in.mov -t 180 -vf "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -b:v 4M -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart trailer.mp4
+```
+
+**What's checked.** The same as a cover: image matching checks the trailer (or a YouTube trailer's still) for known abuse material and approves it at once; when matching can't answer, a person looks, usually within a day (`trailer_refused` for a match). A newly approved trailer replaces the old one. A YouTube link that isn't a public or unlisted video is `no_youtube_video`. From a terminal: `npx @zaisma/cli trailer trailer.mp4 --game <slug>`, or `--youtube <link>`; the dashboard's Images page takes either.
+
+```bash
+curl -X PUT "https://zaisma.com/api/dev/games/sky-hopper/trailer/file" \
+  -H "Authorization: Bearer $ZAISMA_KEY" -H "Content-Type: video/mp4" --data-binary @trailer.mp4
 ```
 
 ## Seeing it as players do

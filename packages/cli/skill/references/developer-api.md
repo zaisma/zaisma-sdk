@@ -1436,7 +1436,7 @@ On your own server, the Node runner runs the same hooks. It needs `ZAISMA_KEY` s
 
 ### When Zaisma covers your game
 
-Zaisma puts nothing over a running game by default, but the player can open the guide beside it (the Z in the corner, or Shift Tab) or one of its sheets (buying, Report), and a notice can come along the game's top edge (Still there?, Keep your progress). The SDK says when, so a game can pause or hold its input:
+Zaisma puts nothing over a running game by default, but the player can open the guide beside it (the Z in the corner, or holding Esc for half a second) or one of its sheets (buying, Report), and a notice can come along the game's top edge (Still there?, Keep your progress). The SDK says when, so a game can pause or hold its input:
 
 - `Zaisma.page.coveredBy` is `"sheet"` while one of Zaisma's sheets is open over the game: the player is busy with it, so pausing makes sense. While a sheet is open, Still there? waits, since the player is there.
 - `"card"` while one of its cards is over the game's corner: the game stays in view and playable.
@@ -1468,12 +1468,14 @@ quitConfirm.onclick = () => Zaisma.page.leave();
 
 ### Play that feels like an app
 
-On Zaisma's page, a game plays like an app or a console game, not a web page: while it plays it gets every input, and the browser keeps only the player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture).
+On Zaisma's page, a game plays like an app or a console game, not a web page: while it plays it gets every input, and the browser keeps only the player's ways out (Zaisma's guide key, closing the tab, the phone's own home gesture).
 
-- **Full screen on Play** on phones, tablets and Xbox, and on computers in Chrome and Edge, where the keyboard is held for the game too: Esc and the browser's shortcuts reach your game, and holding Esc leaves full screen. Safari and Firefox on computers would give Esc back to the browser, so there the game fills the window and Full screen stays in the guide's menu. An iPhone's browser has no full screen; the guide shows the way to the Home Screen. A phone is held to the game's `screen_orientation` where it allows.
+- **The guide's key:** holding Esc for half a second opens Zaisma's guide over your game, with a light running along the edge of the Z's glass in the corner as it's held; the first time a player plays, a hint says so once. A tap of Esc is still your game's (its pause menu): your game hears Esc go down and up as usual, and only the browser's repeats while it's held are kept from it. A player can pick Shift Tab or F1 instead in their settings; Zaisma catches that key before your game's own code, whatever the engine, so your game never hears it (Shift held alone still reaches it). A controller's menu button held does the same; on a phone the Z opens the guide. The guide's key is Zaisma's alone, the same in every game: no game can turn it off, so a game that uses a long hold of Esc loses that gesture.
+
+- **Full screen on Play** on phones, tablets and Xbox, and on computers in Chrome, Brave and Edge, where the keyboard is held for the game too: Esc and the browser's shortcuts reach your game; holding Esc opens the guide, with Exit full screen one press away, and held on for about two seconds the browser leaves full screen itself. Safari and Firefox on computers would give Esc back to the browser, and the installed web app is a window of its own, so there the game fills the window and holding Esc opens the guide and nothing else. Full screen is on the guide's rail on every page, so a player can browse full screen and play without leaving it. An iPhone's browser has no full screen; the guide shows the way to the Home Screen. A phone is held to the game's `screen_orientation` where it allows.
 - **The screen stays awake.**
 - **Back asks first:** a swipe, a phone's Back, a mouse's or a controller's, and closing the tab ask "Leave the game?".
-- **Nothing a website does with a press, a scroll or a gesture:** no pinch or double-tap zoom, no highlighted text or iOS editing gestures, no long-press or right-click menu, no page scrolling (the wheel, a trackpad, the arrows, Space, Page Up and Down, middle-click autoscroll, a Mac's two-finger swipe Back), no browser shortcuts (find, save, print, bookmark, zoom, help, Firefox's quick find), no mouse side buttons going Back, no pictures or links dragged out or files dropped in to open, and no keyboard focus hopping (Tab stays in the game, with no focus rings or text cursor over its words; Shift Tab always reaches Zaisma). Your game still hears every key and press first. Text fields keep all of theirs, a list or log your game scrolls itself still scrolls, your own draggable elements and drops work, and your own CSS and handlers always win (Zaisma's rules are the weakest on the page).
+- **Nothing a website does with a press, a scroll or a gesture:** no pinch or double-tap zoom, no highlighted text or iOS editing gestures, no long-press or right-click menu, no page scrolling (the wheel, a trackpad, the arrows, Space, Page Up and Down, middle-click autoscroll, a Mac's two-finger swipe Back), no browser shortcuts (find, save, print, bookmark, zoom, help, Firefox's quick find), no mouse side buttons going Back, no pictures or links dragged out or files dropped in to open, and no keyboard focus hopping (Tab stays in the game, with no focus rings or text cursor over its words). Your game still hears every key and press first. Text fields keep all of theirs, a list or log your game scrolls itself still scrolls, your own draggable elements and drops work, and your own CSS and handlers always win (Zaisma's rules are the weakest on the page).
 - **The controller drives the game,** on Edge on Xbox too, not the browser's pointer.
 
 A room link starts the game without a press, so full screen and the Back check come with the player's first press in it.
@@ -1491,7 +1493,7 @@ A room link starts the game without a press, so full screen and the Back check c
 | `pageScrollEnabled` | `false` | The wheel, a trackpad and the keys scroll the game's page, and the middle button autoscrolls. |
 | `browserShortcutsEnabled` | `false` | The browser's shortcuts and a mouse's side buttons work, and full screen doesn't hold the keyboard. |
 | `dragEnabled` | `false` | Pictures and links drag out, and a file dropped on the game opens in its place. |
-| `keyboardFocusEnabled` | `false` | Tab moves between the game's buttons and fields, with focus rings. Shift Tab still reaches Zaisma. |
+| `keyboardFocusEnabled` | `false` | Tab moves between the game's buttons and fields, with focus rings. |
 | `markMomentEnabled` | `true` | F8 marks a moment for the player's feedback (see Player feedback). `false` gives F8 to your game. |
 
 It fails with `unknown_option` for a name it doesn't take and `bad_game_view` for a value that isn't `true` or `false`. Off Zaisma's page there's nothing to turn off: it resolves and does nothing. To let a phone turn, set `screen_orientation` to `either`.

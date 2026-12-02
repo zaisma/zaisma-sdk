@@ -201,6 +201,13 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `no_game_invite` (HTTP 404): The game has no invite with that ID. Fix: Call get_game for the game's game_invites with their IDs, then call again with one of them. https://zaisma.com/developers/errors/no_game_invite
 - `cannot_invite_self` (HTTP 400): The game's own developer can't be invited: they open it already. Fix: Invite another player's username. https://zaisma.com/developers/errors/cannot_invite_self
 
+## The weekly jam
+
+- `game_not_new_for_jam` (HTTP 409): The game went live before this week's jam opened; entries are new games. Fix: Make a new game of the jam's kind (get_jams) and enter that one with enter_jam. https://zaisma.com/developers/errors/game_not_new_for_jam
+- `game_in_other_jam` (HTTP 409): The game is already another jam's entry; a game enters one jam. Fix: Make a new game for this week's jam (get_jams) and enter that one. https://zaisma.com/developers/errors/game_in_other_jam
+- `no_jam_entry` (HTTP 404): The game isn't entered in a jam. Fix: Call enter_jam to enter it in this week's jam. https://zaisma.com/developers/errors/no_jam_entry
+- `jam_entries_closed` (HTTP 409): The jam's make week has ended, so its entries stay as they are. Fix: Nothing to do: the entry is part of the jam's record. https://zaisma.com/developers/errors/jam_entries_closed
+
 ## Sign in with Zaisma
 
 - `bad_redirect_urls` (HTTP 400): redirect_urls isn't a list of 1 to 10 https URLs (http only for localhost) without #fragments. Fix: Give redirect_urls as 1 to 10 https addresses without #fragments, or http only for localhost. https://zaisma.com/developers/errors/bad_redirect_urls

@@ -2021,6 +2021,7 @@ declare namespace Zaisma {
    * - bad_send_option: a send's delivery or latestKey isn't one it takes; latest_only needs a latestKey.
    * - bad_delay: {@link Room.smoothedState}'s delayMs isn't from 0 to 1000.
    * - bad_region: a region that isn't a continent code ({@link Region}).
+   * - bad_voice_call: room.voice.setSpeakerVolume or setSpeakerPan was given a player ID, volume or position that isn't one.
    * - bad_idle_timeout: an idleTimeoutSec that isn't from 30 to 86400.
    * - bad_transport: a transport that isn't "websocket" or "webtransport".
    * - request_failed: Zaisma didn't answer (no connection, or a problem on Zaisma's side); try again.
@@ -2073,6 +2074,7 @@ declare namespace Zaisma {
     | "bad_send_option"
     | "bad_delay"
     | "bad_region"
+    | "bad_voice_call"
     | "bad_idle_timeout"
     | "bad_transport"
     | "bad_server_url"

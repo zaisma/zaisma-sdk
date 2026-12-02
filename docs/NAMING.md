@@ -121,6 +121,7 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `version` | `version_…` |
 | `image` | `image_…` |
 | `clip` (a game's short silent loop its shared links play) | `clip_…` |
+| `trailer` (the video a game's page opens with) | `trailer_…` |
 | `shader` | `shader_…` |
 | `tester` | `tester_…` |
 | `topic` (known issues too) | `topic_…` |
@@ -361,7 +362,7 @@ One name per concept. The API and MCP column is snake_case; the SDK and game ser
 | Zaisma's review of a game | `review_status`: `pending`, `live`, `held`, `removed` | |
 | Why Zaisma held, rejected or took down a game, version or image | `review_reason`: `{ code, message, content_rule, fix }`, its `code` from `REVIEW_CODES` | |
 | The countries a game is blocked in on a notice under their law | `country_blocks`, each `{ country_code, country_name, review_reason, blocked_at }`; the `game_blocked_in_country` alert, the `country_blocks_changed` webhook. Inside: `games.country_blocks`, each `blocked_at_ms` | |
-| What needs a developer's attention in a game | `alerts`, each `{ kind, message, fix, version_id }`, `kind` one of `game_removed`, `game_waiting_to_erase`, `game_held`, `game_blocked_in_country`, `version_rejected`, `version_held`, `link_flagged`, `hosting_paused`, `free_rooms_stopped`, `second_free_allowance_started`, `database_full`, `hosting_nearly_paused`, `hosting_budget_nearly_used`, `credit_low`, `database_nearly_full`, `player_erase_failed`, `reports_open`; a heads-up is its paused or full kind with `nearly` (`nearly_used` for a budget) | |
+| What needs a developer's attention in a game | `alerts`, each `{ kind, message, fix, version_id }`, `kind` one of `game_removed`, `game_waiting_to_erase`, `game_held`, `game_blocked_in_country`, `version_rejected`, `version_held`, `link_flagged`, `hosting_paused`, `free_rooms_stopped`, `second_free_allowance_started`, `database_full`, `hosting_nearly_paused`, `hosting_budget_nearly_used`, `credit_low`, `database_nearly_full`, `player_erase_failed`, `saves_over_limit`, `reports_open`; a heads-up is its paused or full kind with `nearly` (`nearly_used` for a budget) | |
 | A content rule, as a hold or takedown names it | `content_rule`: `child_safety`, `sexual`, `malware`, `illegal`, `real_people`, `copyright`, `defamation`, `trademark`, `personal_details`, `chat`, `crypto`, `purchases`, `faked_plays` (the same words as a report's `reason` where they mean the same) | |
 | Who can see a game | `visibility`: `draft`, `listed`, `unlisted`, `private` | |
 | Where to continue a list | `cursor` in, `next_cursor` out | |

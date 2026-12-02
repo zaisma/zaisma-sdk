@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/physics",
-  "piece_version": "2.1.0",
+  "piece_version": "2.2.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "Physics that works as it's added, alone and online, for every kind of game: one world of bodies (moving, kinematic or fixed), ground for big outdoor maps, joints, wheeled vehicles, seats, collision layers and queries, with characters that move by the game's own rules. Rapier is the engine, shipped inside.",

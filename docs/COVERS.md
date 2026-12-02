@@ -105,7 +105,7 @@ A background is your game's world behind Zaisma's glass on your game page: a pic
 
 ## Titles
 
-A title that simply names the game tends to read best. Tags like [UPDATE] or NEW, and lists of what the game is ("Neon Rush: Racing Drift Car Driving Simulator"), take room the name needs; your short description and genres say what it is, search finds those too, and patch notes say what's new. "Car Mechanic Simulator" is a name, however long.
+A title that only names the game tends to read best. Tags like [UPDATE] or NEW, and lists of what the game is ("Neon Rush: Racing Drift Car Driving Simulator"), take room the name needs; your short description and genres say what it is, search finds those too, and patch notes say what's new. "Car Mechanic Simulator" is a name, however long.
 
 ## The rules
 

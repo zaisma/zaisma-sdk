@@ -825,6 +825,8 @@ A game looks like: `slug`, `page_url`, `can_change_slug`, `title`, `description`
 - `free_rooms_stopped`: Zaisma's free room time for the month is used up across all games, and the game has no budget with credit (see Hosting and credit). No new rooms or connections between players start until the 1st (UTC); its database and game server requests go on.
 - `second_free_allowance_started`: the game filled its free hosting for the first time, so it has a second free allowance this month, once.
 - `database_full`: the game's storage (its database and kept rooms) reached the 10 GB a game can keep, so the database can change and delete rows but not grow, and no more rooms can be kept.
+- `game_server_memory_loop`: a room of the live version keeps going over its memory; at 5 times in 5 minutes it ends its match. Roll back, then publish a fix.
+- `match_ended_over_cpu`: a room of the live version ended its match because its game server's calls ran past their CPU. Roll back, then publish a fix.
 - `hosting_nearly_paused`: 80% of the month's free hosting is used, and the game can't go on past it: it has no budget, or it has one but there's no credit to spend (a balance of 0).
 - `hosting_budget_nearly_used`: 80% of the game's monthly budget is used.
 - `credit_low`: your credit is under 20% of what there was right after your last top-up (`is_credit_low` in `GET /credit`), on each game with a budget, until the next top-up: add credit.
@@ -832,6 +834,9 @@ A game looks like: `slug`, `page_url`, `can_change_slug`, `title`, `description`
 
 A heads-up is never given alongside its own paused or full kind.
 - `player_erase_failed`: Zaisma couldn't erase players who deleted their accounts from the game database (a foreign key refused it, say) after trying on the webhook schedule. `message` gives the newest failure and `fix` up to 5 player IDs to erase with `POST /games/:slug/database/erase-player` once it's fixed. It goes after 30 days.
+- `game_server_memory_restarted`: the live version's game server went over its memory and started again, its rooms carrying on from their last state.
+- `game_server_cpu_near`: the live version's game server came near or past its CPU (80% of it or more). `message` is the game server error's own, with how many calls came that close and when last.
+  The four about a game server's CPU and memory (these two, `game_server_memory_loop` and `match_ended_over_cpu`) come from `get_stats`' `game_server_errors`, so each reaches your webhooks once a version as `game_server_error_found` (past a day's most errors too) and your inbox, never as `alert_raised`. A new version starts fresh.
 - `saves_over_limit`: players' cloud saves on the live version went past the 5 MB a save holds, so their progress stays only in that browser (see "Limits" under Cloud saves). `message` says how many and the largest; `get_stats`' `over_limit_saves` names what fills them. Raised once per version (an `alert_raised` event and your inbox); after that only the count grows.
 - `reports_open`: player reports from the last 90 days waiting for Zaisma, counted as `GET /games/:slug/reports` counts them.
 
@@ -1780,15 +1785,17 @@ feedbackButton.onclick = () => Zaisma.page.openFeedback().catch(() => {});
 
 Every signed-in account has an inbox at zaisma.com/inbox, with a count on the top bar of every page; guests have none. It never carries messages between players. **For you** holds big updates and events from games the account favorited, what came of its reports, and account security and legal notices. **Your games** holds a developer's: a game paused, taken down or back, its hosting near its end or its game server's error, credit, a version held for a person or refused, refunds, and Zaisma's replies on their forum topics and messages. Notices keep 90 days; archived ones stay until deleted, and one waiting on the account's answer (a security alert's Was this you?) stays, flagged, until it's answered on zaisma.com. Only what's urgent goes by email too: a paused game, credit running out, a held version, account security and legal notices.
 
-Your AI reads the same inbox (needs a full key for all your games):
+**Copy for your AI**, on a notice in Your games, copies all of it as Markdown: the game, the version, when, what happened and what to do next.
 
-- `list_inbox` (`GET /api/dev/inbox?inbox_section=&is_archived=&cursor=`): one section's notices, newest first, 50 at a time, each with its `title`, `summary`, `body_text`, the game it's about, `page_url`, its button's `link_url`, `sent_at`, `is_read`, `is_archived` and `is_emailed`; the unread counts of both sections; and `notice_kinds`, which kinds reach the inbox.
+Your AI reads the same inbox. A full key for all your games reads all of it; any other key reads only its own games' notices, in Your games: their problems and held versions, refunds with `purchase_access` `read`, and players' feedback with `stats_access` `read`, never the account's own, credit, Zaisma's replies or another game's. Only a full key changes it.
+
+- `list_inbox` (`GET /api/dev/inbox?inbox_section=&is_archived=&cursor=`): one section's notices, newest first, 50 at a time, each with its `title`, `summary`, `body_text`, `fix` (what to do about it, naming the call; `null` for For you or when there's nothing to do), the game and `version_id` it's about, `page_url`, its button's `link_url`, `sent_at`, `is_read`, `is_archived` and `is_emailed`; the unread counts of both sections; and `notice_kinds`, which kinds reach the inbox.
 - `update_inbox_notice` (`PATCH /api/dev/inbox/<inbox_notice_id>`, `{ is_read, is_archived }`) and `delete_inbox_notice` (`DELETE /api/dev/inbox/<inbox_notice_id>`).
 - `set_inbox_settings` (`PATCH /api/dev/inbox`, `{ turned_off_notice_kinds }`): the whole list of kinds to keep off, as the inbox's settings on the page do. `account_security` and `legal` always come.
 
 | Call | What it does |
 | --- | --- |
-| `GET /inbox` | One section's notices (`inbox_section`: `for_you` or `your_games`; `is_archived=true` for the archived ones), newest first, what waits on an answer first: `inbox_notices`, `for_you_unread_count`, `your_games_unread_count`, `notice_kinds` and `next_cursor` (pass it as `cursor`). A full key for all your games. |
+| `GET /inbox` | One section's notices (`inbox_section`: `for_you` or `your_games`; `is_archived=true` for the archived ones), newest first, what waits on an answer first: `inbox_notices`, `for_you_unread_count`, `your_games_unread_count`, `notice_kinds` and `next_cursor` (pass it as `cursor`). A key that isn't a full one reads its games' notices in `your_games` alone (its default), with `for_you_unread_count` `null`; `for_you` answers `key_not_allowed`. |
 | `PATCH /inbox` | `{ turned_off_notice_kinds }`: the whole list of kinds to keep off; answers `notice_kinds`. |
 | `PATCH /inbox/:inbox_notice_id` | `{ is_read, is_archived }`: answers the notice. |
 | `DELETE /inbox/:inbox_notice_id` | Deletes the notice from your inbox. |

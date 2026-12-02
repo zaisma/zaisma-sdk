@@ -409,7 +409,7 @@ const COMMANDS = {
   "saves copy": { about: "One earlier version of a player's save", arguments: [{ name: "slug" }, { name: "player_id" }, { name: "save_copy_id" }], flags: { keys: KEYS } },
   "saves restore": { about: "Make an earlier version a player's save again", arguments: [{ name: "slug" }, { name: "player_id" }, { name: "save_copy_id" }], flags: {} },
   export: {
-    about: "Save everything about a game in a folder: every version that passed review, the cover and gallery pictures, the database (as SQL and a ready .sqlite file), every player's save, stats, reports and history",
+    about: "Save everything about a game in a folder: every version that passed review, the pictures and trailer, the database (as SQL and a ready .sqlite file), every player's save, kept rooms, items and purchases, feedback, logs, stats, reports and history",
     arguments: [{ name: "slug" }],
     flags: { folder: { hasValue: true, placeholder: "<folder>", about: "Where to save it: a new or empty folder; ./<slug>-export if left out" } },
   },

@@ -874,25 +874,35 @@ Plays are measured with the same Cloudflare check as counted plays, so faked one
 
 | Call | What it does |
 | --- | --- |
-| `GET /games/:slug/export` | What an export of the whole game holds, in `export`: `download_url`, `command`, `version_count`, `withheld_version_count`, `image_count`, `withheld_image_count`, `shader_count`, `save_count` and `files_size_bytes`. |
+| `GET /games/:slug/export` | What an export of the whole game holds, in `export`: `download_url`, `command`, `version_count`, `withheld_version_count`, `image_count`, `withheld_image_count`, `shader_count`, `save_count`, `trailer_count`, `kept_room_count`, `purchase_count`, `feedback_count` and `files_size_bytes`. |
 | `GET /games/:slug/export/download` | The export itself: a .zip (`application/zip`), made as it downloads. |
 
-Everything about a game as one .zip, to keep, to move, or to run on your own server. Three ways in, one file: `export_game` answers `download_url`, a link your AI hands you that opens in your browser when you're signed in to Zaisma and for no one else (it doesn't expire); the game's dashboard has an Export everything button on its Details tab; and `npx @zaisma/cli export <slug>` saves it as a folder (The upload command, below). The key needs read access to the game, versions, stats, database and saves (`key_not_allowed` otherwise; a read key has it all). An account starts up to 2 exports a minute (`slow_down`). Each export is a line in the game's history ("Exported everything about the game"), with who made it and from where.
+Everything about a game as one .zip, to keep, to move, or to run on your own server. Three ways in, one file: `export_game` answers `download_url`, a link your AI hands you that opens in your browser when you're signed in to Zaisma and for no one else (it doesn't expire); the game's dashboard has an Export everything button on its Details tab; and `npx @zaisma/cli export <slug>` saves it as a folder (The upload command, below). The key needs read access to the game, versions, stats, database, saves and purchases (`key_not_allowed` otherwise; a read key has it all). An account starts up to 2 exports a minute (`slow_down`). Each export is a line in the game's history ("Exported everything about the game"), with who made it and from where.
 
 In the .zip:
 
 - `README.txt`: what's where.
-- `game.json`: the game (as `GET /games/:slug` answers it), its `images` (each with `file_path`, or `null` when it hasn't passed review), its `shaders` (each with `file_path`, or `null` when it hasn't passed its check, and what every pass's channels read), `testers`, and `secrets`: their names and when each was set, never their values.
+- `game.json`: the game (as `GET /games/:slug` answers it), its `images` (each with `file_path`, or `null` when it hasn't passed review), its `shaders` (each with `file_path`, or `null` when it hasn't passed its check, and what every pass's channels read), its `clip` and `trailer` (each with `file_path`, or `null` when it hasn't passed review or plays on YouTube), `testers`, `game_invites`, and `secrets`: their names and when each was set, never their values.
 - `versions.json`: every version Zaisma keeps, with its patch notes, review status and findings, as `GET /games/:slug` answers them without the preview links; `folder_path` is where its files are, or `null` for a version that's still being scanned, held or rejected. Those carry no files, so nothing unscanned or held leaves through an export.
 - `versions/<version_id>/…`: each version's files, as they were uploaded.
 - `images/<kind>-<image_id>.png` (or `.jpg`, `.webp`): the cover, square cover and gallery pictures that passed review.
+- `trailer/trailer.mp4`: the uploaded trailer that passed review. A YouTube one is its `youtube_url` in `game.json`.
 - `clip/clip.mp4` and `clip/still.jpg`: the clip its links play and its still, when it has one.
 - `shaders/<screen>-<shader_id>.glsl`: each shader that passed its check, with its buffer passes beside it as `<screen>-<shader_id>.buffer-a.glsl` to `.buffer-d.glsl`.
 - `database.sql`: the game database as SQLite's SQL dump, the same text `export_database` answers part by part. `zaisma export` also makes it `database.sqlite`, the file the Node runner takes as `--database-file`.
-- `saves.jsonl`: every player's cloud save, one JSON object a line, as `get_save` answers it (`player_id`, `sha256`, `size_bytes`, `saved_at`, `changed_by_kind`, `save_copy_count`, `version_id`, `local_storage_items`, `indexeddb_databases`). Earlier copies of saves stay out.
+- `saves.jsonl`: every player's cloud save, one JSON object a line, as `get_save` answers it (`player_id`, `sha256`, `size_bytes`, `saved_at`, `changed_by_kind`, `save_copy_count`, `version_id`, `local_storage_items`, `indexeddb_databases`).
+- `kept-rooms.json`: the game's kept rooms, as `GET /games/:slug/kept-rooms` answers them, and `kept-rooms/<room_code>.json`, each one's world: `state` (what the game server last saved; what JSON can't hold is tagged `{"$stored": kind, …}`), `saved_at`, `version_id`, `name`, `labels`, `setup_data`, `is_listed`, `is_open`, `friend_joins_enabled`, `ends_at` and `kept_out` (the players kept out of it, by player ID). A world waiting to be erased is in it too. What Zaisma keeps about a room's players (their blocks, friendships and chat settings) isn't.
+- `items.json` and `purchases.jsonl`: the items and settings as `list_items` answers them, and every purchase and grant, one JSON object a line, as `list_purchases` answers it, newest first. `receipt` is `null` where it couldn't be signed as the export was made.
+- `feedback.jsonl` and `feedback/<feedback_id>/…`: every piece of player feedback Zaisma keeps (180 days), one JSON object a line, as `get_feedback` answers it, with `picture_path` beside each `picture_url`, and its pictures. Never who sent it.
+- `notices.json`: the updates and events the game sent its followers, never who got them. `room-messages.json`: the scheduled room messages, as `list_room_messages` answers them.
+- `logs.jsonl`: what the game server printed on Zaisma in the last 30 days, one JSON object a line, as `get_logs` answers it, newest log files first, up to 5,000 log files. `LOGS-CUT.txt` is there when there were more; `get_logs` reads those.
 - `stats.json`, `reports.json`, `history.json`: as `get_stats` (90 days), `get_reports` and `get_history` answer them.
 
-Account-wide things (webhooks, sign-in apps, API keys) aren't in it: they belong to the account, not the game. The files are stored as they are, not compressed, and zip64 records go in where a game needs them, so every unzip tool opens it.
+A file or world that couldn't be read is named in `MISSING.txt` instead of breaking the download.
+
+**Not in it:** files of versions, pictures and videos that haven't passed review; secrets' values; earlier copies of saves, and earlier points in time of the database and kept rooms; rooms that aren't kept, which end with their match; stats past 90 days and history past its newest events; and account-wide things (webhooks, sign-in apps, API keys, credit, pieces), which belong to the account, not the game. A banned developer still exports their games; a closed account's games can't be exported, so export them before closing it.
+
+The files are stored as they are, not compressed, and zip64 records go in where a game needs them, so every unzip tool opens it.
 
 ## Hosting and credit
 

@@ -2,22 +2,82 @@
 
 The cover guide, also at [zaisma.com/developers/covers](https://zaisma.com/developers/covers) with its pictures (`brand/cover-guide/`). Keep the two in step (`apps/site/src/cover-guide.ts`).
 
-Your cover is your game's card everywhere players browse, shown alone with no title over or under it. Covers and titles keep four lines anyone can check against the picture, and players report one that doesn't. Style is yours: this says what passes, what doesn't, and what the best covers do.
+Your cover is your game's card everywhere players browse, shown alone with no title over or under it. This guide is advice from what tends to work, none of it required: your cover's style, words and look are yours. The only rules for pictures and titles are the content rules and no fake rewards, at the end.
 
-## Sizes
+## Sizes, and where each shows
 
-Each picture's shape and size, set from where Zaisma draws it largest: the home's Your game card draws a cover over 1,000 px wide on a big screen, twice that on a sharp one.
+What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): every card draws the small one, read at a glance, and the big spaces draw the large one, with room for art. Without a small one, the large one is drawn everywhere. The page shows the same list, from `LISTING_MEDIA_GUIDE` in `packages/core/src/trailers.ts`.
 
-- **Cover:** landscape, 16:9 shows best; 2560 by 1440 px shows sharp on the largest screens, at least 1280 by 720 px.
-- **Square cover:** as wide as it is tall; 1024 by 1024 px shows sharp on the largest screens, at least 512 by 512 px.
-- **Gallery picture:** any picture of the game, landscape or portrait; 2560 by 1440 px shows sharp on the largest screens, at least 1280 by 720 px.
-- **Share picture:** landscape, as a chat unfolds a link; 1200 by 630 px shows sharp on the largest screens, at least 600 by 315 px.
+### Cover (large)
 
-PNG, JPEG or WebP, up to 10 MB. `preview_game_page`, and the dashboard's preview beside Images, show yours in place on a laptop and a phone before you send it.
+**Make it at** 2560 by 1440 px (16:9), at least 1280 by 720. Your game's card. The large one has room for art: it's what big cards draw.
+
+- **Home, the featured game:** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+- **Game page, first in the gallery (after a trailer):** 236 to 306 px on a phone, 790 to 960 px on a big screen.
+- **Home, This week's cards (when there's no small cover):** 136 to 196 px on a phone, 330 to 410 px on a big screen.
+- **Home and game page rows, Browse (when there's no small cover):** 108 to 314 px on a phone, 183 to 256 px on a big screen.
+
+### Cover (small, optional)
+
+**Make it at** 960 by 540 px (16:9, like the large one), at least 640 by 360. Read at a glance: every card draws it (no card is drawn wider than 960 device pixels), and the large cover keeps the big spaces, except a featured game on a screen that isn't sharp, which draws the small one too. Without one, the large cover is drawn on cards too.
+
+- **Home and game page rows, Browse:** 108 to 314 px on a phone, 183 to 256 px on a big screen.
+- **Home, This week's cards:** 136 to 196 px on a phone, 330 to 410 px on a big screen.
+
+### Square cover (large)
+
+**Make it at** 1024 by 1024 px, at least 512 by 512. Where games sit three across, and where a wide cover's name can't be read. Without one, your cover's middle shows.
+
+- **A player's games and the guide's games, three across:** about 80 to 130 px on a phone, about 100 to 160 px on a big screen.
+- **Small cards: search results, friends playing, a player's card:** 64 px on a phone, 64 px on a big screen.
+
+### Square cover (small, optional)
+
+**Make it at** 480 by 480 px, at least 256 by 256. Read at a glance at its smallest; drawn wherever the square is needed no wider than 480 device pixels, which is every square card today. Without one, the large square is drawn.
+
+- **Every square card above:** 64 to 130 px on a phone, 64 to 160 px on a big screen.
+
+### Gallery picture
+
+**Make it at** 2560 by 1440 px, at least 1280 by 720 (or 720 by 1280 upright). Any picture of the game, made or captured, with or without words. The game page's gallery shows each in turn by itself, and opens it large when pressed.
+
+- **Game page, the gallery's large space:** 236 to 306 px on a phone, 790 to 960 px on a big screen.
+- **Game page, the row under it:** 92 px on a phone, 139 to 156 px on a big screen.
+- **The light box, pressed:** the screen's width on a phone, up to 960 px on a big screen.
+- **Home, the featured game, after its cover and video:** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+
+### Trailer
+
+**Make it at** 1920 by 1080 px MP4 (H.264, sound welcome), up to 3 minutes and 95 MB; or a YouTube link. The video your game page opens with: it plays in the gallery's large space as the page opens, muted until the player turns the sound on, with a timeline, sound and full screen: your own video under Zaisma's controls, a YouTube one in YouTube's player with its own. Not the clip or the share picture.
+
+- **Game page, first in the gallery:** 236 to 306 px on a phone, 790 to 960 px on a big screen.
+- **The light box, pressed, with its sound:** the screen's width on a phone, up to 960 px on a big screen.
+- **Home, the featured game, muted (your own only):** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+
+### Clip
+
+**Make it at** 1200 by 630 px MP4 (H.264, no sound), up to 6 seconds. Up to 6 silent seconds that a shared link unfolds into, playing, in iMessage, Discord and Telegram, and the home's featured video when there's no trailer. It plays small: a few large subjects read, busy scenes don't. Make it loop: fade the join, or end where it starts.
+
+- **A shared link in a chat:** about 240 to 300 px on a phone, about 300 to 400 px on a big screen.
+- **Home, the featured game, when there's no trailer of your own:** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+
+### Share picture
+
+**Make it at** 1200 by 630 px, at least 600 by 315. The still picture a shared link unfolds into in chats, social sites and search results, in place of your cover. Not the clip (which moves) or the trailer.
+
+- **A shared link: chats, social sites, search results:** about 240 to 300 px on a phone, about 300 to 550 px on a big screen.
+
+### Background
+
+**Make it at** 3840 by 2160 px wide (1.3 to 2.4 times as wide as tall), and 1440 by 3120 for phones. Your game's world behind Zaisma's glass on its page, with no words. The glass runs across the middle, up to 1680 px wide.
+
+- **Game page, the whole screen behind the glass:** the whole screen (the phone background) on a phone, the whole screen on a big screen.
+
+Pictures are PNG, JPEG or WebP, up to 10 MB. `preview_game_page`, and the dashboard's preview beside Images, show yours in place on a laptop and a phone before you send it.
 
 ## Show your game well
 
-Whatever the game, from painted PC-scale art to a blocky battleground, great covers do the same five things:
+Whatever the game, from painted PC-scale art to a blocky battleground, great covers tend to do the same five things:
 
 1. One subject from the game, big.
 2. The game's name, big enough to read on a phone.
@@ -27,30 +87,32 @@ Whatever the game, from painted PC-scale art to a blocky battleground, great cov
 
 The page shows them with `emberfall-painted.webp` (painted like a PC store's art: one knight, big, and the name), `brick-brawl-blocky.webp` (a blocky battleground: its fighters, bright colors and a name that reads small), and Zaisma's demo games with real captures and their names: `good-four-in-a-row.webp` (a real board from the game) and `good-arena.webp` (the game's own arena). Browsers run games as big as PC games now, so aim for their art: a cover that would sit well on a PC store, not one made for a quick mobile game. Study these on their store pages: [Hades](https://store.steampowered.com/app/1145360/Hades/), [Hollow Knight](https://store.steampowered.com/app/367520/Hollow_Knight/), [Celeste](https://store.steampowered.com/app/504230/Celeste/), [Octopath Traveler](https://store.steampowered.com/app/921570/OCTOPATH_TRAVELER/), [Dead Cells](https://store.steampowered.com/app/588650/Dead_Cells/) and [Balatro](https://store.steampowered.com/app/2379780/Balatro/).
 
-## The four lines
+## What tends to read best
 
-The lines every cover, square cover and share picture keeps, the same for every game. No AI reads your pictures: they show once image matching has checked them for known abuse material (`add_image`, then `get_game`), and players report one that breaks a line, for a person at Zaisma to look at.
+A cover is seen small and fast, among many others, so the ones that stand out usually keep it simple. All of this is advice: a cover that does otherwise is still yours to use.
 
-1. **No text but the title.** The game's name, a subtitle and your studio's logo. No callouts ("NEW LEVELS!"), update banners, feature lists, counts ("100 STAGES"), prices or stats ("+1 JUMP / SEC"). Words that are part of the scene, like a sign on a building, are fine.
-2. **Nothing laid over the picture.** No buttons, menus, shop panels, reward rows, badges, stickers, or arrows and circles pointing at things.
-3. **No fake rewards.** Nothing promising free Robux, V-Bucks, gift cards or cash, on a cover, any other picture or in the title or description. A title or description with those words is refused when you send it (`fake_reward_words`); a picture with them goes by reports, and a person takes it down.
-
-## Busy and bright is fine
-
-Bright colors, busy art, shocked faces, piles of coins and an AI-made look are never against the lines (`coin-cascade-busy-fine.webp`: loud, and only the title, so it passes). The covers at the top show what tends to work better.
+- **Let the name do the talking.** The game's name, maybe a subtitle and your studio's logo usually read best. Callouts ("NEW LEVELS!"), update banners, feature lists, counts ("100 STAGES") and prices crowd the name at a card's size (`lava-leap-fine.webp` beside `lava-leap-extra-text.webp`); your short description and gallery have room for them.
+- **Leave the picture clear.** Buttons, shop panels, badges, stickers and arrows laid over the art tend to make a cover look like an ad rather than a game (`lava-leap-overlay.webp`).
+- **Busy and bright works too.** Bright colors, busy art, shocked faces, piles of coins and an AI-made look are all yours to choose (`coin-cascade-busy-fine.webp`: loud, with only the title).
 
 ## Your gallery
 
-Your game page's gallery is yours (`add_image` kind `gallery_picture`, up to 8): any picture of the game, made or captured, with or without words on it. Like every picture, it goes by reports: only safety and fake rewards take one down. Tag a capture of the game as it plays Screenshot (`is_screenshot` true), and players see the tag; a player can report a picture tagged Screenshot that isn't one, and an upheld report counts against your account's standing (`screenshot-fine.webp`: a capture, tagged Screenshot; `screenshot-not-fine.webp`: words and arrows over a capture, fine in the gallery without the tag).
+Your game page's gallery is yours (`add_image` kind `gallery_picture`, up to 8): any picture of the game, made or captured, with or without words on it. Tag a capture of the game as it plays Screenshot (`is_screenshot` true), and players see the tag (`screenshot-fine.webp`: a capture, tagged Screenshot; `screenshot-not-fine.webp`: words and arrows over a capture, a picture for the gallery without the tag).
 
 ## Backgrounds
 
-A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. It's separate from your cover and carries no title, logo or words: those go on the cover. Nothing is laid over it, like a button, badge or sticker. Words that are part of the scene, like a sign on a building, are fine. Compose it for the glass: on a wide screen the game page's glass runs across the middle, up to 1680 px wide, with your world round it and clear on both sides of big screens; on a phone the glass takes the whole width. Spread the interest wide and keep it calm where the glass's words sit. Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says what reads well under the glass, with live backgrounds whose sources are open to start from.
+A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. It's separate from your cover and carries no title, logo or words: those go on the cover. Words that are part of the scene, like a sign on a building, are fine. Compose it for the glass: on a wide screen the game page's glass runs across the middle, up to 1680 px wide, with your world round it and clear on both sides of big screens; on a phone the glass takes the whole width. Spread the interest wide and keep it calm where the glass's words sit. Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says what reads well under the glass, with live backgrounds whose sources are open to start from.
 
 ## Titles
 
-A title names the game. No tags: a bracketed tag like [UPDATE], an emoji, or NEW, UPDATE or FREE used as a tag. "+1 Speed Run", "Wrangler 2x" and "Free Fall" are names, so they're fine. No list of what the game is: "Car Mechanic Simulator" is a name, however long, and "Neon Rush: Racing Drift Car Driving Simulator" isn't; the description and genres say what it is, and search finds those too. No fake rewards (`fake_reward_words`, refused when sent). Patch notes are where you say what's new.
+A title that simply names the game tends to read best. Tags like [UPDATE] or NEW, and lists of what the game is ("Neon Rush: Racing Drift Car Driving Simulator"), take room the name needs; your short description and genres say what it is, search finds those too, and patch notes say what's new. "Car Mechanic Simulator" is a name, however long.
 
-## What happens
+## The rules
 
-Pictures show as soon as image matching has checked them, and new words at once. No AI judges them: players report a cover, picture or title that breaks a line, and a person at Zaisma decides. A new developer's game reaches Zaisma's lists only once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). A title or description promising a fake reward is refused when you send it (`fake_reward_words`, quoting the words). If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands.
+Pictures show as soon as image matching has checked them for known abuse material (`add_image`, then `get_game`), and new words at once. Nothing judges their style. What does apply to every picture, title and description:
+
+- **No fake rewards.** Nothing promising free Robux, V-Bucks, gift cards or cash. A title or description with those words is refused when you send it (`fake_reward_words`, quoting them); a picture with them is taken down when a player reports it and a person at Zaisma agrees.
+- **The content rules.** Covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting.
+- **Screenshot means a capture.** A picture tagged Screenshot that isn't one can be reported, and an upheld report counts against your account's standing.
+
+A new developer's game reaches Zaisma's lists once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands.

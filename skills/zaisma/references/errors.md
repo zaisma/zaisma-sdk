@@ -40,7 +40,10 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `bad_title` (HTTP 400): A game's, topic's or precedent's title is empty or too long. Fix: Give a title that isn't empty and fits the field's length, as the input schema says. https://zaisma.com/developers/errors/bad_title
 - `fake_reward_words` (HTTP 400): A game's title or description promises a fake reward: another platform's currency or something of real value, like free Robux, V-Bucks, gift cards or cash. Fix: Take those words out of the title or description. https://zaisma.com/developers/errors/fake_reward_words
 - `title_names_zaisma` (HTTP 400): A game's title holds the whole word Zaisma, which only Zaisma's own games can use. Fix: Give the game a title without the word Zaisma. https://zaisma.com/developers/errors/title_names_zaisma
-- `bad_description` (HTTP 400): The description isn't text of up to 500 characters. Fix: Give a description of up to 500 characters of plain text. https://zaisma.com/developers/errors/bad_description
+- `bad_description` (HTTP 400): The description (the game page's About) isn't text of up to 4,000 characters. Fix: Give a description of up to 4,000 characters, in Markdown if you like (headings, bold, lists, emoji). https://zaisma.com/developers/errors/bad_description
+- `bad_short_description` (HTTP 400): The short description isn't one line of up to 140 characters. Fix: Give one line of up to 140 characters saying what the game is at a glance, or null to show the About's first sentence. https://zaisma.com/developers/errors/bad_short_description
+- `bad_search_title` (HTTP 400): The search title isn't one line of up to 70 characters. Fix: Give one line of up to 70 characters, or null to use the game's title. https://zaisma.com/developers/errors/bad_search_title
+- `bad_search_description` (HTTP 400): The search description isn't one line of up to 160 characters. Fix: Give one line of up to 160 characters, or null to use the short description. https://zaisma.com/developers/errors/bad_search_description
 - `bad_visibility` (HTTP 400): visibility isn't draft, listed, unlisted or private. Fix: Give visibility as listed, unlisted, private or draft. https://zaisma.com/developers/errors/bad_visibility
 - `bad_devices` (HTTP 400): devices isn't a list of phone, tablet and computer. Fix: Give devices as a list from phone, tablet and computer. https://zaisma.com/developers/errors/bad_devices
 - `bad_genres` (HTTP 400): genres isn't a list of up to 3 of Zaisma's genres. Fix: Give genres as a list of up to 3 of the genres update_game's input schema lists. https://zaisma.com/developers/errors/bad_genres
@@ -119,6 +122,18 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `bad_clip_still` (HTTP 400): A clip comes with its still: its first frame, a PNG, JPEG or WebP the clip's size, up to 2 MB. Fix: Send the clip's first frame as still_base64, the same size as the clip; the upload command's clip makes it for you. https://zaisma.com/developers/errors/bad_clip_still
 - `clip_refused` (HTTP 422): The clip can't be used. Fix: Send a different clip. https://zaisma.com/developers/errors/clip_refused
 - `no_clip` (HTTP 404): The game has no clip. Fix: Call get_game to see the game's clip; add_clip sends one. https://zaisma.com/developers/errors/no_clip
+
+## Trailers
+
+- `not_a_trailer` (HTTP 415): A trailer is one MP4 file, not fragmented, with one H.264 picture track, sound or not. Fix: Save it as an H.264 MP4 with its index at the front (ffmpeg's -c:v libx264 -c:a aac -movflags +faststart) and send it again. https://zaisma.com/developers/errors/not_a_trailer
+- `trailer_too_long` (HTTP 400): A trailer runs at most 3 minutes. Fix: Cut it to at most 3 minutes (ffmpeg's -t 180) and send it again. https://zaisma.com/developers/errors/trailer_too_long
+- `trailer_too_big` (HTTP 413): A trailer file is at most 95 MB. Fix: Save it at about 4 megabits a second (ffmpeg's -b:v 4M) and send it again. https://zaisma.com/developers/errors/trailer_too_big
+- `bad_trailer_dimensions` (HTTP 400): A trailer is at least 1280 by 720 px and at most 3840 by 2160; 1920 by 1080 shows best. Fix: Scale it to 1920 by 1080 (ffmpeg's scale=1920:1080:force_original_aspect_ratio=decrease) and send it again. https://zaisma.com/developers/errors/bad_trailer_dimensions
+- `trailer_not_received` (HTTP 400): The trailer's bytes didn't match its Content-Length. Fix: Send it again, with Content-Length its exact size in bytes. https://zaisma.com/developers/errors/trailer_not_received
+- `trailer_refused` (HTTP 422): The trailer can't be used. Fix: Send a different trailer. https://zaisma.com/developers/errors/trailer_refused
+- `bad_youtube_url` (HTTP 400): youtube_url isn't a link to a YouTube video. Fix: Give the video's link, like https://www.youtube.com/watch?v=… or https://youtu.be/…. https://zaisma.com/developers/errors/bad_youtube_url
+- `no_youtube_video` (HTTP 404): YouTube has no public or unlisted video at that link. Fix: Check the link opens the video while signed out of YouTube, and send it again. https://zaisma.com/developers/errors/no_youtube_video
+- `no_trailer` (HTTP 404): The game has no trailer. Fix: Call get_game to see the game's trailer; set_trailer adds one. https://zaisma.com/developers/errors/no_trailer
 
 ## Uploading versions
 

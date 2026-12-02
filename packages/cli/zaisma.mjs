@@ -252,6 +252,17 @@ const COMMANDS = {
       still: { hasValue: true, placeholder: "<picture>", about: "The clip's first frame as a PNG, JPEG or WebP the clip's size, when there's no Chrome here to take it" },
     },
   },
+  trailer: {
+    about:
+      "Send a game's trailer: the video its page opens with, first in its gallery, playing muted until a tap turns its sound on. An MP4 (H.264, with or without sound), 1920 by 1080 shows best, up to 3 minutes and 95 MB; " +
+      "--youtube sends a YouTube video instead, which plays the same way",
+    arguments: [{ name: "file", isOptional: true }],
+    flags: {
+      game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game it's for" },
+      youtube: { hasValue: true, placeholder: "<link>", about: "A YouTube video's link, in place of a file" },
+    },
+  },
+  "trailer remove": { about: "Remove a game's trailer: its gallery opens on its cover again", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "clip remove": { about: "Remove a game's clip: its links go back to the share picture or cover", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   versions: { about: "List a game's versions and preview links", arguments: [{ name: "slug" }], flags: {} },
   publish: {
@@ -469,7 +480,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { pieces: ["add", "update", "remove", "newer", "check", "publish", "search", "get"], clip: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { pieces: ["add", "update", "remove", "newer", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -1022,6 +1033,27 @@ async function drawInChrome(chromePath, manifest, textures, screen) {
     clearTimeout(timer);
     await chrome.close();
   }
+}
+
+/** zaisma trailer <file.mp4> --game <slug>, zaisma trailer --youtube <link> --game <slug>, and zaisma trailer remove --game <slug>. */
+async function trailer(command, values, flags) {
+  if (command === "trailer remove") {
+    const answer = await api("DELETE", `/games/${flags.game}/trailer`);
+    if (isJson) return printAnswer(answer);
+    console.log(`Removed ${flags.game}'s trailer: its gallery opens on its cover again.\nPASS`);
+    return EXIT_CODES.done;
+  }
+  if (Boolean(values.file) === Boolean(flags.youtube)) refuse("missing_field", { message: values.file ? "Give a file or --youtube, not both." : "Give the trailer's MP4 file, or --youtube <link>.", field: "file", fix: "Like: npx @zaisma/cli trailer trailer.mp4 --game <slug>, or npx @zaisma/cli trailer --youtube https://youtu.be/… --game <slug>" });
+  let answer;
+  if (flags.youtube) {
+    answer = await api("PUT", `/games/${flags.game}/trailer`, { youtube_url: flags.youtube });
+  } else {
+    const trailerBytes = await readFile(values.file).catch(() => refuse("not_a_file", { message: `${values.file} can't be read.`, field: "file", fix: "Give the trailer's MP4 file." }));
+    answer = await api("PUT", `/games/${flags.game}/trailer/file`, new Uint8Array(trailerBytes));
+  }
+  if (isJson) return printAnswer(answer);
+  console.log(`${answer.review_message}\n${answer.trailer.review_status === "approved" ? "PASS" : "WAITING"}`);
+  return EXIT_CODES.done;
 }
 
 /** zaisma clip <file> --game <slug> [--still <picture>], and zaisma clip remove --game <slug>. */
@@ -2429,6 +2461,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
   }
   if (command === "check") return checkFolder(values, flags);
   if (command === "clip" || command === "clip remove") return clip(command, values, flags);
+  if (command === "trailer" || command === "trailer remove") return trailer(command, values, flags);
   if (command === "play-locally") return playLocally(values, flags);
   if (command === "export") return exportGame(values, flags);
   if (command === "upload") {

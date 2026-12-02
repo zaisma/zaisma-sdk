@@ -75859,7 +75859,7 @@ function benchGame(input) {
     deleted_account_erase_enabled: 0,
     friend_joins_enabled: 1,
     performance_measuring_enabled: 0,
-    microphone_enabled: 1,
+    microphone_enabled: input.microphoneEnabled ? 1 : 0,
     monthly_budget_cents: null,
     second_free_allowance_month_start_date: null,
     quick_joined_at_ms: null,

@@ -6616,12 +6616,14 @@ var ADMIN_ERROR_CODES = {
   // Founder links
   no_founder_link: { httpStatus: 404, meaning: "There's no founder link with that ID.", messageForPeople: "There's no such founder link." },
   founder_link_not_waiting: { httpStatus: 409, meaning: "The founder link was used or taken back already, so it can't be taken back.", messageForPeople: "That link was used or taken back already." },
-  founder_places_full: { httpStatus: 409, meaning: "Every founder place is taken by a link waiting or used; taking back a waiting link frees one.", messageForPeople: "Every founder place is taken." },
+  founder_places_full: { httpStatus: 409, meaning: "Every founder place is taken, or as many links wait as can; taking back a waiting link makes room while places are left.", messageForPeople: "Every founder place is taken." },
   founder_offer_closed: { httpStatus: 409, meaning: "Zaisma lists enough games that the founder offer is closed: no new founder links.", messageForPeople: "The founder offer is closed." },
   bad_developer_name: { httpStatus: 400, meaning: "developer_name isn't 1 to 60 characters on one line.", messageForPeople: "A developer's name is 1 to 60 characters." },
   bad_founder_link_status: { httpStatus: 400, meaning: "founder_link_status isn't waiting, used, revoked or all.", messageForPeople: "Pick waiting, used, revoked or all." },
   // The outreach desk
   no_outreach_account: { httpStatus: 404, meaning: "There's no account with that username.", messageForPeople: "There's no account with that username." },
+  no_outreach_person: { httpStatus: 404, meaning: "Nobody on the outreach desk has that handle.", messageForPeople: "Nobody on the desk has that handle." },
+  outreach_web_address: { httpStatus: 400, meaning: "A draft holds a web address; its only one is {founder_link}.", messageForPeople: "A draft can't hold a web address." },
   outreach_desk_full: { httpStatus: 409, meaning: "The outreach desk holds as many people as it can.", messageForPeople: "The desk is full." },
   bad_x_handle: { httpStatus: 400, meaning: "x_handle isn't 1 to 15 letters, digits or underscores, without @.", messageForPeople: "An X handle is 1 to 15 letters, digits or underscores." },
   bad_x_user_id: { httpStatus: 400, meaning: "x_user_id isn't X's number for the account, in digits.", messageForPeople: "An X user ID is digits." },
@@ -8191,8 +8193,10 @@ var MAXIMUM_OTHER_PLAYER_COUNT = 100;
 var CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 var FOUNDER_LINK_LIMITS = {
   maximumDeveloperNameCharacterCount: 60,
-  /** Founding developers there can ever be: links waiting and used count; a taken back one frees its place (Julius, Nov 30, 2026). */
+  /** Founding developers there can ever be: the first accounts to use a link. A link waiting holds no place (Julius, Dec 2, 2026). */
   maximumFounderCount: 20,
+  /** Links out and not used yet: more than the places, so a slow reader never holds one up. */
+  maximumWaitingLinkCount: 60,
   /** The offer closes once Zaisma lists this many games, places left or not: its own lists give reach from then on (Julius, Nov 30, 2026). */
   closingListedGameCount: 100,
   /** The admin's list, newest first. */
@@ -8219,7 +8223,7 @@ async function createFounderLink(database, given, nowMs = Date.now()) {
       revoked_at_ms: null
     };
     try {
-      const inserted = await database.prepare("INSERT INTO founder_links (id, founder_link_code, founder_link_code_sha256, developer_name, created_at_ms, created_by) SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM founder_links WHERE revoked_at_ms IS NULL) < ?").bind(link.id, link.founder_link_code, link.founder_link_code_sha256, link.developer_name, link.created_at_ms, link.created_by, FOUNDER_LINK_LIMITS.maximumFounderCount).run();
+      const inserted = await database.prepare("INSERT INTO founder_links (id, founder_link_code, founder_link_code_sha256, developer_name, created_at_ms, created_by) SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM founder_links WHERE used_at_ms IS NOT NULL) < ? AND (SELECT COUNT(*) FROM founder_links WHERE used_at_ms IS NULL AND revoked_at_ms IS NULL) < ?").bind(link.id, link.founder_link_code, link.founder_link_code_sha256, link.developer_name, link.created_at_ms, link.created_by, FOUNDER_LINK_LIMITS.maximumFounderCount, FOUNDER_LINK_LIMITS.maximumWaitingLinkCount).run();
       return inserted.meta.changes ? link : null;
     } catch (error) {
       if (attemptIndex >= 2 || !String(error).includes("UNIQUE")) throw error;
@@ -8284,6 +8288,19 @@ function personalProblem(personalText) {
   if (!personalText.trim()) return "The personal part is empty.";
   return /[{}]/.test(personalText) ? "It can't hold { or }: the pitch holds the places." : rivalProblem(personalText);
 }
+function aiWordsProblem(writtenText) {
+  const plain2 = writtenText.normalize("NFKC").replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, "").replace(/\{founder_link\}/g, " ");
+  return new RegExp(":\\/\\/|\\bwww\\.|[\\p{L}\\p{N}-]+\\.\\p{L}{2,}", "iu").test(plain2) ? "It holds a web address: an AI's draft has none but {founder_link}." : null;
+}
+function isChangedByAi(person2, pitch, isPitchByAi2) {
+  if (person2.sent_at_ms !== null) return false;
+  const openedAtMs = person2.opened_at_ms ?? 0;
+  return (person2.ai_changed_at_ms ?? 0) > openedAtMs || person2.own_message_text === null && isPitchByAi2 && pitch !== null && pitch.created_at_ms > openedAtMs;
+}
+async function setOutreachIdentity(database, xHandle, given, nowMs = Date.now()) {
+  const row4 = await database.prepare("UPDATE outreach_people SET x_user_id = COALESCE(?, x_user_id), founder_link_id = COALESCE(?, founder_link_id), account_id = COALESCE(?, account_id), adult_evidence = COALESCE(?, adult_evidence), updated_at_ms = ? WHERE x_handle = ? RETURNING id").bind(given.xUserId, given.founderLinkId, given.accountId, given.adultEvidence, nowMs, xHandle).first();
+  return row4?.id ?? null;
+}
 async function currentPitch(database) {
   return database.prepare("SELECT * FROM outreach_pitches ORDER BY created_at_ms DESC, rowid DESC LIMIT 1").first();
 }
@@ -8335,13 +8352,12 @@ function filledMessage(person2, pitch, siteOrigin) {
 async function draftOutreachPerson(database, given, nowMs = Date.now()) {
   const id = newId("outreach_person");
   const row4 = await database.prepare(
-    `INSERT INTO outreach_people (id, developer_name, x_handle, x_user_id, game_title, why_invited, maker_kind, is_watched, send_order_index, greeting_name, personal_text, own_message_text, founder_link_id, account_id, adult_evidence, created_at_ms, updated_at_ms)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16 WHERE (SELECT COUNT(*) FROM outreach_people) < ?17 OR EXISTS (SELECT 1 FROM outreach_people WHERE x_handle = ?3)
-       ON CONFLICT (x_handle) DO UPDATE SET developer_name = excluded.developer_name, x_user_id = COALESCE(excluded.x_user_id, x_user_id), game_title = excluded.game_title, why_invited = excluded.why_invited, maker_kind = excluded.maker_kind,
-         is_watched = excluded.is_watched, send_order_index = excluded.send_order_index, greeting_name = excluded.greeting_name, personal_text = excluded.personal_text, own_message_text = excluded.own_message_text,
-         founder_link_id = COALESCE(excluded.founder_link_id, founder_link_id), account_id = COALESCE(excluded.account_id, account_id), adult_evidence = COALESCE(excluded.adult_evidence, adult_evidence), updated_at_ms = excluded.updated_at_ms
+    `INSERT INTO outreach_people (id, developer_name, x_handle, game_title, why_invited, maker_kind, is_watched, send_order_index, greeting_name, personal_text, own_message_text, created_at_ms, updated_at_ms, ai_changed_at_ms)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?12 WHERE (SELECT COUNT(*) FROM outreach_people) < ?13 OR EXISTS (SELECT 1 FROM outreach_people WHERE x_handle = ?3)
+       ON CONFLICT (x_handle) DO UPDATE SET developer_name = excluded.developer_name, game_title = excluded.game_title, why_invited = excluded.why_invited, maker_kind = excluded.maker_kind, is_watched = excluded.is_watched,
+         send_order_index = excluded.send_order_index, greeting_name = excluded.greeting_name, personal_text = excluded.personal_text, own_message_text = excluded.own_message_text, updated_at_ms = excluded.updated_at_ms, ai_changed_at_ms = excluded.ai_changed_at_ms
        RETURNING id`
-  ).bind(id, given.developerName, given.xHandle, given.xUserId, given.gameTitle, given.whyInvited, given.makerKind, given.isWatched ? 1 : 0, given.sendOrderIndex, given.greetingName, given.personalText, given.ownMessageText, given.founderLinkId, given.accountId, given.adultEvidence, nowMs, OUTREACH_LIMITS.maximumPersonCount).first();
+  ).bind(id, given.developerName, given.xHandle, given.gameTitle, given.whyInvited, given.makerKind, given.isWatched ? 1 : 0, given.sendOrderIndex, given.greetingName, given.personalText, given.ownMessageText, nowMs, OUTREACH_LIMITS.maximumPersonCount).first();
   return row4?.id ?? null;
 }
 async function markOutreachPerson(database, id, given, nowMs = Date.now()) {
@@ -64151,7 +64167,7 @@ var ZAISMA_ACCOUNT_CHANGED = object({
 var FOUNDER_LINK = object({
   id: idOf("founder_link"),
   founder_link_url: text2("The link to send the developer: zaisma.com/founder/ and its 8-character code."),
-  developer_name: text2("The developer's name, as the link's page shows it reserved for them."),
+  developer_name: text2("The developer's name, as the link's page shows it."),
   founder_link_status: choice({ waiting: "works until it's used or taken back", used: "an account used it, and is a founding developer", revoked: "taken back before anyone used it" }),
   used_by_username: nullable(text2("The founding developer's username once used; null before.")),
   used_by_player_id: nullable(idOf("player")),
@@ -64179,6 +64195,7 @@ var OUTREACH_PERSON = object({
   sent_pitch_id: nullable(idOf("outreach_pitch", "The pitch it was sent with; null for a message of their own or none sent.")),
   founder_link_id: nullable(idOf("founder_link")),
   adult_evidence: nullable(text2("What shows they're 18 or over; null when nothing does, and the message can't be opened.")),
+  is_changed_by_ai: yes("Whether the AI changed what they'd be sent since the admin last opened it."),
   is_game_played: yes("Whether the admin played their game."),
   invite_status: choice({ drafted: "not sent", sent: "sent, no answer yet", answered: "they answered", stuck: "marked stuck", declined: "they said no" }),
   is_stuck: yes("Marked stuck, or took their link over a week ago with no live game."),
@@ -64219,7 +64236,7 @@ var OUTREACH_DESK = object({
   last_week: OUTREACH_READING,
   developer_page_visits: list2(object({ arrival_source: text2(), visit_count: countOf() }), "Visits to the developer pages in the last 7 days."),
   marks: list2(object({ by_date: text2("Empty for the direction, which has no day."), mark: text2(), now: text2(), is_met: yes() })),
-  taken_founder_place_count: countOf()
+  taken_founder_place_count: countOf("Founder places accounts have taken, of 20; a waiting link holds none.")
 });
 var OUTREACH_PERSON_CHANGED = object({ person: OUTREACH_PERSON, next_steps: NEXT });
 var ADMIN_WHATS_ON_ENTRY = object({
@@ -71567,6 +71584,9 @@ async function adminNcmecAction(env2, path, actor) {
   return null;
 }
 
+// apps/site/src/access.ts
+var isPersonAdmin = (actor) => !actor.startsWith("service token") && actor !== "access-user";
+
 // apps/site/src/admin-outreach.ts
 var DAY_MS19 = 864e5;
 var dateOf2 = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -71584,9 +71604,10 @@ async function outreachDesk(env2, nowMs = Date.now()) {
     arrivalCounts(env2, { dayCount: 7, pageNames: DEVELOPER_PAGE_NAMES }),
     listFounderLinks(env2.DB)
   ]);
-  return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.revoked_at_ms === null).length };
+  return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length };
 }
 var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS19;
+var isPitchByAi = (pitch) => pitch !== null && !isPersonAdmin(pitch.created_by);
 var PITCH_PATH = "/admin/outreach/pitch";
 var personPath = (person2) => `/admin/outreach/${person2.id}`;
 function outreachMarks(desk) {
@@ -71673,6 +71694,7 @@ var outreachPersonAnswer = (person2, pitch) => ({
   sent_pitch_id: person2.sent_pitch_id,
   founder_link_id: person2.founder_link_id,
   adult_evidence: person2.adult_evidence,
+  is_changed_by_ai: isChangedByAi(person2, pitch, isPitchByAi(pitch)),
   is_game_played: person2.is_game_played === 1,
   invite_status: person2.invite_status,
   is_stuck: isStuck(person2, Date.now()),
@@ -74641,6 +74663,7 @@ async function pieceReports(env2) {
 var DAY_MS20 = 864e5;
 var read2 = { readOnlyHint: true, openWorldHint: false };
 var change = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+var draft = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 var object3 = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 var idInput2 = (kind, description) => ({ type: "string", pattern: `^${kind}_[a-z0-9]+$`, description, examples: [`${kind}_8f3k2m9q1x7c4v6b0n5z`] });
 var reportGroupId = idInput2("report", "A report group's ID from list_report_groups: its first report's.");
@@ -75822,11 +75845,11 @@ Not: { "ends_at": 1792012345678 } (an ISO time, at most ` + MAXIMUM_ENTRY_DURATI
     name: "create_founder_link",
     reaches: "zaisma_settings",
     title: "Make a founder link",
-    description: 'Make a personal founder link for one invited developer: zaisma.com/founder/<code>, with their name. Its page reads "Founding developer", "Reserved for [developer_name]. One of ' + FOUNDER_LINK_LIMITS.maximumFounderCount + ` places.", what the title carries (promotion on Zaisma's socials, features on its home and lists, the founder badge) and nothing else about them. There are ` + FOUNDER_LINK_LIMITS.maximumFounderCount + " places in all: a waiting or used link holds one, and a taken back one frees it. The offer closes once Zaisma lists " + FOUNDER_LINK_LIMITS.closingListedGameCount + ` games. Signed out, it makes an account in one step (birthday, username, password, the terms); signed in, one press takes it. The account becomes a founding developer and lands in the dashboard. It works once, for one account, until it's used or taken back. Ask the admin first.
+    description: 'Make a personal founder link for one invited developer: zaisma.com/founder/<code>, with their name. Its page reads "Founding developer", "For [developer_name]. ' + FOUNDER_LINK_LIMITS.maximumFounderCount + ` places, [places left] left.", what the title carries (promotion on Zaisma's socials, features on its home and lists, the founder badge) and nothing else about them. There are ` + FOUNDER_LINK_LIMITS.maximumFounderCount + " places in all, for the first accounts to use a link: a waiting link holds none, up to " + FOUNDER_LINK_LIMITS.maximumWaitingLinkCount + " can wait at once, and once the places are gone a waiting link leads to an ordinary account. The offer closes once Zaisma lists " + FOUNDER_LINK_LIMITS.closingListedGameCount + ` games. Signed out, it makes an account in one step (birthday, username, password, the terms); signed in, one press takes it. The account becomes a founding developer and lands in the dashboard. It works once, for one account, until it's used or taken back. Ask the admin first.
 Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the page shows: no email or link)`,
     inputSchema: object3(
       {
-        developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name, as the page shows it reserved for them, like Emma Walker.", examples: ["Emma Walker"] }
+        developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name, as the page shows it, like Emma Walker.", examples: ["Emma Walker"] }
       },
       ["developer_name"]
     ),
@@ -75837,7 +75860,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
       const gameCount = await listedGameCount(env2.DB);
       if (gameCount >= FOUNDER_LINK_LIMITS.closingListedGameCount) throw new ApiError("founder_offer_closed", { message: `Zaisma lists ${gameCount} games, past the ${FOUNDER_LINK_LIMITS.closingListedGameCount} at which the founder offer closes.`, field: null, fix: "No new founder links: invite developers with a plain sign-up link. Links already made still work." });
       const made = await createFounderLink(env2.DB, { developerName, createdBy: actor });
-      if (!made) throw new ApiError("founder_places_full", { message: `Every one of the ${FOUNDER_LINK_LIMITS.maximumFounderCount} founder places is taken by a link waiting or used.`, field: null, fix: "revoke_founder_link takes back a waiting link nobody used, which frees its place; list_founder_links shows them." });
+      if (!made) throw new ApiError("founder_places_full", { message: `Every one of the ${FOUNDER_LINK_LIMITS.maximumFounderCount} founder places is taken, or ${FOUNDER_LINK_LIMITS.maximumWaitingLinkCount} links wait already.`, field: null, fix: "revoke_founder_link takes back a waiting link nobody used, which makes room for another while places are left; list_founder_links shows them." });
       await audit(env2.DB, null, "founder-link-made", `${made.id} for ${made.developer_name}`, actor);
       return { founder_link: founderLinkAnswer(env2, { ...made, used_by_username: null, used_by_player_id: null }), next_steps: [{ tool: "list_founder_links", arguments: {}, after_sec: null, reason: "Every founder link, and the founding developers who used theirs." }] };
     }
@@ -75882,13 +75905,13 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     name: "set_outreach_pitch",
     reaches: "zaisma_settings",
     title: "Change the shared pitch",
-    description: "Change the pitch every message not sent yet shares. It says no cut or our cut is 0%, names no rival, and holds {personal} once where each developer's own part goes and {founder_link} once where their link goes; {name} and {game} are filled in too. Messages already sent stay as sent, and the older wording is kept to compare. Ask the admin first.",
+    description: "Change the pitch every message not sent yet shares. It says no cut or our cut is 0%, names no rival, and holds {personal} once where each developer's own part goes and {founder_link} once where their link goes; {name} and {game} are filled in too. Messages already sent stay as sent, and the older wording is kept to compare. It runs at once: the desk marks every message it changed, and the admin reads each before sending. It holds no web address but {founder_link}.",
     inputSchema: object3({ pitch_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "The pitch, with its places." } }, ["pitch_text"]),
     outputSchema: OUTREACH_PITCH_CHANGED,
-    annotations: change,
+    annotations: draft,
     run: async (toolArguments, { env: env2, actor }) => {
       const pitchText = String(toolArguments.pitch_text).trim();
-      const problem = pitchProblem(pitchText);
+      const problem = pitchProblem(pitchText) ?? aiWordsProblem(pitchText);
       if (problem) throw new ApiError("bad_pitch_text", { message: problem, field: "pitch_text", fix: "Change the pitch and ask again." });
       const pitch = await setPitch(env2.DB, pitchText, actor);
       await audit(env2.DB, null, "outreach-pitch-set", pitch.id, actor);
@@ -75896,15 +75919,44 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     }
   },
   {
+    name: "set_outreach_identity",
+    reaches: "any_account",
+    title: "Set who an invite goes to",
+    description: "For one person on the outreach desk, by x_handle: X's number for them, their founder link, their Zaisma account and what shows they're 18 or over. What's left out keeps what it had. Ask the admin first.",
+    inputSchema: object3(
+      {
+        x_handle: { type: "string", pattern: "^[A-Za-z0-9_]{1,15}$", maxLength: 15, description: "Their handle on X, as the desk has it.", examples: ["emmawalker"] },
+        x_user_id: { type: "string", pattern: "^[0-9]{1,20}$", maxLength: 20, description: "X's number for them, so the message opens filled in. Left out, their profile opens and the message is copied.", examples: ["1234567890"] },
+        founder_link_id: idInput2("founder_link", "Their founder link's ID from list_founder_links, once made."),
+        username: { type: "string", minLength: 1, maxLength: 40, description: "Their Zaisma username, for a maker who joined without a founder link." },
+        adult_evidence: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "What shows they're 18 or over. Never guessed: left out when nothing does, and the message can't be opened.", examples: ["On X since 2010, runs a company"] }
+      },
+      ["x_handle"]
+    ),
+    outputSchema: OUTREACH_PERSON_CHANGED,
+    annotations: change,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const optional = (name) => toolArguments[name] === void 0 ? null : String(toolArguments[name]);
+      const founderLinkId = optional("founder_link_id");
+      if (founderLinkId && !await founderLinkById(env2.DB, founderLinkId)) throw new ApiError("no_founder_link", { message: `There's no founder link with the ID ${founderLinkId}.`, field: "founder_link_id", fix: "list_founder_links lists them with their IDs." });
+      const username = optional("username");
+      const account = username ? await env2.DB.prepare("SELECT id, age_band FROM accounts WHERE username = ?").bind(username).first() : null;
+      if (username && !account) throw new ApiError("no_outreach_account", { message: `There's no account named ${username}.`, field: "username", fix: "Check the username on their profile." });
+      const id = await setOutreachIdentity(env2.DB, String(toolArguments.x_handle), { xUserId: optional("x_user_id"), founderLinkId, accountId: account?.id ?? null, adultEvidence: optional("adult_evidence") });
+      if (!id) throw new ApiError("no_outreach_person", { message: `Nobody on the desk has the handle ${String(toolArguments.x_handle)}.`, field: "x_handle", fix: "list_outreach lists everyone; draft_outreach_person adds them." });
+      await audit(env2.DB, null, "outreach-identity-set", id, actor);
+      return { person: outreachPersonAnswer(await outreachPersonById(env2.DB, id), await currentPitch(env2.DB)), next_steps: [{ tool: "list_outreach", arguments: {}, after_sec: null, reason: "The whole desk, and what each invite still needs." }] };
+    }
+  },
+  {
     name: "draft_outreach_person",
     reaches: "any_account",
     title: "Draft an invite on the outreach desk",
-    description: "Put one developer on the outreach desk with the personal part written for them, or change the draft of the one with that x_handle; what the admin marked (sent, answered, played, notes) stays, and so does a message already sent: later wording goes to people not sent to yet. The admin reads the whole message, the shared pitch with this part in it, and sends it on X. The personal part names no rival and holds no { or }. own_message_text replaces the pitch for one person whose message has to differ, and left out, they get the pitch. Fields left out of a change keep what they had only for x_user_id, founder_link_id, username and adult_evidence. Ask the admin first.",
+    description: "Put one developer on the outreach desk with the personal part written for them, or change the draft of the one with that x_handle; what the admin marked (sent, answered, played, notes) stays, and so does a message already sent: later wording goes to people not sent to yet. The admin reads the whole message, the shared pitch with this part in it, and sends it on X. The personal part names no rival and holds no { or }. own_message_text replaces the pitch for one person whose message has to differ, and left out, they get the pitch. It runs at once: the desk marks what changed, and the admin reads it before sending. It holds no web address but {founder_link}. set_outreach_identity says who they are on X, their link and their age.",
     inputSchema: object3(
       {
         developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name.", examples: ["Emma Walker"] },
         x_handle: { type: "string", pattern: "^[A-Za-z0-9_]{1,15}$", maxLength: 15, description: "Their handle on X, without @.", examples: ["emmawalker"] },
-        x_user_id: { type: "string", pattern: "^[0-9]{1,20}$", maxLength: 20, description: "X's number for them, so the message opens filled in. Left out, their profile opens and the message is copied.", examples: ["1234567890"] },
         game_title: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "The game the invite is about.", examples: ["Tiny Farm"] },
         why_invited: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "Why this game was picked.", examples: ["Most polished of its jam, and multiplayer"] },
         maker_kind: { enum: [...MAKER_KINDS], description: "first_time_ai_maker, experienced_developer or demo_maker." },
@@ -75912,15 +75964,12 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         send_order_index: { type: "integer", minimum: 0, maximum: 999, description: "Where they come in the order to send, from 0.", examples: [0] },
         greeting_name: { type: "string", minLength: 0, maxLength: OUTREACH_LIMITS.maximumGreetingNameCharacterCount, description: "What the greeting calls them; empty for none.", examples: ["Emma"] },
         personal_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumPersonalCharacterCount, description: "The part written for them alone: what the admin liked in their game." },
-        own_message_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "A whole message for them, with {founder_link} once and no cut or our cut is 0% in it." },
-        founder_link_id: idInput2("founder_link", "Their founder link's ID from list_founder_links, once made."),
-        username: { type: "string", minLength: 1, maxLength: 40, description: "Their Zaisma username, for a maker who joined without a founder link." },
-        adult_evidence: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "What shows they're 18 or over. Never guessed: left out when nothing does, and the message can't be opened.", examples: ["On X since 2010, runs a company"] }
+        own_message_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "A whole message for them, with {founder_link} once and no cut or our cut is 0% in it." }
       },
       ["developer_name", "x_handle", "game_title", "why_invited", "maker_kind", "is_watched", "send_order_index", "greeting_name", "personal_text"]
     ),
     outputSchema: OUTREACH_PERSON_CHANGED,
-    annotations: change,
+    annotations: draft,
     run: async (toolArguments, { env: env2, actor }) => {
       const optional = (name) => toolArguments[name] === void 0 ? null : String(toolArguments[name]);
       const personalText = String(toolArguments.personal_text).trim();
@@ -75929,15 +75978,11 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
       const ownMessageText = optional("own_message_text")?.trim() ?? null;
       const wrongMessage = ownMessageText === null ? null : messageProblem(ownMessageText);
       if (wrongMessage) throw new ApiError("bad_own_message_text", { message: wrongMessage, field: "own_message_text", fix: "Change the message and ask again." });
-      const founderLinkId = optional("founder_link_id");
-      if (founderLinkId && !await founderLinkById(env2.DB, founderLinkId)) throw new ApiError("no_founder_link", { message: `There's no founder link with the ID ${founderLinkId}.`, field: "founder_link_id", fix: "list_founder_links lists them with their IDs." });
-      const username = optional("username");
-      const account = username ? await env2.DB.prepare("SELECT id, age_band FROM accounts WHERE username = ?").bind(username).first() : null;
-      if (username && !account) throw new ApiError("no_outreach_account", { message: `There's no account named ${username}.`, field: "username", fix: "Check the username on their profile." });
+      const addressed = [["developer_name", toolArguments.developer_name], ["game_title", toolArguments.game_title], ["greeting_name", toolArguments.greeting_name], ["personal_text", personalText], ["own_message_text", ownMessageText ?? ""]].find(([, writtenText]) => aiWordsProblem(String(writtenText)));
+      if (addressed) throw new ApiError("outreach_web_address", { message: aiWordsProblem(String(addressed[1])), field: String(addressed[0]), fix: "Take the address out." });
       const id = await draftOutreachPerson(env2.DB, {
         developerName: oneLine(toolArguments.developer_name, "developer_name", "bad_developer_name"),
         xHandle: String(toolArguments.x_handle),
-        xUserId: optional("x_user_id"),
         gameTitle: oneLine(toolArguments.game_title, "game_title", "bad_game_title"),
         whyInvited: oneLine(toolArguments.why_invited, "why_invited", "bad_why_invited"),
         makerKind: toolArguments.maker_kind,
@@ -75945,10 +75990,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         sendOrderIndex: Number(toolArguments.send_order_index),
         greetingName: String(toolArguments.greeting_name).replace(/[\u0000-\u001f\u007f]+/g, " ").trim(),
         personalText,
-        ownMessageText,
-        founderLinkId,
-        accountId: account?.id ?? null,
-        adultEvidence: optional("adult_evidence")
+        ownMessageText
       });
       if (!id) throw new ApiError("outreach_desk_full", { message: `The desk holds ${OUTREACH_LIMITS.maximumPersonCount} people, as many as it can.`, field: null, fix: "The admin takes people off it on /admin/outreach." });
       await audit(env2.DB, null, "outreach-drafted", id, actor);

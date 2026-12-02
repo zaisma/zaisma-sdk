@@ -694,13 +694,16 @@ declare namespace Zaisma {
 
   /**
    * The game view ({@link Page.setGameView}): while a game plays it gets every input, as an app or a console game would. The browser keeps only the
-   * player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture). The game's screen_orientation holds a phone
+   * player's ways out (Zaisma's guide key: holding Esc for half a second, or the key the player picked; closing the tab; the phone's own home gesture).
+   * The guide's key is Zaisma's alone: Zaisma catches it before the game's own code, and no game can turn it off. A tap of Esc still reaches the game
+   * (its pause menu); a game that uses a long hold of Esc loses that gesture. The game's screen_orientation holds a phone
    * to it where the phone allows, and turns off with "either".
    */
   interface GameView {
     /**
      * Play takes the whole screen on phones, tablets and Xbox, and on computers in Chrome and Edge, where the keyboard is held for the game too (Esc and
-     * the browser's shortcuts reach it; holding Esc leaves full screen). Safari and Firefox on computers fill the window; an iPhone has no full screen.
+     * the browser's shortcuts reach it; holding Esc opens Zaisma's guide, and held on for about two seconds the browser leaves full screen). Safari,
+     * Firefox and the installed web app on computers fill the window; an iPhone has no full screen.
      * false leaves it, now and on Play. Default true.
      */
     fullScreenEnabled: boolean;
@@ -720,7 +723,7 @@ declare namespace Zaisma {
     browserShortcutsEnabled: boolean;
     /** Pictures and links drag out of the game, and a file dropped on it opens in its place. A game's own draggable elements and drops always work. Default false. */
     dragEnabled: boolean;
-    /** Tab moves between the game's buttons and fields (and out of the game at the end), with focus rings, as on a web page. Shift Tab always reaches Zaisma. Default false. */
+    /** Tab moves between the game's buttons and fields (and out of the game at the end), with focus rings, as on a web page. Default false. */
     keyboardFocusEnabled: boolean;
     /** F8 marks a moment for the player's feedback: its picture and time, with Marked from Zaisma's corner, and nothing opens. false gives F8 to the game; holding the Z on a touch screen still marks. Default true. */
     markMomentEnabled: boolean;

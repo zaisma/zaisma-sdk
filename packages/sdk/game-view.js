@@ -1,6 +1,6 @@
 /*
  * The game view, inside every game's frame: while a game plays, it gets every input, as an app or a console game would. The browser keeps only the
- * player's ways out (Shift Tab to Zaisma, holding Esc, closing the tab, the phone's own home gesture). Anything a website does with a press, a scroll or a
+ * player's ways out (Zaisma's guide key, holding Esc, closing the tab, the phone's own home gesture). Anything a website does with a press, a scroll or a
  * gesture that a game wouldn't is turned off here: zoom, highlighting text, the browser's menus, scrolling the page, its shortcuts (find, save, print,
  * bookmark, zoom, help), a mouse's side buttons going Back, middle-click autoscroll, dragging pictures and links, dropping a file to open it, iOS's
  * editing gestures, and keyboard focus (Tab hopping between the game's buttons and out of the game, focus rings, a text cursor over its words). Text fields keep all of theirs, a list or log the game scrolls itself still scrolls, and a game's own CSS and handlers always win
@@ -10,6 +10,8 @@
  * A game turns any of these back on with Zaisma.page.setGameView (the SDK), which this hears as the zaisma:game-view event on the frame's own window.
  * The first press in the game tells the page (zaisma:first-press), so a game started without a press (a room link) still goes full screen on its first.
  * F8 marks a moment for feedback (zaisma:mark-key to the page), unless the game turns it off (markMomentEnabled).
+ * The guide's key (the player's own: holding Esc by default, Shift Tab or F1) is caught here first, before any of the game's own code, whatever the
+ * engine: the page says which it is (zaisma:guide-key). It's Zaisma's alone: no game can turn it off, and only the player changes it.
  * Its pulse (zaisma:pulse) tells the page the game's page still runs, so a game that hangs never holds the player's keys.
  * Plain JavaScript, no dependencies, MIT licensed.
  */
@@ -66,14 +68,51 @@
   var HELP_KEYS = ["F1", "F3", "F7"];
   // With Ctrl or Cmd: find, save, print, bookmark and zoom.
   var SHORTCUT_KEYS = ["f", "g", "s", "p", "d", "+", "=", "-", "_", "0"];
+  // The guide's key, before everything else here and before the game's own code: this script is the first in the game's page, and a key reaches
+  // the window's capture first, whatever the engine listens on (Unity and Godot exports listen on the window, the document or their canvas).
+  // The page says which key is the player's (zaisma:guide-key, below).
+  var playerGuideKey = "hold_escape";
+  var guideKey = function () { return playerGuideKey; };
+  var hasModifier = function (event) { return event.ctrlKey || event.altKey || event.metaKey; };
+  var isGuideKeyHeld = false;
+  var tellHold = function (isHeld) {
+    if (isGuideKeyHeld === isHeld) return;
+    isGuideKeyHeld = isHeld;
+    if (site) window.parent.postMessage({ type: "zaisma:guide-key-hold", isHeld: isHeld }, site);
+  };
+  window.addEventListener("keydown", function (event) {
+    var key = guideKey();
+    // Holding Esc: a tap stays the game's (its pause menu), so the press goes on to the game; only the browser's own repeats while it's held
+    // don't, so a game that pauses on each press isn't flicked on and off. Zaisma's page fills the ring, and opens the guide at half a second.
+    if (key === "hold_escape" && event.key === "Escape" && !hasModifier(event)) {
+      if (event.repeat || isGuideKeyHeld) { event.stopImmediatePropagation(); return stop(event); }
+      return tellHold(true);
+    }
+    // Shift Tab: the game never hears it (Shift alone still reaches it, so a sprint still runs). From wherever the game's focus is, it leaves
+    // the game for the Z before it, a real key press that no game can fake, which opens the guide.
+    if (key === "shift_tab" && event.key === "Tab" && event.shiftKey && !hasModifier(event)) {
+      event.stopImmediatePropagation();
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
+      return;
+    }
+    if (key === "f1" && event.key === "F1" && !hasModifier(event)) {
+      event.stopImmediatePropagation();
+      stop(event);
+      if (!event.repeat && site) window.parent.postMessage({ type: "zaisma:guide-key-press" }, site);
+    }
+  }, true);
+  window.addEventListener("keyup", function (event) { if (event.key === "Escape") tellHold(false); }, true);
+  window.addEventListener("blur", function () { tellHold(false); });
+  if (site) window.addEventListener("message", function (event) {
+    var message = event.data;
+    if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:guide-key") return;
+    if (message.guideKey === "hold_escape" || message.guideKey === "shift_tab" || message.guideKey === "f1") playerGuideKey = message.guideKey;
+  });
+
   window.addEventListener("keydown", function (event) {
     var target = event.target;
-    // Tab is the game's, never a hop between its buttons or out of it. Shift Tab is the player's way to Zaisma: from wherever the game's focus is,
-    // it leaves the game for the Z before it.
-    if (event.key === "Tab" && !gameView.keyboardFocusEnabled && !event.ctrlKey && !event.altKey && !event.metaKey) {
-      if (!event.shiftKey) return stop(event);
-      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
-    }
+    // Tab is the game's, never a hop between its buttons or out of it (Shift Tab too, unless it's the guide's key, above).
+    if (event.key === "Tab" && !gameView.keyboardFocusEnabled && !hasModifier(event)) return stop(event);
     if (!gameView.pageScrollEnabled && SCROLL_KEYS.indexOf(event.key) !== -1 && !isIn(target, CONTROLS) && !canScrollInside(target, 1, 1)) stop(event);
     if (gameView.browserShortcutsEnabled) return;
     if (HELP_KEYS.indexOf(event.key) !== -1) return stop(event);
@@ -137,6 +176,9 @@
   };
   window.addEventListener("pointerup", tellFirstPress, true);
   window.addEventListener("keydown", tellFirstPress, true);
+
+  // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
+  window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);
 
   // The game's pulse: while its page runs, it says so four times a second. A page that stops (a hang, a long freeze) stops it, and Zaisma's page,
   // which runs on beside it, gives the player the keys back (zaisma:pulse in apps/site/src/game-view.ts): the way out never waits on the game.

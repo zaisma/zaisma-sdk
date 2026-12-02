@@ -363,9 +363,9 @@ export async function createBody(given = {}) {
       if (!faceTextures.has(key)) {
         const [eyes, mouth] = await Promise.all([piecePicture(pair.eyesName, "eyesName"), piecePicture(pair.mouthName, "mouthName")]);
         const canvas = typeof OffscreenCanvas === "undefined" ? Object.assign(document.createElement("canvas"), { width: eyes.width, height: eyes.height }) : new OffscreenCanvas(eyes.width, eyes.height);
-        const context = canvas.getContext("2d");
-        context.drawImage(eyes, 0, 0);
-        context.drawImage(mouth, 0, 0, eyes.width, eyes.height);
+        const canvasContext = canvas.getContext("2d");
+        canvasContext.drawImage(eyes, 0, 0);
+        canvasContext.drawImage(mouth, 0, 0, eyes.width, eyes.height);
         const made = new THREE.CanvasTexture(canvas);
         made.flipY = false;
         made.colorSpace = THREE.SRGBColorSpace;

@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/physics",
-  "version": "2.1.0",
-  "description": "Physics that works as it's added, alone and online: one world of bodies and characters that walk, jump, push, grab, carry and throw, with its feel a setting (realistic, cartoony or floppy). Online it's a world on the online core: each player's push answers at once, several players carry one thing together, and a body at rest costs nothing.",
+  "version": "2.2.0",
+  "description": "Physics that works as it's added, alone and online, for every kind of game: one world of bodies (moving, kinematic or fixed), ground for big outdoor maps, joints, wheeled vehicles, seats, collision layers and queries, with characters that move by the game's own rules. Rapier is the engine, shipped inside.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
   "repository": {

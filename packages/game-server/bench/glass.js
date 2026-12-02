@@ -7724,6 +7724,11 @@ function gameRowDeletions(database, gameId) {
     database.prepare("UPDATE purchases SET deleted_game_slug = (SELECT slug FROM games WHERE id = ?1), deleted_game_title = (SELECT title FROM games WHERE id = ?1) WHERE game_id = ?1").bind(gameId),
     // Pieces that try themselves out in it lose only the link to it.
     database.prepare("UPDATE pieces SET test_game_id = NULL WHERE test_game_id = ?").bind(gameId),
+    database.prepare("UPDATE games SET demo_game_id = NULL WHERE demo_game_id = ?").bind(gameId),
+    // A friend request outlives the game it was sent from; a spending request nobody answered asks for a game that's gone.
+    database.prepare("UPDATE friend_requests SET game_id = NULL WHERE game_id = ?").bind(gameId),
+    database.prepare("DELETE FROM spending_requests WHERE game_id = ? AND request_status = 'waiting'").bind(gameId),
+    database.prepare("DELETE FROM review_batches WHERE version_id IN (SELECT id FROM versions WHERE game_id = ?)").bind(gameId),
     database.prepare("DELETE FROM performance_checks WHERE version_id IN (SELECT id FROM versions WHERE game_id = ?)").bind(gameId),
     // Its updates and events go from every inbox; a developer's own notices about it stay, saying what they said.
     database.prepare("DELETE FROM inbox_notice_marks WHERE inbox_notice_id IN (SELECT id FROM inbox_notices WHERE game_id = ? AND account_id IS NULL)").bind(gameId),
@@ -7772,6 +7777,12 @@ function gameRowDeletions(database, gameId) {
       "game_trailers",
       "feedback",
       "feedback_stops",
+      "jam_entries",
+      "scheduled_room_messages",
+      "loaded_versions",
+      "room_visits",
+      "room_invites",
+      "whats_on_entries",
       "game_shaders",
       "game_backgrounds",
       "domains",
@@ -71220,6 +71231,7 @@ async function forgetCardForDeletion(env2, accountId) {
 var GAME_COUNT_PER_RUN = 5;
 var MAXIMUM_R2_CALL_COUNT = 100;
 var R2_DELETE_KEY_COUNT = 1e3;
+var FEEDBACK_COUNT_PER_STEP = 150;
 var OutOfR2Calls = class extends Error {
 };
 async function deleteDueGames(env2) {
@@ -71260,6 +71272,11 @@ async function deleteGame(env2, deletion) {
   const scanning = await env2.DB.prepare("SELECT 1 AS is_scanning FROM versions WHERE game_id = ? AND scan_status = 'scanning' LIMIT 1").bind(gameId).first();
   if (scanning) {
     await postponeGameDeletion(env2.DB, deletion, "A version is still being scanned.");
+    return;
+  }
+  const openPlayerReport = await env2.DB.prepare("SELECT 1 AS is_open FROM reports WHERE game_id = ? AND player_id != '' AND report_status = 'open' LIMIT 1").bind(gameId).first();
+  if (openPlayerReport) {
+    await postponeGameDeletion(env2.DB, deletion, "A report about a player is still open.");
     return;
   }
   const service = env2.GAME_STORAGE;
@@ -71314,8 +71331,12 @@ async function deleteGame(env2, deletion) {
   const { results: reports } = await env2.DB.prepare("SELECT id FROM reports WHERE game_id = ?").bind(gameId).all();
   await deleteKeys(env2.GAMES, reports.map((report) => reportPictureKey(report.id)));
   await deleteKeys(env2.GAMES, reports.map((report) => reportAudioKey(report.id)));
-  const { results: feedback } = await env2.DB.prepare("SELECT id FROM feedback WHERE game_id = ?").bind(gameId).all();
-  await deleteKeys(env2.GAMES, feedback.flatMap((row4) => feedbackPictureKeys(row4.id)));
+  for (; ; ) {
+    const { results: feedback } = await env2.DB.prepare("SELECT id FROM feedback WHERE game_id = ? LIMIT ?").bind(gameId, FEEDBACK_COUNT_PER_STEP).all();
+    if (!feedback.length) break;
+    await deleteKeys(env2.GAMES, feedback.flatMap((row4) => feedbackPictureKeys(row4.id)));
+    await env2.DB.prepare("DELETE FROM feedback WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(feedback.map((row4) => row4.id))).run();
+  }
   await env2.DB.batch(gameRowDeletions(env2.DB, gameId));
 }
 

@@ -86,13 +86,38 @@ export function memoryStopText(restartCount: number): string {
 export const MEMORY_WARNING_SIZE_BYTES = Math.round((GAME_SERVER_LIMITS.maximumMemorySizeBytes * MEMORY_WARNING_PCT) / 100);
 
 /**
- * The copy of the game server running the room started again, empty: what it kept in its own variables is gone, and the
- * room carries on from its state. memorySizeBytes is what the copy held when it's known to have gone over its memory,
- * 0 when it went over by an amount nobody measured, and null when the cause isn't known.
+ * Why a room's copy of its game server went: Cloudflare moved the room to a fresh copy while the old one still answered
+ * (moved), the old one was gone (ended), it forgot a room that made no call for two minutes (unused), another room of the version
+ * ran past its CPU and took the copy with it (other_room_stopped), or nothing says (unknown).
  */
-export function copyStartedAgainText(memorySizeBytes: number | null): string {
-  const carriedOn = `what it kept in its own variables, outside the room's state, is gone. The room carried on from its last state (a real-time room's as of its last copy, taken every ${STATE_COPY_INTERVAL_MS / 1000} seconds), with no onRestored.`;
-  if (memorySizeBytes === null) return `Zaisma: this copy of the game server started again, so ${carriedOn} A copy starts again when it goes over its ${GAME_SERVER_LIMITS.maximumMemorySizeBytes / 1024 / 1024} MB of memory, after a while unused, and for Zaisma's own updates.`;
+export type CopyLostCause = "moved" | "ended" | "unused" | "other_room_stopped" | "unknown";
+
+/** A call of more CPU than this in all, a start's or one carrying several ticks, has Cloudflare move its room to a fresh copy (measured Nov 19 to Dec 2, 2026). */
+export const COPY_MOVE_CPU_DURATION_MS = 1000;
+
+/** What a room's logs say of a call long enough for Cloudflare to move the room to a fresh copy after it. */
+export function longCallText(cpuDurationMs: number): string {
+  return `Zaisma: one call into the game server took ${Math.round(cpuDurationMs)} ms of CPU in all. After a call of over about ${COPY_MOVE_CPU_DURATION_MS / 1000} second, Cloudflare gives the room a fresh copy of the game server. A call is a start's first tick alone, or up to 30 ticks together: split the first tick's work over several, and keep 30 ticks in a row under that.`;
+}
+
+const COPY_LOST_REASONS: Record<CopyLostCause, string> = {
+  moved: `Cloudflare moved the room to a fresh copy, as it does after a call of over about ${COPY_MOVE_CPU_DURATION_MS / 1000} second of CPU (a line of its own says so here), near the ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory, and now and then for nothing the game did.`,
+  ended: `Cloudflare ended the copy the room was in: it went over its ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory (a line of its own says so here), another room of this version in it ran on too long, or Cloudflare needed its machine.`,
+  unused: "the room made no call for 2 minutes, so the copy let it go.",
+  other_room_stopped: "another room of this version ran on too long and was stopped, which takes the copy they share with it (that room's own line says so).",
+  unknown: `the copy was gone and nothing says why. A copy starts again when it goes over its ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory, after a while unused, and for Zaisma's own updates.`,
+};
+
+/**
+ * The copy of the game server running the room started again, empty: what it kept in its own variables is gone, and the
+ * room carries on from its state, as of that moment when the copy it left handed it over (isStateHandedOver). memorySizeBytes
+ * is what the copy held when it's known to have gone over its memory, 0 when it went over by an amount nobody measured, and
+ * null when it's not known to have; cause says why then.
+ */
+export function copyStartedAgainText(memorySizeBytes: number | null, cause: CopyLostCause = "unknown", isStateHandedOver = false): string {
+  const from = isStateHandedOver ? "The room carried on from its state as it was, none of it lost" : `The room carried on from its last state (a real-time room's as of its last copy, taken every ${STATE_COPY_INTERVAL_MS / 1000} seconds)`;
+  const carriedOn = `what it kept in its own variables, outside the room's state, is gone. ${from}, with no onRestored.`;
+  if (memorySizeBytes === null) return `Zaisma: this copy of the game server started again, so ${carriedOn} Why: ${COPY_LOST_REASONS[cause]}`;
   const held = memorySizeBytes > 0 ? ` (it held ${Math.round(memorySizeBytes / 1024 / 1024)} MB)` : "";
   return `Zaisma: the game server went over its ${GAME_SERVER_LIMITS.maximumMemorySizeBytes / 1024 / 1024} MB of memory${held}, data files included, so its copy started again and ${carriedOn.replace("with no onRestored", "and onRestored hears restartReason \"out_of_memory\"")} The usual causes: maps or files loaded and never freed, lists that keep growing, caches with no cap. Load only what a match uses, and drop a room's entries when its match ends.`;
 }

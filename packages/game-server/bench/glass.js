@@ -29437,7 +29437,7 @@ var YOUTUBE_PLAYER_SCRIPT = `/* youtube player */(function () {
     frame.addEventListener("load", function () { frame.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), ORIGIN); });
     box.appendChild(frame);
   }
-  function stop(box) { var frame = box.querySelector("iframe"); if (frame) frame.remove(); box.isStarted = false; box.isPlaying = false; box.youtubeShare = 0; }
+  function stop(box) { var frame = box.querySelector("iframe"); if (frame) frame.remove(); box.isStarted = false; box.isPlaying = false; box.youtubeShare = 0; box.isMuted = undefined; }
   window.zaismaYoutube = { start: start, say: say, stop: stop };
   window.addEventListener("message", function (event) {
     if (event.origin !== ORIGIN || typeof event.data !== "string") return;
@@ -29447,6 +29447,8 @@ var YOUTUBE_PLAYER_SCRIPT = `/* youtube player */(function () {
     var box = frame.parentElement, info = said && said.info; if (!info) return;
     if (typeof info.duration === "number" && info.duration > 0) box.lengthSec = info.duration;
     if (typeof info.currentTime === "number" && box.lengthSec) box.youtubeShare = Math.min(1, info.currentTime / box.lengthSec);
+    // Muted or not, as YouTube's player says: a change after the first word tells the page (zaisma:youtube-sound), box.isMuted saying which.
+    if (typeof info.muted === "boolean") { var wasMuted = box.isMuted; box.isMuted = info.muted; if (wasMuted !== undefined && wasMuted !== info.muted) box.dispatchEvent(new CustomEvent("zaisma:youtube-sound", { bubbles: true })); }
     if (info.playerState === 1) { box.isPlaying = true; if (!box.isStarted) { box.isStarted = true; box.dispatchEvent(new CustomEvent("zaisma:youtube-started", { bubbles: true })); } }
     if (info.playerState === 2) box.isPlaying = false;
     if (info.playerState === 0) { box.isPlaying = false; box.dispatchEvent(new CustomEvent("zaisma:youtube-ended", { bubbles: true })); }
@@ -29552,7 +29554,7 @@ function mediaWell(options, mediaItem, itemIndex, isLead = false, isInStageRow =
     // Its own name, without the folders it's in: the light box's caption says its whole path.
     html`<span class="media-mark is-file-name">${tag(mediaItem.fileName.slice(mediaItem.fileName.lastIndexOf("/") + 1), "glass")}</span>`
   ) : mediaItem.mediaKind !== "picture" ? html`<span class="media-mark">${tag(videoWords(mediaItem), "glass", { icon: "play" })}</span>` : screenshotMark(mediaItem);
-  return html`<button type="button" class="media-well cover-art carving holds-art${iconClass(mediaItem)}${isInStageRow ? " is-in-stage-row" : ""}" data-cut-line="0"${isLead ? "" : raw(" data-cut-square")} data-edge-light="bottom" data-lights aria-controls="${options.id}-viewer" data-media-to="${String(itemIndex)}"${isInStageRow && !itemIndex ? raw(' aria-current="true"') : ""} aria-label="${itemLabel(mediaItem, itemIndex, options.items.length)}">${CUT_LINE}<span class="cover-picture carving-art" data-cut-line="0">${smallArt(mediaItem, isLead ? { shownSizes: "(max-width: 760px) 100vw, 1000px", largestPx: 1920 } : { shownSizes: "(max-width: 760px) 100vw, 480px", largestPx: 1440 })}</span>${EDGE_LIGHT}${mark}${isInStageRow ? groove({ kind: "media-thumb-time", filledPct: 0 }) : ""}</button>`;
+  return html`<button type="button" class="media-well cover-art carving holds-art${iconClass(mediaItem)}${isInStageRow ? " is-in-stage-row" : ""}" data-cut-line="0"${isLead ? "" : raw(" data-cut-square")} data-edge-light="bottom" data-lights aria-controls="${options.id}-${isInStageRow ? "stage" : "viewer"}" data-media-to="${String(itemIndex)}"${isInStageRow && !itemIndex ? raw(' aria-current="true"') : ""} aria-label="${itemLabel(mediaItem, itemIndex, options.items.length)}">${CUT_LINE}<span class="cover-picture carving-art" data-cut-line="0">${smallArt(mediaItem, isLead ? { shownSizes: "(max-width: 760px) 100vw, 1000px", largestPx: 1920 } : { shownSizes: "(max-width: 760px) 100vw, 480px", largestPx: 1440 })}</span>${EDGE_LIGHT}${mark}${isInStageRow ? groove({ kind: "media-thumb-time", filledPct: 0 }) : ""}</button>`;
 }
 function mediaSlide(options, mediaItem, itemIndex) {
   const hidden = itemIndex ? raw(" hidden") : "";
@@ -29593,9 +29595,10 @@ function mediaStage(options) {
     if (isFile(mediaItem) || mediaItem.mediaKind === "picture" || !mediaItem.isTrailer) return "";
     const label = `${options.gameTitle}, ${itemLabel(mediaItem, itemIndex, itemCount)}`;
     const player = mediaItem.mediaKind === "video" ? videoPlayer({ videoUrl: mediaItem.videoUrl, poster: mediaItem.poster, playDurationSec: mediaItem.playDurationSec, label, isMini: true }) : youtubePlayer({ youtubeVideoId: mediaItem.youtubeVideoId, poster: mediaItem.poster, label, isMini: true });
-    return html`<div class="media-stage-player" data-stage-player="${String(itemIndex)}"${itemIndex ? raw(" hidden") : ""}>${player}</div>`;
+    const trailerKey2 = mediaItem.mediaKind === "video" ? mediaItem.videoUrl : `youtube:${mediaItem.youtubeVideoId}`;
+    return html`<div class="media-stage-player" data-stage-player="${String(itemIndex)}" data-trailer-key="${trailerKey2}"${itemIndex ? raw(" hidden") : ""}>${player}</div>`;
   });
-  const well2 = html`<button type="button" class="media-well cover-art carving holds-art" data-cut-line="0" data-edge-light="bottom" data-lights aria-controls="${options.id}-viewer" data-media-to="0" aria-label="${itemLabel(options.items[0], 0, itemCount)}">${CUT_LINE}<span class="cover-picture carving-art media-stage-art" data-cut-line="0">${layers}</span>${EDGE_LIGHT}</button>`;
+  const well2 = html`<button type="button" id="${options.id}-stage" class="media-well cover-art carving holds-art" data-cut-line="0" data-edge-light="bottom" data-lights aria-controls="${options.id}-viewer" data-media-to="0" aria-label="${itemLabel(options.items[0], 0, itemCount)}">${CUT_LINE}<span class="cover-picture carving-art media-stage-art" data-cut-line="0">${layers}</span>${EDGE_LIGHT}</button>`;
   return html`<div class="media-stage" data-media-stage>${well2}${players}</div>`;
 }
 function gameMedia(options) {
@@ -29611,6 +29614,40 @@ function gameMedia(options) {
 }
 var GAME_MEDIA_SCRIPT = `/* game media */(function () {
   function slides(viewer) { return Array.prototype.slice.call(viewer.querySelectorAll("[data-media-slide]")); }
+  // Nothing moves on by itself onto one that isn't there yet. Ready: a picture once it has wholly arrived and been drawn (img.reveals'
+  // is-shown, PICTURE_SCRIPT); a video once it can play through, or, where the browser loads no more of it until it plays, once its poster
+  // is drawn. A picture or video that broke is "failed", and is skipped quietly.
+  function readiness(img, video) {
+    if (video) {
+      if (video.error) return "failed";
+      if (video.readyState >= 4) return "ready";
+      if (!video.isSuspended) return "waiting";
+    }
+    if (!img) return "ready";
+    if (img.complete && img.getAttribute("src") && !img.naturalWidth) return "failed";
+    return img.classList.contains("is-shown") ? "ready" : "waiting";
+  }
+  // The next one loads while the one before it shows: its picture at once (a hidden one waiting lazily never would), its video buffering.
+  function prepare(img, video) {
+    if (img && img.loading !== "eager") img.loading = "eager";
+    if (!video || video.isPrepared) return;
+    video.isPrepared = true;
+    video.addEventListener("suspend", function () { video.isSuspended = true; });
+    video.addEventListener("progress", function () { video.isSuspended = false; });
+    video.preload = "auto";
+    if (video.readyState === 0) video.load();
+  }
+  // A trailer's sound follows the player's own last choice (Julius, Dec 1, 2026): muted until they turn it on in one, then on in every
+  // trailer until they mute one; but a trailer they've heard with sound before starts muted, as most visits to a game's page are to play
+  // it. Kept in this browser alone, never sent anywhere.
+  var SOUND_KEY = "zaisma:trailer_sound", HEARD_KEY = "zaisma:heard_trailers", HEARD_MAXIMUM_COUNT = 200;
+  function stored(key) { try { return localStorage.getItem(key); } catch (error) { return null; } }
+  function store(key, text) { try { localStorage.setItem(key, text); } catch (error) {} }
+  function heardKeys() { try { var keys = JSON.parse(stored(HEARD_KEY) || "[]"); return Array.isArray(keys) ? keys : []; } catch (error) { return []; } }
+  function isSoundWanted(trailerKey) { return stored(SOUND_KEY) === "on" && heardKeys().indexOf(trailerKey) < 0; }
+  function markHeard(trailerKey) { var keys = heardKeys().filter(function (key) { return key !== trailerKey; }); keys.push(trailerKey); store(HEARD_KEY, JSON.stringify(keys.slice(-HEARD_MAXIMUM_COUNT))); }
+  function slideReadiness(slide) { return readiness(slide.querySelector("img.reveals"), slide.querySelector("video:not(.video-stand-in)")); }
+  function prepareSlide(slide) { if (slide) prepare(slide.querySelector("img.reveals"), slide.querySelector("video:not(.video-stand-in)")); }
   function at(viewer) { var shown = viewer.querySelector("[data-media-slide]:not([hidden])"); return shown ? Number(shown.getAttribute("data-media-slide")) : 0; }
   function leave(slide) {
     var video = slide.querySelector("video:not(.video-stand-in)"); if (video) video.pause();
@@ -29625,7 +29662,8 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
     to = (to + all.length) % all.length;
     var from = at(viewer), comes = to === from || !viewer.open ? 0 : to > from ? 1 : -1;
     all.forEach(function (slide, slideIndex) { if (slideIndex !== to) { leave(slide); slide.hidden = true; } else slide.hidden = false; });
-    var shown = all[to], player = shown.querySelector("video:not(.video-stand-in)"); shown.shownMs = 0;
+    var shown = all[to], player = shown.querySelector("video:not(.video-stand-in)"); shown.shownMs = 0; viewer.isDue = false;
+    if (viewer.isAuto) prepareSlide(all[to + 1]);
     sharpen(viewer, shown, to);
     if (comes && shown.animate && !isCalm) shown.animate([{ opacity: 0, transform: "translateX(" + comes * SLIDE_IN_PX + "px)" }, { opacity: 1, transform: "none" }], { duration: 300, easing: "cubic-bezier(0.2, 0, 0, 1)" });
     // A YouTube video's own player, with YouTube's controls, made as it's landed on: playing at once when it was picked.
@@ -29684,9 +29722,19 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
     var viewer = event.target instanceof Element ? event.target.closest("[data-media-viewer]") : null;
     if (viewer && viewer.isAuto) next(viewer);
   });
-  // Moving on by itself: the next one, picked (a video plays); past the last, it stops.
+  // Moving on by itself: the next one, picked (a video plays), once it's ready (readiness): until then the one shown stays, and it's asked
+  // again each frame (isDue); a broken one is passed over. Past the last, it stops.
   var SCREENSHOT_SHOWN_MS = 6000, isCalm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function next(viewer) { var to = at(viewer) + 1; if (to >= slides(viewer).length) { viewer.isAuto = false; return; } show(viewer, to, true); }
+  function next(viewer) {
+    var all = slides(viewer); viewer.isDue = true;
+    for (var to = at(viewer) + 1; to < all.length; to++) {
+      prepareSlide(all[to]);
+      var nextReadiness = slideReadiness(all[to]);
+      if (nextReadiness === "ready") { show(viewer, to, true); return; }
+      if (nextReadiness === "waiting") return;
+    }
+    viewer.isAuto = false; viewer.isDue = false;
+  }
   // The groove along the shown one's foot, frame by frame: a video's place in it, or how long a screenshot has waited to move on.
   function run(viewer) {
     if (viewer.isRunning) return; viewer.isRunning = true;
@@ -29698,10 +29746,13 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
       if (video) share = video.currentTime / (isFinite(video.duration) && video.duration > 0 ? video.duration : 1);
       else if (slide && slide.hasAttribute("data-youtube-slide")) share = slide.querySelector("[data-youtube-player]").youtubeShare || 0;
       else if (slide && viewer.isAuto) {
-        if (!document.hidden) slide.shownMs = (slide.shownMs || 0) + passedMs;
-        share = slide.shownMs / SCREENSHOT_SHOWN_MS;
-        if (share >= 1) { next(viewer); share = 1; }
+        // A screenshot's wait starts once it's drawn; one that broke gives way at once.
+        var shownReadiness = slideReadiness(slide);
+        if (!document.hidden && shownReadiness === "ready") slide.shownMs = (slide.shownMs || 0) + passedMs;
+        share = shownReadiness === "failed" ? 1 : slide.shownMs / SCREENSHOT_SHOWN_MS;
+        if (share >= 1) { share = 1; if (!viewer.isDue) next(viewer); }
       }
+      if (viewer.isAuto && viewer.isDue) next(viewer);
       var time = viewer.querySelector('.media-thumb[aria-current="true"] .media-thumb-time'); if (time) time.style.setProperty("--groove-filled", Math.max(0, Math.min(1, share)).toFixed(4));
       requestAnimationFrame(frame);
     });
@@ -29716,7 +29767,8 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
     var jump = target.closest("[data-media-to]");
     if (jump) {
       var inside = jump.closest("[data-media-viewer]"), viewer = inside || document.getElementById(jump.getAttribute("aria-controls") || "");
-      if (!viewer) return;
+      // A stage's row brings its own into the stage (the stage's script), not the light box.
+      if (!viewer || !viewer.hasAttribute("data-media-viewer")) return;
       viewer.isAuto = !inside && !isCalm && !viewer.hasAttribute("data-media-step-only");
       show(viewer, Number(jump.getAttribute("data-media-to")), true); run(viewer);
     }
@@ -29738,11 +29790,11 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
   // player, made as its turn comes), then each picture holds a few seconds, and round again. Pointed at with a mouse, a picture holds.
   // Only the one shown and the next are loaded. Play stops it for good: the game takes the screen, and the trailer goes quiet. Asking for
   // less motion keeps it still on its first: a trailer then plays only when pressed.
-  var STAGE_TICK_MS = 250, YOUTUBE_START_TIMEOUT_MS = 8000;
+  var STAGE_TICK_MS = 250, YOUTUBE_START_TIMEOUT_MS = 8000, YOUTUBE_SOUND_TIMEOUT_MS = 2000;
   function youtubeSay(box, func, args) { if (window.zaismaYoutube) window.zaismaYoutube.say(box, func, args); }
   document.querySelectorAll("[data-media-stage]").forEach(function (stage) {
     var well = stage.querySelector(".media-well"), items = Array.prototype.slice.call(stage.querySelectorAll("[data-stage-item]"));
-    var at = 0, heldMs = 0, heldAt = performance.now(), isInView = false, isPointed = false, isStopped = isCalm;
+    var at = 0, heldMs = 0, heldAt = performance.now(), isInView = false, isPointed = false, isStopped = isCalm, isDue = false, isCounting = false, isPicked = false;
     // Its row: the well of the one shown lit, its groove filling as it plays or waits to move on.
     var rowWells = Array.prototype.slice.call(stage.parentElement.querySelectorAll(".media-well.is-in-stage-row"));
     function markRow() {
@@ -29753,7 +29805,8 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
       if (video) share = video.currentTime / (isFinite(video.duration) && video.duration > 0 ? video.duration : 1);
       else if (youtube) share = youtube.youtubeShare || 0;
       // A picture's wait counts in ticks: the time since the last one fills between them, so the groove runs smoothly.
-      else share = (heldMs + (isRunning() && !isPointed ? Math.min(STAGE_TICK_MS, performance.now() - heldAt) : 0)) / (Number(items[at].getAttribute("data-stage-hold-ms")) || 1);
+      else if (isPicked) share = 0;
+      else share = (heldMs + (isRunning() && !isPointed && isCounting ? Math.min(STAGE_TICK_MS, performance.now() - heldAt) : 0)) / (Number(items[at].getAttribute("data-stage-hold-ms")) || 1);
       var time = stage.parentElement.querySelector('.media-well.is-in-stage-row[aria-current="true"] .media-thumb-time');
       if (time) time.style.setProperty("--groove-filled", Math.max(0, Math.min(1, share)).toFixed(4));
     }
@@ -29761,21 +29814,51 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
     function playerOf(index) { return stage.querySelector('[data-stage-player="' + index + '"]'); }
     function videoOf(index) { var player = playerOf(index); return player ? player.querySelector("video:not(.video-stand-in)") : null; }
     function youtubeOf(index) { var player = playerOf(index); return player ? player.querySelector("[data-youtube-player]") : null; }
+    function trailerKeyOf(index) { var player = playerOf(index); return player ? player.getAttribute("data-trailer-key") || "" : ""; }
+    // The page muting a YouTube player itself (Play, or sound refused) is no choice of the player's.
+    function youtubeMute(box) { box.isPageMuting = true; youtubeSay(box, "mute"); }
+    function itemImg(index) { return items[index].querySelector("img"); }
+    // A trailer the browser wouldn't start by itself stands as its poster, held like a picture.
+    function readinessOf(index) { var video = videoOf(index); return readiness(itemImg(index), video && !video.isRefused ? video : null); }
+    function prepareItem(index) { items[index].hidden = false; prepare(itemImg(index), videoOf(index)); }
+    // The one shown has had its turn (isDue): the next ready one comes in. One still arriving is waited for, the one shown staying until
+    // it's there; one that broke is passed over; with every other one broken, the one shown starts again.
+    function advance() {
+      isDue = true;
+      for (var step = 1; step < items.length; step++) {
+        var to = (at + step) % items.length, nextReadiness = readinessOf(to);
+        prepareItem(to);
+        if (nextReadiness === "ready") { go(to); return; }
+        if (nextReadiness === "waiting") return;
+      }
+      go(at);
+    }
     function isRunning() { return !isStopped && isInView && !document.hidden && !document.querySelector("dialog[data-media-viewer][open]"); }
     function settle() {
       var video = videoOf(at), box = youtubeOf(at);
       if (video) {
         if (!isRunning() || video.isRefused) { if (!isStopped || !video.paused) video.pause(); }
-        else if (video.paused) video.play().catch(function () { video.isRefused = true; });
+        // It starts once it can play through, so a slow line shows its poster rather than a trailer in stutters; one that ended waits there.
+        else if (video.paused && !video.ended) {
+          prepare(null, video);
+          if (readinessOf(at) === "ready") {
+            // Its first start: with sound where the player wants it, muted again where the browser won't play sound before a press.
+            if (!video.isSoundSet) { video.isSoundSet = true; if (isSoundWanted(trailerKeyOf(at))) video.muted = false; }
+            video.play().catch(function () { if (video.muted) { video.isRefused = true; return; } video.muted = true; video.play().catch(function () { video.isRefused = true; }); });
+          }
+        }
       }
       if (box) {
-        if (isRunning()) { if (box.querySelector("iframe")) youtubeSay(box, "playVideo"); else if (window.zaismaYoutube) window.zaismaYoutube.start(box, { isMuted: true, isPlaying: true }); }
+        if (isRunning()) {
+          if (box.querySelector("iframe")) youtubeSay(box, "playVideo");
+          else if (window.zaismaYoutube) { box.isSoundTried = isSoundWanted(trailerKeyOf(at)); window.zaismaYoutube.start(box, { isMuted: !box.isSoundTried, isPlaying: true }); }
+        }
         else youtubeSay(box, "pauseVideo");
       }
     }
     function go(to) {
       to = (to + items.length) % items.length;
-      heldMs = 0; heldAt = performance.now();
+      heldMs = 0; heldAt = performance.now(); isDue = false; isCounting = false;
       var fromVideo = videoOf(at), fromBox = youtubeOf(at);
       if (to === at) {
         if (fromVideo) fromVideo.currentTime = 0;
@@ -29798,31 +29881,61 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
       markRow();
       well.setAttribute("data-media-to", String(to));
       well.setAttribute("aria-label", next.getAttribute("data-stage-label") || "");
-      if (items.length > 1) items[(to + 1) % items.length].hidden = false;
+      if (items.length > 1) prepareItem((to + 1) % items.length);
       settle();
     }
     items.forEach(function (item, index) {
       var video = videoOf(index); if (!video) return;
-      video.addEventListener("ended", function () { if (at === index) go(at + 1); });
+      video.addEventListener("ended", function () { if (at === index && !isPicked) advance(); });
+      // Heard: half of it played with sound on.
+      video.addEventListener("timeupdate", function () { if (!video.isHeard && !video.muted && video.volume > 0 && video.duration > 0 && video.currentTime / video.duration >= 0.5) { video.isHeard = true; markHeard(trailerKeyOf(index)); } });
     });
     // Its YouTube trailer ending moves the gallery on.
-    stage.addEventListener("zaisma:youtube-ended", function (event) { if (event.target === youtubeOf(at)) go(at + 1); });
+    stage.addEventListener("zaisma:youtube-ended", function (event) { if (event.target === youtubeOf(at) && !isPicked) advance(); });
+    // The player's own Sound or level, on a trailer of the game's own, or YouTube's mute: remembered for every trailer after.
+    stage.addEventListener("click", function (event) { var target = event.target instanceof Element ? event.target : null; if (target && target.closest("[data-video-sound]")) setTimeout(rememberSound, 0); });
+    stage.addEventListener("input", function (event) { var target = event.target instanceof Element ? event.target : null; if (target && target.closest(".video-level-input")) setTimeout(rememberSound, 0); });
+    function rememberSound() { var video = videoOf(at); if (video) store(SOUND_KEY, video.muted || video.volume === 0 ? "off" : "on"); }
+    stage.addEventListener("zaisma:youtube-sound", function (event) {
+      var box = event.target;
+      if (box.isPageMuting) { if (box.isMuted) box.isPageMuting = false; return; }
+      store(SOUND_KEY, box.isMuted ? "off" : "on");
+    });
+    // Pressed in the row, one comes into the stage and stays while it's looked at: the stage moves on by itself no more on this visit.
+    rowWells.forEach(function (rowWell) {
+      rowWell.addEventListener("click", function () {
+        isPicked = true;
+        var to = Number(rowWell.getAttribute("data-media-to"));
+        prepareItem(to); go(to);
+        var video = videoOf(to);
+        if (video && video.paused) { if (!video.isSoundSet) { video.isSoundSet = true; if (isSoundWanted(trailerKeyOf(to))) video.muted = false; } video.isRefused = false; video.play().catch(function () {}); }
+      });
+    });
     setInterval(function () {
       // In view when at least half of it is on screen, measured each tick: a page prepared before it's shown never tells an observer.
       var box = stage.getBoundingClientRect(), shownHeight = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
       var isNowInView = box.height > 0 && shownHeight >= box.height / 2;
       if (isNowInView !== isInView) { isInView = isNowInView; settle(); }
       var item = items[at], video = videoOf(at), youtube = youtubeOf(at);
-      if (!isRunning() || items.length < 2 || (video && !video.isRefused)) return;
+      if (!isRunning()) return;
+      // Moving on by itself only with more than one, and not once one was picked from the row.
+      var isMoving = items.length > 1 && !isPicked;
+      // A picture's hold starts once it's drawn, so a slow one has its whole turn; one that broke gives way.
+      var shownReadiness = readinessOf(at);
+      if (isMoving && (isDue || shownReadiness === "failed")) { advance(); return; }
+      isCounting = shownReadiness === "ready";
+      if (video && !video.isRefused) { if (video.paused && !isPicked) settle(); return; }
       if (youtube) {
-        if (youtube.isStarted) return;
+        if (youtube.isStarted) { if (!youtube.isHeard && youtube.isMuted === false && (youtube.youtubeShare || 0) >= 0.5) { youtube.isHeard = true; markHeard(trailerKeyOf(at)); } return; }
         heldMs += STAGE_TICK_MS;
-        if (heldMs >= YOUTUBE_START_TIMEOUT_MS) go(at + 1);
+        // Sound refused before a press: it starts muted instead.
+        if (youtube.isSoundTried && heldMs >= YOUTUBE_SOUND_TIMEOUT_MS) { youtube.isSoundTried = false; youtubeMute(youtube); youtubeSay(youtube, "playVideo"); }
+        if (isMoving && heldMs >= YOUTUBE_START_TIMEOUT_MS) advance();
         return;
       }
-      if (isPointed) return;
+      if (!isMoving || isPointed || !isCounting) { heldAt = performance.now(); return; }
       heldMs += STAGE_TICK_MS; heldAt = performance.now();
-      if (heldMs >= Number(item.getAttribute("data-stage-hold-ms"))) go(at + 1);
+      if (heldMs >= Number(item.getAttribute("data-stage-hold-ms"))) advance();
     }, STAGE_TICK_MS);
     stage.addEventListener("pointerenter", function (event) { if (event.pointerType === "mouse") isPointed = true; });
     stage.addEventListener("pointerleave", function () { isPointed = false; });
@@ -29835,10 +29948,10 @@ var GAME_MEDIA_SCRIPT = `/* game media */(function () {
         isStopped = true;
         var video = videoOf(at), box = youtubeOf(at);
         if (video) { video.muted = true; video.pause(); }
-        if (box) { youtubeSay(box, "mute"); youtubeSay(box, "pauseVideo"); }
+        if (box) { youtubeMute(box); youtubeSay(box, "pauseVideo"); }
       }
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    if (items.length > 1) items[1].hidden = false;
+    if (items.length > 1) prepareItem(1);
     settle();
   });
   // Closing, nothing in it plays on: it stops as the light box starts to leave (is-leaving, LAYERS_SCRIPT), not once it has gone.

@@ -7,7 +7,7 @@ import { openPiece } from "../piece/index.js";
 import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
 import { createMover, gaitMeasures } from "../skeleton/gait.js";
 import statement from "./piece.json.js";
-import { FACE_NAMES, LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
+import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
 
 export * from "./standard.js";
 export { ANIMATIONS };
@@ -25,6 +25,12 @@ export const DEFAULT_HAIR_PART_URL = new URL("./parts/fighter-hair/part.json", i
 /** The default outfit's statements: the fighter's vest, trousers and shoes, worn over the body's own underwear. */
 export const DEFAULT_OUTFIT_PART_URLS = ["fighter-vest", "fighter-trousers", "fighter-shoes"].map((folder) => new URL(`./parts/${folder}/part.json`, import.meta.url).href);
 
+/** The blue every iris is drawn in, which the eyeColor setting turns into another, and how many made faces are kept. */
+const DEFAULT_EYE_COLOR = "#2f86d6";
+const DRAWN_IRIS_COLOR = [47, 134, 214];
+const KEPT_FACE_COUNT = 24;
+/** The settings that change the face worn. */
+const FACE_SETTING_NAMES = ["faceName", "eyesKind", "eyesName", "boyEyesName", "girlEyesName", "eyeColor", "mouthName"];
 const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "outfitPartUrls", "bodyFile", "skeletonFile"];
 const CHARACTER_ARGUMENTS = ["boneMap", "skeletonFile"];
 const PLAY_SETTINGS = ["crossFadeDurationSec", "speedPct", "isRestarting"];
@@ -353,13 +359,24 @@ export async function createBody(given = {}) {
     }
     return piecePictures.get(name);
   };
-  /** The pair the settings ask for: eyes_and_mouth takes eyesName and mouthName, a named face its own pair; null for none. */
+  /** The pair the settings ask for: the eyes set of the eyes kind asked for, the mouth and the irises' colour; null for no face. */
   const wornPair = () => {
-    const faceName = settings.get("faceName");
-    if (faceName === "none") return null;
-    if (faceName === "eyes_and_mouth") return { eyesName: settings.get("eyesName"), mouthName: settings.get("mouthName") };
-    const named = STANDARD.faces.find((face) => face.name === faceName);
-    return { eyesName: named.eyes_name, mouthName: named.mouth_name };
+    if (settings.get("faceName") === "none") return null;
+    const eyesKind = settings.get("eyesKind");
+    const eyesName = settings.get(eyesKind === "boy" ? "boyEyesName" : eyesKind === "girl" ? "girlEyesName" : "eyesName");
+    return { eyesName, mouthName: settings.get("mouthName"), eyeColor: settings.get("eyeColor").toLowerCase() };
+  };
+  const pairKey = (pair) => `${pair.eyesName}+${pair.mouthName}+${pair.eyeColor}`;
+  /** The irises, drawn in one blue, given another colour; where the blue runs into a line or the white, its share of it. */
+  const tintIrises = (canvasContext, width, height, eyeColor) => {
+    const tint = [0, 1, 2].map((channel) => Number.parseInt(eyeColor.slice(1 + channel * 2, 3 + channel * 2), 16) - DRAWN_IRIS_COLOR[channel]);
+    const picture = canvasContext.getImageData(0, 0, width, height);
+    const fullBlue = DRAWN_IRIS_COLOR[2] - DRAWN_IRIS_COLOR[0];
+    for (let index = 0; index < picture.data.length; index += 4) {
+      const share = Math.min(1, (picture.data[index + 2] - picture.data[index]) / fullBlue);
+      if (share > 0.02 && picture.data[index + 3] > 0) for (let channel = 0; channel < 3; channel += 1) picture.data[index + channel] += tint[channel] * share;
+    }
+    canvasContext.putImageData(picture, 0, 0);
   };
   const showFace = async () => {
     const pair = wornPair();
@@ -370,13 +387,23 @@ export async function createBody(given = {}) {
     let faceTexture;
     if (ownFacePicture) faceTexture = ownFacePicture;
     else {
-      const key = `${pair.eyesName}+${pair.mouthName}`;
+      const key = pairKey(pair);
       if (!faceTextures.has(key)) {
         const [eyes, mouth] = await Promise.all([piecePicture(pair.eyesName, "eyesName"), piecePicture(pair.mouthName, "mouthName")]);
         const canvas = typeof OffscreenCanvas === "undefined" ? Object.assign(document.createElement("canvas"), { width: eyes.width, height: eyes.height }) : new OffscreenCanvas(eyes.width, eyes.height);
         const canvasContext = canvas.getContext("2d");
         canvasContext.drawImage(eyes, 0, 0);
-        canvasContext.drawImage(mouth, 0, 0, eyes.width, eyes.height);
+        if (pair.eyeColor !== DEFAULT_EYE_COLOR) tintIrises(canvasContext, eyes.width, eyes.height, pair.eyeColor);
+        const mouthDropShare = STANDARD.eyes.find((piece) => piece.name === pair.eyesName).mouth_drop_share;
+        canvasContext.drawImage(mouth, 0, mouthDropShare * eyes.height, eyes.width, eyes.height);
+        // A colour slid through leaves no pile of pictures behind: only a few are kept.
+        if (faceTextures.size >= KEPT_FACE_COUNT) {
+          const [oldestKey, oldest] = faceTextures.entries().next().value;
+          if (oldest !== faceMaterial.map) {
+            oldest.dispose();
+            faceTextures.delete(oldestKey);
+          }
+        }
         const made = new THREE.CanvasTexture(canvas);
         made.flipY = false;
         made.colorSpace = THREE.SRGBColorSpace;
@@ -384,7 +411,7 @@ export async function createBody(given = {}) {
         faceTextures.set(key, made);
       }
       const now = wornPair();
-      if (!now || `${now.eyesName}+${now.mouthName}` !== key) return;
+      if (!now || pairKey(now) !== key) return;
       faceTexture = faceTextures.get(key);
     }
     faceMaterial.map = faceTexture;
@@ -529,7 +556,7 @@ export async function createBody(given = {}) {
   const stopListening = settings.onChange(({ name }) => {
     if (name === "skinColor") paint();
     else if (name === "hairColor") for (const material of hairMaterials) material.color.set(settings.get("hairColor"));
-    else if (name === "faceName" || name === "eyesName" || name === "mouthName") showFace();
+    else if (FACE_SETTING_NAMES.includes(name)) showFace();
     else if (name === "facePopPct") setFacePop();
     else if (name === "shadowsEnabled") {
       for (const skinned of skinnedMeshes) if (skinned !== faceMesh) skinned.castShadow = settings.get("shadowsEnabled");

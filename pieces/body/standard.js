@@ -12,14 +12,20 @@ const standard = makeStandard(STANDARD, BONES);
 
 export const { boneScales, shapeFrame, jointPositions, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
 
-/** The names a part, a tool or a game may use: the body's regions, shells, landmarks, body shapes, faces, eyes sets and mouths. */
+/** The names a part, a tool or a game may use: the body's regions, shells, landmarks, body shapes, eyes sets and mouths. */
 export const REGION_NAMES = STANDARD.regions.map((region) => region.name);
 export const SHELL_NAMES = STANDARD.shells.map((shell) => shell.name);
 export const LANDMARK_NAMES = STANDARD.landmarks.map((entry) => entry.name);
 export const SHAPE_NAMES = STANDARD.shapes.map((shape) => shape.name);
-export const FACE_NAMES = STANDARD.faces.map((face) => face.name);
 export const EYES_NAMES = STANDARD.eyes.map((piece) => piece.name);
 export const MOUTH_NAMES = STANDARD.mouths.map((piece) => piece.name);
+
+/** The body's settings that put on an eyes set, whichever kind it is: { eyesKind, and that kind's own name setting }. null for a name there's no eyes set of. */
+export function eyesSettings(eyesName) {
+  const piece = STANDARD.eyes.find((entry) => entry.name === eyesName);
+  if (!piece) return null;
+  return { eyesKind: piece.eyes_kind, [piece.eyes_kind === "shared" ? "eyesName" : `${piece.eyes_kind}EyesName`]: eyesName };
+}
 
 /** The kinds of part there are, and the two ways a part holds on: to one bone, moving with it whole, or to the skin, bending with the body. */
 export const PART_KINDS = ["hair", "hat", "face_wear", "top", "bottom", "shoes", "gloves", "armor", "accessory"];

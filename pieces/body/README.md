@@ -9,7 +9,7 @@ npx @zaisma/cli pieces add @zaisma/body
 ```js
 import { createBody } from "./pieces/@zaisma/body/index.js";
 
-const body = await createBody({ settings: { eyesName: "eyes_05", mouthName: "mouth_12", hairColor: "#7a3b23" } });
+const body = await createBody({ settings: { eyesKind: "shared", eyesName: "focus", mouthName: "side_grin", eyeColor: "#3a963e", hairColor: "#7a3b23" } });
 scene.add(body.object);
 
 // each frame: how the character is moving, as your game knows it
@@ -27,6 +27,10 @@ import { bindCharacter } from "./pieces/@zaisma/body/index.js";
 const character = await bindCharacter(knight);   // a rigged model in a T-pose, Mixamo or VRM names
 character.playMovement({ speedMPerSec: 2.8 });
 ```
+
+## Faces
+
+A face is an eyes set and a mouth, and any of them go together. `eyesKind` says which eyes it wears: `shared` takes `eyesName` (45 of them), `boy` takes `boyEyesName` (15, narrower), `girl` takes `girlEyesName` (16, rounder, with lashes). `EYES_NAMES` and `MOUTH_NAMES` list them all, and `eyesSettings("girl_calm")` answers the settings that put one on. `eyeColor` colours the irises of any of them, and how far below the eyes the mouth sits follows the eyes set. `faceName: "none"` leaves the head bare, and `setFacePicture` lays on a face of your own.
 
 ## Moving
 

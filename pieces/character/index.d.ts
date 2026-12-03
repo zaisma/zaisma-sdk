@@ -222,8 +222,8 @@ export interface CharacterHookHandlers {
 
 /**
  * What a character shares, field by field: the online core sends only what changed. Look fields are whole numbers:
- * colours as 0xrrggbb (lookFields and colorOf turn them to and from "#rrggbb"), faceNumber 1 to 16 (0 none),
- * hairNumber 1 the fighter's hair (0 bald), outfitNumber and bodyBaseNumber for a game's own wardrobe and the avatar.
+ * colours as 0xrrggbb (lookFields and colorOf turn them to and from "#rrggbb"), eyesNumber and mouthNumber the places from 1 in the body's
+ * EYES_NAMES and MOUTH_NAMES (eyesNumber 0 for a bare face), hairNumber 1 the fighter's hair (0 bald), outfitNumber and bodyBaseNumber for a game's own wardrobe and the avatar.
  */
 export interface CharacterState {
   x: number;
@@ -255,7 +255,9 @@ export interface CharacterState {
   jumpHeightPct: number;
   skinColorNumber: number;
   hairColorNumber: number;
-  faceNumber: number;
+  eyeColorNumber: number;
+  eyesNumber: number;
+  mouthNumber: number;
   hairNumber: number;
   outfitNumber: number;
   bodyBaseNumber: number;
@@ -397,7 +399,9 @@ export interface CharacterModel {
 export interface Look {
   skinColor?: string;
   hairColor?: string;
-  faceNumber?: number;
+  eyeColor?: string;
+  eyesNumber?: number;
+  mouthNumber?: number;
   hairNumber?: number;
   outfitNumber?: number;
   bodyBaseNumber?: number;

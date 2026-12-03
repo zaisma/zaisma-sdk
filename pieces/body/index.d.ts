@@ -8,7 +8,7 @@
  *
  *   import { createBody } from "./pieces/@zaisma/body/index.js";
  *
- *   const body = await createBody({ settings: { eyesName: "eyes_05", mouthName: "mouth_12", hairColor: "#7a3b23" } });
+ *   const body = await createBody({ settings: { eyesKind: "shared", eyesName: "focus", mouthName: "side_grin", eyeColor: "#3a963e", hairColor: "#7a3b23" } });
  *   scene.add(body.object);
  *   // each frame: how the character is moving, as the game knows it
  *   body.playMovement({ speedMPerSec, isOnGround, riseSpeedMPerSec });
@@ -21,8 +21,8 @@
  * The character standard (standard.js, re-exported here): the body's regions, the shells round it, its landmarks and
  * its body shapes, and the calls that fit a part to them. See standard.d.ts.
  *
- * Settings (piece.json): skinColor, hairColor, faceName ("eyes_and_mouth", "none", "face_01" to "face_16"), eyesName
- * ("eyes_01" to "eyes_16"), mouthName ("mouth_01" to "mouth_16"), facePopPct,
+ * Settings (piece.json): skinColor, hairColor, faceName ("eyes_and_mouth" or "none"), eyesKind ("shared", "boy" or
+ * "girl") and the eyes set of that kind (eyesName, boyEyesName, girlEyesName), eyeColor, mouthName, facePopPct,
  * shapeTallPct, shapeSmallPct, shapeBulkyPct, shapeSlimPct, shapeBigHeadPct (0 to 100 each), crossFadeDurationSec,
  * shadowsEnabled. Hooks: animationStarted(name), animationFinished(name).
  *
@@ -48,11 +48,19 @@ export interface BodySettings {
   skinColor: string;
   /** The colour of the hair, and of any part that takes the hair's colour. Default: the look's hairstyle's colour. */
   hairColor: string;
-  /** Which face is laid on the head: "eyes_and_mouth" (the default) for eyesName with mouthName, a named face ("face_05" is eyes_05 with mouth_05), or "none". */
-  faceName: string;
-  /** The eyes set the face wears with faceName "eyes_and_mouth": "eyes_01" to "eyes_16". */
+  /** Whether a face is laid on the head: "eyes_and_mouth" (the default) or "none". */
+  faceName: "eyes_and_mouth" | "none";
+  /** Which eyes the face wears: "shared" takes eyesName, "boy" (the default) boyEyesName, narrower, "girl" girlEyesName, rounder, with lashes. */
+  eyesKind: "shared" | "boy" | "girl";
+  /** The eyes set with eyesKind "shared", like "neutral", "focus" or "wink" (piece.json lists them). */
   eyesName: string;
-  /** The mouth the face wears with faceName "eyes_and_mouth": "mouth_01" to "mouth_16". */
+  /** The eyes set with eyesKind "boy", like "boy_confident". */
+  boyEyesName: string;
+  /** The eyes set with eyesKind "girl", like "girl_calm". */
+  girlEyesName: string;
+  /** The colour of the irises, "#rrggbb". Default "#2f86d6", blue. */
+  eyeColor: string;
+  /** The mouth, with any eyes, like "smirk". How far below the eyes it sits follows the eyes set. */
   mouthName: string;
   /** How much of the face stays as bright as drawn whatever the light: 0 is lit like the skin, 100 never shaded. Default 35. */
   facePopPct: number;

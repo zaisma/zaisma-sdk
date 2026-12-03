@@ -114,12 +114,12 @@ export declare const REGION_NAMES: readonly RegionName[];
 export declare const SHELL_NAMES: readonly ShellName[];
 export declare const LANDMARK_NAMES: readonly LandmarkName[];
 export declare const SHAPE_NAMES: readonly ShapeName[];
-/** The body's named faces: "face_01" to "face_16", each eyes set NN with mouth NN. */
-export declare const FACE_NAMES: readonly string[];
-/** The eyes sets: "eyes_01" to "eyes_16". */
+/** The eyes sets, like "neutral", "boy_calm" and "girl_calm": a boy's and a girl's start with their kind. */
 export declare const EYES_NAMES: readonly string[];
-/** The mouths: "mouth_01" to "mouth_16". */
+/** The mouths, like "smirk". */
 export declare const MOUTH_NAMES: readonly string[];
+/** The body's settings that put on an eyes set, whichever kind it is; null for a name there's no eyes set of. */
+export declare function eyesSettings(eyesName: string): { eyesKind: "shared" | "boy" | "girl"; eyesName?: string; boyEyesName?: string; girlEyesName?: string } | null;
 
 /**
  * Ties each point of a part to the body: the nearest triangle of skin, how far out the point lies, and the region

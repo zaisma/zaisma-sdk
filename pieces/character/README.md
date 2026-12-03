@@ -76,7 +76,7 @@ view.camera.settings.set({ cameraDistanceM: 10 });
 view.settings.set({ shoulderLockMode: "always" });                    // a shooter
 ```
 
-A game's own fields (`stateFields`, `inputFields`) and moves (`afterStep`) join the character's own, shared and stepped the same way. Its own look: `makeModel(characterId, look)` answers `bindCharacter(model)` from `@zaisma/body`, and the character keeps every animation and all the movement. `dressCharacter(characters, id, { skinColor, hairColor, faceNumber })` changes the default body's look.
+A game's own fields (`stateFields`, `inputFields`) and moves (`afterStep`) join the character's own, shared and stepped the same way. Its own look: `makeModel(characterId, look)` answers `bindCharacter(model)` from `@zaisma/body`, and the character keeps every animation and all the movement. `dressCharacter(characters, id, { skinColor, hairColor, eyeColorNumber, eyesNumber, mouthNumber })` changes the default body's look.
 
 ## On the game server
 

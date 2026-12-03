@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { camelName, openPiece } from "../piece/index.js";
 import { charactersKind, defineShape } from "../net/index.js";
-import { DEFAULT_HAIR_PART_URL, createBody } from "../body/index.js";
+import { DEFAULT_HAIR_PART_URL, createBody, EYES_NAMES, MOUTH_NAMES, eyesSettings } from "../body/index.js";
 import { ABILITY_SLOT_COUNT, castOf, colorOf, defineCharacter, defineLevel, hitChanges, hitTouches, lookFields, statementPart } from "./define.js";
 import { refuse, refuseUnknown } from "./level.js";
 
@@ -374,16 +374,31 @@ export function createCharacterView(given = {}) {
     return {
       skinColor: colorOf(state.skinColorNumber),
       hairColor: colorOf(state.hairColorNumber),
-      faceNumber: state.faceNumber,
+      eyeColor: colorOf(state.eyeColorNumber),
+      eyesNumber: state.eyesNumber,
+      mouthNumber: state.mouthNumber,
       hairNumber: state.hairNumber,
       outfitNumber: state.outfitNumber,
       bodyBaseNumber: state.bodyBaseNumber,
     };
   }
 
+  /** A look as the default body's settings: the eyes set and mouth by their places in the body's lists, from 1; no eyes for a bare face. */
+  function bodySettingsOf(look) {
+    const eyesName = EYES_NAMES[Math.min(look.eyesNumber, EYES_NAMES.length) - 1];
+    return {
+      skinColor: look.skinColor,
+      hairColor: look.hairColor,
+      eyeColor: look.eyeColor,
+      faceName: eyesName ? "eyes_and_mouth" : "none",
+      ...(eyesName ? eyesSettings(eyesName) : {}),
+      mouthName: MOUTH_NAMES[Math.max(1, Math.min(look.mouthNumber, MOUTH_NAMES.length)) - 1],
+    };
+  }
+
   async function defaultModel(characterId, look) {
     return createBody({
-      settings: { skinColor: look.skinColor, hairColor: look.hairColor, faceName: look.faceNumber > 0 ? `face_${String(Math.min(16, look.faceNumber)).padStart(2, "0")}` : "none" },
+      settings: bodySettingsOf(look),
       hairPartUrl: look.hairNumber > 0 ? DEFAULT_HAIR_PART_URL : null,
     });
   }
@@ -415,7 +430,7 @@ export function createCharacterView(given = {}) {
     entry.lookKey = lookKey;
     const model = entry.model;
     if (!model.settings) return;
-    model.settings.set({ skinColor: look.skinColor, hairColor: look.hairColor, faceName: look.faceNumber > 0 ? `face_${String(Math.min(16, look.faceNumber)).padStart(2, "0")}` : "none" });
+    model.settings.set(bodySettingsOf(look));
     model.setHair?.(look.hairNumber > 0 ? DEFAULT_HAIR_PART_URL : null);
   }
 

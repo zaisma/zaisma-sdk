@@ -16,6 +16,10 @@ const MAXIMUM_COLOR_NUMBER = 0xffffff;
 /** The default look, as the default body wears it. */
 export const DEFAULT_SKIN_COLOR = "#e7aa79";
 export const DEFAULT_HAIR_COLOR = "#231c1a";
+const DEFAULT_EYE_COLOR = "#2f86d6";
+/** The body's own eyes set and mouth, by their places in EYES_NAMES and MOUTH_NAMES, from 1. */
+const DEFAULT_EYES_NUMBER = 47;
+const DEFAULT_MOUTH_NUMBER = 10;
 
 const DEFINE_ARGUMENTS = ["settings", "hooks", "level", "abilities", "stateFields", "inputFields", "afterStep", "startState", "name"];
 const ABILITY_FIELDS = ["name", "slotNumber", "windupDurationSec", "activeDurationSec", "recoveryDurationSec", "cooldownDurationSec", "movementSpeedPct", "isCastInAirAllowed", "lungeSpeedMPerSec", "isFacingView", "hit", "animationName", "touchLabel"];
@@ -115,7 +119,9 @@ function stateFieldsOf(maximumHealthPointCount) {
     countField("jumpHeightPct", 1000, 100),
     countField("skinColorNumber", MAXIMUM_COLOR_NUMBER, parseInt(DEFAULT_SKIN_COLOR.slice(1), 16)),
     countField("hairColorNumber", MAXIMUM_COLOR_NUMBER, parseInt(DEFAULT_HAIR_COLOR.slice(1), 16)),
-    countField("faceNumber", 255, 1),
+    countField("eyeColorNumber", MAXIMUM_COLOR_NUMBER, parseInt(DEFAULT_EYE_COLOR.slice(1), 16)),
+    countField("eyesNumber", 255, DEFAULT_EYES_NUMBER),
+    countField("mouthNumber", 255, DEFAULT_MOUTH_NUMBER),
     countField("hairNumber", 255, 1),
     countField("outfitNumber", 65535),
     countField("bodyBaseNumber", 15),
@@ -514,14 +520,14 @@ export function hitChanges(definition, ability, attackerId, targetId, attackerSt
 
 /** A look as a character's state holds it, from colours and numbers: what set() takes to dress one. */
 export function lookFields(look = {}) {
-  refuseUnknown(look, ["skinColor", "hairColor", "faceNumber", "hairNumber", "outfitNumber", "bodyBaseNumber"], "look");
+  refuseUnknown(look, ["skinColor", "hairColor", "eyeColor", "eyesNumber", "mouthNumber", "hairNumber", "outfitNumber", "bodyBaseNumber"], "look");
   const fields = {};
-  for (const [colorName, fieldName] of [["skinColor", "skinColorNumber"], ["hairColor", "hairColorNumber"]]) {
+  for (const [colorName, fieldName] of [["skinColor", "skinColorNumber"], ["hairColor", "hairColorNumber"], ["eyeColor", "eyeColorNumber"]]) {
     if (look[colorName] === undefined) continue;
     if (typeof look[colorName] !== "string" || !/^#[0-9a-f]{6}$/.test(look[colorName])) refuse("bad_argument", `look.${colorName} is ${JSON.stringify(look[colorName])}.`, `look.${colorName}`, "Give a colour as \"#rrggbb\" in lowercase.");
     fields[fieldName] = numberOfColor(look[colorName]);
   }
-  for (const [numberName, highest] of [["faceNumber", 255], ["hairNumber", 255], ["outfitNumber", 65535], ["bodyBaseNumber", 15]]) {
+  for (const [numberName, highest] of [["eyesNumber", 255], ["mouthNumber", 255], ["hairNumber", 255], ["outfitNumber", 65535], ["bodyBaseNumber", 15]]) {
     if (look[numberName] === undefined) continue;
     if (!Number.isInteger(look[numberName]) || look[numberName] < 0 || look[numberName] > highest) refuse("bad_argument", `look.${numberName} is ${JSON.stringify(look[numberName])}.`, `look.${numberName}`, `Give a whole number from 0 to ${highest}.`);
     fields[numberName] = look[numberName];

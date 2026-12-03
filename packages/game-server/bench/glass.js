@@ -65101,7 +65101,15 @@ const waiting = [];
 // Cloudflare's box shows over the game only while Cloudflare wants it pressed and something waits for the answer. Cloudflare leaves it up
 // after the tick, and asks again by itself as an answer runs out, with nobody waiting, so the page hides it itself (components/playing.ts).
 const place = document.getElementById("play-check");
-const showBox = () => { if (place) place.classList.toggle("is-asking", isInteractive && waiting.length > 0); };
+const showBox = () => {
+  if (!place) return;
+  const wasAsking = place.classList.contains("is-asking"), isBoxUp = isInteractive && waiting.length > 0;
+  place.classList.toggle("is-asking", isBoxUp);
+  if (!wasAsking || isBoxUp) return;
+  // Ticked, the box goes, and the keyboard with it (game-view.ts).
+  if (place.contains(document.activeElement)) document.activeElement.blur();
+  if (window.zaismaGameView) zaismaGameView.giveKeyboard(true);
+};
 const interactive = (isNow) => { isInteractive = isNow; showBox(); };
 const settle = () => { waiting.splice(0).forEach((waiter) => waiter.finish()); showBox(); };
 const answered = (t) => { isInteractive = false; answer = t || null; answeredAt = Date.now(); failureCount = 0; isAsking = false; settle(); };
@@ -69973,11 +69981,40 @@ var GAME_VIEW_SCRIPT = pageScript(
     tellStall();
   };
 
-  // A game's frame: its pulse, its first press, and the game turning any of this off.
+  // The keyboard is the game's while it plays. A browser ignores focus on a frame that isn't shown yet, and Play shows it only once the panes have
+  // faded, so it's given as the frame shows and again as each of its pages loads; whenever a press lands in the game (a game that cancels its own
+  // presses cancels the focus that comes with them); as what covered the game goes; and on a key that reaches this page with nothing focused. It's only
+  // ever taken from nothing, or by a press or a closed sheet from what isn't a field: never from a sheet that's open or words being typed, so a game
+  // saying it was pressed gains nothing. Tab, Esc and keys with a modifier stay here, for Zaisma's own way around.
+  const root = document.documentElement;
+  const giveKeyboard = (isFromNothingOnly) => {
+    const frame = document.getElementById("game"), holder = document.activeElement;
+    if (!frame || !isPlaying || isGameStalled || isLeavingOnPurpose || !root.classList.contains("is-playing")) return;
+    // In a page of someone's (the bench, a page preview), only while the keyboard is in here already.
+    if (isFramed && !document.hasFocus()) return;
+    if (document.querySelector("dialog[open]") || isTextField(holder)) return;
+    const isNothing = !holder || holder === document.body || holder === root || holder === frame || !holder.getClientRects().length;
+    if (isNothing || !isFromNothingOnly) frame.focus({ preventScroll: true });
+  };
+  new MutationObserver(() => giveKeyboard(true)).observe(root, { attributes: true, attributeFilter: ["class"] });
+  // A sheet or a card that went: once the browser has put the focus back where it was.
+  let wasCoveredBy = null;
+  addEventListener("zaisma:covered", (event) => {
+    const isSheetGone = wasCoveredBy === "sheet";
+    wasCoveredBy = event.detail ? event.detail.coveredBy : null;
+    if (wasCoveredBy !== "sheet") setTimeout(() => giveKeyboard(!isSheetGone), 0);
+  });
+  addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.altKey || event.metaKey || ["Tab", "Escape", "F1", "Shift", "Control", "Alt", "Meta"].includes(event.key) || event.target !== document.body) return;
+    giveKeyboard(true);
+  });
+
+  // A game's frame: its pulse, its presses, and the game turning any of this off.
   addEventListener("message", (event) => {
     const frame = document.getElementById("game"), message = event.data;
     if (!isPlaying || !frame || event.source !== frame.contentWindow || event.origin !== GAME_ORIGIN || !message) return;
     if (message.type === "zaisma:pulse") hearPulse();
+    else if (message.type === "zaisma:game-pressed") giveKeyboard(false);
     else if (message.type === "zaisma:first-press") {
       if (isFullScreenOwed) fullScreen();
       if (isTrapOwed) setTrap(true);
@@ -69992,10 +70029,13 @@ var GAME_VIEW_SCRIPT = pageScript(
   });
 
   window.zaismaGameView = {
+    giveKeyboard,
     // From Play, in its press.
     start() {
       if (isPlaying) return;
       isPlaying = true;
+      const frame = document.getElementById("game");
+      if (frame) frame.addEventListener("load", () => giveKeyboard(true));
       // A controller is the game's, not the browser's pointer: Edge on Xbox, where the page asks for it.
       try { if ("gamepadInputEmulation" in navigator) navigator.gamepadInputEmulation = "gamepad"; } catch {}
       setTrap();
@@ -71414,7 +71454,6 @@ function play() {
   // Friends see what the player is playing (friends-now.ts), but not a tester link's game.
   if (!gamePage.tester_token && !gamePage.is_preview) document.body.dataset.presenceGame = gamePage.slug;
   scrollTo(0, 0);
-  frame.focus();
 }
 // An accounts-only game's address opens only through an entry, fetched now so it's fresh, which the
 // games server swaps for its cookie before opening pathInGame. The saves script opens the game through here too.

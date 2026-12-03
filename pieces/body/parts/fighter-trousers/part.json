@@ -3,11 +3,11 @@
   "name": "fighter_trousers",
   "part_kind": "bottom",
   "standard": "@zaisma/standard",
-  "summary": "The fighter's baggy red trousers with a pale stripe down each side.",
+  "summary": "The fighter's loose red trousers with two pale stripes down each side.",
   "model_path": "model.glb",
   "attach_kind": "skin",
   "attach_bone_name": null,
-  "shell_name": "under",
+  "shell_name": "clothes",
   "hidden_region_names": [
     "hips",
     "left_upper_leg",

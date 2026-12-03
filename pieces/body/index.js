@@ -219,6 +219,8 @@ function glbGeometry(glb, primitive) {
 
 /** Gives a geometry its bones from the standard: one bone moving it whole, or the skin's own bones at each of its points. */
 function attachGeometry(geometry, part) {
+  // A part that bends with the body may carry its own bones, in the skeleton's order: made clothes do, so a sleeve never follows the chest.
+  if (part.attach_kind === "skin" && geometry.hasAttribute("skinIndex") && geometry.hasAttribute("skinWeight")) return;
   const positions = geometry.getAttribute("position");
   const skinIndex = new Uint16Array(positions.count * 4);
   const skinWeight = new Float32Array(positions.count * 4);

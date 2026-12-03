@@ -197,10 +197,19 @@ export function makeStandard(standardData, bones) {
     return Object.fromEntries(bones.map((bone, boneIndex) => [bone.name, frame.joints[boneIndex]]));
   }
 
+  // Each triangle's middle and its farthest corner from it, so one too far off to be nearest is passed over.
+  const triangleReaches = standardData.triangles.map((triangle) => {
+    const corners = triangle.map((vertexIndex) => standardData.vertices_m[vertexIndex]);
+    const middleM = AXES.map((axisIndex) => (corners[0][axisIndex] + corners[1][axisIndex] + corners[2][axisIndex]) / 3);
+    return { middleM, reachM: Math.max(...corners.map((corner) => lengthOf(subtract(corner, middleM)))) + 1e-9 };
+  });
+
   /** The nearest spot on the body's skin to a point, as made: its triangle, the corners' shares, and how far out the point is (negative inside the body). */
   function nearestOnBody(pointM) {
     let best = null;
     standardData.triangles.forEach((triangle, triangleIndex) => {
+      const { middleM, reachM } = triangleReaches[triangleIndex];
+      if (best && Math.hypot(pointM[0] - middleM[0], pointM[1] - middleM[1], pointM[2] - middleM[2]) - reachM > best.distanceM) return;
       const found = nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]);
       if (!best || found.distanceM < best.distanceM) best = { ...found, triangleIndex };
     });

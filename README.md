@@ -416,6 +416,7 @@ Your game opens in the browser on a test bench. Each player plays on Zaisma's ow
 | `--port <port>` | The first of four ports, `4800` unless given: the bench, the game's site, the stand-in rooms and your game server take it and the next three |
 | `--game <slug>` | The game's slug, the folder's name unless given (`zaisma` for `dist/zaisma`: the bench says which it took as it starts); with `ZAISMA_KEY` set to a key for it, each start brings in the game's items from Zaisma, the ones its code buys (the bench makes none up; offline it keeps the last ones) |
 | `--on-network` | Let a phone on the same Wi-Fi open the bench too: it prints the address and a QR code. There the bench speaks HTTPS with a certificate it signs itself, so the phone says the connection isn't private: continue to the site. On this computer it stays `http://localhost` |
+| `--post-quantum` | Sign the bench's passes and receipts with ML-DSA-65, to try a server of your own against them; needs Node 24.7 or newer |
 | `--no-open` | Don't open the bench in the browser |
 | `--json` | Print `{ bench_url, game_site_url, rooms_url, network_url, game_slug, is_game_slug_from_folder, bench_folder }` once it's listening |
 

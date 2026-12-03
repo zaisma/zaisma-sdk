@@ -43,6 +43,11 @@ function keysFrom(jwksUrl) {
   };
 }
 
+/** Whether this Node checks ML-DSA-65 signatures (24.7 and newer), asked without making a key. */
+export function hasMlDsa() {
+  return typeof globalThis.SubtleCrypto?.supports === "function" && globalThis.SubtleCrypto.supports("verify", "ML-DSA-65");
+}
+
 /** The pass keys a JWKS URL publishes (Zaisma's, for one game: <issuerUrl>/v1/pass-keys/<gameSlug>), as startServer's loadPassKeys takes them. */
 export function passKeysFrom(jwksUrl) {
   return keysFrom(jwksUrl);

@@ -6,6 +6,8 @@ export interface LocalPlayOptions {
   port?: number;
   /** Listen on every address, so a phone on the same Wi-Fi can open the bench. Default false: this computer only. */
   isOnNetwork?: boolean;
+  /** Sign the bench's passes and receipts with ML-DSA-65 (post-quantum), to try your server against them. Default false: Ed25519, as Zaisma's are. */
+  isPostQuantum?: boolean;
   /** Your game's Zaisma slug. Default: the folder's name. */
   gameSlug?: string | null;
   /** Where the bench keeps its keys, players, saves and the game's database. Default: ~/.zaisma/play-locally/<folder's name>-<hash of the game folder's real path>, outside the game's folder, so a build that empties it leaves them be. */

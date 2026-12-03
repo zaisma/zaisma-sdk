@@ -24,7 +24,8 @@ import { networkInterfaces } from "node:os";
 import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { BUSY_CLOSE_CODE, CLIP_LIMITS, checkClip, GameServerError, PASS_VERSION_NUMBER, RECEIPT_TOKEN_TYPE, RECEIPT_VERSION_NUMBER, generateSigningKey, guestName, jwks, loadSigningKey, roomCode, signPass, verifyPass } from "../src/internal.ts";
+import { hasMlDsa } from "./node-parts.js";
+import { BUSY_CLOSE_CODE, CLIP_LIMITS, checkClip, GameServerError, PASS_VERSION_NUMBER, RECEIPT_TOKEN_TYPE, RECEIPT_VERSION_NUMBER, generateSigningKey, guestName, jwks, loadSigningKey, roomCode, signPass, signToken, verifyPass } from "../src/internal.ts";
 import { qrCodeModules, qrCodeSvg } from "../src/qr-code.ts";
 import { ARRIVE_SCRIPT_SOURCE, FRAME_ALLOW, KEPT_SCRIPT_SOURCE, devScriptSource } from "./local-play-bench.js";
 import { CLIP_RECORDING, clipScriptSource } from "./local-play-clip.js";
@@ -42,7 +43,7 @@ export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma
 /** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, and its slow device for a player's game. */
 export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js"];
 export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
-const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
+const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "isPostQuantum", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;
 const SCRIPTS_VERSION_NUMBER = 9;
@@ -219,14 +220,16 @@ function checkedOptions(options) {
   const fail = (code, field, message, fix) => new GameServerError(code, field, message, fix);
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw fail("bad_option", "options", "startLocalPlay takes one object of options.", `Call startLocalPlay({ gameFolder }), with any of: ${OPTION_NAMES.join(", ")}.`);
   for (const field of Object.keys(options)) if (!OPTION_NAMES.includes(field)) throw fail("unknown_option", field, `${field} isn't a startLocalPlay option.`, `startLocalPlay takes: ${OPTION_NAMES.join(", ")}.`);
-  const { gameFolder, port = DEFAULT_PORT_NUMBER, isOnNetwork = false, gameSlug = null, benchFolder = null, zaismaKey = process.env.ZAISMA_KEY ?? "", developerApiUrl = (process.env.ZAISMA_API || "https://zaisma.com").replace(/\/+$/, "") + "/api/dev", log = (line) => console.log(line) } = options;
+  const { gameFolder, port = DEFAULT_PORT_NUMBER, isOnNetwork = false, isPostQuantum = false, gameSlug = null, benchFolder = null, zaismaKey = process.env.ZAISMA_KEY ?? "", developerApiUrl = (process.env.ZAISMA_API || "https://zaisma.com").replace(/\/+$/, "") + "/api/dev", log = (line) => console.log(line) } = options;
   if (typeof gameFolder !== "string" || !gameFolder) throw fail("bad_option", "gameFolder", "gameFolder is missing.", "Give the folder of your game, the one with index.html at the top.");
   if (!Number.isInteger(port) || port < 1 || port > 65532) throw fail("bad_option", "port", "port isn't a whole number from 1 to 65532.", "Give the first of four ports, like 4800: the bench, the game's site, the stand-in rooms and your game server take it and the next three.");
   if (typeof isOnNetwork !== "boolean") throw fail("bad_option", "isOnNetwork", "isOnNetwork isn't true or false.", "Give true to let a phone on the same Wi-Fi in, or leave it out.");
+  if (typeof isPostQuantum !== "boolean") throw fail("bad_option", "isPostQuantum", "isPostQuantum isn't true or false.", "Give true to sign the bench's passes and receipts with ML-DSA-65, or leave it out.");
+  if (isPostQuantum && !hasMlDsa()) throw fail("bad_option", "isPostQuantum", "This Node has no ML-DSA-65.", "Run the bench on Node 24.7 or newer.");
   if (gameSlug !== null && !(typeof gameSlug === "string" && /^[a-z0-9-]{1,40}$/.test(gameSlug))) throw fail("bad_option", "gameSlug", "gameSlug isn't a game's slug.", "A slug is 1 to 40 lowercase letters, digits or hyphens, like sky-hopper.");
   if (benchFolder !== null && !(typeof benchFolder === "string" && benchFolder)) throw fail("bad_option", "benchFolder", "benchFolder isn't a folder's path.", "Give the folder for what the bench keeps, outside the game's folder, or leave it out for ~/.zaisma/play-locally/.");
   if (typeof log !== "function") throw fail("bad_option", "log", "log isn't a function.", "Give a function that takes one line of text, or leave it out to print to the terminal.");
-  return { gameFolder: resolve(gameFolder), port, isOnNetwork, gameSlug, benchFolder: benchFolder === null ? null : resolve(benchFolder), zaismaKey, developerApiUrl, log };
+  return { gameFolder: resolve(gameFolder), port, isOnNetwork, isPostQuantum, gameSlug, benchFolder: benchFolder === null ? null : resolve(benchFolder), zaismaKey, developerApiUrl, log };
 }
 
 /**
@@ -249,14 +252,15 @@ export function benchFolderOf(gameFolder) {
 
 /**
  * Start the bench for a game folder. Options (all closed, as startServer's): gameFolder (required), port
- * (4800: the first of four), isOnNetwork (false: localhost only), gameSlug (by default the folder's name),
+ * (4800: the first of four), isOnNetwork (false: localhost only), isPostQuantum (false: passes and receipts signed with
+ * Ed25519, as Zaisma's are; true: with ML-DSA-65), gameSlug (by default the folder's name),
  * zaismaKey (an API key; with gameSlug, each start brings in the game's items from Zaisma; by default the
  * ZAISMA_KEY environment variable), developerApiUrl (where that copy is read from) and log (a function for lines
  * of text; by default the terminal). Answers { benchUrl, gameSiteUrl, roomsUrl, networkUrl, runnerStartCount,
  * close() }: close() saves every room first and finishes once everything has stopped.
  */
 export async function startLocalPlay(givenOptions) {
-  const { gameFolder, port, isOnNetwork, gameSlug: givenSlug, benchFolder: givenBenchFolder, zaismaKey, developerApiUrl, log: printLine } = checkedOptions(givenOptions);
+  const { gameFolder, port, isOnNetwork, isPostQuantum, gameSlug: givenSlug, benchFolder: givenBenchFolder, zaismaKey, developerApiUrl, log: printLine } = checkedOptions(givenOptions);
   // Everything the bench says goes to the terminal, and the last of it to the dev page's Log and GET /bench/api/log, each line
   // numbered from 1 as it's said, so a reader carries on from where it left off (new_lines_cursor) however many came since.
   const logLines = [];
@@ -295,12 +299,12 @@ export async function startLocalPlay(givenOptions) {
   // --- The keys: one pair for passes, one for receipts, made on the first run ---
   const keysFile = join(localFolder, "keys.json");
   let keyTexts = existsSync(keysFile) ? JSON.parse(readFileSync(keysFile, "utf8")) : null;
-  if (!keyTexts?.pass || !keyTexts?.receipt) {
-    keyTexts = { pass: await generateSigningKey(), receipt: await generateSigningKey() };
+  if (!keyTexts?.pass || !keyTexts?.receipt || (isPostQuantum && (!keyTexts.postQuantumPass || !keyTexts.postQuantumReceipt))) {
+    keyTexts = { ...keyTexts, pass: keyTexts?.pass ?? (await generateSigningKey()), receipt: keyTexts?.receipt ?? (await generateSigningKey()), ...(isPostQuantum ? { postQuantumPass: await generateSigningKey("ML-DSA-65"), postQuantumReceipt: await generateSigningKey("ML-DSA-65") } : {}) };
     writeFileSync(keysFile, JSON.stringify(keyTexts, null, 2));
   }
-  const passSigning = await loadSigningKey(keyTexts.pass);
-  const receiptSigning = await loadSigningKey(keyTexts.receipt);
+  const passSigning = await loadSigningKey(isPostQuantum ? keyTexts.postQuantumPass : keyTexts.pass);
+  const receiptSigning = await loadSigningKey(isPostQuantum ? keyTexts.postQuantumReceipt : keyTexts.receipt);
 
   // --- The bench's state: who each tab is, friends, blocks, items. It survives a restart ---
   const stateFile = join(localFolder, "bench.json");
@@ -413,16 +417,8 @@ export async function startLocalPlay(givenOptions) {
     return { pass, player, expiresAt: isoOf((nowSec + PASS_DURATION_SEC) * 1000) };
   }
 
-  const encoder = new TextEncoder();
-  const base64Url = (bytes) => Buffer.from(bytes).toString("base64url");
-  async function signReceipt(claims) {
-    const header = base64Url(encoder.encode(JSON.stringify({ alg: "EdDSA", typ: RECEIPT_TOKEN_TYPE, kid: receiptSigning.publicKey.kid })));
-    const body = base64Url(encoder.encode(JSON.stringify(claims)));
-    const signature = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, receiptSigning.key, encoder.encode(`${header}.${body}`)));
-    return `${header}.${body}.${base64Url(signature)}`;
-  }
   async function purchaseFor(purchase) {
-    const receipt = await signReceipt({
+    const receipt = await signToken(receiptSigning, RECEIPT_TOKEN_TYPE, {
       sub: purchase.playerId, aud: gameSlug, iss: `${issuerUrl}/receipts`, jti: purchase.id, receipt_version_number: RECEIPT_VERSION_NUMBER, purchase_id: purchase.id, purchased_at: purchase.purchasedAt,
       purchase_status: purchase.refundedAt ? "refunded" : "completed", item_name: purchase.itemName, item_kind: purchase.itemKind, item_count: purchase.itemCount, purchase_source: "grant", paid_minor_units: null, currency_code: null,
       game_account_id: purchase.gameAccountId, iat: Math.floor(now() / 1000),

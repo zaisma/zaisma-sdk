@@ -1,6 +1,6 @@
 # @zaisma/body
 
-The default body on the Zaisma skeleton, for three.js: the shared low-poly fighter, about 1.5 m tall with its hair. Its skin and clothes are painted on, a face is laid on its head, its hair is a part, and it moves by itself: tell it how fast it's going and it stands, walks, jogs or runs, its feet never sliding. A game that wants its own look puts its own character on the skeleton and keeps the movement and the animations.
+The default body on the Zaisma skeleton, for three.js: the shared low-poly fighter, about 1.5 m tall with its hair. Its skin and underwear are painted on, a face is laid on its head, its hair and clothes are parts worn on a slim body, and it moves by itself: tell it how fast it's going and it stands, walks, jogs or runs, its feet never sliding. A game that wants its own look puts its own character on the skeleton and keeps the movement and the animations.
 
 ```
 npx @zaisma/cli pieces add @zaisma/body
@@ -48,7 +48,7 @@ Parts (hair, hats, clothes, armor) fit this body by construction, because they'r
 | The face frame | Where a face picture lies on the head. |
 | The paint layout | Where each region lies in the body's one picture (`paint-layout.json`, `paint-template.png`), for painted clothes; `skin-mask.png` says which pixels are skin. |
 
-A part is a folder with a `part.json` and a `.glb` (`parts/fighter-hair/` is the first):
+A part is a folder with a `part.json` and a `.glb` (`parts/fighter-hair/` and the fighter's vest, trousers and shoes are the first). A part with a picture or a colour in its model wears it. `createBody({ outfitPartUrls: [] })` is the body in its underwear, and `body.removePart("fighter_vest")` takes one off:
 
 ```js
 import { bindPointsToBody, fitsShell, readPart, skinWeightsFor } from "./pieces/@zaisma/body/standard.js";

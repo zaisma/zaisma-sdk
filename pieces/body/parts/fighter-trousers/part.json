@@ -1,0 +1,19 @@
+{
+  "part_statement_version_number": 1,
+  "name": "fighter_trousers",
+  "part_kind": "bottom",
+  "standard": "@zaisma/standard",
+  "summary": "The fighter's baggy red trousers with a pale stripe down each side.",
+  "model_path": "model.glb",
+  "attach_kind": "skin",
+  "attach_bone_name": null,
+  "shell_name": "under",
+  "hidden_region_names": [
+    "hips",
+    "left_upper_leg",
+    "left_lower_leg",
+    "right_upper_leg",
+    "right_lower_leg"
+  ],
+  "color_kind": "own"
+}

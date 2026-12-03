@@ -2,7 +2,7 @@
 export default {
   "statement_version_number": 1,
   "name": "@zaisma/character",
-  "piece_version": "1.0.0",
+  "piece_version": "1.0.1",
   "kind": "extension",
   "standard": "@zaisma/standard",
   "summary": "A third-person character that feels good to play: snappy movement with a forgiving jump, a camera that turns freely, locks over the shoulder and zooms into first person, abilities that are cast, cool down and hit, and online play where your own moves answer at once. On the body, input and the online core; or with a game's own character.",
@@ -37,7 +37,7 @@ export default {
     },
     {
       "name": "@zaisma/body",
-      "version_range": "^1.1.0",
+      "version_range": "^2.0.0",
       "kind": "piece"
     },
     {

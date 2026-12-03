@@ -201,7 +201,11 @@ function glbGeometry(glb, primitive) {
   geometry.setAttribute("position", attribute("POSITION", 3));
   geometry.setAttribute("normal", attribute("NORMAL", 3));
   if (primitive.attributes.TEXCOORD_0 !== undefined) geometry.setAttribute("uv", attribute("TEXCOORD_0", 2));
-  if (primitive.attributes.COLOR_0 !== undefined) geometry.setAttribute("color", attribute("COLOR_0", 4));
+  if (primitive.attributes.COLOR_0 !== undefined) {
+    // Whole numbers stand for shares of their own most.
+    const colors = glb.accessorValues(primitive.attributes.COLOR_0);
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, glb.gltf.accessors[primitive.attributes.COLOR_0].type === "VEC3" ? 3 : 4, !(colors instanceof Float32Array)));
+  }
   if (primitive.attributes.JOINTS_0 !== undefined) {
     geometry.setAttribute("skinIndex", new THREE.BufferAttribute(Uint16Array.from(glb.accessorValues(primitive.attributes.JOINTS_0)), 4));
     geometry.setAttribute("skinWeight", attribute("WEIGHTS_0", 4));
@@ -457,6 +461,8 @@ export async function createBody(given = {}) {
     const material = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
     if (partStatement.color_kind === "hair") {
       material.color.set(settings.get("hairColor"));
+      // Where little light reaches (under a fringe, inside hair that hangs) the model's own colors make it darker.
+      material.vertexColors = geometry.hasAttribute("color");
       hairMaterials.add(material);
     }
     const partMesh = addSkinned(geometry, material, partStatement.name);

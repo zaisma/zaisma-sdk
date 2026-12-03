@@ -8491,22 +8491,27 @@ var OUTREACH_LIMITS = {
 var FOUNDER_LINK_PLACE = "{founder_link}";
 var PITCH_PLACES = { name: "{name}", game: "{game}", personal: "{personal}" };
 var RIVAL_NAMES = /\b(opengame|patch\.gg|roblox|itch\.io|vibecode\.game|newgrounds|crazygames|poki|steam)\b/i;
-var rivalProblem = (writtenText) => {
-  const rival = RIVAL_NAMES.exec(writtenText);
-  return rival ? `It names ${rival[0]}: a message never names a rival.` : null;
-};
+var rivalIn = (writtenText) => RIVAL_NAMES.exec(writtenText)?.[0] ?? null;
+function rivalWarning(writtenText) {
+  const rival = rivalIn(writtenText);
+  return rival ? `It names ${rival}` : null;
+}
+function aiRivalProblem(writtenText) {
+  const rival = rivalIn(writtenText);
+  return rival ? `It names ${rival}: an AI's draft never names a rival.` : null;
+}
 var placeCount = (writtenText, place) => writtenText.split(place).length - 1;
 function messageProblem(messageText) {
   if (!/\bno cut\b|\bcut is 0%/i.test(messageText)) return 'It has to say "no cut" or "our cut is 0%".';
   if (placeCount(messageText, FOUNDER_LINK_PLACE) !== 1) return `It has to hold ${FOUNDER_LINK_PLACE} once, where their link goes.`;
-  return rivalProblem(messageText);
+  return null;
 }
 function pitchProblem(pitchText) {
   return messageProblem(pitchText) ?? (placeCount(pitchText, PITCH_PLACES.personal) === 1 ? null : `It has to hold ${PITCH_PLACES.personal} once, where the part written for each developer goes.`);
 }
 function personalProblem(personalText) {
   if (!personalText.trim()) return "The personal part is empty.";
-  return /[{}]/.test(personalText) ? "It can't hold { or }: the pitch holds the places." : rivalProblem(personalText);
+  return /[{}]/.test(personalText) ? "It can't hold { or }: the pitch holds the places." : null;
 }
 function aiWordsProblem(writtenText) {
   const plain2 = writtenText.normalize("NFKC").replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, "").replace(/\{founder_link\}/g, " ");
@@ -8516,6 +8521,9 @@ function isChangedByAi(person2, pitch, isPitchByAi2) {
   if (person2.sent_at_ms !== null) return false;
   const openedAtMs = person2.opened_at_ms ?? 0;
   return (person2.ai_changed_at_ms ?? 0) > openedAtMs || person2.own_message_text === null && isPitchByAi2 && pitch !== null && pitch.created_at_ms > openedAtMs;
+}
+async function noteOutreachOpened(database, id, nowMs = Date.now()) {
+  await database.prepare("UPDATE outreach_people SET opened_at_ms = ? WHERE id = ?").bind(nowMs, id).run();
 }
 async function setOutreachIdentity(database, xHandle, given, nowMs = Date.now()) {
   const row4 = await database.prepare("UPDATE outreach_people SET x_user_id = COALESCE(?, x_user_id), founder_link_id = COALESCE(?, founder_link_id), account_id = COALESCE(?, account_id), adult_evidence = COALESCE(?, adult_evidence), updated_at_ms = ? WHERE x_handle = ? RETURNING id").bind(given.xUserId, given.founderLinkId, given.accountId, given.adultEvidence, nowMs, xHandle).first();
@@ -8568,6 +8576,9 @@ function filledMessage(person2, pitch, siteOrigin) {
     / ?\{name\}|\{game\}|\{personal\}|\{founder_link\}/g,
     (place) => place.endsWith(PITCH_PLACES.name) ? person2.greeting_name ? `${place.startsWith(" ") ? " " : ""}${person2.greeting_name}` : "" : fills[place]
   );
+}
+function xMessageUrl(person2, messageText) {
+  return person2.x_user_id ? `https://x.com/messages/compose?recipient_id=${person2.x_user_id}&text=${encodeURIComponent(messageText)}` : `https://x.com/${person2.x_handle}`;
 }
 async function draftOutreachPerson(database, given, nowMs = Date.now()) {
   const id = newId("outreach_person");
@@ -72224,7 +72235,36 @@ var isPersonAdmin = (actor) => !actor.startsWith("service token") && actor !== "
 var DAY_MS19 = 864e5;
 var dateOf2 = (ms) => new Date(ms).toISOString().slice(0, 10);
 var countWords = (thingCount, one, many) => `${thingCount.toLocaleString("en-US")} ${thingCount === 1 ? one : many}`;
+var STATUS_WORDS2 = { drafted: "Not sent", sent: "Sent", answered: "Answered", stuck: "Stuck", declined: "Declined" };
+var FOLLOW_UP_CHOICES = [
+  { label: "Leave as it is", choiceValue: "keep" },
+  { label: "In 3 days", choiceValue: "3" },
+  { label: "In 5 days", choiceValue: "5" },
+  { label: "In 2 weeks", choiceValue: "14" },
+  { label: "None", choiceValue: "none" }
+];
 var DEVELOPER_PAGE_NAMES = CHECKED_PAGES.filter((page) => page.path.startsWith("/developers") || page.path.startsWith("/founder/")).map((page) => page.name);
+var DONE_WORDS = {
+  saved: "Saved.",
+  sent: "Marked as sent.",
+  deleted: "Taken off the desk.",
+  gone: "Nothing saved: they're not on the desk anymore.",
+  pitch_saved: "Saved: every message not sent yet says this now."
+};
+var DONE_WARNINGS = /* @__PURE__ */ new Set(["gone"]);
+var FIELD_LABELS = {
+  game_title: "Game, as the message says it",
+  personal_text: "Personal part",
+  own_message_text: "A whole message of their own, instead of the pitch",
+  pitch_text: "Shared by every message not sent yet",
+  invite_status: "Where it stands",
+  follow_up: "Follow up"
+};
+function refusedSave(formName, form, problems) {
+  const wrong = Object.keys(problems).filter((name) => problems[name]);
+  return wrong.length ? { formName, noticeText: `Nothing saved. Fix ${wrong.map((name) => name === "pitch_text" ? "the pitch" : `"${FIELD_LABELS[name]}"`).join(" and ")}.`, typed: typedIn(form), fieldErrors: Object.fromEntries(wrong.map((name) => [name, problems[name]])) } : null;
+}
+var typedIn = (form) => Object.fromEntries([...form].flatMap(([name, typed]) => typeof typed === "string" ? [[name, typed.replace(/\r\n/g, "\n")]] : []));
 async function outreachDesk(env2, nowMs = Date.now()) {
   const weekStartDate = weekStartDateOf(nowMs);
   const weekStartMs = Date.parse(`${weekStartDate}T00:00:00Z`);
@@ -72240,9 +72280,105 @@ async function outreachDesk(env2, nowMs = Date.now()) {
   return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length };
 }
 var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS19;
+function standingFacts(person2, nowMs) {
+  return [
+    isStuck(person2, nowMs) ? "Stuck" : person2.founder_link_used_at_ms !== null ? "Joined" : person2.invite_status === "sent" && person2.sent_at_ms ? `Sent ${dateOf2(person2.sent_at_ms)}` : STATUS_WORDS2[person2.invite_status],
+    ...person2.sent_at_ms && person2.invite_status !== "sent" ? [`Sent ${dateOf2(person2.sent_at_ms)}`] : [],
+    ...person2.answered_at_ms ? [`Answered ${dateOf2(person2.answered_at_ms)}`] : [],
+    ...person2.follow_up_date && person2.invite_status !== "declined" ? [`Follow up ${person2.follow_up_date}`] : []
+  ];
+}
 var isPitchByAi = (pitch) => pitch !== null && !isPersonAdmin(pitch.created_by);
 var PITCH_PATH = "/admin/outreach/pitch";
 var personPath = (person2) => `/admin/outreach/${person2.id}`;
+async function adminOutreachPersonPage(env2, id, done, actor, refused = null, nowMs = Date.now()) {
+  const [person2, pitch] = isIdOf("outreach_person", id) ? await Promise.all([outreachPersonById(env2.DB, id), currentPitch(env2.DB)]) : [null, null];
+  if (!person2) return null;
+  const isNew = isChangedByAi(person2, pitch, isPitchByAi(pitch));
+  if (isPersonAdmin(actor)) await noteOutreachOpened(env2.DB, person2.id, nowMs);
+  const shownMessage = filledMessage(person2, pitch, env2.SITE_ORIGIN);
+  const isUnsent = person2.sent_at_ms === null;
+  const isDraft = person2.invite_status === "drafted";
+  const reasons = [...isDraft && refused?.formName === "words" ? ["The words below aren't saved yet"] : [], ...isDraft ? notReadyReasons(person2, pitch) : []];
+  const rivalNamed = isUnsent ? rivalWarning(shownMessage) : null;
+  const typedWords = refused?.formName === "words" ? refused.typed : { greeting_name: person2.greeting_name, game_title: person2.game_title, personal_text: person2.personal_text, own_message_text: person2.own_message_text ?? "" };
+  const typedKnown = refused?.formName === "save" ? refused.typed : { ...person2.is_game_played ? { is_game_played: "yes" } : {}, ...person2.is_watched ? { is_watched: "yes" } : {}, adult_evidence: person2.adult_evidence ?? "", invite_status: person2.invite_status, follow_up: "keep", note: person2.note };
+  const errorOf = (name) => refused?.fieldErrors[name] ? { error: refused.fieldErrors[name] } : {};
+  return adminLayout(env2, {
+    checkedPage: "Admin, an invite",
+    title: person2.developer_name,
+    ...refused ? { httpStatus: 422 } : {},
+    items: [
+      ...refused ? [notice2(refused.noticeText, true)] : [],
+      ...done && DONE_WORDS[done] ? [notice2(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
+      ...isNew ? [notice2("Your AI changed this message since you last opened it.", true)] : [],
+      pane(
+        `${person2.developer_name}: ${person2.game_title}`,
+        [
+          words3(html`${textLink("Outreach", "/admin/outreach")} · ${textLink(`@${person2.x_handle}`, `https://x.com/${person2.x_handle}`)} · ${standingFacts(person2, nowMs).join(" \xB7 ")}`),
+          words3(person2.why_invited),
+          ...reasons.length || rivalNamed ? [tagRow([...reasons, ...rivalNamed ? [rivalNamed] : []].map((reason) => tag(reason, "warning")))] : [],
+          block2(readingText({ markup: html`${shownMessage.split(/\n{2,}/).map((paragraph) => html`<p>${paragraph}</p>`)}` })),
+          control2(copyField({ label: "Copy the message", copiedText: shownMessage, id: "outreach-message" })),
+          ...isDraft && reasons.length ? [] : [buttons([isDraft ? primaryButton("Open in X", { href: xMessageUrl(person2, shownMessage) }) : secondaryButton("Open in X", { href: xMessageUrl(person2, "") })])],
+          // The pitch they were shown goes with the press, so a pitch changed meanwhile isn't taken for the one sent.
+          ...isDraft && !reasons.length ? [formBlock(`${personPath(person2)}/sent`, [buttons([secondaryButton("I sent it", { type: "submit" })])], pitch && person2.own_message_text === null ? { outreach_pitch_id: pitch.id } : {})] : []
+        ],
+        { isPageTitle: true }
+      ),
+      ...isUnsent || refused?.formName === "words" ? [
+        formPane("Their words", `${personPath(person2)}/words`, [
+          control2(cutField({ name: "greeting_name", label: "Hi \u2026", type: "text", text: typedWords.greeting_name ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumGreetingNameCharacterCount })),
+          control2(cutField({ name: "game_title", label: FIELD_LABELS.game_title, type: "text", text: typedWords.game_title ?? "", ...errorOf("game_title"), maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount, isRequired: true })),
+          block2(longField({ name: "personal_text", label: FIELD_LABELS.personal_text, text: typedWords.personal_text ?? "", ...errorOf("personal_text"), rowCount: 4, maximumCharacterCount: OUTREACH_LIMITS.maximumPersonalCharacterCount, isRequired: true })),
+          block2(longField({ name: "own_message_text", label: FIELD_LABELS.own_message_text, text: typedWords.own_message_text ?? "", ...errorOf("own_message_text"), rowCount: 3, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount })),
+          buttons([primaryButton("Save words", { type: "submit" }), secondaryButton("The pitch", { href: PITCH_PATH })])
+        ])
+      ] : [],
+      formPane("What you know", `${personPath(person2)}/save`, [
+        block2(checkField({ name: "is_game_played", label: "I played it", isChecked: typedKnown.is_game_played === "yes" })),
+        block2(checkField({ name: "is_watched", label: "Watched", isChecked: typedKnown.is_watched === "yes" })),
+        control2(cutField({ name: "adult_evidence", label: "How we know they're 18 or over", type: "text", text: typedKnown.adult_evidence ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount })),
+        control2(selectField({ name: "invite_status", label: FIELD_LABELS.invite_status, ...errorOf("invite_status"), choices: INVITE_STATUSES.map((status) => ({ label: STATUS_WORDS2[status], choiceValue: status })), pickedValue: typedKnown.invite_status ?? "" })),
+        control2(selectField({ name: "follow_up", label: FIELD_LABELS.follow_up, ...errorOf("follow_up"), choices: FOLLOW_UP_CHOICES, pickedValue: typedKnown.follow_up ?? "" })),
+        control2(cutField({ name: "note", label: "Note", type: "text", text: typedKnown.note ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumNoteCharacterCount })),
+        buttons([primaryButton("Save", { type: "submit" }), secondaryButton("Take off the desk", { type: "submit", formAction: `${personPath(person2)}/delete` })])
+      ])
+    ]
+  });
+}
+async function adminOutreachPitchPage(env2, done, refused = null) {
+  const [pitch, results] = await Promise.all([currentPitch(env2.DB), pitchResults(env2.DB)]);
+  const pitchRival = rivalWarning(refused?.typed.pitch_text ?? pitch?.pitch_text ?? "");
+  return adminLayout(env2, {
+    checkedPage: "Admin, the pitch",
+    title: "The pitch",
+    ...refused ? { httpStatus: 422 } : {},
+    items: [
+      ...refused ? [notice2(refused.noticeText, true)] : [],
+      ...done && DONE_WORDS[done] ? [notice2(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
+      formPane(
+        "The pitch",
+        PITCH_PATH,
+        [
+          words3(html`${textLink("Outreach", "/admin/outreach")}`),
+          block2(longField({ name: "pitch_text", label: FIELD_LABELS.pitch_text, text: refused?.typed.pitch_text ?? pitch?.pitch_text ?? "", ...refused?.fieldErrors.pitch_text ? { error: refused.fieldErrors.pitch_text } : {}, rowCount: 12, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount, isRequired: true, hint: `${PITCH_PLACES.name}, ${PITCH_PLACES.game}, ${PITCH_PLACES.personal} and ${FOUNDER_LINK_PLACE} are filled in for each developer.` })),
+          ...pitchRival ? [tagRow([tag(pitchRival, "warning")])] : [],
+          buttons([primaryButton("Save the pitch", { type: "submit" })])
+        ],
+        { isPageTitle: true }
+      ),
+      pane("What came of each wording", [
+        adminTable(
+          "Wordings sent",
+          [{ label: "From" }, { label: "Sent", isNumeric: true }, { label: "Answered", isNumeric: true }, { label: "Words", isLongText: true }],
+          results.map((wording) => [wording.id === pitch?.id ? { text: dateOf2(wording.created_at_ms), detail: "In use" } : dateOf2(wording.created_at_ms), String(wording.sent_count), String(wording.answered_count), wording.pitch_text]),
+          "None sent yet."
+        )
+      ])
+    ]
+  });
+}
 function outreachMarks(desk) {
   const sentCount = desk.people.filter((person2) => person2.sent_at_ms !== null).length;
   const watchedCount = desk.people.filter((person2) => person2.is_watched).length;
@@ -72265,7 +72401,8 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
   const paragraphs2 = (name, maximumCharacterCount) => String(form.get(name) ?? "").replace(/\r\n/g, "\n").trim().slice(0, maximumCharacterCount);
   if (path === PITCH_PATH) {
     const pitchText = paragraphs2("pitch_text", OUTREACH_LIMITS.maximumMessageCharacterCount);
-    if (pitchProblem(pitchText)) return `${PITCH_PATH}?done=bad_message`;
+    const refused = refusedSave("pitch", form, { pitch_text: pitchProblem(pitchText) });
+    if (refused) return adminOutreachPitchPage(env2, null, refused);
     const pitch2 = await setPitch(env2.DB, pitchText, actor, nowMs);
     await audit(env2.DB, null, "outreach-pitch-set", pitch2.id, actor);
     return `${PITCH_PATH}?done=pitch_saved`;
@@ -72273,7 +72410,7 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
   const match = path.match(/^\/admin\/outreach\/([a-z0-9_]+)\/(save|sent|words|delete)$/);
   if (!match || !isIdOf("outreach_person", match[1])) return null;
   const person2 = await outreachPersonById(env2.DB, match[1]);
-  if (!person2) return "/admin/outreach";
+  if (!person2) return "/admin/outreach?done=gone";
   if (match[2] === "delete") {
     await deleteOutreachPerson(env2.DB, person2.id);
     await audit(env2.DB, null, "outreach-person-deleted", person2.id, actor);
@@ -72283,18 +72420,28 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
     const personalText = paragraphs2("personal_text", OUTREACH_LIMITS.maximumPersonalCharacterCount);
     const ownMessageText = paragraphs2("own_message_text", OUTREACH_LIMITS.maximumMessageCharacterCount) || null;
     const gameTitle = line("game_title", OUTREACH_LIMITS.maximumLineCharacterCount);
-    if (!gameTitle || personalProblem(personalText) || ownMessageText !== null && messageProblem(ownMessageText)) return `${personPath(person2)}?done=bad_message`;
-    await setPersonWords(env2.DB, person2.id, { greetingName: line("greeting_name", OUTREACH_LIMITS.maximumGreetingNameCharacterCount), gameTitle, personalText, ownMessageText }, nowMs);
+    const refused = refusedSave("words", form, { game_title: gameTitle ? null : "The game's name is empty.", personal_text: personalProblem(personalText), own_message_text: ownMessageText === null ? null : messageProblem(ownMessageText) });
+    if (refused) return adminOutreachPersonPage(env2, person2.id, null, actor, refused, nowMs);
+    const isSaved = await setPersonWords(env2.DB, person2.id, { greetingName: line("greeting_name", OUTREACH_LIMITS.maximumGreetingNameCharacterCount), gameTitle, personalText, ownMessageText }, nowMs);
+    if (!isSaved) return adminOutreachPersonPage(env2, person2.id, null, actor, { formName: "words", noticeText: "Nothing saved: this message is marked as sent already.", typed: typedIn(form), fieldErrors: {} }, nowMs);
     await audit(env2.DB, null, "outreach-words-saved", person2.id, actor);
     return `${personPath(person2)}?done=saved`;
   }
   const isSentPress = match[2] === "sent";
   const shownPitchId = String(form.get("outreach_pitch_id") ?? "");
   const pitch = (isIdOf("outreach_pitch", shownPitchId) ? await pitchById(env2.DB, shownPitchId) : null) ?? await currentPitch(env2.DB);
-  if (isSentPress && (person2.invite_status !== "drafted" || notReadyReasons(person2, pitch).length)) return personPath(person2);
+  if (isSentPress) {
+    const whyNot = person2.invite_status === "drafted" ? notReadyReasons(person2, pitch).map((reason) => reason.replace(/\.$/, "")).join(". ") : `It's marked ${STATUS_WORDS2[person2.invite_status]} already`;
+    if (whyNot) return adminOutreachPersonPage(env2, person2.id, null, actor, { formName: "sent", noticeText: `Not marked as sent. ${whyNot}.`, typed: {}, fieldErrors: {} }, nowMs);
+  }
   const given = String(form.get("invite_status") ?? "");
   const inviteStatus = isSentPress ? "sent" : INVITE_STATUSES.includes(given) ? given : person2.invite_status;
   const followUp = String(form.get("follow_up") ?? "keep");
+  const refusedMarks = isSentPress ? null : refusedSave("save", form, {
+    invite_status: !given || INVITE_STATUSES.includes(given) ? null : "Pick one from the list.",
+    follow_up: FOLLOW_UP_CHOICES.some((choice2) => choice2.choiceValue === followUp) ? null : "Pick one from the list."
+  });
+  if (refusedMarks) return adminOutreachPersonPage(env2, person2.id, null, actor, refusedMarks, nowMs);
   const isNewlySent = inviteStatus === "sent" && person2.invite_status === "drafted";
   const followUpDate = followUp === "none" ? null : /^(3|5|14)$/.test(followUp) ? dateOf2(nowMs + Number(followUp) * DAY_MS19) : isNewlySent ? dateOf2(nowMs + OUTREACH_LIMITS.followUpDelayDays * DAY_MS19) : inviteStatus === "declined" ? null : person2.follow_up_date;
   await markOutreachPerson(env2.DB, person2.id, {
@@ -76570,7 +76717,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     annotations: draft,
     run: async (toolArguments, { env: env2, actor }) => {
       const pitchText = String(toolArguments.pitch_text).trim();
-      const problem = pitchProblem(pitchText) ?? aiWordsProblem(pitchText);
+      const problem = pitchProblem(pitchText) ?? aiRivalProblem(pitchText) ?? aiWordsProblem(pitchText);
       if (problem) throw new ApiError("bad_pitch_text", { message: problem, field: "pitch_text", fix: "Change the pitch and ask again." });
       const pitch = await setPitch(env2.DB, pitchText, actor);
       await audit(env2.DB, null, "outreach-pitch-set", pitch.id, actor);
@@ -76632,10 +76779,10 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     run: async (toolArguments, { env: env2, actor }) => {
       const optional = (name) => toolArguments[name] === void 0 ? null : String(toolArguments[name]);
       const personalText = String(toolArguments.personal_text).trim();
-      const wrongPersonal = personalProblem(personalText);
+      const wrongPersonal = personalProblem(personalText) ?? aiRivalProblem(personalText);
       if (wrongPersonal) throw new ApiError("bad_personal_text", { message: wrongPersonal, field: "personal_text", fix: "Change the personal part and ask again." });
       const ownMessageText = optional("own_message_text")?.trim() ?? null;
-      const wrongMessage = ownMessageText === null ? null : messageProblem(ownMessageText);
+      const wrongMessage = ownMessageText === null ? null : messageProblem(ownMessageText) ?? aiRivalProblem(ownMessageText);
       if (wrongMessage) throw new ApiError("bad_own_message_text", { message: wrongMessage, field: "own_message_text", fix: "Change the message and ask again." });
       const addressed = [["developer_name", toolArguments.developer_name], ["game_title", toolArguments.game_title], ["greeting_name", toolArguments.greeting_name], ["personal_text", personalText], ["own_message_text", ownMessageText ?? ""]].find(([, writtenText]) => aiWordsProblem(String(writtenText)));
       if (addressed) throw new ApiError("outreach_web_address", { message: aiWordsProblem(String(addressed[1])), field: String(addressed[0]), fix: "Take the address out." });
@@ -76824,7 +76971,7 @@ async function adminForm(env2, path, form, actor) {
   const precedents = await precedentAction(env2, path, form, actor);
   if (precedents) return precedents;
   const outreachDone = await adminOutreachAction(env2, path, form, actor);
-  if (outreachDone) return redirect2(outreachDone);
+  if (outreachDone) return typeof outreachDone === "string" ? redirect2(outreachDone) : outreachDone;
   const profileDone = await adminProfileAction(env2, path, actor);
   if (profileDone) return redirect2(profileDone);
   const chatReviewDone = await adminChatReviewAction(env2, path, actor);

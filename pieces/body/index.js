@@ -483,6 +483,12 @@ export async function createBody(given = {}) {
       if (partMaterial?.pbrMetallicRoughness?.baseColorFactor) material.color.setRGB(...partMaterial.pbrMetallicRoughness.baseColorFactor.slice(0, 3));
       material.vertexColors = geometry.hasAttribute("color");
     }
+    // A part is cloth unless its model says it's metal: then it shines as the model says.
+    const metalShare = partMaterial?.pbrMetallicRoughness?.metallicFactor ?? 0;
+    if (partStatement.color_kind !== "hair" && metalShare > 0) {
+      material.metalness = metalShare;
+      material.roughness = partMaterial.pbrMetallicRoughness.roughnessFactor ?? material.roughness;
+    }
     const partMesh = addSkinned(geometry, material, partStatement.name);
     const part = { statement: partStatement, mesh: partMesh };
     parts.set(partStatement.name, part);

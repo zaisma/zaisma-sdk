@@ -39,10 +39,10 @@ export const BONES = [
 /**
  * How the standard animations stand, when a body stands still: its hips this high, each foot's joint this far
  * out from the middle and this far forward of it, its toes turned this far out. Walking and running bring the
- * feet in under the hips and point them forward. The default body was made standing this way.
+ * feet in under the hips and point them forward.
  */
 export const STANCE_HIPS_HEIGHT_M = 0.5;
-export const STANCE_FOOT_ACROSS_M = 0.15;
+export const STANCE_FOOT_ACROSS_M = 0.118;
 export const STANCE_FOOT_FORWARD_M = -0.003;
 export const STANCE_TOE_OUT_DEG = 15;
 

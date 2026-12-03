@@ -2,7 +2,7 @@
 export default {
   "statement_version_number": 1,
   "name": "@zaisma/body",
-  "piece_version": "1.4.0",
+  "piece_version": "2.0.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "The default body on the Zaisma skeleton, for three.js: a low-poly fighter with a face laid on, hair and other parts fitted to it, body shapes and every standard animation; with the character standard (regions, shells, landmarks) that parts are made to. Or put your own character on the skeleton and keep the animations.",
@@ -24,6 +24,12 @@ export default {
     "paint-template.png",
     "parts/fighter-hair/part.json",
     "parts/fighter-hair/hair.glb",
+    "parts/fighter-vest/part.json",
+    "parts/fighter-vest/model.glb",
+    "parts/fighter-trousers/part.json",
+    "parts/fighter-trousers/model.glb",
+    "parts/fighter-shoes/part.json",
+    "parts/fighter-shoes/model.glb",
     "faces/eyes-01.png",
     "faces/eyes-02.png",
     "faces/eyes-03.png",
@@ -63,7 +69,7 @@ export default {
   "needs": [
     {
       "name": "@zaisma/skeleton",
-      "version_range": "^1.1.0",
+      "version_range": "^1.2.0",
       "kind": "piece"
     },
     {

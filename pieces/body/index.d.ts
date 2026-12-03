@@ -1,8 +1,8 @@
 /**
  * @zaisma/body: the default body on the Zaisma skeleton, for three.js.
  *
- * The shared low-poly fighter, about 1.5 m tall with its hair: its own skin and clothes painted on, a face laid on
- * the head, its hair as a part, body shapes, and every standard animation. A game that wants its own look puts its
+ * The shared low-poly fighter, about 1.5 m tall with its hair: its own skin and underwear painted on, a face
+ * laid on the head, its hair and clothes as parts, body shapes, and every standard animation. A game that wants its own look puts its
  * own character on the skeleton with bindCharacter and keeps the animations. Everything a game would change is a
  * setting or a hook: never edit the piece's files.
  *
@@ -27,7 +27,7 @@
  * shadowsEnabled. Hooks: animationStarted(name), animationFinished(name).
  *
  * Errors are PieceErrors (@zaisma/piece): pieceName "@zaisma/body", a stable code, the field at fault and a fix.
- * Codes: "unknown_argument", "file_unreachable", "picture_unreachable", "unknown_animation", "bad_movement", "bad_hair", "bad_side",
+ * Codes: "unknown_argument", "file_unreachable", "picture_unreachable", "unknown_animation", "bad_movement", "bad_hair", "bad_outfit", "bad_side",
  * "bad_part", "bad_part_statement", "part_statement_newer", "part_of_another_standard", "part_already_added",
  * "part_not_added", "bad_paint_layers", "unknown_shape", "bad_shape_share", "unknown_shell", "unknown_landmark", and
  * the frame's "unknown_setting", "bad_setting", "unknown_hook", "bad_hook".
@@ -81,6 +81,8 @@ export interface BodyGiven {
   hooks?: Partial<BodyHooks>;
   /** The hair to start with: a hair part's part.json, by its address; null for a bare head. Default DEFAULT_HAIR_PART_URL, the fighter's own. */
   hairPartUrl?: string | null;
+  /** The clothes to start with: parts' part.json files, by their addresses; an empty list for the body in its underwear. Default DEFAULT_OUTFIT_PART_URLS, the fighter's own. */
+  outfitPartUrls?: string[];
   /** body.glb's address or bytes, when it isn't beside the piece. */
   bodyFile?: string | ArrayBuffer;
   /** skeleton.glb's address or bytes, when it isn't beside the skeleton piece. */
@@ -170,7 +172,7 @@ export interface Body extends Animated {
   dispose(): void;
 }
 
-/** Makes a default body. Throws "unknown_argument", "bad_hair", "file_unreachable", "picture_unreachable", or the frame's "unknown_setting", "bad_setting", "unknown_hook". */
+/** Makes a default body. Throws "unknown_argument", "bad_hair", "bad_outfit", "file_unreachable", "picture_unreachable", or the frame's "unknown_setting", "bad_setting", "unknown_hook". */
 export declare function createBody(given?: BodyGiven): Promise<Body>;
 
 export interface CharacterGiven {
@@ -209,5 +211,7 @@ export declare const BODY_FILE_URL: string;
 export declare const SKIN_MASK_FILE_URL: string;
 /** The fighter's own hair: the first part on the standard, and a body's hair unless it's given another. */
 export declare const DEFAULT_HAIR_PART_URL: string;
+/** The fighter's own vest, trousers and shoes: what a body wears unless it's given other clothes. */
+export declare const DEFAULT_OUTFIT_PART_URLS: readonly string[];
 /** The standard animations, as the skeleton piece gives them. */
 export declare const ANIMATIONS: readonly StandardAnimation[];

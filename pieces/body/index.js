@@ -22,7 +22,10 @@ export const SKIN_MASK_FILE_URL = new URL("./skin-mask.png", import.meta.url).hr
 /** The default hair's statement: the first part on the standard. */
 export const DEFAULT_HAIR_PART_URL = new URL("./parts/fighter-hair/part.json", import.meta.url).href;
 
-const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "bodyFile", "skeletonFile"];
+/** The default outfit's statements: the fighter's vest, trousers and shoes, worn over the body's own underwear. */
+export const DEFAULT_OUTFIT_PART_URLS = ["fighter-vest", "fighter-trousers", "fighter-shoes"].map((folder) => new URL(`./parts/${folder}/part.json`, import.meta.url).href);
+
+const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "outfitPartUrls", "bodyFile", "skeletonFile"];
 const CHARACTER_ARGUMENTS = ["boneMap", "skeletonFile"];
 const PLAY_SETTINGS = ["crossFadeDurationSec", "speedPct", "isRestarting"];
 const MOVEMENT_FIELDS = ["speedMPerSec", "isOnGround", "riseSpeedMPerSec"];
@@ -261,6 +264,8 @@ export async function createBody(given = {}) {
   }
   const hairPartUrl = given.hairPartUrl === undefined ? DEFAULT_HAIR_PART_URL : given.hairPartUrl;
   if (hairPartUrl !== null && typeof hairPartUrl !== "string") refuse("bad_hair", { message: "hairPartUrl is a part statement's address, or null for no hair.", field: "hairPartUrl", fix: "Leave it out for the fighter's own hair, give null for a bare head, or give the address of a hair part's part.json." });
+  const outfitPartUrls = given.outfitPartUrls === undefined ? DEFAULT_OUTFIT_PART_URLS : given.outfitPartUrls;
+  if (!Array.isArray(outfitPartUrls) || outfitPartUrls.some((url) => typeof url !== "string")) refuse("bad_outfit", { message: "outfitPartUrls is a list of part statements' addresses.", field: "outfitPartUrls", fix: "Leave it out for the fighter's own clothes, give an empty list for the body in its underwear, or list the addresses of the parts' part.json files." });
 
   const [bodyBytes, animations, maskPicture] = await Promise.all([fileBytes(given.bodyFile, BODY_FILE_URL), standardAnimations(given.skeletonFile), loadPicture(SKIN_MASK_FILE_URL, null)]);
   const glb = readGlb(bodyBytes);
@@ -457,6 +462,8 @@ export async function createBody(given = {}) {
     const partGlb = readGlb(await fileBytes(new URL(partStatement.model_path, new URL(partUrl, import.meta.url)).href, null));
     const geometry = glbGeometry(partGlb, partGlb.gltf.meshes[0].primitives[0]);
     attachGeometry(geometry, partStatement);
+    const partMaterial = partGlb.gltf.materials?.[partGlb.gltf.meshes[0].primitives[0].material] ?? null;
+    const pictureInfo = partMaterial?.pbrMetallicRoughness?.baseColorTexture ?? null;
     // A part may be a thin flap (a lock of hair, a cape), seen from both sides.
     const material = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
     if (partStatement.color_kind === "hair") {
@@ -464,6 +471,15 @@ export async function createBody(given = {}) {
       // Where little light reaches (under a fringe, inside hair that hangs) the model's own colors make it darker.
       material.vertexColors = geometry.hasAttribute("color");
       hairMaterials.add(material);
+    } else if (pictureInfo) {
+      // A part with a picture of its own wears it.
+      const image = partGlb.gltf.images[partGlb.gltf.textures[pictureInfo.index].source];
+      const map = new THREE.Texture(await createImageBitmap(new Blob([partGlb.viewBytes(image.bufferView)], { type: image.mimeType })));
+      Object.assign(map, { flipY: false, colorSpace: THREE.SRGBColorSpace, anisotropy: 4, needsUpdate: true });
+      material.map = map;
+    } else {
+      if (partMaterial?.pbrMetallicRoughness?.baseColorFactor) material.color.setRGB(...partMaterial.pbrMetallicRoughness.baseColorFactor.slice(0, 3));
+      material.vertexColors = geometry.hasAttribute("color");
     }
     const partMesh = addSkinned(geometry, material, partStatement.name);
     const part = { statement: partStatement, mesh: partMesh };
@@ -477,6 +493,7 @@ export async function createBody(given = {}) {
     part.mesh.removeFromParent();
     part.mesh.geometry.dispose();
     hairMaterials.delete(part.mesh.material);
+    part.mesh.material.map?.dispose();
     part.mesh.material.dispose();
     skinnedMeshes.delete(part.mesh);
     parts.delete(partName);
@@ -576,6 +593,7 @@ export async function createBody(given = {}) {
       animator.mixer.stopAllAction();
       for (const skinned of skinnedMeshes) {
         skinned.geometry.dispose();
+        if (skinned !== mesh && skinned !== faceMesh) skinned.material.map?.dispose();
         skinned.material.dispose();
       }
       texture.dispose();
@@ -587,7 +605,7 @@ export async function createBody(given = {}) {
   paint();
   setFacePop();
   applyShapes();
-  await Promise.all([showFace(), body.setHair(hairPartUrl)]);
+  await Promise.all([showFace(), body.setHair(hairPartUrl), ...outfitPartUrls.map((url) => addPart(url))]);
   body.playAnimation("idle", { crossFadeDurationSec: 0 });
   body.update(0);
   return body;

@@ -13,6 +13,7 @@ import { startServer } from "./node.js";
 import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZaismaLimits, loadCopy, memoryBaselineBytes, memorySizeBytes } from "./like-zaisma.js";
 
 // How startServer hands this runner its way to send room messages as the developer, and its rooms (node.js).
+const LOCAL_BENCH = Symbol.for("zaisma.localBench");
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
 const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
@@ -148,6 +149,7 @@ try {
     }
   }
   running = startServer({
+    [LOCAL_BENCH]: true,
     gameServer,
     gameSlug: config.gameSlug,
     port: config.port,

@@ -1064,12 +1064,13 @@ const IDLE_GRACE_MS = 60_000;
 /**
  * What a GameServerError's code says: unknown_option and bad_option (a game server object that breaks
  * the rules), bad_room_call (a room call's arguments are wrong), room_call_limit (too many reserves a
- * minute, or room calls in one go), room_call_unavailable (that call can't run here or now) and
- * bad_handler_answer (a handler answered something that isn't a state, or canJoin answered nothing).
+ * minute, or room calls in one go), room_call_unavailable (that call can't run here or now),
+ * bad_handler_answer (a handler answered something that isn't a state, or canJoin answered nothing)
+ * and needs_newer_node (your own server runs on a Node older than 24.7).
  */
-export type GameServerErrorCode = "unknown_option" | "bad_option" | "bad_room_call" | "room_call_limit" | "room_call_unavailable" | "bad_handler_answer";
+export type GameServerErrorCode = "unknown_option" | "bad_option" | "bad_room_call" | "room_call_limit" | "room_call_unavailable" | "bad_handler_answer" | "needs_newer_node";
 
-const GAME_SERVER_ERROR_CODES: readonly string[] = ["unknown_option", "bad_option", "bad_room_call", "room_call_limit", "room_call_unavailable", "bad_handler_answer"];
+const GAME_SERVER_ERROR_CODES: readonly string[] = ["unknown_option", "bad_option", "bad_room_call", "room_call_limit", "room_call_unavailable", "bad_handler_answer", "needs_newer_node"];
 
 /**
  * A game server object that breaks the rules, with a code, the option at fault and what to do

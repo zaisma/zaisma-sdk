@@ -2990,7 +2990,8 @@ async function playLocally(values, flags) {
   const local = process.env.ZAISMA_GAME_SERVER_BIN;
   // npm's npx run through this Node, where npm keeps it beside Node (Windows) or under lib/ (macOS, Linux): a .cmd can't be spawned without a shell on Windows.
   const npxScript = [joinPath(folderOf(process.execPath), "node_modules/npm/bin/npx-cli.js"), joinPath(folderOf(process.execPath), "../lib/node_modules/npm/bin/npx-cli.js")].find((path) => isThere(path));
-  const npxArguments = ["--yes", "@zaisma/game-server@1", "play-locally", ...given];
+  // The package asks for the Node a developer's own server needs; the bench runs on an older one (22.18), so npm neither warns nor refuses.
+  const npxArguments = ["--yes", "--loglevel=error", "--no-engine-strict", "@zaisma/game-server@2", "play-locally", ...given];
   const [file, list] = local ? [process.execPath, [local, "play-locally", ...given]] : npxScript ? [process.execPath, [npxScript, ...npxArguments]] : ["npx", npxArguments];
   let child;
   try {

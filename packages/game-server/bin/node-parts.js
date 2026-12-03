@@ -3,7 +3,8 @@
 // public package: tests reach it by path.
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { registerHooks } from "node:module";
+// Not by name: an older Node has no registerHooks, and would fail here before newerNodeError says so.
+import * as nodeModule from "node:module";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DATABASE_LIMITS, GameServerError, answerDatabase, checkBatch, checkPlayerId, checkStatement, checkedRow, eraseRefused, eraseStatements, readDatabaseAnswer, tablesFromColumns, tooManyRows, TABLE_COLUMNS_SQL } from "../src/internal.ts";
@@ -46,6 +47,17 @@ function keysFrom(jwksUrl) {
 /** Whether this Node checks ML-DSA-65 signatures (24.7 and newer), asked without making a key. */
 export function hasMlDsa() {
   return typeof globalThis.SubtleCrypto?.supports === "function" && globalThis.SubtleCrypto.supports("verify", "ML-DSA-65");
+}
+
+/** The GameServerError for a Node a game server of a developer's own can't run on, or null: every one must be able to check ML-DSA-65 before Zaisma signs with it. */
+export function newerNodeError() {
+  if (hasMlDsa()) return null;
+  return new GameServerError("needs_newer_node", "node", `A Zaisma game server needs Node 24.7 or newer with ML-DSA-65, and this is Node ${process.version}.`, "Install it from https://nodejs.org (the LTS version; in Docker, FROM node:24), then start the server again.");
+}
+
+/** Whether this Node runs a game server's TypeScript as it is (22.18 and newer), which play-locally needs. */
+export function hasTypeStripping() {
+  return Boolean(process.features.typescript);
 }
 
 /** The pass keys a JWKS URL publishes (Zaisma's, for one game: <issuerUrl>/v1/pass-keys/<gameSlug>), as startServer's loadPassKeys takes them. */
@@ -496,7 +508,7 @@ export function loadWasmAsModules(gameServerFolder) {
   // Node loads a module from its real path (macOS's /var is /private/var), so the folder is compared by its real path too.
   const realFolder = realpathSync(gameServerFolder);
   const folderUrl = pathToFileURL(realFolder.endsWith(sep) ? realFolder : realFolder + sep).href;
-  registerHooks({
+  nodeModule.registerHooks({
     load(url, loadContext, nextLoad) {
       if (!url.startsWith(folderUrl) || !new URL(url).pathname.endsWith(".wasm")) return nextLoad(url, loadContext);
       return {

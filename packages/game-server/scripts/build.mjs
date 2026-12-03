@@ -1,5 +1,5 @@
 // Build what npm publishes (npm run build -w packages/game-server): dist/ holds the package as
-// @zaisma/game-server 1.x ships it, built JavaScript with its types. The repository runs the same
+// @zaisma/game-server 2.x ships it, built JavaScript with its types. The repository runs the same
 // code from TypeScript source; only this folder is published, by the Publish game server workflow.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";

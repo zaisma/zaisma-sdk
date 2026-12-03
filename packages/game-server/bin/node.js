@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run a Zaisma game server on your own Node server (Node 22.18 or later).
+// Run a Zaisma game server on your own Node server (Node 24.7 or later).
 //
 //   zaisma-game-server ./server.ts --game my-game --port 8080
 //
@@ -29,7 +29,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
-import { checkedStartServerOptions, dataFilesFrom, hasMlDsa, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
+import { checkedStartServerOptions, dataFilesFrom, hasTypeStripping, newerNodeError, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
 
 // Code that names OutsideCallError, as Zaisma's sandbox lets it, moves unchanged: nothing here refuses a call, so instanceof is simply false.
 globalThis.OutsideCallError ??= OutsideCallError;
@@ -85,6 +85,8 @@ const CATCH_UP_MS = 50;
  * has stopped; fastLaneReady settles once the fast lane listens (at once without one), or rejects saying why it can't.
  */
 export function startServer(options) {
+  const nodeError = options?.[LOCAL_BENCH] ? null : newerNodeError();
+  if (nodeError) throw nodeError;
   const { gameServer, gameSlug, port: portNumber, origins, issuerUrl, loadPassKeys = passKeysFrom(`${issuerUrl}/v1/pass-keys/${gameSlug}`), loadReceiptKeys = receiptKeysFrom(`${issuerUrl}/.well-known/receipt-jwks.json`), loadProfile = profilesFrom(issuerUrl), database = localDatabase("zaisma-database.sqlite"), secrets = secretsFromEnvironment(), webhookSigningSecret = process.env.ZAISMA_WEBHOOK_SIGNING_SECRET, roomStateFile = "zaisma-room-states.sqlite", zaismaKey = process.env.ZAISMA_KEY, developerApiUrl = "https://zaisma.com/api/dev", webtransportPort, certificatePath, certificateKeyPath, identifyPlayer, outsideGuestsEnabled, dataFolder } = checkedStartServerOptions(options, PASS_ISSUER_URL);
   const findDataFile = dataFilesFrom(dataFolder);
   const definition = defineGameServer(gameServer);
@@ -115,7 +117,6 @@ export function startServer(options) {
   const httpServer = createServer((request, response) => answerHttp(request, response));
   const wss = new WebSocketServer({ server: httpServer, maxPayload: MAXIMUM_SOCKET_MESSAGE_SIZE_BYTES });
   httpServer.listen(portNumber);
-  if (!hasMlDsa()) console.error("This Node can't check post-quantum signatures (ML-DSA-65). Zaisma's passes and receipts may move to them: run the server on Node 24.7 or newer.");
   // The fast lane's players come in the same way as the WebSocket's (connected), on a socket with the same surface.
   const fastLaneReady = fastLaneCertificate ? startFastLane({ port: webtransportPort, ...fastLaneCertificate, helloMs: HELLO_MS, maximumFrameSizeBytes: MAXIMUM_SOCKET_MESSAGE_SIZE_BYTES, onConnection: connected }) : Promise.resolve(null);
   fastLaneReady.catch(() => {});
@@ -888,6 +889,8 @@ export function startServer(options) {
   return running;
 }
 
+/** Where the local bench's runner says it's the bench, which runs on older Node than a server: never one of startServer's options. */
+const LOCAL_BENCH = Symbol.for("zaisma.localBench");
 /** Where the local bench's runner (local-play-runner.js) finds its way to send room messages as the developer: never part of what startServer answers. */
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 /** Where the local bench's runner finds the rooms (code to { core }), for their states: never part of what startServer answers. */
@@ -1084,7 +1087,7 @@ function newerVersionLine({ packageName, version, latestVersion, installKind, co
 
 /**
  * npm's newest version of a package in the given major, or null when npm doesn't answer within UPDATE_CHECK_TIMEOUT_MS: a start never
- * waits on it. Within the major, since the CLI runs @zaisma/game-server@1 and a restart never reaches a later one.
+ * waits on it. Within the major, since the CLI runs @zaisma/game-server@2 and a restart never reaches a later one.
  */
 async function npmLatestVersion(packageName, major) {
   const registryUrl = (process.env.npm_config_registry || "https://registry.npmjs.org").replace(/\/+$/, "");
@@ -1118,6 +1121,10 @@ async function newerVersionLines() {
 async function playLocally(argumentList) {
   const given = playLocallyArguments(argumentList);
   if (!given) process.exit(1);
+  if (!hasTypeStripping()) {
+    console.error(`play-locally needs Node 22.18 or newer, and this is Node ${process.version}. Install it from https://nodejs.org (the LTS version), then start it again. (needs_newer_node)`);
+    process.exit(1);
+  }
   const newerLines = newerVersionLines();
   const { startLocalPlay, terminalQr } = await import("./local-play.js");
   const say = given.isJson ? (line) => console.error(line) : (line) => console.log(line);
@@ -1159,6 +1166,12 @@ async function runCommand() {
   const missingFastLaneFlags = FAST_LANE_FLAGS.filter((name) => flags[name] === undefined);
   if (missingFastLaneFlags.length && missingFastLaneFlags.length < FAST_LANE_FLAGS.length) {
     console.log(`The fast lane needs ${missingFastLaneFlags.map((name) => `--${name}`).join(" and ")} too: give all three of ${FAST_LANE_FLAGS.map((name) => `--${name}`).join(", ")}, or none.\n${USAGE}`);
+    process.exit(1);
+  }
+  // Before the game server's file is read, which an older Node may not be able to.
+  const nodeError = newerNodeError();
+  if (nodeError) {
+    console.error(nodeError.message);
     process.exit(1);
   }
   if (file !== "relay") loadWasmAsModules(dirname(resolve(file)));

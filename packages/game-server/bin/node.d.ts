@@ -64,7 +64,7 @@ export interface RunningServer {
 }
 
 /**
- * Run a game server on your own Node server (Node 22.18 or later). Throws a GameServerError
- * (unknown_option, bad_option) for options it doesn't take, before anything listens.
+ * Run a game server on your own Node server (Node 24.7 or later). Throws a GameServerError, before
+ * anything listens: needs_newer_node on an older Node, unknown_option or bad_option for options it doesn't take.
  */
 export function startServer(options: StartServerOptions): RunningServer;

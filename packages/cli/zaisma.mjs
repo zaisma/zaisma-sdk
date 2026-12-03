@@ -218,6 +218,7 @@ const COMMANDS = {
       port: { hasValue: true, placeholder: "<port>", about: "The first of four ports, 4800 unless given: the bench, the game's site, the stand-in rooms and your game server take it and the next three" },
       game: { hasValue: true, placeholder: "<slug>", about: "The game's slug; with ZAISMA_KEY set, each start brings in the game's items from Zaisma" },
       "on-network": { hasValue: false, about: "Let a phone on the same Wi-Fi open the bench too; it prints the address and a QR code" },
+      "post-quantum": { hasValue: false, about: "Sign the bench's passes and receipts with ML-DSA-65, to try a server of your own against them; needs Node 24.7 or newer" },
       "no-open": { hasValue: false, about: "Don't open the bench in the browser" },
     },
   },
@@ -2983,7 +2984,7 @@ async function installSkill(flags) {
  */
 async function playLocally(values, flags) {
   const { spawn } = await import("node:child_process");
-  const given = [values.folder ?? ".", ...(flags.port !== undefined ? ["--port", flags.port] : []), ...(flags.game !== undefined ? ["--game", flags.game] : []), ...(flags["on-network"] ? ["--on-network"] : []), ...(flags["no-open"] ? ["--no-open"] : []), ...(isJson ? ["--json"] : [])];
+  const given = [values.folder ?? ".", ...(flags.port !== undefined ? ["--port", flags.port] : []), ...(flags.game !== undefined ? ["--game", flags.game] : []), ...(flags["on-network"] ? ["--on-network"] : []), ...(flags["post-quantum"] ? ["--post-quantum"] : []), ...(flags["no-open"] ? ["--no-open"] : []), ...(isJson ? ["--json"] : [])];
   const { existsSync: isThere } = await import("node:fs");
   const { dirname: folderOf, join: joinPath } = await import("node:path");
   const local = process.env.ZAISMA_GAME_SERVER_BIN;

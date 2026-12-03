@@ -29,7 +29,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
-import { checkedStartServerOptions, dataFilesFrom, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
+import { checkedStartServerOptions, dataFilesFrom, hasMlDsa, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
 
 // Code that names OutsideCallError, as Zaisma's sandbox lets it, moves unchanged: nothing here refuses a call, so instanceof is simply false.
 globalThis.OutsideCallError ??= OutsideCallError;
@@ -115,6 +115,7 @@ export function startServer(options) {
   const httpServer = createServer((request, response) => answerHttp(request, response));
   const wss = new WebSocketServer({ server: httpServer, maxPayload: MAXIMUM_SOCKET_MESSAGE_SIZE_BYTES });
   httpServer.listen(portNumber);
+  if (!hasMlDsa()) console.error("This Node can't check post-quantum signatures (ML-DSA-65). Zaisma's passes and receipts may move to them: run the server on Node 24.7 or newer.");
   // The fast lane's players come in the same way as the WebSocket's (connected), on a socket with the same surface.
   const fastLaneReady = fastLaneCertificate ? startFastLane({ port: webtransportPort, ...fastLaneCertificate, helloMs: HELLO_MS, maximumFrameSizeBytes: MAXIMUM_SOCKET_MESSAGE_SIZE_BYTES, onConnection: connected }) : Promise.resolve(null);
   fastLaneReady.catch(() => {});
@@ -1007,7 +1008,7 @@ function flagsFrom(argumentList) {
 }
 
 /** play-locally's flags: whether each takes a value. */
-const PLAY_LOCALLY_FLAGS = { port: true, game: true, "on-network": false, "no-open": false, json: false };
+const PLAY_LOCALLY_FLAGS = { port: true, game: true, "on-network": false, "post-quantum": false, "no-open": false, json: false };
 
 /** play-locally [folder] and its flags, or null with the refusal printed: said plainly, before anything listens. */
 function playLocallyArguments(argumentList) {
@@ -1037,7 +1038,7 @@ function playLocallyArguments(argumentList) {
   const portNumber = flags.port === undefined ? 4800 : Number(flags.port);
   if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65532) return refuse("--port isn't a whole number from 1 to 65532.", "Give the first of four ports, like --port 4800: the bench, the game's site, the stand-in rooms and your game server take it and the next three.");
   if (flags.game !== undefined && !/^[a-z0-9-]{1,40}$/.test(flags.game)) return refuse("--game isn't a game's slug.", "A slug is 1 to 40 lowercase letters, digits or hyphens, like sky-hopper.");
-  return { folder: folder ?? ".", portNumber, gameSlug: flags.game ?? null, isOnNetwork: flags["on-network"] === true, isOpening: flags["no-open"] !== true, isJson: flags.json === true };
+  return { folder: folder ?? ".", portNumber, gameSlug: flags.game ?? null, isOnNetwork: flags["on-network"] === true, isPostQuantum: flags["post-quantum"] === true, isOpening: flags["no-open"] !== true, isJson: flags.json === true };
 }
 
 /** How this copy of a package was installed, from where its file sits: through npx, in a project, globally, or a source checkout. */
@@ -1122,7 +1123,7 @@ async function playLocally(argumentList) {
   const say = given.isJson ? (line) => console.error(line) : (line) => console.log(line);
   let running;
   try {
-    running = await startLocalPlay({ gameFolder: given.folder, port: given.portNumber, isOnNetwork: given.isOnNetwork, gameSlug: given.gameSlug, log: say });
+    running = await startLocalPlay({ gameFolder: given.folder, port: given.portNumber, isOnNetwork: given.isOnNetwork, isPostQuantum: given.isPostQuantum, gameSlug: given.gameSlug, log: say });
   } catch (error) {
     console.error(error instanceof GameServerError ? `${error.message} ${error.fix ?? ""} (${error.code})` : error);
     process.exit(1);

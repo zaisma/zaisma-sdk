@@ -1,7 +1,8 @@
 /**
- * Player passes: standard JWTs signed with Ed25519 (EdDSA). Our rooms check them,
- * and so can any developer's own server, using its game's keys, published at
- * /v1/pass-keys/<gameSlug>. Any JWT library that supports EdDSA works.
+ * Player passes: standard JWTs, signed with Ed25519 (alg EdDSA) today and checked with ML-DSA-65 too (alg ML-DSA-65,
+ * RFC 9964: post-quantum), so Zaisma can change how it signs without breaking a server on this copy. Our rooms check
+ * them, and so can any developer's own server, using its game's keys, published at /v1/pass-keys/<gameSlug>. The keys
+ * decide which methods count: each key checks its own method alone, and a method with no key in the list isn't trusted.
  */
 
 /**
@@ -199,7 +200,8 @@ export function canVoiceChat(first: PassClaims, second: PassClaims): boolean {
   return canChat(voiceSide(first), voiceSide(second));
 }
 
-export type PublicKey = JsonWebKey & { kid: string };
+/** A published key: an Ed25519 JWK (kty OKP, its key in x), or an ML-DSA-65 one (RFC 9964: kty AKP, alg ML-DSA-65, its key in pub). */
+export type PublicKey = JsonWebKey & { kid: string; pub?: string };
 
 /** Why verifyPass refused a pass. wrong_kind: a receipt, or another token. wrong_version: a pass_version_number this copy doesn't know. */
 export type PassErrorCode = "malformed" | "unknown_key" | "bad_signature" | "expired" | "wrong_game" | "wrong_issuer" | "wrong_kind" | "wrong_version";
@@ -235,6 +237,31 @@ export const RECEIPT_ISSUER_URL = "https://rooms.zaisma.com/receipts";
 export const RECEIPT_VERSION_NUMBER = 1;
 
 const ED25519 = { name: "Ed25519" } as const;
+const ML_DSA_65 = { name: "ML-DSA-65" } as const;
+
+/** How a pass or receipt is signed, as its JWS header's alg says. */
+export type SignatureMethod = "EdDSA" | "ML-DSA-65";
+
+/** The method a public key checks, by what kind of key it is, never by what a token says; null for a key this copy can't use. */
+function signatureMethodOf(jwk: PublicKey): SignatureMethod | null {
+  if (jwk.kty === "OKP" && jwk.crv === "Ed25519" && (jwk.alg === undefined || jwk.alg === "EdDSA" || jwk.alg === "Ed25519")) return "EdDSA";
+  if (jwk.kty === "AKP" && jwk.alg === "ML-DSA-65" && typeof jwk.pub === "string") return "ML-DSA-65";
+  return null;
+}
+
+/** A JWK as WebCrypto takes it. Workers' types don't know ML-DSA's fields yet. */
+const asJwk = (jwk: { kty: string; alg: string; pub: string; priv?: string }) => jwk as JsonWebKey;
+
+/** ML-DSA here comes from the platform alone. Not a PassError: the pass may be fine, and this server can't tell. */
+async function importMlDsaKey(jwk: { kty: string; alg: string; pub: string; priv?: string }, use: "sign" | "verify"): Promise<CryptoKey> {
+  try {
+    return await crypto.subtle.importKey("jwk", asJwk(jwk), ML_DSA_65, false, [use]);
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "NotSupportedError") throw error;
+    throw new Error("This runtime has no ML-DSA-65, which this pass or receipt is signed with. Run the server on Node 24.7 or newer.");
+  }
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -255,10 +282,18 @@ async function keyId(publicKeyBase64Url: string): Promise<string> {
 }
 
 /** Make a new signing key, as a JWK string for a signing secret (the rooms Worker's PASS_SIGNING_KEY and RECEIPT_SIGNING_KEY). */
-export async function generateSigningKey(): Promise<string> {
+export async function generateSigningKey(method: SignatureMethod = "EdDSA"): Promise<string> {
+  if (method === "ML-DSA-65") return signingSecretFromMlDsaSeed(crypto.getRandomValues(new Uint8Array(32)));
   const pair = (await crypto.subtle.generateKey(ED25519, true, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
   return JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d });
+}
+
+/** The ML-DSA-65 signing secret a 32-byte seed stands for (FIPS 204's seed form), as the JWK string loadSigningKey takes. */
+export async function signingSecretFromMlDsaSeed(seed: Uint8Array<ArrayBuffer>): Promise<string> {
+  const key = await crypto.subtle.importKey("raw-seed" as never, seed as never, ML_DSA_65 as never, true, ["sign"]);
+  const jwk = (await crypto.subtle.exportKey("jwk", key)) as unknown as { pub: string; priv: string };
+  return JSON.stringify({ kty: "AKP", alg: "ML-DSA-65", pub: jwk.pub, priv: jwk.priv });
 }
 
 export interface SigningKey {
@@ -267,19 +302,31 @@ export interface SigningKey {
 }
 
 export async function loadSigningKey(secret: string): Promise<SigningKey> {
-  const jwk = JSON.parse(secret) as JsonWebKey;
+  const jwk = JSON.parse(secret) as JsonWebKey & { pub?: string; priv?: string };
+  if (jwk.kty === "AKP") {
+    if (jwk.alg !== "ML-DSA-65" || !jwk.pub || !jwk.priv) throw new Error("An ML-DSA signing key must be an ML-DSA-65 private JWK");
+    const key = await importMlDsaKey({ kty: "AKP", alg: "ML-DSA-65", pub: jwk.pub, priv: jwk.priv }, "sign");
+    return { key, publicKey: { kty: "AKP", alg: "ML-DSA-65", pub: jwk.pub, kid: await keyId(jwk.pub), use: "sig" } as PublicKey };
+  }
   if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || !jwk.x || !jwk.d) throw new Error("A signing key must be an Ed25519 private JWK");
   const key = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x, d: jwk.d }, ED25519, false, ["sign"]);
   const publicKey: PublicKey = { kty: "OKP", crv: "Ed25519", x: jwk.x, kid: await keyId(jwk.x), alg: "EdDSA", use: "sig" } as PublicKey;
   return { key, publicKey };
 }
 
+/** A token of either kind: its typ in the header, signed as the key's method says. */
+export async function signToken(signing: SigningKey, typ: string, claims: object): Promise<string> {
+  const method = signatureMethodOf(signing.publicKey);
+  if (!method) throw new Error("A signing key must be Ed25519 or ML-DSA-65");
+  const header = toBase64Url(encoder.encode(JSON.stringify({ alg: method, typ, kid: signing.publicKey.kid })));
+  const body = toBase64Url(encoder.encode(JSON.stringify(claims)));
+  const signature = new Uint8Array(await crypto.subtle.sign(method === "EdDSA" ? ED25519 : ML_DSA_65, signing.key, encoder.encode(`${header}.${body}`)));
+  return `${header}.${body}.${toBase64Url(signature)}`;
+}
+
 /** A pass to sign: Zaisma always lists owned_item_names, and verifyPass reads a pass without them as owning nothing. */
 export async function signPass(signing: SigningKey, claims: Omit<PassClaims, "owned_item_names"> & { owned_item_names?: string[] }): Promise<string> {
-  const header = toBase64Url(encoder.encode(JSON.stringify({ alg: "EdDSA", typ: PASS_TOKEN_TYPE, kid: signing.publicKey.kid })));
-  const body = toBase64Url(encoder.encode(JSON.stringify(claims)));
-  const signature = new Uint8Array(await crypto.subtle.sign(ED25519, signing.key, encoder.encode(`${header}.${body}`)));
-  return `${header}.${body}.${toBase64Url(signature)}`;
+  return signToken(signing, PASS_TOKEN_TYPE, claims);
 }
 
 export function jwks(keys: PublicKey[]): { keys: PublicKey[] } {
@@ -290,6 +337,8 @@ export function jwks(keys: PublicKey[]): { keys: PublicKey[] } {
  * A token's claims once its signature checks out against one of the keys, for verifyPass and verifyReceipt, which
  * say how to refuse. isKind checks the header's typ before any key is looked up, so a token of the other kind is
  * wrong_kind wherever it's checked, whichever keys are at hand; it only ever refuses, so an unsigned header is enough.
+ * The header's alg only ever refuses too: the key found by kid says which method checks the signature, so a token
+ * naming another method never gets a check it would pass.
  */
 async function signedToken(
   token: string,
@@ -307,18 +356,20 @@ async function signedToken(
   } catch {
     throw refuse("malformed");
   }
-  if (!header || header.alg !== "EdDSA" || !claims || typeof claims !== "object") throw refuse("malformed");
+  if (!header || (header.alg !== "EdDSA" && header.alg !== "ML-DSA-65") || !claims || typeof claims !== "object") throw refuse("malformed");
   if (!isKind(header.typ)) throw refuse("wrong_kind");
   const jwk = keys.find((publicKey) => publicKey.kid === header.kid);
   if (!jwk) throw refuse("unknown_key");
-  const key = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, ED25519, false, ["verify"]);
+  const method = signatureMethodOf(jwk);
+  if (method !== header.alg) throw refuse("bad_signature");
   let signature: Uint8Array<ArrayBuffer>;
   try {
     signature = fromBase64Url(parts[2]!);
   } catch {
     throw refuse("malformed");
   }
-  if (!(await crypto.subtle.verify(ED25519, key, signature, encoder.encode(`${parts[0]}.${parts[1]}`)))) throw refuse("bad_signature");
+  const key = method === "EdDSA" ? await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, ED25519, false, ["verify"]) : await importMlDsaKey({ kty: "AKP", alg: "ML-DSA-65", pub: jwk.pub! }, "verify");
+  if (!(await crypto.subtle.verify(method === "EdDSA" ? ED25519 : ML_DSA_65, key, signature, encoder.encode(`${parts[0]}.${parts[1]}`)))) throw refuse("bad_signature");
   return { claims };
 }
 

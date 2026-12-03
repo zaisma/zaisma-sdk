@@ -522,7 +522,7 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_confirm_piece_name` | 400 | confirm_piece_name isn't the piece's name. |
 | `too_many_piece_pictures` | 400 | The piece's listing has 8 gallery pictures already. |
 | `no_piece_image` | 404 | The piece's listing has no picture with that id. |
-| `image_not_checked` | 503 | Image matching didn't answer, so a listing's picture wasn't kept. |
+| `image_not_checked` | 503 | Image matching didn't answer for a picture or video, so it wasn't kept. |
 | `cant_rate_own_piece` | 400 | Your own pieces take no likes or dislikes from you. |
 | `bad_report_reason` | 400 | report_reason isn't one of the reasons the tool takes. |
 | `bad_report_details` | 400 | details is over 1,000 characters, or isn't text. |
@@ -608,7 +608,8 @@ The list lives in `REVIEW_CODES` and the rules in `CONTENT_RULES` (`packages/cor
 | `too_much_code` | none | A code file is bigger than the checks read in one go (40 MB), so a person at Zaisma looks first. |
 | `too_many_pictures_inside_packs` | none | The game's packs hold more pictures than image matching checks inside them (10,000), so the first 10,000 were matched. |
 | `image_matching_off` | none | Image matching isn't connected, so a person at Zaisma approves each version. |
-| `image_matching_failed` | none | Image matching couldn't check every picture and video, so a person at Zaisma looks first. |
+| `image_matching_failed` | none | Image matching couldn't check every picture and video, so the version waits until it can. |
+| `picture_unreadable` | none | A file named as a picture or video can't be opened as one, so it can't be checked. |
 | `scan_failed` | none | The scan didn't finish after three tries, so a person at Zaisma looks. |
 
 **From the AI review, before the fixed checks became the review**
@@ -1943,7 +1944,7 @@ Invite a player's Zaisma account to a private or draft game: only the accounts y
 
 The cover is your game's card everywhere players browse: we show it alone, with no title over or under it, so put your game's name or logo on it. A square cover is optional and as wide as it is tall: it's your game's picture wherever a game is shown small (a player's card in the guide, a search's games), where a wide cover's title can't be read; without one, the middle of your cover shows there. The gallery is yours: any picture of the game, made or captured, with or without words on it, held only for safety and fake rewards like every picture; a listed game has at least one. Tag a capture of the game as it plays a screenshot (`is_screenshot`), and the game page shows the tag; players can report a picture tagged Screenshot that isn't one, and an upheld report counts against the account's standing. A share picture is optional: wherever a link to your game or one of its rooms is shared (chats, social sites, search results), it unfolds into a card with your share picture, or your cover when there isn't one, the game's title and "Play now." (a room link says "Join my room in" the title and "Tap to join."). It's landscape: 1200 by 630 shows best, and the card fits it inside that size. PNG, JPEG or WebP, checked from the file itself; SVG and other types are refused. Up to 10 MB, each kind at least its size above and at most 8,192 px on a side, one cover, one square cover, one share picture and up to 8 gallery pictures. Zaisma keeps each approved picture at the widths pages ask for, up to 3840, never wider than it is. Each image's `review_status` is `pending` until it's checked, usually within a minute, then shows at `https://zaisma.com/img/:id`; a newly approved cover replaces the old one of its kind. Until then only you can see it. One that isn't approved is `rejected`, with its `review_reason`.
 
-**What's checked.** No AI reads a game's covers, gallery pictures, title or description, and nothing judges their style. A picture is approved as soon as image matching has checked it for known abuse material (when matching can't answer, a person looks, usually within a day); new words apply at once. What applies to every picture and title:
+**What's checked.** No AI reads a game's covers, gallery pictures, title or description, and nothing judges their style. A picture is approved as soon as image matching has checked it for known abuse material (when matching doesn't answer, it isn't kept: `image_not_checked`, send it again); new words apply at once. What applies to every picture and title:
 
 - **No fake rewards** or real-money bait, like free Robux, V-Bucks or gift cards: a title or description saying so is refused when sent (`fake_reward_words`), and a picture is taken down when a player reports it and a person at Zaisma agrees.
 - **The content rules:** covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting.
@@ -1975,7 +1976,7 @@ A clip is up to 6 seconds of your game, silent and looping, that every link to t
 ffmpeg -i in.mp4 -t 6 -an -vf "scale=1200:630:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -pix_fmt yuv420p -movflags +faststart clip.mp4
 ```
 
-**What's checked.** The same as a cover: image matching checks the clip's frames and its still for known abuse material and approves it at once (when matching can't answer, a person looks, usually within a day; a match is refused with `clip_refused`); players report one that breaks the rules above. A newly approved clip replaces the old one. A game has one clip, swapped any time. Its size and its still's count toward the account's storage, and sending one passes the day's new-data limit (`storage_full`, `new_data_limit`), like any file; fetches of it are free. It's served at `https://zaisma.com/clips/<id>.mp4` and `/clips/<id>/still` once approved; before that only you can see it.
+**What's checked.** The same as a cover: image matching checks the clip's frames and its still for known abuse material and approves it at once (when matching doesn't answer, it isn't kept: `image_not_checked`, send it again; a match is refused with `clip_refused`); players report one that breaks the rules above. A newly approved clip replaces the old one. A game has one clip, swapped any time. Its size and its still's count toward the account's storage, and sending one passes the day's new-data limit (`storage_full`, `new_data_limit`), like any file; fetches of it are free. It's served at `https://zaisma.com/clips/<id>.mp4` and `/clips/<id>/still` once approved; before that only you can see it.
 
 **Making one.** `npx @zaisma/cli play-locally`, then press Record a clip on the bench's bar at the moment you choose: it records the game's canvas as it plays, fits it inside the card, plays it back, and sends it to Zaisma with Send to Zaisma when the bench has your key, or says the command. Your AI records too: `POST /bench/api/clips` (the game server README's bench API). Any MP4, made any way, goes with `npx @zaisma/cli clip <file.mp4> --game <slug>`, which takes the still from the first frame in your computer's Chrome (or give `--still <picture>`).
 
@@ -2010,7 +2011,7 @@ A trailer isn't the clip (up to 6 silent seconds that shared links unfold into, 
 ffmpeg -i in.mov -t 180 -vf "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2" -c:v libx264 -b:v 4M -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart trailer.mp4
 ```
 
-**What's checked.** The same as a cover: image matching checks the trailer (or a YouTube trailer's still) for known abuse material and approves it at once; when matching can't answer, a person looks, usually within a day (`trailer_refused` for a match). A newly approved trailer replaces the old one. A YouTube link that isn't a public or unlisted video is `no_youtube_video`. From a terminal: `npx @zaisma/cli trailer trailer.mp4 --game <slug>`, or `--youtube <link>`; the dashboard's Images page takes either.
+**What's checked.** The same as a cover: image matching checks the trailer (or a YouTube trailer's still) for known abuse material and approves it at once; when matching doesn't answer, it isn't kept: `image_not_checked`, send it again (`trailer_refused` for a match). A newly approved trailer replaces the old one. A YouTube link that isn't a public or unlisted video is `no_youtube_video`. From a terminal: `npx @zaisma/cli trailer trailer.mp4 --game <slug>`, or `--youtube <link>`; the dashboard's Images page takes either.
 
 ```bash
 curl -X PUT "https://zaisma.com/api/dev/games/sky-hopper/trailer/file" \

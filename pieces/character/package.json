@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/character",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "A third-person character that feels good to play: snappy movement with a forgiving jump, a camera that turns freely, locks over the shoulder and zooms into first person, abilities that are cast, cool down and hit, and online play where your own moves answer at once. On the body, input and the online core; or with a game's own character.",
   "license": "MIT",
   "homepage": "https://zaisma.com",

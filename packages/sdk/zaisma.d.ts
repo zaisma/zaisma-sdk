@@ -1203,6 +1203,12 @@ declare namespace Zaisma {
     /** Where the socket stands; the "connectionStatus" event says when it changes. Away is awayReason, not this. */
     readonly connectionStatus: ConnectionStatus;
     /**
+     * The match is switching to a version just published: true from the moment it stops until this player is back in it
+     * (their game reloads meanwhile, when its files changed). Hold the player still while it's true, so nothing they see
+     * happens past what the match saved; the online core does.
+     */
+    readonly isSwitchingVersion: boolean;
+    /**
      * What this connection uses now: "webtransport" on the fast lane to your own server
      * ({@link JoinOptions.transport}), else "websocket", including when the fast lane didn't connect.
      */
@@ -1525,11 +1531,12 @@ declare namespace Zaisma {
      */
     error: (error: RoomError) => void;
     /**
-     * The developer published a version with match_update_mode "now", and this match moves to it at
+     * The developer published a version with match_update_mode "now" or "at_once" (then it switches right away), and this match moves to it at
      * versionUpdate.appliesAt at the latest (sooner if the game server switches at a good moment). Show a
      * countdown or save; when it switches, this room object reconnects by itself, or, when the game's
      * files changed (isReloading), the page reloads the game at the new version and joinRoom() with no
-     * code brings the player back into this room.
+     * code brings the player back into this room. Keys the player holds through the reload still count.
+     * Without a listener here, Zaisma's page says an update is coming; with one, your game says it.
      * @example
      * room.on("versionUpdate", ({ appliesAt }) => showBanner(`Updating at ${new Date(appliesAt).toLocaleTimeString()}`));
      */

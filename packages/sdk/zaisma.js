@@ -577,6 +577,7 @@
     this.hostPlayerId = null;
     // The socket only: away is awayReason, not a connection status.
     this.connectionStatus = "connecting";
+    this.isSwitchingVersion = false;
     this.awayReason = null;
     this.inviteUrl = inviteUrlFor(this.roomCode, setup.serverUrl);
     this.isListed = setup.isListed === true;
@@ -916,7 +917,7 @@
         room._canCombine = message.canCombineMessages === true;
         // A new connection: the first latest-only send of each kind goes, whatever went before.
         room._lastLatest = new Map();
-        room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = false;
+        room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = room.isSwitchingVersion = false;
         room.awayReason = null;
         room._isQueueFullSaid = false;
         if (!room.isSpectator) notePageRoom(room.roomCode, true, room.labels);
@@ -1002,9 +1003,12 @@
         room._emit("roomMessage", { message: roomMessage.message, senderKind: roomMessage.senderKind, fromRoomCode: roomMessage.fromRoomCode || null, sentAt: roomMessage.sentAt });
       } else if (message.type === "version_update") {
         var versionUpdate = { versionId: message.versionId, appliesAt: message.appliesAt, isReloading: message.isReloading === true };
-        if (message.step === "now") room._isReloadingForVersion = versionUpdate.isReloading;
+        if (message.step === "now") {
+          room._isReloadingForVersion = versionUpdate.isReloading;
+          room.isSwitchingVersion = true;
+        }
         else room._emit("versionUpdate", versionUpdate);
-        if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:version-update", code: room.roomCode, step: message.step === "now" ? "now" : "coming", appliesAt: versionUpdate.appliesAt, isReloading: versionUpdate.isReloading }, config.site);
+        if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:version-update", code: room.roomCode, step: message.step === "now" ? "now" : "coming", appliesAt: versionUpdate.appliesAt, isReloading: versionUpdate.isReloading, isHandled: (room._on.versionUpdate || []).length > 0 }, config.site);
       } else if (message.type === "ended") {
         room._done = true;
         room._queue = [];
@@ -3152,7 +3156,7 @@
   /** How old the word that a version update reloads the page may be when it loads, and still be why. */
   var RELOAD_WORD_MS = 60000;
   var pageLoad = (function () {
-    var loaded = { reloadReason: null, previousRooms: [] };
+    var loaded = { reloadReason: null, previousRooms: [], heldKeys: [] };
     try {
       var told = JSON.parse(sessionStorage.getItem(PAGE_RELOAD_KEY) || "null");
       var kept = JSON.parse(sessionStorage.getItem(PAGE_ROOMS_KEY) || "[]");
@@ -3167,8 +3171,8 @@
           .filter(function (each) { return each && typeof each.roomCode === "string" && ROOM_CODE.test(each.roomCode); })
           .slice(0, 8);
       };
-      if (told && told.reason === "version_update" && typeof told.atMs === "number" && Date.now() - told.atMs < RELOAD_WORD_MS) loaded = { reloadReason: "version_update", previousRooms: roomsOf(told.rooms || told.roomCodes) };
-      else if (navigation && navigation.type === "reload") loaded = { reloadReason: "player", previousRooms: roomsOf(kept) };
+      if (told && told.reason === "version_update" && typeof told.atMs === "number" && Date.now() - told.atMs < RELOAD_WORD_MS) loaded = { reloadReason: "version_update", previousRooms: roomsOf(told.rooms || told.roomCodes), heldKeys: Array.isArray(told.heldKeys) ? told.heldKeys : [] };
+      else if (navigation && navigation.type === "reload") loaded = { reloadReason: "player", previousRooms: roomsOf(kept), heldKeys: [] };
     } catch (error) {
       // No storage (a blocked third-party frame): nothing is known of before.
     }
@@ -3186,9 +3190,53 @@
     else if (roomIndex !== -1) pageRooms.splice(roomIndex, 1);
     try { sessionStorage.setItem(PAGE_ROOMS_KEY, JSON.stringify(pageRooms)); } catch (error) { /* no storage */ }
   }
+  /*
+   * The keys the player holds, so one held through a version update's reload still counts in the reloaded game: while
+   * it's held, the game hears it as the browser says a held key, again and again (repeat), until the game's own page
+   * hears the key itself. Let go meanwhile, it's forgotten: here, and by the page that loads next.
+   */
+  var heldKeys = [];
+  var RESUMED_KEYS_MS = 4000;
+  var RESUMED_KEY_INTERVAL_MS = 100;
+  function forgetKey(code) {
+    heldKeys = heldKeys.filter(function (key) { return key.code !== code; });
+  }
+  (function () {
+    if (typeof window.addEventListener !== "function" || typeof KeyboardEvent !== "function") return;
+    var resumed = pageLoad.heldKeys.filter(function (key) { return key && typeof key.code === "string" && typeof key.key === "string"; }).slice(0, 8);
+    var dropResumed = function (code) { resumed = resumed.filter(function (key) { return key.code !== code; }); };
+    var isReloadingNow = function () { try { return sessionStorage.getItem(PAGE_RELOAD_KEY) !== null; } catch (error) { return false; } };
+    window.addEventListener("keydown", function (event) {
+      if (!event.isTrusted || !event.code) return;
+      dropResumed(event.code);
+      forgetKey(event.code);
+      heldKeys.push({ code: event.code, key: event.key, keyCode: event.keyCode, location: event.location });
+    }, true);
+    window.addEventListener("keyup", function (event) {
+      if (!event.isTrusted) return;
+      dropResumed(event.code);
+      forgetKey(event.code);
+      // A Mac says nothing of a key let go while Cmd is held: letting go of Cmd lets go of them all.
+      if (event.key === "Meta") { heldKeys = []; resumed = []; }
+      if (isReloadingNow()) notePageReloadingForVersion();
+    }, true);
+    window.addEventListener("blur", function () { heldKeys = []; resumed = []; });
+    if (!resumed.length) return;
+    var endsAtMs = Date.now() + RESUMED_KEYS_MS;
+    heldKeys = resumed.slice();
+    var resuming = setInterval(function () {
+      if (!resumed.length || Date.now() > endsAtMs) return clearInterval(resuming);
+      var target = document.activeElement || document.body;
+      if (!target || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return;
+      resumed.forEach(function (key) {
+        var event = new KeyboardEvent("keydown", { code: key.code, key: key.key, keyCode: key.keyCode, which: key.keyCode, location: key.location, repeat: true, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+      });
+    }, RESUMED_KEY_INTERVAL_MS);
+  })();
   /** A version update is about to reload the page: the next load says so, with every room it was in. */
   function notePageReloadingForVersion() {
-    try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), rooms: pageRooms.slice() })); } catch (error) { /* no storage */ }
+    try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), rooms: pageRooms.slice(), heldKeys: heldKeys.slice(0, 8) })); } catch (error) { /* no storage */ }
   }
 
   var zaismaPage = {

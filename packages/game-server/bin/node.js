@@ -637,7 +637,7 @@ export function startServer(options) {
 
   /**
    * Version updates as Zaisma plays them, for the local bench only: the bench's version number goes up, rooms hear it ("now": a notice,
-   * onVersionUpdate, the switch; "next_match": onVersionAvailable), and a room that switches saves, tells its players, closes their
+   * onVersionUpdate, the switch; "at_once": the same with no wait; "next_match": onVersionAvailable), and a room that switches saves, tells its players, closes their
    * connections as Zaisma does (4004) and comes back from its save through onRestored with savedVersionId, on the same files.
    */
   const benchIdleOffPlayerIds = new Set();
@@ -667,6 +667,11 @@ export function startServer(options) {
           continue;
         }
         const isHeld = typeof definition.onVersionUpdate === "function";
+        if (matchUpdateMode === "at_once") {
+          room.core.startVersionUpdate({ versionId, appliesAt: new Date().toISOString(), isReloading }, isHeld);
+          void Promise.resolve(room.core.settled()).then(() => this.switchRoom(code));
+          continue;
+        }
         const appliesAtMs = Date.now() + (isHeld ? ROOM_LIMITS.maximumVersionUpdateDelaySec : ROOM_LIMITS.defaultVersionUpdateDelaySec) * 1000;
         room.core.startVersionUpdate({ versionId, appliesAt: new Date(appliesAtMs).toISOString(), isReloading }, isHeld);
         clearTimeout(room.versionUpdateTimer);

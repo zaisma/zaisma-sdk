@@ -192,6 +192,26 @@ export function characterActions(definition) {
 const CAMERA_HOOK_NAMES = new Set();
 const CAMERA_ARGUMENTS = ["camera", "level", "settings"];
 
+// Where the player looks, kept over a version update's reload (the game reloads under them, mid-match), and only over that.
+const KEPT_VIEW_KEY = "zaisma-character:view";
+let keptViewState = null;
+globalThis.addEventListener?.("pagehide", () => {
+  try {
+    if (keptViewState) sessionStorage.setItem(KEPT_VIEW_KEY, JSON.stringify({ yawRad: keptViewState.yawRad, pitchRad: keptViewState.pitchRad, distanceM: keptViewState.wantedDistanceM }));
+  } catch {
+    // No storage: the view starts over.
+  }
+});
+function takeKeptView() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEPT_VIEW_KEY) ?? "null");
+    sessionStorage.removeItem(KEPT_VIEW_KEY);
+    return globalThis.Zaisma?.page?.reloadReason === "version_update" && [kept?.yawRad, kept?.pitchRad, kept?.distanceM].every(Number.isFinite) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The character's camera: it orbits the character as the player turns it, zooms with the wheel, comes in front of
  * walls, locks over the shoulder for fighting and aiming, and at its nearest becomes the character's own eyes. Its
@@ -204,10 +224,11 @@ export function createCharacterCamera(given = {}) {
   if (camera !== null && !(camera instanceof THREE.PerspectiveCamera)) refuse("bad_argument", "camera isn't a three.js PerspectiveCamera.", "camera", "Give the PerspectiveCamera the game draws with, or leave it out to read where the camera should be.");
   const level = given.level ?? null;
   const toRad = Math.PI / 180;
+  const keptView = takeKeptView();
   const state = {
-    yawRad: 0,
-    pitchRad: -0.25,
-    wantedDistanceM: settings.get("cameraDistanceM"),
+    yawRad: keptView?.yawRad ?? 0,
+    pitchRad: keptView?.pitchRad ?? -0.25,
+    wantedDistanceM: keptView?.distanceM ?? settings.get("cameraDistanceM"),
     distanceM: settings.get("cameraDistanceM"),
     shoulderShare: 0,
     isShoulderLocked: false,
@@ -217,6 +238,8 @@ export function createCharacterCamera(given = {}) {
   const clampDistance = (distanceM) => Math.min(settings.get("cameraMaximumDistanceM"), Math.max(settings.get("cameraMinimumDistanceM"), distanceM));
   state.wantedDistanceM = clampDistance(state.wantedDistanceM);
   state.distanceM = state.wantedDistanceM;
+  // Read as the page goes: the camera a game replaced earlier no longer writes over the newest one's.
+  keptViewState = state;
 
   const characterCamera = {
     settings,

@@ -91,6 +91,8 @@ export function defineNetServer(definition) {
       };
       opened.place ??= place;
       const runtime = createSimulationRuntime(kind.simulation, place);
+      // Whoever reads or copies the state (the room saving it, a switch to another version) gets this kind as it is right then.
+      Object.defineProperty(state.net, kind.name, { enumerable: true, configurable: true, get: () => runtime.durableNow() });
       runtimesByName.set(kind.name, runtime);
     }
     opened.runtimeOf = (kindName) => runtimesByName.get(kindName);

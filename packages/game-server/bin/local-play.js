@@ -788,7 +788,7 @@ export async function startLocalPlay(givenOptions) {
       const unknown = Object.keys(body).find((field) => !["match_update_mode", "is_reloading"].includes(field));
       if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of a version update.`, "Give match_update_mode and is_reloading, or neither.");
       const matchUpdateMode = body.match_update_mode ?? "now";
-      if (!["now", "next_match"].includes(matchUpdateMode)) return fail(400, "bad_match_update_mode", "match_update_mode isn't now or next_match.", "Give now to switch running matches, or next_match for onVersionAvailable.");
+      if (!["now", "at_once", "next_match"].includes(matchUpdateMode)) return fail(400, "bad_match_update_mode", "match_update_mode isn't now, at_once or next_match.", "Give now or at_once to switch running matches, or next_match for onVersionAvailable.");
       if (body.is_reloading !== undefined && typeof body.is_reloading !== "boolean") return fail(400, "bad_is_reloading", "is_reloading isn't true or false.", "Give true when the update changes files players' games load, so they reload.");
       if (!entry()) return fail(409, "no_game_server", "This game has no game server of its own, so its rooms have nothing to switch.", "Add zaisma-server/index.js or zaisma-server.js.");
       const answer = await askRunner({ askKind: "version_update", matchUpdateMode, isReloading: body.is_reloading === true });

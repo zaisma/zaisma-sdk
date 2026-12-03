@@ -101,7 +101,7 @@ function brandFile(path) {
 /** The SDK's served files: in the repository next to the package, in the published package beside bin/. */
 function sdkText(name) {
   for (const folder of [join(here, "../../sdk"), join(here, "../sdk")]) if (existsSync(join(folder, name))) return readFileSync(join(folder, name), "utf8");
-  throw new GameServerError("missing_sdk_file", "sdk", `${name} is missing from this install of @zaisma/game-server.`, "Install it again: npx --yes @zaisma/game-server@1.");
+  throw new GameServerError("missing_sdk_file", "sdk", `${name} is missing from this install of @zaisma/game-server.`, "Install it again: npx --yes @zaisma/game-server@2.");
 }
 
 /** A script with its setup handed in as a parameter, as the games Worker does, so the setup is never a global the game can read. */

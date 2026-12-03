@@ -4,7 +4,7 @@
 
 Write a game server once; run it in Zaisma's rooms or on your own Node server. Rooms, players, state sync, chat, the game's database and its requests behave the same in both.
 
-To play your multiplayer game on your own computer before you upload it, run `npx @zaisma/game-server@1 play-locally` in the game's folder (or `npx @zaisma/cli play-locally`, which runs it). When it starts, it asks npm whether a newer bench is out and, if one is, says so in one line: run it again to use it, or, where your project or computer installed an older one, the `npm install` that moves it up. Offline, or on the latest, it says nothing and never waits. It serves the game, runs its game server, and opens a test bench: each player on Zaisma's own game page, guests until they sign in with a name, and a dev bar whose Add a player opens another tab as a new player, with passes signed by a key of its own, so two tabs play together with no account, key or internet. Flags: `[folder]`, `--port 4800`, `--game <slug>`, `--on-network`, `--post-quantum`, `--no-open`, `--json`; Zaisma's README has the whole of it under "Play it on your own computer".
+To play your multiplayer game on your own computer before you upload it, run `npx @zaisma/game-server@2 play-locally` in the game's folder (or `npx @zaisma/cli play-locally`, which runs it). When it starts, it asks npm whether a newer bench is out and, if one is, says so in one line: run it again to use it, or, where your project or computer installed an older one, the `npm install` that moves it up. Offline, or on the latest, it says nothing and never waits. It serves the game, runs its game server, and opens a test bench: each player on Zaisma's own game page, guests until they sign in with a name, and a dev bar whose Add a player opens another tab as a new player, with passes signed by a key of its own, so two tabs play together with no account, key or internet. Flags: `[folder]`, `--port 4800`, `--game <slug>`, `--on-network`, `--post-quantum`, `--no-open`, `--json`; Zaisma's README has the whole of it under "Play it on your own computer".
 
 ```ts
 // server.ts
@@ -17,10 +17,10 @@ export default defineGameServer({
 });
 ```
 
-On your own server (Node 22.18 or later):
+On your own server (Node 24.7 or later):
 
 ```
-npx @zaisma/game-server@1 ./server.ts --game <your-game-slug> --port 8080
+npx @zaisma/game-server@2 ./server.ts --game <your-game-slug> --port 8080
 ```
 
 or from code:
@@ -37,7 +37,7 @@ For the fast lane (WebTransport, where `latest_only` sends go as datagrams), ins
 
 ```
 npm install @fails-components/webtransport@1.6.11 @fails-components/webtransport-transport-http3-quiche@1.6.11
-npx @zaisma/game-server@1 ./server.ts --game <your-game-slug> --port 8080 --webtransport-port 443 --certificate-path fullchain.pem --certificate-key-path privkey.pem
+npx @zaisma/game-server@2 ./server.ts --game <your-game-slug> --port 8080 --webtransport-port 443 --certificate-path fullchain.pem --certificate-key-path privkey.pem
 ```
 
 Games join it with `Zaisma.joinRoom({ serverUrl, transport: "webtransport" })`, and fall back to the WebSocket by themselves where it doesn't connect.
@@ -56,7 +56,7 @@ world.traffic("ana");                      // a copy of the bytes and frames eac
 
 It runs your real game server: give it `findDataFile` (its data files: maps, collision), `database` and `secrets`, and `streamLossPct` to lose packets of in-order sends, each sent again and holding what's behind it as a WebSocket does. A game with `stateSyncEnabled` gets `room.state` and its "state" events. A room that reserves another, or moves players to one (`addRoom` starts one), runs it in the same test: each player's game follows the move and hears "moved", and `roomCodes()` and `roomOf(roomCode)` reach every room. A room where every player is away (dropped, or their game hidden) stops ticking, as Zaisma's rooms do, so a drop test of one player shows nothing moving.
 
-A mistake in your game server's code becomes a coded error in the game's logs, never a silent success, and the Node runner behaves the same as Zaisma's rooms. Versions follow semver: within 1.x the package only gains things.
+A mistake in your game server's code becomes a coded error in the game's logs, never a silent success, and the Node runner behaves the same as Zaisma's rooms. Versions follow semver: within 2.x the package only gains things. 2.0.0 needs Node 24.7 or newer for your own server, so it can check post-quantum passes before Zaisma signs any: an older Node is refused at its start (`needs_newer_node`), and nothing else changed. Servers on 1.x keep working, but on an older Node would refuse players if Zaisma moves to those passes. `play-locally` needs Node 22.18 or newer. On Node older than 24.7, npm warns that the version isn't the one the package asks for; the bench still runs.
 
 - The game server, handler by handler: the "Multiplayer" section of the [README](https://github.com/zaisma/zaisma-sdk#multiplayer) and [`docs/DEVELOPER-API.md`](https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md).
 - Every name and option follows [`docs/NAMING.md`](https://github.com/zaisma/zaisma-sdk/blob/main/docs/NAMING.md).

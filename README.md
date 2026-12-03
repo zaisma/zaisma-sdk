@@ -451,14 +451,14 @@ Changes to a player reach the game with their next pass: the next time they join
 
 The game server is held to what a copy of it has on Zaisma's rooms (`GAME_SERVER_LIMITS`), so one that fails there fails here first, with the same line in its output: it loads only its own files (an import of a Node module, or of a package left unbundled, stops it starting), its data files count in its 128 MB from the start, and over its 128 MB it starts again; a call over its CPU counts as one there does, with 20 in a minute ending the match, and a call past 2 seconds counts as stopped, with a second ending it. CPU here is the CPU a handler takes before its first `await` on your computer, close to Cloudflare's but not exact; it's the game server's own CPU time, never the wall clock, so it holds while several players' tabs share your computer. Those tabs do share its CPU, so frame times measured in one of them aren't one player's own: to see a slow device, set that player's `device_speed_pct`.
 
-Only on Zaisma, and so not here: the chat filter (`Zaisma.filter` answers every text unchanged, with `is_stand_in: true`), reports (printed in the terminal, never sent), earlier versions of saves, registered links, profiles, regions in room lists and performance measuring. The dev bar's log says so the first time a page asks for one. Everything the bench keeps (its keys, players, saves and the game's database) is in `~/.zaisma/play-locally/<folder's name>-<hash of the folder>/`, outside the game's folder, so a build that empties its output folder (Vite's `emptyOutDir`) leaves it be; the bench says where as it starts. A `.zaisma-local/` an older bench left in the game's folder moves there on the next start. It's the game server package's command (`npx @zaisma/game-server@1 play-locally`), which `zaisma play-locally` runs for you.
+Only on Zaisma, and so not here: the chat filter (`Zaisma.filter` answers every text unchanged, with `is_stand_in: true`), reports (printed in the terminal, never sent), earlier versions of saves, registered links, profiles, regions in room lists and performance measuring. The dev bar's log says so the first time a page asks for one. Everything the bench keeps (its keys, players, saves and the game's database) is in `~/.zaisma/play-locally/<folder's name>-<hash of the folder>/`, outside the game's folder, so a build that empties its output folder (Vite's `emptyOutDir`) leaves it be; the bench says where as it starts. A `.zaisma-local/` an older bench left in the game's folder moves there on the next start. It's the game server package's command (`npx @zaisma/game-server@2 play-locally`), which `zaisma play-locally` runs for you.
 
 #### Run your game server yourself
 
-The same game server runs on your own machine with Node 22.18 or later:
+The same game server runs on your own machine with Node 24.7 or later:
 
 ```sh
-npx @zaisma/game-server@1 ./server.ts --game <your-game> --port 8080 --database-file ./zaisma-database.sqlite
+npx @zaisma/game-server@2 ./server.ts --game <your-game> --port 8080 --database-file ./zaisma-database.sqlite
 ```
 
 `room.database` there is that SQLite file, made the first time the game uses it (`zaisma-database.sqlite` where you start it, unless `--database-file` says otherwise). Its rooms save their states in another, `--room-state-file` (`zaisma-room-states.sqlite` by default), so a restarted server brings its matches back as Zaisma's rooms do; stopping it (Ctrl-C, or a restart's SIGTERM) saves every room first, so nothing is lost.

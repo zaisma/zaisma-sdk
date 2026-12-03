@@ -177,6 +177,12 @@
   window.addEventListener("pointerup", tellFirstPress, true);
   window.addEventListener("keydown", tellFirstPress, true);
 
+  // A press in a game without the keyboard: the page gives it (zaisma:game-pressed). The browser would, unless the game cancels its own presses.
+  var tellPressed = function (event) { if (event.isTrusted && !document.hasFocus()) window.parent.postMessage({ type: "zaisma:game-pressed" }, site); };
+  window.addEventListener("pointerdown", tellPressed, true);
+  // A touch is a press only as it ends, and some browsers move the focus between the two.
+  window.addEventListener("pointerup", tellPressed, true);
+
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
   window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);
 

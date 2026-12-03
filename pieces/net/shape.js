@@ -477,6 +477,28 @@ export function defineShape(fields, { what, isPressAllowed }) {
     wholeBitCount,
     /** Each field at its default, as whole numbers. */
     defaultSlots,
+    /** How a value's whole numbers are laid out, as plain JSON: kept beside values that outlive this version of the game, for slotsFromLayout. */
+    layout: shapeFields.map((field) => ({ key: field.key, value_kind: field.valueKind, minimum_number: field.minimumNumber, maximum_number: field.maximumNumber, step_size_number: field.stepSizeNumber, choices: field.choices, maximum_step_count: field.maximumStepCount, slot_count: field.slotCount })),
+    /**
+     * A value kept under another layout (the game's earlier version's), as this shape's whole numbers: a field both have
+     * keeps what it held, held to what it can be now; one only this shape has starts at its default. Null when the kept
+     * numbers aren't that layout's.
+     */
+    slotsFromLayout(layout, keptSlots) {
+      if (!Array.isArray(layout) || !Array.isArray(keptSlots)) return null;
+      const keptValues = new Map();
+      let firstSlotIndex = 0;
+      for (const kept of layout) {
+        if (!kept || !Number.isInteger(kept.slot_count)) return null;
+        const field = { valueKind: kept.value_kind, minimumNumber: kept.minimum_number, maximumNumber: kept.maximum_number, stepSizeNumber: kept.step_size_number, choices: kept.choices, maximumStepCount: kept.maximum_step_count, firstSlotIndex, defaultValue: undefined };
+        keptValues.set(kept.key, fieldFromSlots(field, keptSlots, 0));
+        firstSlotIndex += kept.slot_count;
+      }
+      if (firstSlotIndex !== keptSlots.length) return null;
+      const slots = Int32Array.from(defaultSlots);
+      for (const field of shapeFields) if (keptValues.has(field.key)) fieldToSlots(field, settle(field, keptValues.get(field.key)), slots, 0);
+      return slots;
+    },
     /** What two sides must agree on to read each other: every field's name, kind, range, steps and audience. */
     hashNumber: hashNumberOf(JSON.stringify(shapeFields.map((field) => [field.key, field.valueKind, field.minimumNumber, field.maximumNumber, field.stepSizeNumber, field.choices, field.valueKind === "rotation" ? field.bitCount : 0, field.audience === "own" ? 1 : 0, ...(field.others ? [field.others.stepSizeNumber] : [])]))),
 

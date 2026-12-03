@@ -237,7 +237,8 @@ export function createNet(room, given = {}) {
     },
     /** Every frame: runs the fixed steps that are due, sends what's due, eases what's drawn, and notices a change of host. */
     update() {
-      if (isDisposed) return;
+      // A match switching versions has stopped: a game that ran on would show what the match never kept.
+      if (isDisposed || room.isSwitchingVersion === true) return;
       const nowPlayerIds = playerIds();
       if (authorityPlayerId() !== lastAuthorityPlayerId || nowPlayerIds.length !== lastPlayerIds.length || nowPlayerIds.some((playerId, index) => playerId !== lastPlayerIds[index])) onPlayers();
       const nowMs = room.serverTimeMs();

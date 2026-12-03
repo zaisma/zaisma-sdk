@@ -638,10 +638,11 @@ export interface GameServer<S = any> {
    */
   stateView?(state: S, viewer: Player, room: Room): unknown;
   /**
-   * The developer published a version with match_update_mode "now", and this match moves to it. With
+   * The developer published a version with match_update_mode "now" or "at_once", and this match moves to it. With
    * this handler the room waits for you: call room.applyVersionUpdate() at a good moment, like the end of
    * a round, or it switches at versionUpdate.appliesAt, 5 minutes on. Without it, it switches 10 seconds
-   * after the notice. Each player's game hears it too (the room's "versionUpdate" event), to show a
+   * after the notice. Published "at_once", it hears it and the match switches right after, whatever it
+   * would wait for. Each player's game hears it too (the room's "versionUpdate" event), to show a
    * countdown or save. Never runs on your own server.
    */
   onVersionUpdate?(state: S, versionUpdate: VersionUpdate, room: Room): HandlerResult<S>;

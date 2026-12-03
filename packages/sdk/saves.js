@@ -835,6 +835,18 @@
     });
   }
 
+  // A key held as a version update reloads the game, let go before the game's SDK is back, isn't held any more: the word the
+  // SDK left for the next load (zaisma.js, notePageReloadingForVersion) forgets it. This script comes before the SDK.
+  window.addEventListener("keyup", function (event) {
+    try {
+      var told = JSON.parse(sessionStorage.getItem("zaisma:page-reload") || "null");
+      if (!event.isTrusted || !told || !Array.isArray(told.heldKeys)) return;
+      told.heldKeys = event.key === "Meta" ? [] : told.heldKeys.filter(function (key) { return key && key.code !== event.code; });
+      sessionStorage.setItem("zaisma:page-reload", JSON.stringify(told));
+    } catch (error) {
+      // No storage: nothing was left.
+    }
+  }, true);
   if (/\/_zaisma\/restore$/.test(location.pathname)) {
     // The game starts at its root, with the query the game page passed (like ?room=ABC234).
     var query = decodeURIComponent(location.hash.slice(1));

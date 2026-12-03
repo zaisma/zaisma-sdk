@@ -52,6 +52,8 @@ const KEY_LABELS = {
   ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]",
   Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End", PageUp: "Page Up", PageDown: "Page Down",
 };
+/** How long after a version update reloaded the page a key's repeat still counts as held. */
+const RESUMED_KEYS_MS = 5000;
 const BINDING_FIELDS = ["keys", "mouseButtons", "gamepadButtons", "touchLabel"];
 const GIVEN_FIELDS = ["settings", "hooks", "actions", "element", "eventTarget", "readGamepads"];
 // event.buttons' bits, in MOUSE_BUTTON_NAMES' order for the five real buttons.
@@ -200,6 +202,9 @@ export function createInput(given = {}) {
   // ---- What's held on each device, as the page reports it between frames ----
 
   const heldKeys = new Set();
+  // Keys held since before this page loaded (a version update reloaded the game under the player): held, never pressed.
+  const resumedKeys = new Set();
+  const resumesUntilMs = globalThis.Zaisma?.page?.reloadReason === "version_update" ? Date.now() + RESUMED_KEYS_MS : 0;
   const heldMouseButtons = new Set();
   const heldTouchActions = new Set();
   // Controls pressed since the last update, held or not by now: a tap between two frames still presses.
@@ -357,7 +362,8 @@ export function createInput(given = {}) {
       tappedKeys.clear();
       tappedMouseButtons.clear();
       tappedTouchActions.clear();
-      pressedNow = new Set(actionNames.filter((actionName) => heldNow.has(actionName) && !heldBefore.has(actionName)));
+      const isResumed = (actionName) => bindings[actionName].keys.some((code) => resumedKeys.has(code));
+      pressedNow = new Set(actionNames.filter((actionName) => heldNow.has(actionName) && !heldBefore.has(actionName) && !isResumed(actionName)));
       releasedNow = new Set(actionNames.filter((actionName) => !heldNow.has(actionName) && heldBefore.has(actionName)));
 
       // Where to move: the move actions, the touch stick and the move stick together, kept to length 1.
@@ -422,6 +428,7 @@ export function createInput(given = {}) {
 
   function letGoOfEverything() {
     heldKeys.clear();
+    resumedKeys.clear();
     heldMouseButtons.clear();
     heldTouchActions.clear();
     touchStick = null;
@@ -455,7 +462,13 @@ export function createInput(given = {}) {
       else if (KEY_CODE_PATTERN.test(event.code)) finishCapture("key", event.code);
       return;
     }
+    if (event.repeat && Date.now() < resumesUntilMs && settings.get("inputEnabled") && !heldKeys.has(event.code)) {
+      heldKeys.add(event.code);
+      resumedKeys.add(event.code);
+      return;
+    }
     if (event.repeat || !settings.get("inputEnabled")) return;
+    resumedKeys.delete(event.code);
     heldKeys.add(event.code);
     tappedKeys.add(event.code);
     // A game's keys don't also scroll the page; the browser's own shortcuts (with Ctrl or Cmd) still work.
@@ -463,8 +476,12 @@ export function createInput(given = {}) {
   });
   listen(eventTarget, "keyup", (event) => {
     heldKeys.delete(event.code);
+    resumedKeys.delete(event.code);
     // On a Mac, a key let go while Cmd is held never says so: letting go of Cmd lets go of them all.
-    if (event.code === "MetaLeft" || event.code === "MetaRight") heldKeys.clear();
+    if (event.code === "MetaLeft" || event.code === "MetaRight") {
+      heldKeys.clear();
+      resumedKeys.clear();
+    }
   });
   listen(eventTarget, "blur", letGoOfEverything);
   if (pageDocument) {

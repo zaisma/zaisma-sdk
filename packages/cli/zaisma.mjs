@@ -115,7 +115,7 @@ const TEXTURE_CHECK_COUNT = 20;
 const VISIBILITIES = ["listed", "unlisted", "private", "draft"];
 const PIECE_VISIBILITIES = ["private", "unlisted", "listed"];
 const SCREENS = ["wide", "phone"];
-const MATCH_UPDATE_MODES = ["next_match", "now"];
+const MATCH_UPDATE_MODES = ["next_match", "now", "at_once"];
 const TOPIC_KINDS = ["bug", "gap", "feature", "question", "talk"];
 const MESSAGE_KINDS = ["bug", "gap", "feature", "question"];
 const FORUM_CATEGORIES = ["publishing", "scans", "pages", "rooms", "servers", "passes", "sdk", "saves", "stats", "mcp", "api", "cli", "accounts", "dashboard", "reports", "rules", "games", "devlogs", "feedback", "docs", "other"];
@@ -230,7 +230,7 @@ const COMMANDS = {
       "patch-notes": { hasValue: true, placeholder: '"…"', about: "What changed, shown with the update" },
       "publish-when-approved": { hasValue: false, about: "Go live as soon as it passes the scan" },
       "big-update": { hasValue: false, about: "With --publish-when-approved and --patch-notes: mark it a big update; left out, it goes live as a quiet patch" },
-      "match-update-mode": { hasValue: true, choices: MATCH_UPDATE_MODES, about: "With --publish-when-approved: when running matches get it: next_match (they finish on the version they started; the default) or now (every live match switches within seconds, in the same room)" },
+      "match-update-mode": { hasValue: true, choices: MATCH_UPDATE_MODES, about: "With --publish-when-approved: when running matches get it: next_match (they finish on the version they started; the default), now (every live match hears it's coming and switches within seconds, in the same room) or at_once (every live match switches right away, in the same room)" },
     },
   },
   shader: {
@@ -273,7 +273,7 @@ const COMMANDS = {
       "scheduled-publish-at": { hasValue: true, placeholder: "<time>", about: 'Publish later instead: an ISO 8601 time with Z or an offset, like "2026-11-01T17:00:00Z" or "2026-11-01T17:00+01:00"' },
       "big-update": { hasValue: false, about: "Mark it a big update, which must say what's new; left out, it's a quiet patch" },
       "patch-notes": { hasValue: true, placeholder: '"…"', about: "What changed, in place of what it was uploaded with; only for a version that has never been live" },
-      "match-update-mode": { hasValue: true, choices: MATCH_UPDATE_MODES, about: "When running matches get it: next_match (they finish on the version they started; the default) or now (every live match switches within seconds, in the same room)" },
+      "match-update-mode": { hasValue: true, choices: MATCH_UPDATE_MODES, about: "When running matches get it: next_match (they finish on the version they started; the default), now (every live match hears it's coming and switches within seconds, in the same room) or at_once (every live match switches right away, in the same room)" },
     },
   },
   unschedule: { about: "Cancel a publish-later", arguments: [{ name: "slug" }, { name: "version_id" }], flags: {} },
@@ -1373,12 +1373,12 @@ async function fixUpload(givenFiles) {
   return { files: [...filesByPath.values()], changes, temporaryFolder };
 }
 
-/** Before a publish with --match-update-mode now: what it does to live matches, and how many players are in a room right now (on stderr, so --json stays clean). */
+/** Before a publish with --match-update-mode now or at_once: what it does to live matches, and how many players are in a room right now (on stderr, so --json stays clean). */
 async function sayMatchUpdateNow(slug) {
   const answer = await api("GET", `/games/${slug}`).catch(() => null);
   const inRoomPlayerCount = typeof answer?.in_room_player_count === "number" ? answer.in_room_player_count : null;
   const who = inRoomPlayerCount === null ? "" : inRoomPlayerCount === 0 ? " Nobody is in a room right now." : ` ${inRoomPlayerCount} ${inRoomPlayerCount === 1 ? "player is" : "players are"} in a room right now.`;
-  console.error(`Updating running games now: every live room saves, its players drop for a few seconds and their games reload. Matches go on from their last save, so one your game server can't read in onRestored is lost.${who} Smoother: leave --match-update-mode out (matches finish on their version), and switch at a natural break with onVersionUpdate or Zaisma.versions.`);
+  console.error(`Updating running games now: every live room saves as it is at the switch, its players stay in and their games reload. A match goes on where it was, so one your game server can't read in onRestored is lost.${who} Smoother: leave --match-update-mode out (matches finish on their version), and switch at a natural break with onVersionUpdate or Zaisma.versions.`);
 }
 
 function sha256(file) {
@@ -1463,7 +1463,7 @@ async function sendVersion(slug, fixedFiles, flags) {
   );
   if (todo.length && !isJson) process.stdout.write("\n");
 
-  if (flags["publish-when-approved"] === true && flags["match-update-mode"] === "now") await sayMatchUpdateNow(slug);
+  if (flags["publish-when-approved"] === true && ["now", "at_once"].includes(flags["match-update-mode"])) await sayMatchUpdateNow(slug);
   let answer = await api("POST", `/games/${slug}/versions`, { files: list, patch_notes: flags["patch-notes"] ?? "", publish_when_approved: flags["publish-when-approved"] === true, ...(flags["match-update-mode"] !== undefined ? { match_update_mode: flags["match-update-mode"] } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}) });
   const versionId = answer.version.id;
   say(`Version ${versionId} is being scanned. This usually takes under a minute…`);
@@ -2499,13 +2499,13 @@ async function run({ command, values, flags, globalFlags, rest }) {
     const scheduledPublishAt = flags["scheduled-publish-at"] === undefined ? undefined : checkPublishTime(flags["scheduled-publish-at"]);
     const matchUpdateMode = flags["match-update-mode"];
     const publishBody = { ...(scheduledPublishAt ? { scheduled_publish_at: scheduledPublishAt } : {}), ...(matchUpdateMode !== undefined ? { match_update_mode: matchUpdateMode } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}), ...(flags["patch-notes"] !== undefined ? { patch_notes: flags["patch-notes"] } : {}) };
-    if (matchUpdateMode === "now") await sayMatchUpdateNow(slug);
+    if (matchUpdateMode === "now" || matchUpdateMode === "at_once") await sayMatchUpdateNow(slug);
     const answer = await api("POST", `/games/${slug}/versions/${versionId}/publish`, Object.keys(publishBody).length ? publishBody : undefined);
     if (isJson) return printAnswer(answer);
     const { game, version } = answer;
     if (scheduledPublishAt) console.log(`Version ${versionId} will go live at ${when(version.scheduled_publish_at)}${version.scan_status === "scanning" ? ", if it has passed the scan by then" : ""}.`);
     else {
-      console.log(`Version ${versionId} is live at ${game.page_url}${matchUpdateMode === "now" ? "; running matches switch to it within seconds" : ""}`);
+      console.log(`Version ${versionId} is live at ${game.page_url}${matchUpdateMode === "now" ? "; running matches switch to it within seconds" : matchUpdateMode === "at_once" ? "; running matches switch to it right away" : ""}`);
       if (game.visibility === "draft") console.log(`The game is still a draft, so only you can see it. Show it to everyone with: zaisma visibility ${slug} listed`);
     }
     return EXIT_CODES.done;

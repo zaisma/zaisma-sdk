@@ -182,7 +182,6 @@ export function createSimulationRuntime(definition, place) {
   /** How far into its next step this place was at its newest frame. */
   let lastFractionNumber = 0;
   let hasUrgentNews = false;
-  let isMirrorDue = false;
   let lastSweptTickIndex = 0;
   /** Whether this place's newest step has had its snapshot sent yet: a change made before it goes out with it. */
   let isSnapshotOfTickSent = true;
@@ -338,7 +337,6 @@ export function createSimulationRuntime(definition, place) {
     entitiesById.set(entityId, entity);
     resetSlotInViews(slotIndex, isDeclared);
     applyMode(entity);
-    isMirrorDue = true;
     telling("added", entityId);
     return entity;
   }
@@ -355,7 +353,6 @@ export function createSimulationRuntime(definition, place) {
     // A view that was never told of it has nothing left to hear about it.
     for (const kindView of kindViews) if (entity.slotIndex < kindView.capacityCount && kindView.knownCodes[entity.slotIndex] === KNOWN_NOT_CODE) clearOwed(kindView, entity.slotIndex);
     entitiesById.delete(entity.id);
-    isMirrorDue = true;
     telling("removed", entity.id);
   }
 
@@ -408,18 +405,24 @@ export function createSimulationRuntime(definition, place) {
     }
     for (const [entityId, kept] of Object.entries(durable.entities)) {
       const entityKind = kindByName.get(kept.entity_kind);
-      if (!entityKind || !Array.isArray(kept.slots) || kept.slots.length !== entityKind.shape.slotCount) continue;
+      if (!entityKind || !Array.isArray(kept.slots)) continue;
+      // Kept by the game's earlier version, whose fields may have been others: what both have is carried over. A room kept
+      // before layouts were says none, and comes back only when its numbers are as many.
+      const keptLayout = durable.layouts?.[kept.entity_kind];
+      const isSameLayout = keptLayout ? JSON.stringify(keptLayout) === JSON.stringify(entityKind.shape.layout) : kept.slots.length === entityKind.shape.slotCount;
+      const slots = isSameLayout ? kept.slots : entityKind.shape.slotsFromLayout(keptLayout, kept.slots);
+      if (!slots || slots.length !== entityKind.shape.slotCount) continue;
       let entity = entitiesById.get(entityId);
-      const state = entityKind.shape.fromSlots(kept.slots);
+      const state = entityKind.shape.fromSlots(slots);
       if (!entity) entity = addOwn(entityId, entityKind, state, kept.controller_player_id ?? null, false, kept.entity_data ?? null);
       else setState(entity, state, true);
       entity.resetCount = (kept.reset_count ?? 0) & 3;
     }
+    durable.layouts = Object.fromEntries(kindsByIndex.map((entityKind) => [entityKind.name, entityKind.shape.layout]));
   }
 
   function mirrorDurable() {
     const { durable } = place;
-    isMirrorDue = false;
     if (!durable) return;
     const table = tableOf(myTableKey);
     const liveIds = new Set();
@@ -1360,7 +1363,6 @@ export function createSimulationRuntime(definition, place) {
     entity.version += 1;
     if (!entity.shape.isPublicSame(before, 0, entity.slots, 0) || isTeleport) entity.publicVersion += 1;
     entity.isMirrorStale = true;
-    isMirrorDue = true;
     if (isTeleport) {
       entity.resetCount = (entity.resetCount + 1) & 3;
       entity.previousSlots.set(entity.slots);
@@ -1405,6 +1407,11 @@ export function createSimulationRuntime(definition, place) {
       addDeclared();
       restoreDurable();
       if (place.durable) mirrorDurable();
+    },
+    /** What the room carries on from, as it is at this moment (its durable copy is brought up to date when it's read, never on a clock). */
+    durableNow() {
+      mirrorDurable();
+      return place.durable;
     },
     get currentTickIndex() {
       return currentTickIndex;
@@ -1457,7 +1464,6 @@ export function createSimulationRuntime(definition, place) {
         ownInput.viewDrawnTickNumber = null;
       }
       stepLocal(tickIndex, false, null);
-      if (place.durable && (isMirrorDue || tickIndex % place.ticksPerSec === 0)) mirrorDurable();
       if (tickIndex - lastSweptTickIndex >= place.ticksPerSec) sweepRemoved(tickIndex);
     },
     /** Every frame: corrections ease away. */

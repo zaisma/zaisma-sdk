@@ -183,7 +183,7 @@ try {
     },
     copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
     idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
-    version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](asked.matchUpdateMode === "next_match" ? "next_match" : "now", asked.isReloading === true),
+    version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](["next_match", "at_once"].includes(asked.matchUpdateMode) ? asked.matchUpdateMode : "now", asked.isReloading === true),
     numbers: () => ({ numbers: numbersNow() }),
   };
   let rest = "";

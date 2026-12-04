@@ -486,7 +486,7 @@ const { isOffZaisma } = await Zaisma.setUpOffZaisma({ gameSlug: "star-raiders", 
 const room = await Zaisma.joinRoom({ serverUrl: "wss://play.example.com" });
 ```
 
-On a Zaisma page `setUpOffZaisma` changes nothing (`isOffZaisma` is `false`), so one build runs in both places. Elsewhere, `joinRoom` and `Zaisma.server.request` with a `serverUrl` send the `playerToken` in place of a pass (text up to 8 KB, or `null` for a guest), and your server says who that is. Call it again with a new token after the player signs in again or out. Without it, or without a `serverUrl`, they fail with `not_on_zaisma`. The SDK comes with the game: the `_zaisma/v1.js` it already ships, or `@zaisma/sdk` from npm.
+On a Zaisma page `setUpOffZaisma` changes nothing (`isOffZaisma` is `false`), so one build runs in both places. Elsewhere, `joinRoom` and `Zaisma.server.request` with a `serverUrl` send the `playerToken` in place of a pass (text up to 8 KB, or `null` for a guest), and your server says who that is. Call it again with a new token after the player signs in again or out. Without it, or without a `serverUrl`, they fail with `not_on_zaisma`. The SDK comes with the game: the `_zaisma/v1.js` it already ships.
 
 A player from outside Zaisma is one of three, and joins with `kind: "outside_zaisma"`:
 

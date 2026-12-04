@@ -2,7 +2,8 @@
 # provenance, never from a laptop. Every folder in pieces/ with a piece.json is a piece, published when its
 # version is new. No token or secret is used anywhere: the only credential is the OIDC token that
 # `id-token: write` gives this job. The code was tested before it reached this repository; this job puts each
-# piece through the same check any maker runs (`zaisma pieces check`) before it publishes.
+# piece through the same check any maker runs (`zaisma pieces check`) before it publishes. A piece npm has never seen
+# can't get a trusted publisher yet: its first version goes out once from Zaisma's main repository's first-publish-piece script.
 name: Publish pieces
 
 on:

@@ -360,11 +360,12 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
   }
 
   /** Sets each vehicle's controls from its driver's input, or lets it roll with none. */
-  function driveVehicles(inputOf) {
+  function driveVehicles(worldStepContext) {
+    const { inputOf } = worldStepContext;
     for (const body of bodies) {
       if (!body?.vehicle) continue;
       const driver = characters.find((character) => character && character.rideBodyIndex === body.index && character.seatIndex === 0);
-      const controls = driver ? characterKind.vehicleControls(inputOf(driver.id) ?? characterKind.idleInput, body) : { engineNumber: 0, steerNumber: 0, brakeNumber: 0 };
+      const controls = driver ? characterKind.vehicleControls(inputOf(driver.id) ?? characterKind.idleInput, { bodyId: body.declaration.id, ...stepTools.bodyState(body.declaration.id) }, worldStepContext) : { engineNumber: 0, steerNumber: 0, brakeNumber: 0 };
       const { vehicle } = body.declaration;
       const { controller } = body.vehicle;
       const engineNumber = Math.min(Math.max(controls.engineNumber, -1), 1);
@@ -743,10 +744,20 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
   };
   stepTools.kindState = characterKind.startKindState?.(stepTools) ?? {};
 
+  // The kind's own fields that go on the wire: a step that changes any of them leaves its character awake, so they're sent.
+  const sharedOwnNames = characterKind.stateFields.filter((field) => field.isShared !== false && typeof field.name === "string").map((field) => field.name);
+  const sharedOwnOf = (character) => {
+    if (!sharedOwnNames.length) return null;
+    const own = characterKind.readOwn(character, stepTools) ?? {};
+    return sharedOwnNames.map((name) => (own[name] !== null && typeof own[name] === "object" ? JSON.stringify(own[name]) : own[name]));
+  };
+  const isSameOwn = (before, after) => before === null || after.every((fieldValue, fieldIndex) => fieldValue === before[fieldIndex]);
+
   function stepCharacters(stepContext) {
     for (const character of characters) {
       if (!character || character.isWaiting) continue;
       const input = stepContext.inputOf(character.id) ?? characterKind.idleInput;
+      const ownBefore = sharedOwnOf(character);
       // A rider goes where its seat goes: its kind may keep its own fields going there (stamina back on a drive).
       if (character.rideBodyIndex >= 0) characterKind.stepRiding?.(character, input, stepContext);
       else {
@@ -754,6 +765,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
         characterKind.step(character, input, stepContext);
         if (startM) noteKinematicMove(character, startM);
       }
+      character.isOwnChanged = ownBefore !== null && !isSameOwn(ownBefore, sharedOwnOf(character));
     }
   }
 
@@ -860,7 +872,7 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     layGround();
     characterKind.beforeWorldStep?.(worldStepContext);
     if (characterKind.isSteppedBeforeWorld) stepCharacters(worldStepContext);
-    driveVehicles(stepContext.inputOf);
+    driveVehicles(worldStepContext);
     for (let substepIndex = 0; substepIndex < world.substepCount; substepIndex += 1) {
       if (substepIndex > 0 && !characterKind.isSteppedBeforeWorld) placeMovedCharacters(substepIndex);
       rapierWorld.forEachActiveRigidBody((rigidBody) => {
@@ -1083,8 +1095,10 @@ export function createSimulation(engine, world, { tickDurationSec, characterKind
     isBodyResting: (index) => bodies[index].motionIndex === 2 || (bodies[index].motionIndex === 0 && bodies[index].rigidBody.isSleeping()),
     isCharacterResting(index) {
       const character = characters[index];
-      // A rider rests with its vehicle, unless its kind keeps stepping it there.
-      if (character.rideBodyIndex >= 0) return !characterKind.stepRiding && (bodies[character.rideBodyIndex]?.rigidBody.isSleeping() ?? true);
+      // A step that changed the kind's own fields (taking a cart's handles, breath coming back) wakes it, so they're sent.
+      if (character.isOwnChanged) return false;
+      // A rider rests with its vehicle.
+      if (character.rideBodyIndex >= 0) return bodies[character.rideBodyIndex]?.rigidBody.isSleeping() ?? true;
       if (isKinematicKind) return character.isGrounded && character.velocity.x === 0 && character.velocity.y === 0 && character.velocity.z === 0 && characterKind.isResting?.(character, stepTools) !== false;
       return character.rigidBody.isSleeping();
     },

@@ -479,8 +479,12 @@ const isFixedBody = (world, bodyId) => world.bodies.some((body) => body.id === b
 const unknownBody = (bodyId) => refuse("unknown_body", `There's no body ${JSON.stringify(bodyId)} in this world.`, "bodyId", "Give the id of a body in bodyIds(): one the world declares, or one added with addBody.");
 const unknownCharacter = (characterId) => refuse("unknown_character", `There's no character ${JSON.stringify(characterId)} here.`, "characterId", "Give the id of a character in characterIds(): a player's has the player's id.");
 
-/** A character kind's own fields as a character starts with them. */
-const startFieldsOf = (kind, tools) => kind.readOwn({ own: kind.startOwn(tools) }, tools);
+/** A character kind's own fields as a character starts with them: the ones on the wire, since each game sets its local ones (isShared: false) itself. */
+function startFieldsOf(kind, tools) {
+  const fields = { ...kind.readOwn({ own: kind.startOwn(tools) }, tools) };
+  for (const field of kind.stateFields) if (field.isShared === false) delete fields[field.name];
+  return fields;
+}
 
 /** A character's fields as a drawing reads them. */
 function characterView(world, simulation, fields, characterId) {

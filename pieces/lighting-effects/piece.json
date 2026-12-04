@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/lighting-effects",
-  "piece_version": "1.0.0",
+  "piece_version": "1.0.1",
   "kind": "extension",
   "standard": "@zaisma/standard",
   "summary": "Camera effects for the lighting piece: bloom on bright things, colour grading with named moods, sun rays and soft shade in corners. Each is off until a game turns it on, has its own level per device, and steps down with the lighting when frames run slow, so a phone keeps its frame rate.",

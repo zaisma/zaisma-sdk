@@ -1476,6 +1476,12 @@ interface Room {
    */
   readonly isSwitchingVersion: boolean;
   /**
+   * While the match switches (isSwitchingVersion), whether the game's own files changed, so the page reloads it at the new
+   * version and nothing it does meanwhile is kept: it may play on until then. The online core (from 2.4) lets the
+   * player's own character run on, sending nothing.
+   */
+  readonly isReloadingForVersion: boolean;
+  /**
    * What this connection uses now: "webtransport" on the fast lane to your own server
    * ({@link JoinOptions.transport}), else "websocket", including when the fast lane didn't connect.
    */

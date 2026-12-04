@@ -445,8 +445,8 @@ export interface CharacterKindDeclaration {
   inputFields: FieldDeclaration[];
   /** One fixed step of one character, the same in every player's game and on the game server. */
   step(character: SteppedCharacter, input: Record<string, any>, stepContext: CharacterStepContext): void;
-  /** How a driver's input drives what it sits in: each -1 to 1. Default the stick's (moveY, moveX, isBraking). */
-  vehicleControls?(input: Record<string, any>): { engineNumber: number; steerNumber: number; brakeNumber: number };
+  /** How a driver's input drives what it sits in: each -1 to 1. Default the stick's (moveY, moveX, isBraking). The vehicle as stepContext.bodyState reads it, with its id. */
+  vehicleControls?(input: Record<string, any>, vehicle: NonNullable<ReturnType<CharacterStepContext["bodyState"]>> & { bodyId: string }, stepContext: CharacterStepContext): { engineNumber: number; steerNumber: number; brakeNumber: number };
   /** Step before the world's first engine step instead of just after it (a dynamic kind that pushes with forces). */
   isSteppedBeforeWorld?: boolean;
   /** One fixed step of a character sitting in a seat, to keep its own fields going (stamina back on a drive); it goes where its seat goes. Left out, riders aren't stepped. */

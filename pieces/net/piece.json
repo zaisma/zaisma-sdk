@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/net",
-  "piece_version": "2.3.0",
+  "piece_version": "2.4.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "The online core: one room carries every kind of sync a game uses, characters, objects, events, turns and worlds of bodies many players act on at once. Each piece says what it shares, never how, and it runs the same on Zaisma's relay, on a game server in Zaisma's rooms, and on that game server run on a developer's own machine.",

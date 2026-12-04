@@ -549,9 +549,10 @@ export function createSyncEngine(place, givenRuntimes) {
     },
     /**
      * In a player's game, every frame: runs the fixed steps that are due and sends this game's frame. onTick is
-     * called after each step with its number. Answers how far into the next step the game is, from 0 up to 1.
+     * called after each step with its number. Answers how far into the next step the game is, from 0 up to 1. isSending
+     * false runs the steps alone: nothing goes out, and nothing unanswered counts as a stall.
      */
-    update(nowMs, onTick) {
+    update(nowMs, onTick, isSending = true) {
       chooseFollowed();
       const due = tickLine.advance(nowMs);
       if (due.isRebased && due.length) {
@@ -566,8 +567,10 @@ export function createSyncEngine(place, givenRuntimes) {
         for (const runtime of runtimes) runtime.localTick(dueTickIndex);
         onTick?.(dueTickIndex);
       }
-      flush(nowMs);
-      noteStall(nowMs);
+      if (isSending) {
+        flush(nowMs);
+        noteStall(nowMs);
+      }
       return tickLine.fractionNumber;
     },
     /** Whether this game's inputs have gone unanswered by the game server past a few trips there and back. */

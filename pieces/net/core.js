@@ -237,14 +237,17 @@ export function createNet(room, given = {}) {
     },
     /** Every frame: runs the fixed steps that are due, sends what's due, eases what's drawn, and notices a change of host. */
     update() {
-      // A match switching versions has stopped: a game that ran on would show what the match never kept.
-      if (isDisposed || room.isSwitchingVersion === true) return;
+      if (isDisposed) return;
+      // A match switching versions has stopped: a game that ran on would show what the match never kept. When the page
+      // reloads the game for it, nothing here is kept anyway: the player's own steps run on, and nothing is sent.
+      const isRunningOn = room.isSwitchingVersion === true && room.isReloadingForVersion === true && !isSpectator;
+      if (room.isSwitchingVersion === true && !isRunningOn) return;
       const nowPlayerIds = playerIds();
       if (authorityPlayerId() !== lastAuthorityPlayerId || nowPlayerIds.length !== lastPlayerIds.length || nowPlayerIds.some((playerId, index) => playerId !== lastPlayerIds[index])) onPlayers();
       const nowMs = room.serverTimeMs();
       fractionNumber = engineNow().update(nowMs, (tickIndex) => {
         for (const listener of [...tickListeners]) listener(tickIndex, net.tickDurationSec);
-      });
+      }, !isRunningOn);
       const frameDurationSec = lastFrameAtMs === null ? 0 : Math.min(Math.max((nowMs - lastFrameAtMs) / 1000, 0), 1);
       lastFrameAtMs = nowMs;
       for (const runtime of runtimes) runtime.frame(frameDurationSec, nowMs, fractionNumber);

@@ -20,9 +20,11 @@ import type { AnimationName, BoneName, Point, Rotation } from "./index.js";
 /** The gait's settings: the walk's and the run's come in pairs, and between the two speeds the body jogs on a mix of both. GAIT_SETTINGS says what each is and how far it goes. */
 export type GaitSettingName =
   | "walkSpeedMPerSec" | "walkStepLengthM" | "walkGroundSharePct" | "walkBouncePct" | "walkArmSwingDeg" | "walkLeanDeg" | "walkFootLiftM" | "walkHeelStrikeDeg"
-  | "walkPushOffDeg" | "walkHipsDropM" | "walkHipTurnDeg" | "walkHipTiltDeg" | "walkHipSwayM" | "walkShoulderTurnDeg" | "walkElbowBendDeg" | "walkStepWidthPct"
+  | "walkPushOffDeg" | "walkHipsDropM" | "walkHipTurnDeg" | "walkHipTiltDeg" | "walkHipSwayM" | "walkShoulderTurnDeg" | "walkShoulderRollDeg"
+  | "walkElbowBendDeg" | "walkStepWidthPct"
   | "runSpeedMPerSec" | "runStepLengthM" | "runGroundSharePct" | "runBouncePct" | "runArmSwingDeg" | "runLeanDeg" | "runFootLiftM" | "runHeelStrikeDeg"
-  | "runPushOffDeg" | "runHipsDropM" | "runHipTurnDeg" | "runHipTiltDeg" | "runHipSwayM" | "runShoulderTurnDeg" | "runElbowBendDeg" | "runStepWidthPct"
+  | "runPushOffDeg" | "runHipsDropM" | "runHipTurnDeg" | "runHipTiltDeg" | "runHipSwayM" | "runShoulderTurnDeg" | "runShoulderRollDeg"
+  | "runElbowBendDeg" | "runStepWidthPct"
   | "headSteadyPct" | "idleBreathDeg" | "idleSwayDeg";
 
 /** A whole gait: a value for every setting. Make one with readGait. */
@@ -42,12 +44,16 @@ export declare const GAIT_SETTINGS: readonly GaitSetting[];
 export declare const GAIT_SETTING_NAMES: readonly GaitSettingName[];
 /** The standard's gait: what every character walks and runs by unless given another. */
 export declare const STANDARD_GAIT: Gait;
+/** The girl's gait: the same settings with her own values, for the girl figure. */
+export declare const GIRL_GAIT: Gait;
+/** The gait a figure moves by: the standard's at girlPct 0, the girl's at 100, a mix between (the body's shapeGirlPct). */
+export declare function gaitForFigure(girlPct?: number): Gait;
 /**
  * A whole gait from some of its settings: the standard's values with the given ones over them, each checked.
  * Throws "unknown_setting" for a name GAIT_SETTINGS doesn't list, "bad_setting" for a value outside its range.
  */
 export declare function readGait(values?: Partial<Record<GaitSettingName, number>>): Gait;
-/** The fastest speed a gait's poses are made for, on the default body, in metres a second: a faster character plays the run at this. */
+/** The fastest speed a gait's look is made for, on the default body, in metres a second: faster, the run keeps that look and quickens its steps. */
 export declare function fastestSpeedMPerSec(gait?: Gait): number;
 /** A speed on the default body as the speed that looks the same on other legs: a taller body covers more ground at the same walk. */
 export declare function speedOnLegsMPerSec(speedMPerSec: number, measures?: GaitMeasures): number;
@@ -123,6 +129,8 @@ export interface MovingPoseGiven {
   idlePct?: number;
   /** How far it has sunk into a landing, 0 to 100. Default 0. */
   dipPct?: number;
+  /** How far it leans to its left from the feet up (below zero, its right), in degrees, as a turn leans it. Default 0. */
+  leanDeg?: number;
   settings?: Gait;
   measures?: GaitMeasures;
 }
@@ -132,6 +140,8 @@ export declare function movingPose(given?: MovingPoseGiven): GaitPose;
 export interface AirPoseGiven {
   /** How fast the character is going up, in metres a second: below zero, coming down. Default 0. */
   riseSpeedMPerSec?: number;
+  /** How far it is from its rising pose (0) into its falling one (100), when given: otherwise worked out from riseSpeedMPerSec. */
+  fallingPct?: number;
   /** How much of a run's split legs it keeps, 0 to 100. Default 0. */
   splitPct?: number;
   /** Whether the left leg is the one ahead. Default true. */
@@ -156,6 +166,8 @@ export interface Movement {
   isOnGround?: boolean;
   /** How fast it's going up, in metres a second: below zero while it falls. Default 0. */
   riseSpeedMPerSec?: number;
+  /** How fast it turns, in degrees a second, to its left (below zero, to its right): it leans into the turn. Default 0. */
+  turnSpeedDegPerSec?: number;
 }
 
 /** What the body is doing: standing, walking, jogging, running, or in the air. */

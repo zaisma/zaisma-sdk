@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { openPiece } from "../piece/index.js";
 import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
-import { createMover, gaitMeasures } from "../skeleton/gait.js";
+import { createMover, gaitForFigure, gaitMeasures } from "../skeleton/gait.js";
 import statement from "./piece.json.js";
 import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, figureMover, landmark, nearestOnBody, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
 
@@ -30,7 +30,7 @@ const DEFAULT_EYE_COLOR = "#2f86d6";
 const DRAWN_IRIS_COLOR = [47, 134, 214];
 const KEPT_FACE_COUNT = 24;
 /** How far up the face picture the mouth sits on the girl's body, whose face is shorter below the eyes, as a share of the picture's height; how many steps it takes there as the body changes. */
-const GIRL_MOUTH_RAISE_SHARE = 0.014;
+const GIRL_MOUTH_RAISE_SHARE = 0.04;
 const GIRL_MOUTH_STEP_COUNT = 4;
 /** The settings that change the face worn. */
 const FACE_SETTING_NAMES = ["faceName", "eyesKind", "eyesName", "boyEyesName", "girlEyesName", "eyeColor", "mouthName"];
@@ -91,6 +91,8 @@ class Animator {
     this.movementFadeSec = 0;
     this.fadingAction = null;
     this.mixer = new THREE.AnimationMixer(root);
+    this.root = root;
+    this.earlierYawRad = null;
     this.clips = {};
     this.actions = {};
     this.currentAnimationName = null;
@@ -170,7 +172,12 @@ class Animator {
       this.fadingAction.stop();
       this.fadingAction = null;
     }
-    if (this.movementPct > 0) this.writePose(this.mover.update(deltaSec, this.movement), (this.movementPct * this.movementPct * (300 - 2 * this.movementPct)) / 10000);
+    // How fast the character turns, from how its game turned it since the last update: the movement leans into it.
+    const yawRad = this.root.rotation.y;
+    const turnRad = this.earlierYawRad === null ? 0 : Math.atan2(Math.sin(yawRad - this.earlierYawRad), Math.cos(yawRad - this.earlierYawRad));
+    this.earlierYawRad = yawRad;
+    const turnSpeedDegPerSec = deltaSec > 0 ? (turnRad * 180) / Math.PI / deltaSec : 0;
+    if (this.movementPct > 0) this.writePose(this.mover.update(deltaSec, { ...this.movement, turnSpeedDegPerSec }), (this.movementPct * this.movementPct * (300 - 2 * this.movementPct)) / 10000);
     for (const listener of this.afterUpdate) listener(deltaSec);
   }
 
@@ -703,6 +710,8 @@ export async function createBody(given = {}) {
     for (const setFigure of figureFollowers.values()) setFigure(frame.vertexSteps);
     // The movement steps to the legs the body has now: their own lengths, and feet as big as they now are.
     animator.mover.measures = gaitMeasures(Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, frame.steps[boneIndex]])), { ankleHeightM: frame.joints[BONE_NAMES.indexOf("left_foot")][1] });
+    // The girl moves her own way, as her figure comes in.
+    animator.mover.settings = gaitForFigure(settings.get("shapeGirlPct"));
   };
 
   const poseRotation = new THREE.Quaternion();

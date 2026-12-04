@@ -100,24 +100,82 @@ export function longCallText(cpuDurationMs: number): string {
   return `Zaisma: one call into the game server took ${Math.round(cpuDurationMs)} ms of CPU in all. After a call of over about ${COPY_MOVE_CPU_DURATION_MS / 1000} second, Cloudflare gives the room a fresh copy of the game server. A call is a start's first tick alone, or up to 30 ticks together: split the first tick's work over several, and keep 30 ticks in a row under that.`;
 }
 
-const COPY_LOST_REASONS: Record<CopyLostCause, string> = {
-  moved: `Cloudflare moved the room to a fresh copy, as it does after a call of over about ${COPY_MOVE_CPU_DURATION_MS / 1000} second of CPU (a line of its own says so here), near the ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory, and now and then for nothing the game did.`,
-  ended: `Cloudflare ended the copy the room was in: it went over its ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory (a line of its own says so here), another room of this version in it ran on too long, or Cloudflare needed its machine.`,
-  unused: "the room made no call for 2 minutes, so the copy let it go.",
-  other_room_stopped: "another room of this version ran on too long and was stopped, which takes the copy they share with it (that room's own line says so).",
-  unknown: `the copy was gone and nothing says why. A copy starts again when it goes over its ${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory, after a while unused, and for Zaisma's own updates.`,
+/** The cause a copy's restart has in get_logs (log_lines[].copy_restart.cause): exactly one. */
+export const COPY_RESTART_CAUSES = ["long_call", "other_room_long_call", "out_of_memory", "other_room_stopped", "unused", "cloudflare", "unknown"] as const;
+export type CopyRestartCause = (typeof COPY_RESTART_CAUSES)[number];
+
+/** Moves nothing explains, within COPY_MOVE_WINDOW_MS in one room, from which the room no longer says they're nothing the game did: its memory can't be seen. */
+export const UNEXPLAINED_COPY_MOVE_COUNT = 3;
+export const COPY_MOVE_WINDOW_MS = 30 * 60_000;
+
+/** One restart of the copy of the game server running a room, as its log line and get_logs say it. */
+export interface CopyRestart {
+  cause: CopyRestartCause;
+  /** Whether the room carried on from its state as it was, none of it lost. */
+  isStateKept: boolean;
+  /** How long its ticks were held up; null when that couldn't be measured. */
+  pauseDurationMs: number | null;
+  /** The CPU of the call that caused it (long_call, other_room_long_call); null otherwise. */
+  callCpuDurationMs: number | null;
+  /** What the developer does about it; null when there's nothing to do. */
+  fix: string | null;
+}
+
+const maximumMemoryText = `${megabytes(GAME_SERVER_LIMITS.maximumMemorySizeBytes)} MB of memory`;
+const longCallLimitText = `about ${COPY_MOVE_CPU_DURATION_MS / 1000} second of CPU`;
+const SPREAD_CALL_FIX = "Split the first tick's work over several ticks, and keep 30 ticks in a row under 1 second of CPU together.";
+const MEASURE_MEMORY_FIX = "Measure the game server's memory with play-locally's bench (peak_memory_size_bytes): Zaisma can't see it here.";
+
+/** What the developer does about a restart of this cause; null when there's nothing to do. */
+export function copyRestartFix(cause: CopyRestartCause, isRepeated = false): string | null {
+  if (cause === "long_call" || cause === "other_room_long_call") return SPREAD_CALL_FIX;
+  if (cause === "out_of_memory") return "Load only what a match uses, drop a room's entries when its match ends, and measure it with play-locally's bench (peak_memory_size_bytes).";
+  if (cause === "other_room_stopped") return "Find the call that ran on too long: that room's own log line says it was stopped.";
+  if (cause === "unknown" && isRepeated) return MEASURE_MEMORY_FIX;
+  return null;
+}
+
+function copyRestartWhy(restart: CopyRestart): string {
+  const callText = `${Math.round(restart.callCpuDurationMs ?? 0)} ms of CPU, and after a call of over ${longCallLimitText} Cloudflare moves its rooms to a fresh copy.`;
+  switch (restart.cause) {
+    case "long_call":
+      return `a call of this room's took ${callText}`;
+    case "other_room_long_call":
+      return `a call of another room in the same copy took ${callText}`;
+    case "out_of_memory":
+      return `the copy went over its ${maximumMemoryText}, which every room of this version in it shares.`;
+    case "other_room_stopped":
+      return "a call of another room of this version ran on too long and was stopped, which takes the copy they share with it.";
+    case "unused":
+      return "the room made no call for 2 minutes, so the copy let it go. Nothing is wrong.";
+    case "cloudflare":
+      return `nothing your game did. Cloudflare moved the room, as it does now and then: no call in that copy had taken over ${longCallLimitText}, and none was reported over its ${maximumMemoryText}.`;
+    case "unknown":
+      return restart.fix === null
+        ? "unknown. Cloudflare ended or moved the copy, and its measurements of that copy's calls didn't reach the room, so Zaisma can't say what caused it."
+        : `unknown. It has happened ${UNEXPLAINED_COPY_MOVE_COUNT} times or more in this room within ${COPY_MOVE_WINDOW_MS / 60_000} minutes with no call over ${longCallLimitText} and none reported over memory.`;
+  }
+}
+
+const pauseText = (pauseDurationMs: number | null) => {
+  if (pauseDurationMs === null) return "How long the room paused couldn't be measured.";
+  return pauseDurationMs === 0 ? "No tick ran late for it, so players saw no pause." : `The room's ticks paused for about ${pauseDurationMs} ms, which is all the pause players could see.`;
 };
+const carriedOnText = (isStateKept: boolean) => (isStateKept ? "The room carried on from its state as it was, none of it lost" : `The room carried on from its last copy of its state, up to ${STATE_COPY_INTERVAL_MS / 1000} seconds old`);
+
+/** What a room's logs say of one restart of its copy: its one cause, what it lost, how long it paused, and what to do. */
+export function copyRestartText(restart: CopyRestart): string {
+  return `Zaisma: this copy of the game server started again. Why: ${copyRestartWhy(restart)} What it kept in its own variables, outside the room's state, is gone. ${carriedOnText(restart.isStateKept)}, with no onRestored. ${pauseText(restart.pauseDurationMs)} ${restart.fix === null ? (restart.cause === "unknown" ? "There's nothing in it to act on." : "Nothing to fix.") : `To fix: ${restart.fix}`}`;
+}
 
 /**
- * The copy of the game server running the room started again, empty: what it kept in its own variables is gone, and the
- * room carries on from its state, as of that moment when the copy it left handed it over (isStateHandedOver). memorySizeBytes
- * is what the copy held when it's known to have gone over its memory, 0 when it went over by an amount nobody measured, and
- * null when it's not known to have; cause says why then.
+ * The room's own call went over the game server's memory, so its copy started again, empty, and onRestored hears why.
+ * memorySizeBytes is what the copy held, or 0 when nobody measured it. null is play-locally's bench, whose developer asked it
+ * to start the copy again.
  */
-export function copyStartedAgainText(memorySizeBytes: number | null, cause: CopyLostCause = "unknown", isStateHandedOver = false): string {
-  const from = isStateHandedOver ? "The room carried on from its state as it was, none of it lost" : `The room carried on from its last state (a real-time room's as of its last copy, taken every ${STATE_COPY_INTERVAL_MS / 1000} seconds)`;
-  const carriedOn = `what it kept in its own variables, outside the room's state, is gone. ${from}, with no onRestored.`;
-  if (memorySizeBytes === null) return `Zaisma: this copy of the game server started again, so ${carriedOn} Why: ${COPY_LOST_REASONS[cause]}`;
-  const held = memorySizeBytes > 0 ? ` (it held ${Math.round(memorySizeBytes / 1024 / 1024)} MB)` : "";
-  return `Zaisma: the game server went over its ${GAME_SERVER_LIMITS.maximumMemorySizeBytes / 1024 / 1024} MB of memory${held}, data files included, so its copy started again and ${carriedOn.replace("with no onRestored", "and onRestored hears restartReason \"out_of_memory\"")} The usual causes: maps or files loaded and never freed, lists that keep growing, caches with no cap. Load only what a match uses, and drop a room's entries when its match ends.`;
+export function copyStartedAgainText(memorySizeBytes: number | null, restart: Pick<CopyRestart, "isStateKept" | "pauseDurationMs"> = { isStateKept: false, pauseDurationMs: null }): string {
+  if (memorySizeBytes === null) return `Zaisma: this copy of the game server started again. Why: the bench was asked to start it again. What it kept in its own variables, outside the room's state, is gone. The room carried on from its last state (a real-time room's as of its last copy, taken every ${STATE_COPY_INTERVAL_MS / 1000} seconds), with no onRestored. Nothing to fix.`;
+  const held = memorySizeBytes > 0 ? ` (it held ${megabytes(memorySizeBytes)} MB)` : "";
+  const pause = restart.pauseDurationMs === null ? "" : ` ${pauseText(restart.pauseDurationMs)}`;
+  return `Zaisma: the game server went over its ${maximumMemoryText}${held}, data files included, so its copy started again and what it kept in its own variables, outside the room's state, is gone. ${carriedOnText(restart.isStateKept)}, and onRestored hears restartReason "out_of_memory".${pause} The usual causes: maps or files loaded and never freed, lists that keep growing, caches with no cap. To fix: ${copyRestartFix("out_of_memory")}`;
 }

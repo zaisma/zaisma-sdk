@@ -119,12 +119,14 @@ void main() {
 }`;
 
 // Shade in corners: how much of the space just above each surface is taken by other surfaces, read from depth alone,
-// sampled on a spiral turned at each pixel. 1 is open, 0 is closed in.
+// sampled on a spiral turned at each pixel. 1 is open, 0 is closed in. It fades out where its reach shrinks to a few
+// pixels and far off: there the depth's own steps read as corners, and draw bands along distant ground under the sky.
 const CORNER_SHADE_FRAGMENT = `
 uniform sampler2D depth;
 uniform mat4 cameraProjection;
 uniform mat4 cameraProjectionInverse;
 uniform float radiusM;
+uniform vec2 targetSizePx;
 varying vec2 vUv;
 vec3 viewPositionAt(vec2 uv) {
   vec4 placed = cameraProjectionInverse * vec4(uv * 2.0 - 1.0, texture2D(depth, uv).x * 2.0 - 1.0, 1.0);
@@ -140,6 +142,12 @@ void main() {
   }
   float distanceM = max(-centre.z, 0.05);
   vec2 radiusUv = radiusM * 0.5 * vec2(cameraProjection[0][0], cameraProjection[1][1]) / distanceM;
+  float reachPx = min(radiusUv.x * targetSizePx.x, radiusUv.y * targetSizePx.y);
+  float share = smoothstep(3.0, 8.0, reachPx) * (1.0 - smoothstep(radiusM * 30.0, radiusM * 60.0, distanceM));
+  if (share <= 0.0) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
   float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
   float closed = 0.0;
   for (int index = 0; index < SAMPLE_COUNT; index++) {
@@ -150,7 +158,7 @@ void main() {
     float rise = dot(normal, offset) / max(offsetM, 1e-4);
     closed += max(rise - 0.1, 0.0) * (1.0 - smoothstep(radiusM * 0.6, radiusM * 1.6, offsetM));
   }
-  gl_FragColor = vec4(vec3(pow(clamp(1.0 - closed / float(SAMPLE_COUNT) * 3.0, 0.0, 1.0), 1.5)), 1.0);
+  gl_FragColor = vec4(vec3(1.0 - (1.0 - pow(clamp(1.0 - closed / float(SAMPLE_COUNT) * 3.0, 0.0, 1.0), 1.5)) * share), 1.0);
 }`;
 
 // The picture put together: the scene, shaded in corners (a depth-aware blur), with its bloom and rays added, then
@@ -258,7 +266,7 @@ export function createLightingEffects(given = {}) {
     bloomUp: passMaterial(BLOOM_UP_FRAGMENT, { source: { value: null }, smaller: { value: null }, smallerTexel: { value: new THREE.Vector2() }, spread: { value: 0.6 } }),
     sunRaysMask: passMaterial(SUN_RAYS_MASK_FRAGMENT, { source: { value: null }, depth: { value: null }, sunPoint: { value: new THREE.Vector2() }, aspect: { value: 1 }, reach: { value: SUN_RAYS_REACH_NUMBER } }),
     sunRaysBlur: passMaterial(SUN_RAYS_BLUR_FRAGMENT, { source: { value: null }, sunPoint: { value: new THREE.Vector2() } }),
-    cornerShade: passMaterial(CORNER_SHADE_FRAGMENT, { depth: { value: null }, cameraProjection: { value: new THREE.Matrix4() }, cameraProjectionInverse: { value: new THREE.Matrix4() }, radiusM: { value: 0.8 } }),
+    cornerShade: passMaterial(CORNER_SHADE_FRAGMENT, { depth: { value: null }, cameraProjection: { value: new THREE.Matrix4() }, cameraProjectionInverse: { value: new THREE.Matrix4() }, radiusM: { value: 0.8 }, targetSizePx: { value: new THREE.Vector2() } }),
     composite: passMaterial(
       COMPOSITE_FRAGMENT,
       {
@@ -486,6 +494,7 @@ export function createLightingEffects(given = {}) {
     shade.cameraProjection.value.copy(camera.projectionMatrix);
     shade.cameraProjectionInverse.value.copy(camera.projectionMatrixInverse);
     shade.radiusM.value = settings.get("cornerShadeRadiusM");
+    shade.targetSizePx.value.set(targets.cornerShade.width, targets.cornerShade.height);
     drawPass(materials.cornerShade, targets.cornerShade);
   }
 

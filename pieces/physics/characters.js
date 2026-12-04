@@ -52,8 +52,8 @@ export function stickVehicleControls(input) {
  * - stepRiding(character, input, stepContext): one fixed step of a character sitting in a seat, to keep its own fields
  *   going (stamina back on a drive); it goes where its seat goes. Left out, a rider isn't stepped.
  * - canPushBodies: false for characters that never shove what they walk into (a parked handcart); true by default.
- * - vehicleControls(input, vehicle): how a driver's input drives (answers { engineNumber, steerNumber,
- *   brakeNumber }, each -1 to 1); the stick's by default.
+ * - vehicleControls(input, vehicle, stepContext): how a driver's input drives (answers { engineNumber, steerNumber,
+ *   brakeNumber }, each -1 to 1); the stick's by default. vehicle is the body as stepContext.bodyState reads it, with its bodyId.
  * - isSteppedBeforeWorld: step before the world's first engine step instead of just after it (a dynamic kind that
  *   pushes with forces this step). Its queries then see where things were at the last step's start.
  */

@@ -578,6 +578,7 @@
     // The socket only: away is awayReason, not a connection status.
     this.connectionStatus = "connecting";
     this.isSwitchingVersion = false;
+    this.isReloadingForVersion = false;
     this.awayReason = null;
     this.inviteUrl = inviteUrlFor(this.roomCode, setup.serverUrl);
     this.isListed = setup.isListed === true;
@@ -917,7 +918,7 @@
         room._canCombine = message.canCombineMessages === true;
         // A new connection: the first latest-only send of each kind goes, whatever went before.
         room._lastLatest = new Map();
-        room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = room.isSwitchingVersion = false;
+        room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = room.isSwitchingVersion = room.isReloadingForVersion = false;
         room.awayReason = null;
         room._isQueueFullSaid = false;
         if (!room.isSpectator) notePageRoom(room.roomCode, true, room.labels);
@@ -1005,6 +1006,8 @@
         var versionUpdate = { versionId: message.versionId, appliesAt: message.appliesAt, isReloading: message.isReloading === true };
         if (message.step === "now") {
           room._isReloadingForVersion = versionUpdate.isReloading;
+          // Only Zaisma's page reloads a game for a version: elsewhere it reconnects, and what it ran on would be corrected.
+          room.isReloadingForVersion = versionUpdate.isReloading && Boolean(config.site) && window.parent !== window;
           room.isSwitchingVersion = true;
         }
         else room._emit("versionUpdate", versionUpdate);

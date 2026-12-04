@@ -126,12 +126,17 @@ const longCallLimitText = `about ${COPY_MOVE_CPU_DURATION_MS / 1000} second of C
 const SPREAD_CALL_FIX = "Split the first tick's work over several ticks, and keep 30 ticks in a row under 1 second of CPU together.";
 const MEASURE_MEMORY_FIX = "Measure the game server's memory with play-locally's bench (peak_memory_size_bytes): Zaisma can't see it here.";
 
-/** What the developer does about a restart of this cause; null when there's nothing to do. */
-export function copyRestartFix(cause: CopyRestartCause, isRepeated = false): string | null {
+/** A pause of this or more is one players can feel: a restart that long says what shortens it, whatever caused it. */
+export const FELT_PAUSE_DURATION_MS = 200;
+const SHORTEN_PAUSE_FIX = "Build what every room shares (maps, navigation, WebAssembly) in prepareCopy, which runs before the room moves, and keep a room's first tick in a fresh copy short.";
+
+/** What the developer does about a restart of this cause and pause; null when there's nothing to do. */
+export function copyRestartFix(cause: CopyRestartCause, isRepeated = false, pauseDurationMs: number | null = null): string | null {
   if (cause === "long_call" || cause === "other_room_long_call") return SPREAD_CALL_FIX;
   if (cause === "out_of_memory") return "Load only what a match uses, drop a room's entries when its match ends, and measure it with play-locally's bench (peak_memory_size_bytes).";
   if (cause === "other_room_stopped") return "Find the call that ran on too long: that room's own log line says it was stopped.";
   if (cause === "unknown" && isRepeated) return MEASURE_MEMORY_FIX;
+  if (pauseDurationMs !== null && pauseDurationMs >= FELT_PAUSE_DURATION_MS) return SHORTEN_PAUSE_FIX;
   return null;
 }
 
@@ -149,9 +154,9 @@ function copyRestartWhy(restart: CopyRestart): string {
     case "unused":
       return "the room made no call for 2 minutes, so the copy let it go. Nothing is wrong.";
     case "cloudflare":
-      return `nothing your game did. Cloudflare moved the room, as it does now and then: no call in that copy had taken over ${longCallLimitText}, and none was reported over its ${maximumMemoryText}.`;
+      return `nothing your game did. Cloudflare moved the room to a fresh copy, which it does to many rooms, often soon after they open: no call in that copy had taken over ${longCallLimitText}, and none was reported over its ${maximumMemoryText}.`;
     case "unknown":
-      return restart.fix === null
+      return restart.fix !== MEASURE_MEMORY_FIX
         ? "unknown. Cloudflare ended or moved the copy, and its measurements of that copy's calls didn't reach the room, so Zaisma can't say what caused it."
         : `unknown. It has happened ${UNEXPLAINED_COPY_MOVE_COUNT} times or more in this room within ${COPY_MOVE_WINDOW_MS / 60_000} minutes with no call over ${longCallLimitText} and none reported over memory.`;
   }
@@ -159,7 +164,7 @@ function copyRestartWhy(restart: CopyRestart): string {
 
 const pauseText = (pauseDurationMs: number | null) => {
   if (pauseDurationMs === null) return "How long the room paused couldn't be measured.";
-  return pauseDurationMs === 0 ? "No tick ran late for it, so players saw no pause." : `The room's ticks paused for about ${pauseDurationMs} ms, which is all the pause players could see.`;
+  return pauseDurationMs === 0 ? "No tick ran late for it, so players saw no pause." : `The room's ticks paused for about ${pauseDurationMs} ms, ${pauseDurationMs >= FELT_PAUSE_DURATION_MS ? "which players feel: what others do stands still for that long." : "too short for most players to notice."}`;
 };
 const carriedOnText = (isStateKept: boolean) => (isStateKept ? "The room carried on from its state as it was, none of it lost" : `The room carried on from its last copy of its state, up to ${STATE_COPY_INTERVAL_MS / 1000} seconds old`);
 

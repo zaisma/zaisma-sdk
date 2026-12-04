@@ -7,7 +7,7 @@ import { openPiece } from "../piece/index.js";
 import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
 import { createMover, gaitMeasures } from "../skeleton/gait.js";
 import statement from "./piece.json.js";
-import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
+import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, figureMover, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
 
 export * from "./standard.js";
 export { ANIMATIONS };
@@ -219,7 +219,7 @@ function glbGeometry(glb, primitive) {
     geometry.setAttribute("skinIndex", new THREE.BufferAttribute(Uint16Array.from(glb.accessorValues(primitive.attributes.JOINTS_0)), 4));
     geometry.setAttribute("skinWeight", attribute("WEIGHTS_0", 4));
   }
-  geometry.setIndex(new THREE.BufferAttribute(glb.accessorValues(primitive.indices), 1));
+  if (primitive.indices !== undefined) geometry.setIndex(new THREE.BufferAttribute(glb.accessorValues(primitive.indices), 1));
   return geometry;
 }
 
@@ -246,6 +246,92 @@ function attachGeometry(geometry, part) {
   }
   geometry.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndex, 4));
   geometry.setAttribute("skinWeight", new THREE.BufferAttribute(skinWeight, 4));
+}
+
+/** The faces' blended directions at each of a geometry's spots, corners at one spot sharing theirs: what a point's shading turns with when the skin under it takes another figure. */
+function spotDirections(pointsM, spotIds, indexes) {
+  const sums = Array.from({ length: Math.max(...spotIds) + 1 }, () => new THREE.Vector3());
+  const [first, second, third, along] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (let index = 0; index < indexes.length; index += 3) {
+    const corners = [indexes[index], indexes[index + 1], indexes[index + 2]];
+    first.fromArray(pointsM, corners[0] * 3);
+    second.fromArray(pointsM, corners[1] * 3).sub(first);
+    third.fromArray(pointsM, corners[2] * 3).sub(first);
+    along.crossVectors(second, third);
+    for (const corner of corners) sums[spotIds[corner]].add(along);
+  }
+  return sums.map((sum) => sum.normalize());
+}
+
+/** The painted T-shirt's colour. */
+const SHIRT_COLOR_BYTES = [206, 203, 198];
+const ARMOR_SWELL = 1.25;
+const ARMOR_EVEN_REACH_M = 0.13;
+
+/** Armor's steps blended with those nearby, so plates over plates keep their order and stay stiff. */
+function evened(pointsM, steps) {
+  return steps.map((unused, index) => {
+    const total = [0, 0, 0];
+    let shareTotal = 0;
+    steps.forEach((step, otherIndex) => {
+      const apartM = Math.hypot(pointsM[index * 3] - pointsM[otherIndex * 3], pointsM[index * 3 + 1] - pointsM[otherIndex * 3 + 1], pointsM[index * 3 + 2] - pointsM[otherIndex * 3 + 2]);
+      if (apartM > ARMOR_EVEN_REACH_M) return;
+      const share = 1 - apartM / ARMOR_EVEN_REACH_M + 0.02;
+      shareTotal += share;
+      for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) total[axisIndex] += share * step[axisIndex];
+    });
+    return total.map((value) => value / shareTotal);
+  });
+}
+
+/** Lets a geometry follow a body shape that has a figure of its own (the girl): made ready the first time one is asked for. Answers setFigure(vertexSteps), null for as made. */
+function figureFollower(geometry, boneName, isArmor = false) {
+  let made = null;
+  let isAsMade = true;
+  const prepare = () => {
+    const [position, normal] = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+    const pointsM = Array.from({ length: position.count }, (unused, index) => [position.getX(index), position.getY(index), position.getZ(index)]);
+    const idOf = new Map();
+    const spotIds = pointsM.map((pointM) => {
+      const key = pointM.map((value) => Math.round(value * 20000)).join();
+      if (!idOf.has(key)) idOf.set(key, idOf.size);
+      return idOf.get(key);
+    });
+    // The whole model's faces, whichever of them are hidden now.
+    const indexes = geometry.userData.allIndexes ?? geometry.getIndex()?.array ?? pointsM.map((unused, index) => index);
+    const points = Float32Array.from(pointsM.flat());
+    const normals = Float32Array.from({ length: position.count * 3 }, (unused, index) => normal.getComponent(Math.floor(index / 3), index % 3));
+    made = { points, normals, spotIds, indexes, move: figureMover(pointsM), directions: spotDirections(points, spotIds, indexes) };
+  };
+  return (vertexSteps) => {
+    if (!vertexSteps && isAsMade) return;
+    if (!made) prepare();
+    const moved = Float32Array.from(made.points);
+    if (vertexSteps) {
+      const steps = isArmor ? evened(made.points, made.move(vertexSteps)) : made.move(vertexSteps);
+      if (boneName !== null) {
+        // A stiff part on one bone moves whole.
+        const whole = [0, 1, 2].map((axisIndex) => steps.reduce((total, step) => total + step[axisIndex], 0) / steps.length);
+        for (let index = 0; index < moved.length; index += 1) moved[index] += whole[index % 3];
+      } else {
+        steps.forEach((step, index) => {
+          // Plates have fewer points than what's under them: where the figure swells they swell a little more, so nothing under them pokes through.
+          const isSwelling = isArmor && step[0] * moved[index * 3] + step[2] * moved[index * 3 + 2] > 0;
+          step.forEach((value, axisIndex) => { moved[index * 3 + axisIndex] += value * (isSwelling ? ARMOR_SWELL : 1); });
+        });
+      }
+    }
+    const normals = Float32Array.from(made.normals);
+    if (vertexSteps && boneName === null) {
+      const directions = spotDirections(moved, made.spotIds, made.indexes);
+      const turns = directions.map((direction, spotId) => new THREE.Quaternion().setFromUnitVectors(made.directions[spotId], direction));
+      const own = new THREE.Vector3();
+      made.spotIds.forEach((spotId, index) => own.fromArray(normals, index * 3).applyQuaternion(turns[spotId]).toArray(normals, index * 3));
+    }
+    geometry.setAttribute("position", new THREE.BufferAttribute(moved, 3));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    isAsMade = !vertexSteps;
+  };
 }
 
 async function loadPicture(picture, field) {
@@ -305,26 +391,37 @@ export async function createBody(given = {}) {
   const canvas = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(pictureSizePx, pictureSizePx) : Object.assign(document.createElement("canvas"), { width: pictureSizePx, height: pictureSizePx });
   const paintContext = canvas.getContext("2d", { willReadFrequently: true });
   paintContext.drawImage(maskPicture, 0, 0, pictureSizePx, pictureSizePx);
-  const skinMask = paintContext.getImageData(0, 0, pictureSizePx, pictureSizePx).data.filter((byte, index) => index % 4 === 0);
+  const maskBytes = paintContext.getImageData(0, 0, pictureSizePx, pictureSizePx).data;
+  const skinMask = maskBytes.filter((byte, index) => index % 4 === 0);
+  const underTopSkinMask = maskBytes.filter((byte, index) => index % 4 === 1);
   const texture = new THREE.CanvasTexture(canvas);
   texture.flipY = false;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  const longShirtMask = maskBytes.filter((byte, index) => index % 4 === 2);
+  const isShirtLong = () => settings.get("shapeGirlPct") >= 50;
+  let isPaintedLong = false;
   let paintLayers = [];
+  let isTopWorn = false;
   const paint = () => {
     paintContext.globalCompositeOperation = "copy";
     paintContext.drawImage(paintPicture, 0, 0);
     paintContext.globalCompositeOperation = "source-over";
     const skinColor = settings.get("skinColor");
-    if (skinColor !== STANDARD.skin_color) {
-      // Skin keeps its own shading: each skin pixel is turned by as much as the new colour differs from the body's own.
+    isPaintedLong = isShirtLong();
+    if (skinColor !== STANDARD.skin_color || isTopWorn || isPaintedLong) {
+      // Skin keeps its own shading: each skin pixel is turned by as much as the new colour differs from the body's own. Under a top the T-shirt's sleeves and shoulders are skin too.
       const [made, wanted] = [colorBytes(STANDARD.skin_color), colorBytes(skinColor)];
       const image = paintContext.getImageData(0, 0, pictureSizePx, pictureSizePx);
       skinMask.forEach((skinByte, pixelIndex) => {
-        if (!skinByte) return;
+        const bareByte = isTopWorn ? underTopSkinMask[pixelIndex] : skinByte;
+        const shirtByte = isPaintedLong ? longShirtMask[pixelIndex] : 0;
+        for (const channelIndex of shirtByte ? [0, 1, 2] : []) image.data[pixelIndex * 4 + channelIndex] += ((SHIRT_COLOR_BYTES[channelIndex] - image.data[pixelIndex * 4 + channelIndex]) * shirtByte) / 255;
+        if (!bareByte) return;
         for (const channelIndex of [0, 1, 2]) {
           const paintedByte = image.data[pixelIndex * 4 + channelIndex];
-          image.data[pixelIndex * 4 + channelIndex] = paintedByte + ((Math.min(255, (paintedByte * wanted[channelIndex]) / made[channelIndex]) - paintedByte) * skinByte) / 255;
+          const turnedByte = paintedByte + ((Math.min(255, (paintedByte * wanted[channelIndex]) / made[channelIndex]) - paintedByte) * skinByte) / 255;
+          image.data[pixelIndex * 4 + channelIndex] = bareByte > skinByte ? turnedByte + ((wanted[channelIndex] - turnedByte) * (bareByte - skinByte)) / (255 - skinByte) : turnedByte;
         }
       });
       paintContext.putImageData(image, 0, 0);
@@ -335,6 +432,8 @@ export async function createBody(given = {}) {
 
   const bodyGeometry = glbGeometry(glb, primitiveNamed("body"));
   const allIndexes = bodyGeometry.getIndex().array;
+  bodyGeometry.userData.allIndexes = allIndexes;
+  const figureFollowers = new Map([[bodyGeometry, figureFollower(bodyGeometry, null)]]);
   const mesh = addSkinned(bodyGeometry, new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9, metalness: 0 }), "body");
 
   // The face: its own thin skin on the front of the head, lit like the skin but for the share that pops.
@@ -428,7 +527,9 @@ export async function createBody(given = {}) {
   // A landmark's holder sits inside a frame on its bone: the frame carries the bone's stretch, the holder the turn back from the pose the body was made in, so what's added to the holder lies as it does on the body as made.
   const placeLandmark = (holder) => {
     const boneIndex = boneIndexOf[holder.userData.boneName];
-    const [made, stretch, spot] = [bindJoints[boneIndex], frame.scales[boneIndex], holder.userData.restPointM];
+    const [made, stretch] = [bindJoints[boneIndex], frame.scales[boneIndex]];
+    const figureStep = frame.vertexSteps ? (holder.userData.move ??= figureMover([holder.userData.restPointM]))(frame.vertexSteps)[0] : [0, 0, 0];
+    const spot = holder.userData.restPointM.map((value, axisIndex) => value + figureStep[axisIndex]);
     const inBone = new THREE.Vector3(spot[0] - made[0], spot[1] - made[1], spot[2] - made[2]).applyQuaternion(bindTurnsBack[boneIndex]);
     holder.parent.position.set(inBone.x * stretch[0], inBone.y * stretch[1], inBone.z * stretch[2]);
     holder.parent.scale.set(...stretch);
@@ -444,6 +545,7 @@ export async function createBody(given = {}) {
     const hipsHeightM = frame.joints[0][1];
     for (const { track, madeValues } of hipsTracks) for (let index = 0; index < madeValues.length; index += 1) track.values[index] = (madeValues[index] * hipsHeightM) / bindJoints[0][1];
     for (const holder of landmarkObjects.values()) placeLandmark(holder);
+    for (const setFigure of figureFollowers.values()) setFigure(frame.vertexSteps);
     // The movement steps to the legs the body has now: their own lengths, and feet as big as they now are.
     animator.mover.measures = gaitMeasures(Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, frame.steps[boneIndex]])), { ankleHeightM: frame.joints[BONE_NAMES.indexOf("left_foot")][1] });
   };
@@ -517,22 +619,36 @@ export async function createBody(given = {}) {
       material.roughness = partMaterial.pbrMetallicRoughness.roughnessFactor ?? material.roughness;
     }
     const partMesh = addSkinned(geometry, material, partStatement.name);
+    // What's on the head stays as made: every figure keeps the body's own head.
+    if (partStatement.attach_bone_name !== "head") {
+      figureFollowers.set(geometry, figureFollower(geometry, partStatement.attach_bone_name, metalShare > 0));
+      figureFollowers.get(geometry)(frame.vertexSteps);
+    }
     const part = { statement: partStatement, mesh: partMesh };
     parts.set(partStatement.name, part);
     showRegions();
+    paintUnderTop();
     return part;
+  };
+  const paintUnderTop = () => {
+    const isWorn = [...parts.values()].some(({ statement }) => statement.part_kind === "top");
+    if (isWorn === isTopWorn) return;
+    isTopWorn = isWorn;
+    paint();
   };
   const removePart = (partName) => {
     const part = parts.get(partName);
     if (!part) refuse("part_not_added", { message: `There's no part "${partName}" on the body.`, field: "partName", fix: `On it now: ${[...parts.keys()].join(", ") || "nothing"}.` });
     part.mesh.removeFromParent();
     part.mesh.geometry.dispose();
+    figureFollowers.delete(part.mesh.geometry);
     hairMaterials.delete(part.mesh.material);
     part.mesh.material.map?.dispose();
     part.mesh.material.dispose();
     skinnedMeshes.delete(part.mesh);
     parts.delete(partName);
     showRegions();
+    paintUnderTop();
   };
   let hairPartName = null;
 
@@ -554,8 +670,8 @@ export async function createBody(given = {}) {
   };
 
   const stopListening = settings.onChange(({ name }) => {
-    if (name === "skinColor") paint();
-    else if (name === "hairColor") for (const material of hairMaterials) material.color.set(settings.get("hairColor"));
+    if (name === "skinColor" || (name === "shapeGirlPct" && isShirtLong() !== isPaintedLong)) paint();
+    if (name === "hairColor") for (const material of hairMaterials) material.color.set(settings.get("hairColor"));
     else if (FACE_SETTING_NAMES.includes(name)) showFace();
     else if (name === "facePopPct") setFacePop();
     else if (name === "shadowsEnabled") {

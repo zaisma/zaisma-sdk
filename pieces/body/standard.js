@@ -10,7 +10,7 @@ export { STANDARD, nearestOnTriangle };
 
 const standard = makeStandard(STANDARD, BONES);
 
-export const { boneScales, shapeFrame, jointPositions, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
+export const { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
 
 /** The names a part, a tool or a game may use: the body's regions, shells, landmarks, body shapes, eyes sets and mouths. */
 export const REGION_NAMES = STANDARD.regions.map((region) => region.name);

@@ -105,17 +105,52 @@ export function makeStandard(standardData, bones) {
     });
   }
 
+  /** How far each bone steps from its place under a mix of shapes, in the body's own directions: the bones' order. */
+  const boneSteps = (shapeShares) => bones.map((bone) => {
+    const step = [0, 0, 0];
+    for (const [shapeName, share] of Object.entries(shapeShares)) {
+      const shapeStep = shapeByName[shapeName].bone_steps_m[bone.name];
+      if (shapeStep) for (const axisIndex of AXES) step[axisIndex] += share * shapeStep[axisIndex];
+    }
+    return step;
+  });
+
   /** Where every joint is under a mix of shapes, in the pose the body was made in, before it's set back on the ground: the bones' order. */
-  function unsettledJoints(scales) {
+  function unsettledJoints(scales, ownSteps) {
     const joints = [];
     bones.forEach((bone, boneIndex) => {
       if (bone.parentName === null) joints.push([...bindJoints[boneIndex]]);
       else {
         const parentIndex = boneIndexOf[bone.parentName];
-        joints.push(add(joints[parentIndex], rotatePoint(bindRotations[parentIndex], stretched(restSteps[boneIndex], scales[parentIndex]))));
+        joints.push(add(add(joints[parentIndex], rotatePoint(bindRotations[parentIndex], stretched(restSteps[boneIndex], scales[parentIndex]))), ownSteps[boneIndex]));
       }
     });
     return joints;
+  }
+
+  /** How far the mix of shapes moves each of the body's own points before its bones do, or null where no shape in it moves any. */
+  function figureSteps(shapeShares = {}) {
+    checkedShares(shapeShares);
+    const moving = Object.entries(shapeShares).filter(([shapeName, share]) => share > 0 && shapeByName[shapeName].point_steps_m);
+    if (!moving.length) return null;
+    return standardData.vertices_m.map((unused, vertexIndex) => AXES.map((axisIndex) => totalOf(moving.map(([shapeName, share]) => share * shapeByName[shapeName].point_steps_m[vertexIndex][axisIndex]))));
+  }
+
+  /** How far a mix's figure moves a bound point: as the spot of skin it's tied to moves. */
+  const boundStep = (binding, vertexSteps) => AXES.map((axisIndex) => totalOf(standardData.triangles[binding.triangleIndex].map((vertexIndex, cornerIndex) => binding.shares[cornerIndex] * vertexSteps[vertexIndex][axisIndex])));
+
+  /** Ties points to the skin once, for a figure that changes while playing: answers a call that gives each point's step for the body's own points' steps (a shapeFrame's vertexSteps). */
+  function figureMover(pointsM) {
+    const bindings = pointsM.map(nearestOnBody);
+    return (vertexSteps) => bindings.map((binding) => boundStep(binding, vertexSteps));
+  }
+
+  /** Any points where a mix's figure puts them, each moving with the skin nearest it: the body's own points exactly. */
+  function pointsOnFigure(pointsM, shapeShares = {}) {
+    const vertexSteps = figureSteps(shapeShares);
+    if (!vertexSteps) return pointsM;
+    if (pointsM === standardData.vertices_m) return pointsM.map((pointM, vertexIndex) => add(pointM, vertexSteps[vertexIndex]));
+    return pointsM.map((pointM) => add(pointM, boundStep(nearestOnBody(pointM), vertexSteps)));
   }
 
   // A point follows each of its bones: into the bone's own space, stretched there, and back out at the bone's new joint.
@@ -133,23 +168,26 @@ export function makeStandard(standardData, bones) {
   /**
    * A mix of shapes worked out once: each bone's stretch (scales), each joint's place in the pose the body was
    * made in, set back so its soles stay on the ground (joints), and each bone's step from its parent in its
-   * parent's own directions (steps; the root's is its place), which is where a rig puts its bones.
+   * parent's own directions (steps; the root's is its place), which is where a rig puts its bones. vertexSteps is how far
+   * each of the body's own points moves before its bones do (a shape with a figure of its own), or null.
    */
   function shapeFrame(shapeShares = {}) {
     const scales = boneScales(shapeShares);
-    const joints = unsettledJoints(scales);
+    const ownSteps = boneSteps(shapeShares);
+    const joints = unsettledJoints(scales, ownSteps);
     let lowestM = Infinity;
-    standardData.vertices_m.forEach((pointM, vertexIndex) => {
+    pointsOnFigure(standardData.vertices_m, shapeShares).forEach((pointM, vertexIndex) => {
       lowestM = Math.min(lowestM, movedPoint(pointM, vertexWeights[vertexIndex], scales, joints)[1]);
     });
+    const vertexSteps = figureSteps(shapeShares);
     const settled = joints.map((jointM) => [jointM[0], jointM[1] - lowestM, jointM[2]]);
-    return { scales, joints: settled, steps: bones.map((bone, boneIndex) => (bone.parentName === null ? settled[boneIndex] : stretched(restSteps[boneIndex], scales[boneIndexOf[bone.parentName]]))) };
+    return { scales, vertexSteps, joints: settled, steps: bones.map((bone, boneIndex) => (bone.parentName === null ? settled[boneIndex] : add(stretched(restSteps[boneIndex], scales[boneIndexOf[bone.parentName]]), rotatePoint(bindRotationsBack[boneIndexOf[bone.parentName]], ownSteps[boneIndex])))) };
   }
 
   /** Points under a mix of shapes, in the pose the body was made in: each point follows the bones in its weights, as the body's own skin does. */
   function pointsOnShape(pointsM, weights, shapeShares = {}) {
     const frame = shapeFrame(shapeShares);
-    return pointsM.map((pointM, pointIndex) => movedPoint(pointM, weights[pointIndex], frame.scales, frame.joints));
+    return pointsOnFigure(pointsM, shapeShares).map((pointM, pointIndex) => movedPoint(pointM, weights[pointIndex], frame.scales, frame.joints));
   }
 
   /**
@@ -173,7 +211,7 @@ export function makeStandard(standardData, bones) {
         places.push(add(places[parentIndex], rotatePoint(turns[parentIndex], frame.steps[boneIndex])));
       }
     });
-    return pointsM.map((pointM, pointIndex) => {
+    return pointsOnFigure(pointsM, shapeShares).map((pointM, pointIndex) => {
       const posed = [0, 0, 0];
       weights[pointIndex].boneNames.forEach((boneName, slotIndex) => {
         const boneIndex = boneIndexOf[boneName];
@@ -243,8 +281,10 @@ export function makeStandard(standardData, bones) {
   /** A shell's points, one for each of the body's, under a mix of shapes: the skin pushed out until it lies the shell's distance from the body. */
   function shellPoints(shellName, shapeShares = {}) {
     const shell = shellNamed(shellName);
-    const pushed = standardData.vertices_m.map((pointM, vertexIndex) => add(pointM, scale(standardData.vertex_shell_directions[vertexIndex], shell.vertex_reaches_m[vertexIndex])));
-    return pointsOnShape(pushed, vertexWeights, shapeShares);
+    const vertexSteps = figureSteps(shapeShares);
+    const pushed = standardData.vertices_m.map((pointM, vertexIndex) => add(vertexSteps ? add(pointM, vertexSteps[vertexIndex]) : pointM, scale(standardData.vertex_shell_directions[vertexIndex], shell.vertex_reaches_m[vertexIndex])));
+    const frame = shapeFrame(shapeShares);
+    return pushed.map((pointM, vertexIndex) => movedPoint(pointM, vertexWeights[vertexIndex], frame.scales, frame.joints));
   }
 
   /** How far a point is from the body's skin as made, in metres: negative inside the body. */
@@ -277,5 +317,5 @@ export function makeStandard(standardData, bones) {
     return { name: found.name, kind: found.kind, boneName: found.bone_name, pointsM: pointsOnShape(found.points_m, weights, shapeShares), summary: found.summary };
   }
 
-  return { boneScales, shapeFrame, jointPositions, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
+  return { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
 }

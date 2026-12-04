@@ -23,7 +23,7 @@
  *
  * Settings (piece.json): skinColor, hairColor, faceName ("eyes_and_mouth" or "none"), eyesKind ("shared", "boy" or
  * "girl") and the eyes set of that kind (eyesName, boyEyesName, girlEyesName), eyeColor, mouthName, facePopPct,
- * shapeTallPct, shapeSmallPct, shapeBulkyPct, shapeSlimPct, shapeBigHeadPct (0 to 100 each), crossFadeDurationSec,
+ * shapeTallPct, shapeSmallPct, shapeBulkyPct, shapeSlimPct, shapeGirlPct, shapeBigHeadPct (0 to 100 each), crossFadeDurationSec,
  * shadowsEnabled. Hooks: animationStarted(name), animationFinished(name).
  *
  * Errors are PieceErrors (@zaisma/piece): pieceName "@zaisma/body", a stable code, the field at fault and a fix.
@@ -69,6 +69,7 @@ export interface BodySettings {
   shapeSmallPct: number;
   shapeBulkyPct: number;
   shapeSlimPct: number;
+  shapeGirlPct: number;
   shapeBigHeadPct: number;
   /** How long one animation takes to blend into the next, unless a call says otherwise. 0 to 2, default 0.15. */
   crossFadeDurationSec: number;

@@ -275,6 +275,7 @@ The check reads the statement and the files it lists, and runs nothing. It ends 
 | `file_not_uploadable` | note | A file is of a type Zaisma's upload doesn't take, so a game whose folder is uploaded as it is can't hold the piece. |
 | `no_reference` | note | The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code. |
 | `no_readme` | note | There's no README.md among the piece's files. |
+| `no_cover` | note | There's no `listing/cover.png`, `.jpg`, `.jpeg` or `.webp`, so the marketplace shows the piece without a picture. |
 
 Publish it to [Zaisma's marketplace](#the-marketplace) with `zaisma pieces publish`, to npm with `npm publish` (its `package.json` giving the same name and version as its `piece.json` and packing every file it lists), or both; anyone adds it by name. A piece that's on neither is added from its folder or its `.tgz`.
 

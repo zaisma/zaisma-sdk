@@ -9,7 +9,6 @@
   "attach_bone_name": null,
   "shell_name": "clothes",
   "hidden_region_names": [
-    "hips",
     "left_upper_leg",
     "left_lower_leg",
     "right_upper_leg",

@@ -7,7 +7,7 @@ import { openPiece } from "../piece/index.js";
 import { ANIMATIONS, BONES, BONE_MAPS, BONE_NAMES, SKELETON_FILE_URL, matchBones, readAnimations, readGlb, retargetHipsPosition, retargetRotation } from "../skeleton/index.js";
 import { createMover, gaitMeasures } from "../skeleton/gait.js";
 import statement from "./piece.json.js";
-import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, figureMover, landmark, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
+import { LANDMARK_NAMES, REGION_NAMES, SHAPE_NAMES, STANDARD, bindPointsToBody, figureMover, landmark, nearestOnBody, readPart, shapeFrame, skinWeightsFor } from "./standard.js";
 
 export * from "./standard.js";
 export { ANIMATIONS };
@@ -334,6 +334,87 @@ function figureFollower(geometry, boneName, isArmor = false) {
   };
 }
 
+const PRESSED_KINDS = ["top", "bottom"];
+/** How far under an outer part the cloth it covers lies, the least it lies off the skin, and how fast it comes back out past the outer part's edge. */
+const [PRESS_GAP_M, PRESS_LEAST_M, PRESS_SLOPE] = [0.006, 0.002, 0.3];
+/** A point counts as covered by a part up to this far over it. */
+const COVER_REACH_M = 0.03;
+/** How near over the trunk a bottom counts as covering it, and how far the trunk is drawn in there. */
+const [TUCK_REACH_M, TUCK_M] = [0.07, 0.02];
+
+/** How far from a place, along a way, the first of some triangles is met, up to a reach: else Infinity. */
+function distanceAlongM(from, way, pointsM, indexes, reachM) {
+  let nearestM = Infinity;
+  for (let index = 0; index < indexes.length; index += 3) {
+    const [firstSlotIndex, secondSlotIndex, thirdSlotIndex] = [indexes[index] * 3, indexes[index + 1] * 3, indexes[index + 2] * 3];
+    const [x, y, z] = [pointsM[firstSlotIndex] - from[0], pointsM[firstSlotIndex + 1] - from[1], pointsM[firstSlotIndex + 2] - from[2]];
+    if (x * x + y * y + z * z > 0.16) continue;
+    const [bx, by, bz] = [pointsM[secondSlotIndex] - pointsM[firstSlotIndex], pointsM[secondSlotIndex + 1] - pointsM[firstSlotIndex + 1], pointsM[secondSlotIndex + 2] - pointsM[firstSlotIndex + 2]];
+    const [cx, cy, cz] = [pointsM[thirdSlotIndex] - pointsM[firstSlotIndex], pointsM[thirdSlotIndex + 1] - pointsM[firstSlotIndex + 1], pointsM[thirdSlotIndex + 2] - pointsM[firstSlotIndex + 2]];
+    const [nx, ny, nz] = [by * cz - bz * cy, bz * cx - bx * cz, bx * cy - by * cx];
+    const facing = nx * way[0] + ny * way[1] + nz * way[2];
+    if (Math.abs(facing) < 1e-10) continue;
+    const metM = (nx * x + ny * y + nz * z) / facing;
+    if (metM < 0.001 || metM > reachM || metM >= nearestM) continue;
+    const [px, py, pz] = [way[0] * metM - x, way[1] * metM - y, way[2] * metM - z];
+    const inverse = 1 / (nx * nx + ny * ny + nz * nz);
+    const shareB = ((py * cz - pz * cy) * nx + (pz * cx - px * cz) * ny + (px * cy - py * cx) * nz) * inverse;
+    const shareC = ((by * pz - bz * py) * nx + (bz * px - bx * pz) * ny + (bx * py - by * px) * nz) * inverse;
+    if (shareB >= -0.01 && shareC >= -0.01 && shareB + shareC <= 1.01) nearestM = metM;
+  }
+  return nearestM;
+}
+
+/** Cloth's points drawn in under the outer parts worn over it, so it tucks into boots and never shows through plates; and its triangles that still show: those well inside (with isHiddenWhole), and those isTucked(regionName) says are tucked away, are left out. outers: [{ pointsM, indexes }], flat. */
+function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
+  const idOf = new Map();
+  const spots = [];
+  const spotIds = Array.from({ length: pointsM.length / 3 }, (unused, index) => {
+    const pointM = [...pointsM.subarray(index * 3, index * 3 + 3)];
+    const key = pointM.map((value) => Math.round(value * 20000)).join();
+    if (!idOf.has(key)) {
+      idOf.set(key, idOf.size);
+      spots.push(pointM);
+    }
+    return idOf.get(key);
+  });
+  const ways = spots.map((pointM) => {
+    const { nearestPointM, distanceM, regionName } = nearestOnBody(pointM);
+    return { nearestPointM, distanceM, regionName, way: pointM.map((value, axisIndex) => (value - nearestPointM[axisIndex]) / (distanceM || 1)) };
+  });
+  const limitsM = ways.map(({ nearestPointM, distanceM, way }) => {
+    if (distanceM <= PRESS_LEAST_M) return Infinity;
+    const metM = Math.min(Infinity, ...outers.map((outer) => distanceAlongM(nearestPointM, way, outer.pointsM, outer.indexes, distanceM + COVER_REACH_M)));
+    return Math.max(PRESS_LEAST_M, metM - PRESS_GAP_M);
+  });
+  const covered = limitsM.map((limitM) => limitM < Infinity);
+  const isDeep = [...covered];
+  for (let index = 0; index < indexes.length; index += 3) {
+    const corners = [0, 1, 2].map((corner) => spotIds[indexes[index + corner]]);
+    if (corners.some((spotId) => !covered[spotId])) for (const spotId of corners) isDeep[spotId] = false;
+  }
+  const shownIndexes = [];
+  for (let index = 0; index < indexes.length; index += 3) {
+    const corners = [0, 1, 2].map((corner) => spotIds[indexes[index + corner]]);
+    if (!(isHiddenWhole && corners.every((spotId) => isDeep[spotId])) && !corners.some((spotId) => isTucked(ways[spotId].regionName))) shownIndexes.push(indexes[index], indexes[index + 1], indexes[index + 2]);
+  }
+  // Past an edge the cloth comes back out little by little.
+  for (let round = 0; round < 4; round += 1) {
+    for (let index = 0; index < indexes.length; index += 1) {
+      const [here, next] = [spotIds[indexes[index]], spotIds[indexes[index % 3 === 2 ? index - 2 : index + 1]]];
+      const stepM = PRESS_SLOPE * Math.hypot(...spots[here].map((value, axisIndex) => value - spots[next][axisIndex]));
+      limitsM[here] = Math.min(limitsM[here], limitsM[next] + stepM);
+      limitsM[next] = Math.min(limitsM[next], limitsM[here] + stepM);
+    }
+  }
+  const movedM = Float32Array.from(pointsM);
+  spotIds.forEach((spotId, index) => {
+    const { nearestPointM, distanceM, way } = ways[spotId];
+    if (distanceM > limitsM[spotId]) for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) movedM[index * 3 + axisIndex] = nearestPointM[axisIndex] + way[axisIndex] * limitsM[spotId];
+  });
+  return { pointsM: movedM, shownIndexes };
+}
+
 async function loadPicture(picture, field) {
   if (typeof picture !== "string") return picture;
   try {
@@ -433,6 +514,8 @@ export async function createBody(given = {}) {
   const bodyGeometry = glbGeometry(glb, primitiveNamed("body"));
   const allIndexes = bodyGeometry.getIndex().array;
   bodyGeometry.userData.allIndexes = allIndexes;
+  const madeBodyM = Float32Array.from(bodyGeometry.getAttribute("position").array);
+  const madeBodyNormals = Float32Array.from(bodyGeometry.getAttribute("normal").array);
   const figureFollowers = new Map([[bodyGeometry, figureFollower(bodyGeometry, null)]]);
   const mesh = addSkinned(bodyGeometry, new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9, metalness: 0 }), "body");
 
@@ -576,9 +659,62 @@ export async function createBody(given = {}) {
   const showRegions = () => {
     const hidden = hiddenRegionNames();
     const kept = STANDARD.regions.filter((region) => !hidden.has(region.name)).flatMap((region) => Array.from(allIndexes.subarray(region.first_triangle_index * 3, (region.first_triangle_index + region.triangle_count) * 3)));
-    bodyGeometry.setIndex(kept);
+    bodyGeometry.setIndex(kept.flatMap((unused, index) => {
+      if (index % 3) return [];
+      const corners = kept.slice(index, index + 3);
+      return corners.every((corner) => trunkUnderBottom.has(corner)) ? [] : corners;
+    }));
   };
   const hairMaterials = new Set();
+  // Each part's points as made, kept to press cloth under what's worn over it.
+  const madeGeometries = new Map();
+  const shellRank = ({ shell_name: shellName }) => STANDARD.shells.findIndex((shell) => shell.name === shellName);
+  const pressCloth = () => {
+    for (const { statement: inner, mesh: innerMesh } of parts.values()) {
+      if (!PRESSED_KINDS.includes(inner.part_kind) || inner.attach_kind !== "skin") continue;
+      const made = madeGeometries.get(inner.name);
+      const outers = [...parts.values()].filter(({ statement: outer }) => outer.attach_kind === "skin" && outer.color_kind !== "hair" && shellRank(outer) > shellRank(inner)).map(({ statement: outer }) => outer);
+      const isBottomWorn = [...parts.values()].some(({ statement }) => statement.part_kind === "bottom");
+      // A shirt under an armored chest is tucked in.
+      const isShirtTucked = inner.part_kind === "top" && isBottomWorn && outers.some((outer) => outer.part_kind === "top" && outer.shell_name === "armor");
+      const pressedBy = `${outers.map((outer) => outer.name).join()}${isShirtTucked ? " tucked" : ""}`;
+      if (pressedBy === made.pressedBy) continue;
+      made.pressedBy = pressedBy;
+      const laid = outers.length ? pressed(made.pointsM, made.indexes, outers.map((outer) => madeGeometries.get(outer.name)), inner.part_kind === "top", (regionName) => isShirtTucked && regionName === "hips") : { pointsM: Float32Array.from(made.pointsM), shownIndexes: made.indexes };
+      innerMesh.geometry.userData.allIndexes = made.indexes;
+      innerMesh.geometry.setIndex(Array.from(laid.shownIndexes));
+      innerMesh.geometry.setAttribute("position", new THREE.BufferAttribute(laid.pointsM, 3));
+      innerMesh.geometry.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(made.normals), 3));
+      figureFollowers.set(innerMesh.geometry, figureFollower(innerMesh.geometry, null, made.isMetal));
+      figureFollowers.get(innerMesh.geometry)(frame.vertexSteps);
+    }
+  };
+  // Under a bottom the body's own trunk is drawn in, and what's whole under it isn't drawn: no skin shows through, and the shirt goes into the waistband.
+  let trunkUnderBottom = new Set();
+  let wornBottomName = null;
+  const trunkIndexes = new Set(STANDARD.regions.filter((region) => region.name === "hips" || region.name === "waist").flatMap((region) => Array.from(allIndexes.subarray(region.first_triangle_index * 3, (region.first_triangle_index + region.triangle_count) * 3))));
+  const tuckTrunk = () => {
+    const bottoms = [...parts.values()].filter(({ statement }) => statement.part_kind === "bottom" && statement.attach_kind === "skin");
+    const names = bottoms.map(({ statement }) => statement.name).join();
+    if (names === (wornBottomName ?? "")) return;
+    wornBottomName = names;
+    trunkUnderBottom = new Set();
+    const pointsM = Float32Array.from(madeBodyM);
+    for (const index of bottoms.length ? trunkIndexes : []) {
+      const from = [...madeBodyM.subarray(index * 3, index * 3 + 3)];
+      const { triangleIndex, shares } = nearestOnBody(from);
+      const way = [0, 1, 2].map((axisIndex) => STANDARD.triangles[triangleIndex].reduce((sumM, vertexIndex, corner) => sumM + shares[corner] * STANDARD.vertex_shell_directions[vertexIndex][axisIndex], 0));
+      const wayLengthM = Math.hypot(...way);
+      way.forEach((value, axisIndex) => { way[axisIndex] = value / wayLengthM; });
+      if (!bottoms.some(({ statement }) => { const made = madeGeometries.get(statement.name); return distanceAlongM(from, way, made.pointsM, made.indexes, TUCK_REACH_M) < Infinity; })) continue;
+      trunkUnderBottom.add(index);
+      for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) pointsM[index * 3 + axisIndex] -= way[axisIndex] * TUCK_M;
+    }
+    bodyGeometry.setAttribute("position", new THREE.BufferAttribute(pointsM, 3));
+    bodyGeometry.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(madeBodyNormals), 3));
+    figureFollowers.set(bodyGeometry, figureFollower(bodyGeometry, null));
+    figureFollowers.get(bodyGeometry)(frame.vertexSteps);
+  };
   const addPart = async (partUrl) => {
     if (typeof partUrl !== "string") refuse("bad_part", { message: "addPart takes the address of a part's part.json.", field: "partUrl", fix: "Give the address of the part's statement, like DEFAULT_HAIR_PART_URL." });
     let partStatement;
@@ -618,6 +754,8 @@ export async function createBody(given = {}) {
       material.metalness = metalShare;
       material.roughness = partMaterial.pbrMetallicRoughness.roughnessFactor ?? material.roughness;
     }
+    const pointsM = Float32Array.from(geometry.getAttribute("position").array);
+    const normals = Float32Array.from(geometry.getAttribute("normal").array);
     const partMesh = addSkinned(geometry, material, partStatement.name);
     // What's on the head stays as made: every figure keeps the body's own head.
     if (partStatement.attach_bone_name !== "head") {
@@ -626,6 +764,9 @@ export async function createBody(given = {}) {
     }
     const part = { statement: partStatement, mesh: partMesh };
     parts.set(partStatement.name, part);
+    madeGeometries.set(partStatement.name, { pointsM, normals, indexes: geometry.getIndex()?.array ?? Uint32Array.from({ length: pointsM.length / 3 }, (unused, index) => index), pressedBy: "", isMetal: metalShare > 0 });
+    pressCloth();
+    tuckTrunk();
     showRegions();
     paintUnderTop();
     return part;
@@ -647,6 +788,9 @@ export async function createBody(given = {}) {
     part.mesh.material.dispose();
     skinnedMeshes.delete(part.mesh);
     parts.delete(partName);
+    madeGeometries.delete(partName);
+    pressCloth();
+    tuckTrunk();
     showRegions();
     paintUnderTop();
   };

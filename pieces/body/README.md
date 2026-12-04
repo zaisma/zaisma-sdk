@@ -46,7 +46,7 @@ Parts (hair, hats, clothes, armor) fit this body by construction, because they'r
 | --- | --- |
 | The skin | The body's points and triangles in metres: facing +Z, +Y up, the left arm along +X, feet on the ground, standing as it was made (its `bind_pose`: arms out, legs slanting out to feet set apart). |
 | Regions | Every triangle belongs to one: head, neck, chest, waist, hips, and on each side upper arm, lower arm, hand, upper leg, lower leg, foot. A part says which it hides. |
-| Shells | The skin pushed out to set distances, layer on layer: skin, under (0.008 m), clothes (0.02), outer (0.04), armor (0.065). A part says which it lies on, and never pokes under it. |
+| Shells | The skin pushed out to set distances, layer on layer: skin, under (0.008 m), clothes (0.02), outer (0.04), armor (0.065). A part says which it lies on, and never pokes under it. Worn together, a part on an outer shell presses the tops and bottoms on inner ones under it: trousers tuck into boots, a shirt goes under plates and into the waistband below them. |
 | Landmarks | Named points, lines and rings on the skin, each moving with a bone: hairline, brow, eye line, ears, neck, shoulders, wrists, waist, ankles and more. |
 | Body shapes | Tall, small, bulky, slim, big head: each stretches the bones' parts, and everything tied to the bones follows. Girl: the girl's own figure (`shapeGirlPct: 100`), which the skin, the clothes and the landmarks follow. |
 | The face frame | Where a face picture lies on the head. |

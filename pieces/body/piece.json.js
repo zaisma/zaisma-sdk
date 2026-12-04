@@ -126,7 +126,7 @@ export default {
   "needs": [
     {
       "name": "@zaisma/skeleton",
-      "version_range": "^1.3.0",
+      "version_range": "^1.2.0",
       "kind": "piece"
     },
     {

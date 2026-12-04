@@ -64,7 +64,7 @@
   "needs": [
     {
       "name": "@zaisma/body",
-      "version_range": "^4.3.0",
+      "version_range": "^4.2.1",
       "kind": "piece"
     }
   ],

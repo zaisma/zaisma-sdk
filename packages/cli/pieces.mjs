@@ -969,6 +969,7 @@ export const PIECE_CHECK_CODES = {
   file_not_uploadable: { problemKind: "note", meaning: "A file is of a type Zaisma's upload doesn't take, so a game whose folder is uploaded as it is can't hold the piece." },
   no_reference: { problemKind: "note", meaning: "The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code." },
   no_readme: { problemKind: "note", meaning: "There's no README.md among the piece's files." },
+  no_cover: { problemKind: "note", meaning: "There's no listing/cover.png, .jpg, .jpeg or .webp, so the marketplace shows the piece without a picture." },
 };
 
 /** The modules a JavaScript file imports, by what's between the quotes; null when it can't be parsed. */
@@ -1107,5 +1108,6 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
   const entryPath = statement.entry_path;
   if (isLayer && !isTemplate && entryPath && /\.m?js$/.test(entryPath) && !statement.file_paths.includes(entryPath.replace(/\.m?js$/, ".d.ts"))) add("no_reference", `${entryPath} has no ${entryPath.replace(/\.m?js$/, ".d.ts")} among the piece's files.`, entryPath, "Write one with every call, setting, hook and error explained and an example: it's what an AI reads instead of the code.");
   if (!statement.file_paths.includes("README.md")) add("no_readme", "There's no README.md in file_paths.", null, "Add one that shows the piece in use.");
+  if (!(await readListingPictures(pieceFolder))?.cover) add("no_cover", `There's no ${LISTING_FOLDER}/cover.png (or .jpg, .jpeg or .webp), so the marketplace shows the piece without a picture.`, null, `Add a cover, 2560 by 1440 px, under ${LISTING_FOLDER}/ (docs/PIECES.md, "A listing's pictures"); pieces publish sends it.`);
   return done(statement);
 }

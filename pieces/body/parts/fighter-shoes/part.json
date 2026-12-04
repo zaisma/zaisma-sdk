@@ -3,11 +3,14 @@
   "name": "fighter_shoes",
   "part_kind": "shoes",
   "standard": "@zaisma/standard",
-  "summary": "The fighter's low brown shoes.",
+  "summary": "The fighter's short brown boots, under the trousers' cuffs.",
   "model_path": "model.glb",
   "attach_kind": "skin",
   "attach_bone_name": null,
   "shell_name": "under",
-  "hidden_region_names": [],
+  "hidden_region_names": [
+    "left_foot",
+    "right_foot"
+  ],
   "color_kind": "own"
 }

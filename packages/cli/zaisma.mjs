@@ -2703,6 +2703,8 @@ async function publishPiece(folder, flags) {
     const first = checked.problems.find((problem) => problem.problem_kind === "refused");
     throw new CommandError({ code: "piece_not_ready", message: `The piece's own check refuses it: ${first.message}`, field: "folder", fix: `${first.fix} zaisma pieces check ${folder} shows everything it found.`, retry_after_sec: null }, EXIT_CODES.problems_found.exitCode);
   }
+  const noCover = checked.problems.find((problem) => problem.code === "no_cover");
+  if (noCover) say(`Note: ${noCover.message} ${noCover.fix}`);
   const piece = await readPieceForPublishing(folder);
   const files = Object.entries(piece.files).map(([filePath, bytes]) => ({ path: filePath, sha256: createHash("sha256").update(bytes).digest("hex"), size_bytes: bytes.length, full: join(folder, ...filePath.split("/")) }));
   const list = files.map(({ full: _, ...file }) => file);
@@ -2714,7 +2716,14 @@ async function publishPiece(folder, flags) {
     else await api("PUT", `/files/${file.sha256}`, new Uint8Array(piece.files[file.path]));
   }
   const { name, piece_version: pieceVersion } = piece.statement;
-  let answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}) });
+  let answer;
+  try {
+    answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}) });
+  } catch (error) {
+    // A version never changes, but its listing's pictures may: they're brought up to date before the refusal is answered.
+    if (error instanceof CommandError && error.error.code === "piece_version_exists") await sendListingPictures(folder, name);
+    throw error;
+  }
   const published = answer.piece;
   const listingPictures = await sendListingPictures(folder, name);
   say(`${name} ${pieceVersion} is being checked. This usually takes under a minute…`);

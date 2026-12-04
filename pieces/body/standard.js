@@ -33,6 +33,9 @@ export const ATTACH_KINDS = ["bone", "skin"];
 export const COLOR_KINDS = ["hair", "own"];
 
 const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "standard", "summary", "model_path", "attach_kind", "attach_bone_name", "shell_name", "hidden_region_names", "color_kind"];
+/** The cloth of a part that hangs free of the body, as panels each swinging from a place of its own; a part with none leaves it out. */
+const PANEL_FIELDS = ["pivot_m", "outward_deg", "slope_deg", "length_m"];
+const MAXIMUM_PANEL_COUNT = 16;
 
 function refuse(code, message, field, fix) {
   const error = new Error(message);
@@ -49,7 +52,7 @@ export function readPart(statement) {
   const bad = (field, message, fix) => refuse("bad_part_statement", message, field, fix);
   if (typeof statement !== "object" || statement === null || Array.isArray(statement)) bad(null, "A part's statement is an object.", "Give the part.json's contents, parsed.");
   if (Number.isInteger(statement.part_statement_version_number) && statement.part_statement_version_number > 1) refuse("part_statement_newer", `This part's statement is written in format ${statement.part_statement_version_number}; this body reads format 1.`, "part_statement_version_number", "Move the game to a newer @zaisma/body.");
-  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field)) bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}.`);
+  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}, and swing_panels when it has cloth that hangs.`);
   for (const field of PART_FIELDS) if (!(field in statement)) bad(field, `The part's statement lacks "${field}".`, `Every field is there every time: ${PART_FIELDS.join(", ")}.`);
   const oneOf = (field, choices) => {
     if (!choices.includes(statement[field])) bad(field, `${field} is ${JSON.stringify(statement[field])}.`, `Use one of: ${choices.join(", ")}.`);
@@ -67,5 +70,12 @@ export function readPart(statement) {
   if (!Array.isArray(statement.hidden_region_names) || new Set(statement.hidden_region_names).size !== statement.hidden_region_names.length) bad("hidden_region_names", "hidden_region_names lists the body's regions the part covers whole, each once.", `Use any of: ${REGION_NAMES.join(", ")}; or an empty list.`);
   for (const regionName of statement.hidden_region_names) if (!REGION_NAMES.includes(regionName)) bad("hidden_region_names", `There's no region "${regionName}".`, `Use any of: ${REGION_NAMES.join(", ")}.`);
   oneOf("color_kind", COLOR_KINDS);
+  if (statement.swing_panels !== undefined) {
+    const panels = statement.swing_panels;
+    const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+    const isPanel = (panel) => typeof panel === "object" && panel !== null && Object.keys(panel).length === PANEL_FIELDS.length && PANEL_FIELDS.every((field) => field in panel) && Array.isArray(panel.pivot_m) && panel.pivot_m.length === 3 && panel.pivot_m.every(isNumber) && PANEL_FIELDS.slice(1).every((field) => isNumber(panel[field])) && panel.length_m > 0;
+    if (!Array.isArray(panels) || panels.length > MAXIMUM_PANEL_COUNT || !panels.every(isPanel)) bad("swing_panels", `swing_panels lists up to ${MAXIMUM_PANEL_COUNT} panels, each with ${PANEL_FIELDS.join(", ")}.`, "Leave it out for a part with no cloth that hangs.");
+    if (statement.attach_kind !== "skin") bad("swing_panels", "Only a part attached to the skin has panels that swing.", 'Use attach_kind "skin".');
+  }
   return statement;
 }

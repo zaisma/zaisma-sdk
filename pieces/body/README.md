@@ -52,7 +52,7 @@ Parts (hair, hats, clothes, armor) fit this body by construction, because they'r
 | The face frame | Where a face picture lies on the head. |
 | The paint layout | Where each region lies in the body's one picture (`paint-layout.json`, `paint-template.png`), for painted clothes; `skin-mask.png` says which pixels are skin. |
 
-A part is a folder with a `part.json` and a `.glb` (`parts/fighter-hair/` and the fighter's vest, trousers and shoes are the first). A part whose model's material states a metallicFactor above 0 shines with it and with its roughnessFactor. A part with a picture or colours in its model wears them, and a part that bends with the body may carry its own bones (the skeleton's order); one that doesn't is tied to the skin nearest each point. `createBody({ outfitPartUrls: [] })` is the body in its underwear, and `body.removePart("fighter_vest")` takes one off:
+A part is a folder with a `part.json` and a `.glb` (`parts/fighter-hair/` and the fighter's vest, trousers and shoes are the first). A part whose model's material states a metallicFactor above 0 shines with it and with its roughnessFactor. A part with a picture or colours in its model wears them, and a part that bends with the body may carry its own bones (the skeleton's order); one that doesn't is tied to the skin nearest each point. Cloth that hangs (a skirt, a coat's tails) lists its panels in `swing_panels`: each turns at its pivot and hangs straight down, and a leg that moves out under it carries it, so a stride never pokes through. `createBody({ outfitPartUrls: [] })` is the body in its underwear, and `body.removePart("fighter_vest")` takes one off:
 
 ```js
 import { bindPointsToBody, fitsShell, readPart, skinWeightsFor } from "./pieces/@zaisma/body/standard.js";

@@ -219,6 +219,20 @@ export interface PartStatement {
   hidden_region_names: RegionName[];
   /** "hair": it takes the body's hair colour. "own": it keeps its own. */
   color_kind: "hair" | "own";
+  /** Cloth that hangs (a skirt, a coat's tails), up to 16 panels; left out for a part with none. Only a "skin" part has them. */
+  swing_panels?: SwingPanel[];
+}
+
+/** One panel of hanging cloth: it turns at its pivot, hangs straight down, and a leg that moves out under it carries it. */
+export interface SwingPanel {
+  /** Where it turns, on the body standing in its bind pose, in metres. */
+  pivot_m: [number, number, number];
+  /** Which way it faces, round the body from the front: 0 is forward, 90 is the body's left. */
+  outward_deg: number;
+  /** How far it leans out from straight down at rest. */
+  slope_deg: number;
+  /** From the pivot to the hem. */
+  length_m: number;
 }
 
 /**

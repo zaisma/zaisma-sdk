@@ -270,16 +270,18 @@ function spotDirections(pointsM, spotIds, indexes) {
 const SHIRT_COLOR_BYTES = [206, 203, 198];
 const ARMOR_SWELL = 1.25;
 const ARMOR_EVEN_REACH_M = 0.13;
+/** Cloth takes its shape from the figure under it without every fold of the skin. */
+const [BOTTOM_EVEN_REACH_M, TOP_EVEN_REACH_M] = [0.035, 0.04];
 
-/** Armor's steps blended with those nearby, so plates over plates keep their order and stay stiff. */
-function evened(pointsM, steps) {
+/** A part's steps blended with those nearby, so plates over plates keep their order and stay stiff. */
+function evened(pointsM, steps, reachM) {
   return steps.map((unused, index) => {
     const total = [0, 0, 0];
     let shareTotal = 0;
     steps.forEach((step, otherIndex) => {
       const apartM = Math.hypot(pointsM[index * 3] - pointsM[otherIndex * 3], pointsM[index * 3 + 1] - pointsM[otherIndex * 3 + 1], pointsM[index * 3 + 2] - pointsM[otherIndex * 3 + 2]);
-      if (apartM > ARMOR_EVEN_REACH_M) return;
-      const share = 1 - apartM / ARMOR_EVEN_REACH_M + 0.02;
+      if (apartM > reachM) return;
+      const share = 1 - apartM / reachM + 0.02;
       shareTotal += share;
       for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) total[axisIndex] += share * step[axisIndex];
     });
@@ -287,8 +289,29 @@ function evened(pointsM, steps) {
   });
 }
 
+const pointsAt = (pointsM, index) => [pointsM[index * 3], pointsM[index * 3 + 1], pointsM[index * 3 + 2]];
+/** A loose top's hem rides this much higher on a figure with hips, between these heights. */
+const HEM_RISE_M = 0.034;
+const [HEM_RISE_TOP_M, HEM_RISE_BOTTOM_M, HEM_RISE_END_M] = [0.68, 0.52, 0.43];
+/** Cloth this far off the skin hangs on its own: it's drawn in more at a waist, where it has room to be, and swells a little less over hips. */
+const [CLOSE_M, LOOSE_M] = [0.008, 0.035];
+const hemRiseM = (y) => HEM_RISE_M * THREE.MathUtils.smoothstep(HEM_RISE_TOP_M - y, 0, HEM_RISE_TOP_M - HEM_RISE_BOTTOM_M) * THREE.MathUtils.smoothstep(y, HEM_RISE_END_M, HEM_RISE_END_M + 0.04);
+/** A top whose cloth under the first height lies nearer the skin than the second is close. */
+const [HEM_M, CLOSE_HEM_M] = [0.62, 0.014];
+/** Where a loose top's point lies once its hem has risen: it's shaped by the figure there. */
+const risenPoint = ([x, y, z], hemRiseShare) => (Math.abs(x) > 0.2 || y > 0.76 ? [x, y, z] : [x, y + hemRiseM(y) * hemRiseShare, z]);
+function fallLoose(step, [x, y, z], offSkinM, hemRiseShare) {
+  if (Math.abs(x) > 0.2 || y > 0.76) return;
+  const looseShare = THREE.MathUtils.smoothstep(offSkinM, CLOSE_M, LOOSE_M) * (1 - THREE.MathUtils.smoothstep(y, 0.68, 0.76));
+  const isDrawnIn = step[0] * x + step[2] * z < 0;
+  const keptShare = 1 - looseShare * (isDrawnIn ? -0.25 : 0.2);
+  step[0] *= keptShare;
+  step[2] *= keptShare;
+  step[1] += hemRiseM(y) * hemRiseShare;
+}
+
 /** Lets a geometry follow a body shape that has a figure of its own (the girl): made ready the first time one is asked for. Answers setFigure(vertexSteps), null for as made. */
-function figureFollower(geometry, boneName, isArmor = false, laidShares = null) {
+function figureFollower(geometry, boneName, isArmor = false, laidShares = null, looseTopPointsM = null, isBottom = false) {
   let made = null;
   let isAsMade = true;
   const prepare = () => {
@@ -304,14 +327,18 @@ function figureFollower(geometry, boneName, isArmor = false, laidShares = null) 
     const indexes = geometry.userData.allIndexes ?? geometry.getIndex()?.array ?? pointsM.map((unused, index) => index);
     const points = Float32Array.from(pointsM.flat());
     const normals = Float32Array.from({ length: position.count * 3 }, (unused, index) => normal.getComponent(Math.floor(index / 3), index % 3));
-    made = { points, normals, spotIds, indexes, move: figureMover(pointsM), directions: spotDirections(points, spotIds, indexes) };
+    const offSkinM = looseTopPointsM ? pointsM.map((unused, index) => nearestOnBody(pointsAt(looseTopPointsM, index)).distanceM) : null;
+    // A close top's hem stays where it is: only a loose one rides up.
+    const hemOffSkinsM = offSkinM ? offSkinM.filter((unused, index) => looseTopPointsM[index * 3 + 1] < HEM_M && Math.abs(looseTopPointsM[index * 3]) < 0.2).sort((first, second) => first - second) : [];
+    const hemRiseShare = hemOffSkinsM.length && hemOffSkinsM[Math.floor(hemOffSkinsM.length / 2)] > CLOSE_HEM_M ? 1 : 0;
+    made = { points, normals, spotIds, indexes, move: figureMover(looseTopPointsM ? pointsM.map((pointM) => risenPoint(pointM, hemRiseShare)) : pointsM), offSkinM, hemRiseShare, directions: spotDirections(points, spotIds, indexes) };
   };
   return (vertexSteps) => {
     if (!vertexSteps && isAsMade) return;
     if (!made) prepare();
     const moved = Float32Array.from(made.points);
     if (vertexSteps) {
-      const steps = isArmor ? evened(made.points, made.move(vertexSteps)) : made.move(vertexSteps);
+      const steps = isArmor || isBottom || looseTopPointsM ? evened(made.points, made.move(vertexSteps), isArmor ? ARMOR_EVEN_REACH_M : isBottom ? BOTTOM_EVEN_REACH_M : TOP_EVEN_REACH_M) : made.move(vertexSteps);
       if (boneName !== null) {
         // A stiff part on one bone moves whole; what's laid on the body follows it.
         const stiffTotal = steps.reduce((total, unused, index) => total + 1 - (laidShares?.[index] ?? 0), 0);
@@ -323,6 +350,7 @@ function figureFollower(geometry, boneName, isArmor = false, laidShares = null) 
       } else {
         steps.forEach((step, index) => {
           // Plates have fewer points than what's under them: where the figure swells they swell a little more, so nothing under them pokes through.
+          if (made.offSkinM) fallLoose(step, pointsAt(looseTopPointsM, index), made.offSkinM[index], made.hemRiseShare);
           const isSwelling = isArmor && step[0] * moved[index * 3] + step[2] * moved[index * 3 + 2] > 0;
           step.forEach((value, axisIndex) => { moved[index * 3 + axisIndex] += value * (isSwelling ? ARMOR_SWELL : 1); });
         });
@@ -659,6 +687,8 @@ export async function createBody(given = {}) {
     holder.parent.scale.set(...stretch);
     holder.quaternion.copy(bindTurnsBack[boneIndex]);
   };
+  /** Each part's cloth that hangs, by the part's name. */
+  const swings = new Map();
   const applyShapes = () => {
     frame = shapeFrame(Object.fromEntries(SHAPE_NAMES.map((shapeName) => [shapeName, settings.get(`shape${shapeName.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join("")}Pct`) / 100])));
     BONES.forEach((bone, boneIndex) => {
@@ -669,6 +699,7 @@ export async function createBody(given = {}) {
     const hipsHeightM = frame.joints[0][1];
     for (const { track, madeValues } of hipsTracks) for (let index = 0; index < madeValues.length; index += 1) track.values[index] = (madeValues[index] * hipsHeightM) / bindJoints[0][1];
     for (const holder of landmarkObjects.values()) placeLandmark(holder);
+    for (const swing of swings.values()) placePanels(swing);
     for (const setFigure of figureFollowers.values()) setFigure(frame.vertexSteps);
     // The movement steps to the legs the body has now: their own lengths, and feet as big as they now are.
     animator.mover.measures = gaitMeasures(Object.fromEntries(BONE_NAMES.map((boneName, boneIndex) => [boneName, frame.steps[boneIndex]])), { ankleHeightM: frame.joints[BONE_NAMES.indexOf("left_foot")][1] });
@@ -729,7 +760,7 @@ export async function createBody(given = {}) {
       innerMesh.geometry.setIndex(Array.from(laid.shownIndexes));
       innerMesh.geometry.setAttribute("position", new THREE.BufferAttribute(laid.pointsM, 3));
       innerMesh.geometry.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(made.normals), 3));
-      figureFollowers.set(innerMesh.geometry, figureFollower(innerMesh.geometry, null, made.isMetal));
+      figureFollowers.set(innerMesh.geometry, figureFollower(innerMesh.geometry, null, made.isMetal, null, inner.part_kind === "top" && !made.isMetal ? made.pointsM : null, inner.part_kind === "bottom"));
       figureFollowers.get(innerMesh.geometry)(frame.vertexSteps);
     }
   };
@@ -830,6 +861,80 @@ export async function createBody(given = {}) {
       hairMesh.geometry.setAttribute("position", new THREE.BufferAttribute(pointsM, 3));
     }
   };
+  // ---- Cloth that hangs ----
+  // Each panel of a part turns at its pivot: it hangs straight down, and a leg that moves out under it carries it.
+  const hangDown = new THREE.Vector3();
+  const [swingAxis, legTurn, hipsTurnBack] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Quaternion()];
+  const placePanels = ({ panels, inverses }) => {
+    const hipsInverse = skeleton.boneInverses[boneIndexOf.hips];
+    panels.forEach((panel, index) => {
+      panel.bone.position.set(...panel.pivotM).applyMatrix4(hipsInverse);
+      inverses[index].makeTranslation(-panel.bone.position.x, -panel.bone.position.y, -panel.bone.position.z).multiply(hipsInverse);
+    });
+  };
+  const addSwing = (part, partMesh) => {
+    const panels = part.swing_panels.map((given) => {
+      const bone = new THREE.Bone();
+      bone.name = `${part.name}_panel`;
+      bones.hips.add(bone);
+      const outward = (given.outward_deg * Math.PI) / 180;
+      return { bone, pivotM: given.pivot_m, outward: new THREE.Vector3(Math.sin(outward), 0, Math.cos(outward)), aside: new THREE.Vector3(Math.cos(outward), 0, -Math.sin(outward)), slopeRad: (given.slope_deg * Math.PI) / 180, lengthM: given.length_m, angleRad: null };
+    });
+    const swing = { panels, inverses: panels.map(() => new THREE.Matrix4()) };
+    placePanels(swing);
+    partMesh.bind(new THREE.Skeleton([...skeleton.bones, ...panels.map(({ bone }) => bone)], [...skeleton.boneInverses, ...swing.inverses]), new THREE.Matrix4());
+    swings.set(part.name, swing);
+  };
+  const removeSwing = (partName) => {
+    const swing = swings.get(partName);
+    if (!swing) return;
+    for (const { bone } of swing.panels) bone.removeFromParent();
+    parts.get(partName).mesh.skeleton.dispose();
+    swings.delete(partName);
+  };
+  /** The places along both legs, seen from the hips, that cloth lies on: each with the leg's radius there. */
+  const legSpots = () => ["left", "right"].flatMap((side) => {
+    const [upper, lower, foot] = ["upper_leg", "lower_leg", "foot"].map((name) => bones[`${side}_${name}`]);
+    legTurn.copy(upper.quaternion);
+    const knee = lower.position.clone().applyQuaternion(legTurn).add(upper.position);
+    legTurn.multiply(lower.quaternion);
+    const ankle = foot.position.clone().applyQuaternion(legTurn).add(knee);
+    legTurn.multiply(foot.quaternion);
+    const heel = new THREE.Vector3(0, -0.08, -0.08).applyQuaternion(legTurn).add(ankle);
+    const toe = new THREE.Vector3(0, -0.08, 0.14).applyQuaternion(legTurn).add(ankle);
+    const between = (one, other, share) => one.clone().lerp(other, share);
+    return [[between(upper.position, knee, 0.5), 0.085], [between(upper.position, knee, 0.8), 0.08], [knee, 0.075], [between(knee, ankle, 0.35), 0.072], [between(knee, ankle, 0.7), 0.068], [ankle, 0.07], [heel, 0.035], [toe, 0.035]].map(([spotM, radiusM]) => ({ spotM, radiusM }));
+  });
+  const swingCloth = (deltaSec) => {
+    if (!swings.size) return;
+    hangDown.set(0, -1, 0).applyQuaternion(hipsTurnBack.copy(bones.hips.quaternion).invert());
+    const spots = legSpots();
+    for (const { panels } of swings.values()) {
+      const wanted = panels.map(({ bone, outward, aside, slopeRad, lengthM }) => {
+        // Straight down, as far as the body under it lets it fall.
+        let angleRad = Math.max(-0.06, Math.atan2(hangDown.dot(outward), -hangDown.y) * 0.8);
+        for (const { spotM, radiusM } of spots) {
+          const [x, y, z] = [spotM.x - bone.position.x, spotM.y - bone.position.y, spotM.z - bone.position.z];
+          const [out, side] = [x * outward.x + z * outward.z + radiusM, Math.abs(x * aside.x + z * aside.z)];
+          if (out < 0) continue;
+          const share = (1 - THREE.MathUtils.smoothstep(side, 0.1, 0.2)) * (1 - THREE.MathUtils.smoothstep(Math.hypot(out, y), lengthM + 0.02, lengthM + 0.12));
+          if (share <= 0) continue;
+          const neededRad = Math.atan2(out, Math.max(0.02, -y)) - slopeRad;
+          if (neededRad > angleRad) angleRad += (neededRad - angleRad) * share;
+        }
+        return Math.min(angleRad, 1.45);
+      });
+      // Cloth is one sheet: a panel lifted takes those beside it part of the way.
+      const evenOut = wanted.map((angleRad, index) => Math.max(angleRad, ...[index - 1, index + 1].filter((other) => other >= 0 && other < wanted.length).map((other) => wanted[other] * 0.45)));
+      panels.forEach((panel, index) => {
+        const speed = panel.angleRad === null ? Infinity : evenOut[index] > panel.angleRad ? 26 : 5.5;
+        panel.angleRad = panel.angleRad === null ? evenOut[index] : panel.angleRad + (evenOut[index] - panel.angleRad) * (1 - Math.exp(-speed * deltaSec));
+        swingAxis.set(-panel.outward.z, 0, panel.outward.x);
+        panel.bone.quaternion.setFromAxisAngle(swingAxis, panel.angleRad);
+      });
+    }
+  };
+  animator.listen(animator.afterUpdate, swingCloth);
   const addPart = async (partUrl) => {
     if (typeof partUrl !== "string") refuse("bad_part", { message: "addPart takes the address of a part's part.json.", field: "partUrl", fix: "Give the address of the part's statement, like DEFAULT_HAIR_PART_URL." });
     let partStatement;
@@ -874,10 +979,11 @@ export async function createBody(given = {}) {
     const partMesh = addSkinned(geometry, material, partStatement.name);
     // What's on the head stays as made: every figure keeps the body's own head.
     if (partStatement.attach_bone_name !== "head") {
-      figureFollowers.set(geometry, figureFollower(geometry, partStatement.attach_bone_name, metalShare > 0));
+      figureFollowers.set(geometry, figureFollower(geometry, partStatement.attach_bone_name, metalShare > 0, null, partStatement.part_kind === "top" && metalShare === 0 ? pointsM : null, partStatement.part_kind === "bottom"));
       figureFollowers.get(geometry)(frame.vertexSteps);
     }
     const part = { statement: partStatement, mesh: partMesh };
+    if (partStatement.swing_panels?.length) addSwing(partStatement, partMesh);
     parts.set(partStatement.name, part);
     madeGeometries.set(partStatement.name, { pointsM, normals, indexes: geometry.getIndex()?.array ?? Uint32Array.from({ length: pointsM.length / 3 }, (unused, index) => index), pressedBy: "", isMetal: metalShare > 0 });
     pressCloth();
@@ -897,6 +1003,7 @@ export async function createBody(given = {}) {
   const removePart = (partName) => {
     const part = parts.get(partName);
     if (!part) refuse("part_not_added", { message: `There's no part "${partName}" on the body.`, field: "partName", fix: `On it now: ${[...parts.keys()].join(", ") || "nothing"}.` });
+    removeSwing(partName);
     part.mesh.removeFromParent();
     part.mesh.geometry.dispose();
     figureFollowers.delete(part.mesh.geometry);
@@ -1007,6 +1114,7 @@ export async function createBody(given = {}) {
     /** Frees what the body holds on the graphics card. Remove body.object from the scene yourself. */
     dispose() {
       stopListening();
+      for (const partName of [...swings.keys()]) removeSwing(partName);
       animator.mixer.stopAllAction();
       for (const skinned of skinnedMeshes) {
         skinned.geometry.dispose();

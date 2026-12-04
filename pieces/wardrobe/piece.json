@@ -1,7 +1,7 @@
 {
   "statement_version_number": 1,
   "name": "@zaisma/wardrobe",
-  "piece_version": "1.0.0",
+  "piece_version": "1.1.0",
   "kind": "pack",
   "standard": "@zaisma/standard",
   "summary": "Clothes for the default body: a street, an adventurer and a knight outfit with a cap, a helmet, a backpack, a sword and a shield, 24 parts in all. Every part goes with every other, follows the boy's and the girl's figure, and bends with the body.",
@@ -64,7 +64,7 @@
   "needs": [
     {
       "name": "@zaisma/body",
-      "version_range": "^4.2.1",
+      "version_range": "^4.3.0",
       "kind": "piece"
     }
   ],

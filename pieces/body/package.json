@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/body",
-  "version": "4.2.1",
+  "version": "4.3.0",
   "description": "The default body on the Zaisma skeleton, for three.js: a low-poly fighter with a face laid on, hair and other parts fitted to it, body shapes and every standard animation; with the character standard (regions, shells, landmarks) that parts are made to. Or put your own character on the skeleton and keep the animations.",
   "license": "MIT",
   "homepage": "https://zaisma.com",

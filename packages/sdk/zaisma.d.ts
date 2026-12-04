@@ -427,14 +427,15 @@ declare namespace Zaisma {
      */
     list(): Promise<ItemForSale[]>;
     /**
-     * Buy an item through Zaisma's buy sheet: on the game's zaisma.com page it slides up over the game, which
-     * keeps running; on your own site a zaisma.com window opens. The player pays you through your own Stripe
+     * Buy an item through Zaisma's buy sheet: on the game's zaisma.com page it opens centered over the game, which
+     * keeps running; on your own site a zaisma.com window opens. Open it from your shop or a menu, where the player
+     * chose to buy, never in the middle of a fight. The player pays you through your own Stripe
      * account (get_stripe_account), with no cut. Call it from a tap or key press handler. Every player outcome
      * resolves: "bought" (the player's pass owns it at once; pass purchase.receipt to your server to check),
      * "cancelled" (nothing was charged: the player closed the sheet, or already owned the item) or "failed"
      * (declined, or still settling when the sheet closed: a "purchase" event follows if it completes later).
      * Fails with error.code needs_player_tap, bad_item_name, no_item, no_game, not_for_sale,
-     * stripe_not_connected, stripe_cannot_take_payments, bad_item_count, bad_game_account_id, unknown_option,
+     * stripe_not_connected, stripe_cannot_take_payments, bad_item_count, bad_game_account_id, bad_owned_count, unknown_option,
      * not_on_zaisma and request_failed: your mistakes, never the player's; for the ones Zaisma finds,
      * error.message ends with the fix (finish setting up Stripe, connect_stripe_account, set_item).
      *
@@ -507,6 +508,8 @@ declare namespace Zaisma {
     itemCount?: number;
     /** Your game's own account ID for the player, kept on the purchase and its receipt; null unless you say. */
     gameAccountId?: string | null;
+    /** How many of this item the player already has in your game, from 0: the buy screen says "You have 3". Zaisma doesn't count a consumable's uses, so only your game knows; null (unless you say) shows nothing. */
+    ownedCount?: number | null;
   }
 
   /** How a buy ended ({@link Items.buy}). */
@@ -2043,7 +2046,7 @@ declare namespace Zaisma {
    * - no_player, bad_player_id: Zaisma.player.getProfile() and the like were given a guest's or deleted account's ID, or something that isn't a player ID.
    * - unknown_link, bad_link_path, bad_link_query, bad_own_site_url: {@link Links.open} named no link the game has, or gave a path, query or ownSiteUrl it doesn't take.
    * - needs_player_tap: a call that opens something (a link, the buy sheet, sign-in) wasn't made from the player's own tap or key press.
-   * - bad_item_name, no_item, not_for_sale, bad_item_count, bad_game_account_id: {@link Items} was given an item name that isn't one, an item the game doesn't have or doesn't sell, or a count or game account ID it doesn't take; set_item lists the game's items.
+   * - bad_item_name, no_item, not_for_sale, bad_item_count, bad_game_account_id, bad_owned_count: {@link Items} was given an item name that isn't one, an item the game doesn't have or doesn't sell, or a count or game account ID it doesn't take; set_item lists the game's items.
    * - stripe_not_connected, stripe_cannot_take_payments: the game sells through Stripe, but the developer's Stripe account isn't connected or can't take payments yet (connect_stripe_account, then finish setting it up on Stripe).
    * - bad_purchase_id, no_purchase, already_handled, handled_by_server: {@link Items.markHandled} was given something that isn't a purchase ID, a purchase that isn't this player's or isn't paid, one another tab or device already marked, or one the game server marks (purchase_delivery isn't "game").
    * - And a request's ({@link RequestErrorCode}).
@@ -2109,6 +2112,7 @@ declare namespace Zaisma {
     | "stripe_cannot_take_payments"
     | "bad_item_count"
     | "bad_game_account_id"
+    | "bad_owned_count"
     | "connection_closed"
     | "request_failed";
 

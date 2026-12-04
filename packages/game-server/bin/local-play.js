@@ -1081,8 +1081,10 @@ export async function startLocalPlay(givenOptions) {
         price: { price_text: priceText(listedItem.currencyCode, totalMinorUnits), price_minor_units: totalMinorUnits, currency_code: listedItem.currencyCode },
         seller: { business_name: "the game's developer" },
         refund_policy_words: "A test on this computer: the test card is never charged.",
-        // Stripe's test card, as the site's own local preview has it.
-        saved_card: { card_brand: "visa", card_last_digits: "4242" },
+        game_title: gameTitle,
+        country_code: null,
+        // Stripe's test card, the Wallet's one card, as the site's own local preview has it.
+        saved_cards: [{ saved_card_id: "saved_card_local", card_brand: "visa", card_last_digits: "4242", card_expiry_month_number: 12, card_expiry_year_number: 2034, is_default: true }],
         is_confirmation_needed: false,
         confirmation_reason: null,
         confirmation_methods: {},

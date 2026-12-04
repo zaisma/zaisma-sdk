@@ -16,7 +16,7 @@ Most games never call it: the body piece (`@zaisma/body`) brings it, plays its a
 | `index.js`, `index.d.ts` | The same as code, bone maps from Mixamo and VRM names, and the maths that plays the animations on a rig with other rest orientations. |
 | `gait.js`, `gait.d.ts` | The gait: the pose of a character standing, walking, jogging, running or in the air, worked out for any speed and any legs. `gait-standard.js` holds the standard gait's values. |
 
-At rest the body stands in a T-pose facing +Z, +Y up, its left arm along +X, its legs straight down and its feet pointing forward, and every bone's own axes line up with the world's. Standing still, the animations set the feet apart with the toes turned out (`skeleton.json`'s `stance`); walking and running point them forward.
+At rest the body stands in a T-pose facing +Z, +Y up, its left arm along +X, its legs straight down and its feet pointing forward, and every bone's own axes line up with the world's. Standing still, the animations set the feet apart with the toes turned out (`skeleton.json`'s `stance`); walking and running keep them turned out a little, less as the run quickens.
 
 ```js
 import { ANIMATIONS, BONE_MAPS, matchBones, readAnimations, SKELETON_FILE_URL } from "./pieces/@zaisma/skeleton/index.js";
@@ -42,6 +42,6 @@ const pose = mover.update(deltaSec, { speedMPerSec, isOnGround, riseSpeedMPerSec
 // pose.hipsPositionM, and pose.rotations[boneName] as [x, y, z, w]: set them on the bones
 ```
 
-It stands at speed 0, walks, passes through a jog and runs, takes to the air when `isOnGround` is false and sinks into the landing when it's true again. `movingPose` and `airPose` answer a single pose for a speed and a place in the stride, for an engine that drives time itself. `gait.d.ts` is the reference.
+It stands at speed 0, walks, passes through a jog and runs, takes to the air when `isOnGround` is false and sinks into the landing when it's true again. Give `turnSpeedDegPerSec` as well and it leans into its turns. `GIRL_GAIT` is the girl's own values of the same settings, and `gaitForFigure(girlPct)` mixes the two as a body's girl figure comes in (`mover.settings = gaitForFigure(100)`). `movingPose` and `airPose` answer a single pose for a speed and a place in the stride, for an engine that drives time itself. `gait.d.ts` is the reference.
 
 `index.d.ts` is the reference. How pieces work: [docs/PIECES.md](https://github.com/zaisma/zaisma-sdk/blob/main/docs/PIECES.md). MIT licensed.

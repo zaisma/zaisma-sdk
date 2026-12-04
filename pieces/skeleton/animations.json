@@ -1,6 +1,6 @@
 {
   "standard": "@zaisma/skeleton",
-  "piece_version": "1.3.0",
+  "piece_version": "1.4.0",
   "about": "Each animation plays in place; a game moves the character itself, at speed_m_per_sec for the feet not to slide. A looping animation ends where it starts; the others hold their last pose.",
   "animations": [
     {
@@ -13,14 +13,14 @@
     {
       "name": "walk",
       "is_looping": true,
-      "duration_sec": 0.54,
+      "duration_sec": 0.607,
       "speed_m_per_sec": 1.35,
       "about": "A walk cycle of two steps, starting as the left foot lands: brisk, with a long stride for its legs."
     },
     {
       "name": "run",
       "is_looping": true,
-      "duration_sec": 0.5,
+      "duration_sec": 0.45,
       "speed_m_per_sec": 2.8,
       "about": "A run cycle of two steps, starting as the left foot lands: a level run, twice the walk's speed."
     },

@@ -45,7 +45,7 @@ export function createJumper(given = {}) {
 
 ## What a piece keeps
 
-A piece with something of the player's to bring back next time (the controls they rebound, the sensitivity they chose) opens it with `openKept` and puts it on itself as `kept`. Any save keeps it beside the game's progress and gives it back when the game opens ([`@zaisma/save`](../save)'s `keptPieces`).
+A piece with something of the player's to bring back next time (the controls they rebound, the sensitivity they chose) opens it with `openKept` and puts it on itself as `kept`. Any save keeps it beside the game's progress and gives it back when the game opens ([`@zaisma/save`](https://www.npmjs.com/package/@zaisma/save)'s `keptPieces`).
 
 ```js
 const { kept, changed } = openKept(statement, settings, {

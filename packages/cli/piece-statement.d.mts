@@ -75,5 +75,6 @@ export declare function camelName(statedName: string): string;
 export declare function isSafePath(path: unknown): boolean;
 /** Whether a licence, as a piece states it, opens its source. */
 export declare function isOpenLicense(license: unknown): boolean;
+export declare function licenseWords(license: unknown): string;
 export declare function readStatement(statementText: string, whereFrom?: string): PieceStatement;
 export declare function statementModuleText(statementText: string): string;

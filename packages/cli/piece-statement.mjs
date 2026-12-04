@@ -19,8 +19,14 @@ export const LAYER_KINDS = ["foundation", "extension", "game_system", "template"
 export const FETCHED_KINDS = ["skill", "tool"];
 /** The file an AI reads first in a skill. */
 export const SKILL_ENTRY_PATH = "SKILL.md";
-/** Whether a licence, as a piece states it, opens its source: UNLICENSED, LicenseRef-<name> (terms of the maker's own) and "SEE LICENSE IN <file>" keep it closed. */
-export const isOpenLicense = (license) => typeof license === "string" && license !== "UNLICENSED" && !license.startsWith("LicenseRef-") && !license.startsWith("SEE LICENSE");
+/** Licences that show the source but limit its use (PolyForm, Business Source, Elastic, SSPL, Commons Clause): never open source, even joined to an open one with AND. */
+const SOURCE_AVAILABLE_LICENSE_PATTERN = /(^|[\s(])(PolyForm-|BUSL-|Elastic-|SSPL-|Commons-Clause)/;
+/** Whether a licence, as a piece states it, keeps its source closed: UNLICENSED, LicenseRef-<name> (terms of the maker's own) and "SEE LICENSE IN <file>". */
+const isClosedLicense = (license) => license === "UNLICENSED" || license.startsWith("LicenseRef-") || license.startsWith("SEE LICENSE");
+/** Whether a licence, as a piece states it, opens its source: not closed, and not one that only shows it. */
+export const isOpenLicense = (license) => typeof license === "string" && !isClosedLicense(license) && !SOURCE_AVAILABLE_LICENSE_PATTERN.test(license);
+/** What a licence lets people do with a piece's source, in words: "<licence>, open source", "<licence>, source available" or "Closed source". */
+export const licenseWords = (license) => (isOpenLicense(license) ? `${license}, open source` : typeof license === "string" && !isClosedLicense(license) ? `${license}, source available` : "Closed source");
 /** What a piece can need: another piece, a library from npm that isn't a piece, or an engine the game must already be on. */
 export const NEED_KINDS = ["piece", "library", "engine"];
 /** The kinds of value a setting holds. */

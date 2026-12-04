@@ -285,7 +285,7 @@ function evened(pointsM, steps) {
 }
 
 /** Lets a geometry follow a body shape that has a figure of its own (the girl): made ready the first time one is asked for. Answers setFigure(vertexSteps), null for as made. */
-function figureFollower(geometry, boneName, isArmor = false) {
+function figureFollower(geometry, boneName, isArmor = false, laidShares = null) {
   let made = null;
   let isAsMade = true;
   const prepare = () => {
@@ -310,9 +310,13 @@ function figureFollower(geometry, boneName, isArmor = false) {
     if (vertexSteps) {
       const steps = isArmor ? evened(made.points, made.move(vertexSteps)) : made.move(vertexSteps);
       if (boneName !== null) {
-        // A stiff part on one bone moves whole.
-        const whole = [0, 1, 2].map((axisIndex) => steps.reduce((total, step) => total + step[axisIndex], 0) / steps.length);
-        for (let index = 0; index < moved.length; index += 1) moved[index] += whole[index % 3];
+        // A stiff part on one bone moves whole; what's laid on the body follows it.
+        const stiffTotal = steps.reduce((total, unused, index) => total + 1 - (laidShares?.[index] ?? 0), 0);
+        const whole = [0, 1, 2].map((axisIndex) => steps.reduce((total, step, index) => total + step[axisIndex] * (1 - (laidShares?.[index] ?? 0)), 0) / (stiffTotal || 1));
+        steps.forEach((step, index) => {
+          const share = laidShares?.[index] ?? 0;
+          step.forEach((value, axisIndex) => { moved[index * 3 + axisIndex] += whole[axisIndex] * (1 - share) + value * share; });
+        });
       } else {
         steps.forEach((step, index) => {
           // Plates have fewer points than what's under them: where the figure swells they swell a little more, so nothing under them pokes through.
@@ -339,6 +343,17 @@ const PRESSED_KINDS = ["top", "bottom"];
 const [PRESS_GAP_M, PRESS_LEAST_M, PRESS_SLOPE] = [0.006, 0.002, 0.3];
 /** A point counts as covered by a part up to this far over it. */
 const COVER_REACH_M = 0.03;
+/** The middle of the head: hair is pressed toward it under a hat. */
+const HAIR_MIDDLE_M = [0, 1.16, 0];
+/** How far from that height down a hat's edge still flattens the hair beside it. */
+const HAIR_LIES_FLAT_FROM_M = -0.1;
+const [HAIR_FLATTENED_M, HAIR_SLOPE] = [0.14, 0.15];
+/** What's carried on the chest is stiff behind the first depth; from the second on it lies on what's worn. */
+const [STIFF_TO_M, LAID_FROM_M] = [-0.075, -0.02];
+/** How far off the cloth a strap lies, how wide one is, and how far off a strap may start. */
+const [STRAP_GAP_M, STRAP_REACH_M, STRAP_START_M] = [0.005, 0.032, 0.12];
+/** The most a strap is lifted to clear the cloth, and how much of its step goes across: it keeps to its side. */
+const [STRAP_LIFT_M, STRAP_ACROSS_SHARE, STRAP_ROUND_COUNT] = [0.018, 0.25, 3];
 /** How near over the trunk a bottom counts as covering it, and how far the trunk is drawn in there. */
 const [TUCK_REACH_M, TUCK_M] = [0.07, 0.02];
 
@@ -365,8 +380,8 @@ function distanceAlongM(from, way, pointsM, indexes, reachM) {
   return nearestM;
 }
 
-/** Cloth's points drawn in under the outer parts worn over it, so it tucks into boots and never shows through plates; and its triangles that still show: those well inside (with isHiddenWhole), and those isTucked(regionName) says are tucked away, are left out. outers: [{ pointsM, indexes }], flat. */
-function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
+/** The places a part's points lie at, points at one place joined, and each point's place. */
+function joinedSpots(pointsM) {
   const idOf = new Map();
   const spots = [];
   const spotIds = Array.from({ length: pointsM.length / 3 }, (unused, index) => {
@@ -378,14 +393,21 @@ function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
     }
     return idOf.get(key);
   });
+  return { spots, spotIds };
+}
+
+/** Cloth's points drawn in under the outer parts worn over it, so it tucks into boots and never shows through plates; and its triangles that still show: those well inside (with isHiddenWhole), and those isTucked(regionName) says are tucked away, are left out. outers: [{ pointsM, indexes }], flat. */
+function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
+  const { spots, spotIds } = joinedSpots(pointsM);
   const ways = spots.map((pointM) => {
     const { nearestPointM, distanceM, regionName } = nearestOnBody(pointM);
     return { nearestPointM, distanceM, regionName, way: pointM.map((value, axisIndex) => (value - nearestPointM[axisIndex]) / (distanceM || 1)) };
   });
   const limitsM = ways.map(({ nearestPointM, distanceM, way }) => {
     if (distanceM <= PRESS_LEAST_M) return Infinity;
-    const metM = Math.min(Infinity, ...outers.map((outer) => distanceAlongM(nearestPointM, way, outer.pointsM, outer.indexes, distanceM + COVER_REACH_M)));
-    return Math.max(PRESS_LEAST_M, metM - PRESS_GAP_M);
+    // The further out a part's shell is, the more room is left for the layers between.
+    const roomM = Math.min(Infinity, ...outers.map((outer) => distanceAlongM(nearestPointM, way, outer.pointsM, outer.indexes, distanceM + COVER_REACH_M) - PRESS_GAP_M * outer.shellStepCount));
+    return Math.max(PRESS_LEAST_M, roomM);
   });
   const covered = limitsM.map((limitM) => limitM < Infinity);
   const isDeep = [...covered];
@@ -680,7 +702,7 @@ export async function createBody(given = {}) {
       const pressedBy = `${outers.map((outer) => outer.name).join()}${isShirtTucked ? " tucked" : ""}`;
       if (pressedBy === made.pressedBy) continue;
       made.pressedBy = pressedBy;
-      const laid = outers.length ? pressed(made.pointsM, made.indexes, outers.map((outer) => madeGeometries.get(outer.name)), inner.part_kind === "top", (regionName) => isShirtTucked && regionName === "hips") : { pointsM: Float32Array.from(made.pointsM), shownIndexes: made.indexes };
+      const laid = outers.length ? pressed(made.pointsM, made.indexes, outers.map((outer) => ({ ...madeGeometries.get(outer.name), shellStepCount: shellRank(outer) - shellRank(inner) })), inner.part_kind === "top", (regionName) => isShirtTucked && regionName === "hips") : { pointsM: Float32Array.from(made.pointsM), shownIndexes: made.indexes };
       innerMesh.geometry.userData.allIndexes = made.indexes;
       innerMesh.geometry.setIndex(Array.from(laid.shownIndexes));
       innerMesh.geometry.setAttribute("position", new THREE.BufferAttribute(laid.pointsM, 3));
@@ -714,6 +736,77 @@ export async function createBody(given = {}) {
     bodyGeometry.setAttribute("normal", new THREE.BufferAttribute(Float32Array.from(madeBodyNormals), 3));
     figureFollowers.set(bodyGeometry, figureFollower(bodyGeometry, null));
     figureFollowers.get(bodyGeometry)(frame.vertexSteps);
+  };
+  // Straps carried on the chest lie on whatever tops are worn under them.
+  const layStraps = () => {
+    const tops = [...parts.values()].filter(({ statement }) => statement.part_kind === "top" && statement.attach_kind === "skin").map(({ statement }) => statement.name);
+    for (const { statement, mesh: carriedMesh } of parts.values()) {
+      if (statement.part_kind !== "accessory" || statement.shell_name !== "armor" || statement.attach_bone_name !== "chest") continue;
+      const made = madeGeometries.get(statement.name);
+      const laidOn = `on ${tops.join()}`;
+      if (made.pressedBy === laidOn) continue;
+      made.pressedBy = laidOn;
+      const { spots, spotIds } = joinedSpots(made.pointsM);
+      const shares = spots.map(([, , forward]) => { const share = Math.min(1, Math.max(0, (forward - STIFF_TO_M) / (LAID_FROM_M - STIFF_TO_M))); return share * share * (3 - 2 * share); });
+      let laidSpots = spots;
+      // Nearer, it meets the cloth elsewhere: laid again till it lies.
+      for (let round = 0; round < STRAP_ROUND_COUNT; round += 1) {
+        const ways = laidSpots.map((spot, spotId) => {
+          if (shares[spotId] === 0) return null;
+          const { nearestPointM, distanceM } = nearestOnBody(spot);
+          const way = spot.map((value, axisIndex) => (value - nearestPointM[axisIndex]) / (distanceM || 1));
+          const clothM = Math.max(0, ...tops.map((name) => distanceAlongM(nearestPointM, way, madeGeometries.get(name).pointsM, madeGeometries.get(name).indexes, STRAP_START_M)).filter((metM) => metM < Infinity));
+          return { way, gapM: distanceM - clothM };
+        });
+        const near = laidSpots.map((spot, spotId) => (ways[spotId] ? laidSpots.flatMap((other, otherId) => (ways[otherId] && Math.hypot(...spot.map((value, axisIndex) => value - other[axisIndex])) < STRAP_REACH_M ? [otherId] : [])) : []));
+        // A strap moves as one through its thickness: by how far its inner side is off.
+        const steps = spots.map((unused, spotId) => {
+          if (!ways[spotId]) return [0, 0, 0];
+          const stepM = Math.min(STRAP_LIFT_M, STRAP_GAP_M - Math.min(...near[spotId].map((otherId) => ways[otherId].gapM)));
+          return ways[spotId].way.map((value, axisIndex) => value * stepM * (axisIndex === 0 ? STRAP_ACROSS_SHARE : 1));
+        });
+        const evenSteps = steps.map((step, spotId) => (ways[spotId] ? step.map((unused, axisIndex) => (near[spotId].reduce((total, otherId) => total + steps[otherId][axisIndex], 0) / near[spotId].length) * shares[spotId]) : step));
+        laidSpots = laidSpots.map((spot, spotId) => spot.map((value, axisIndex) => value + evenSteps[spotId][axisIndex]));
+      }
+      const pointsM = Float32Array.from(made.pointsM, (value, index) => value + laidSpots[spotIds[Math.floor(index / 3)]][index % 3] - spots[spotIds[Math.floor(index / 3)]][index % 3]);
+      carriedMesh.geometry.setAttribute("position", new THREE.BufferAttribute(pointsM, 3));
+      figureFollowers.set(carriedMesh.geometry, figureFollower(carriedMesh.geometry, "chest", made.isMetal, spotIds.map((spotId) => shares[spotId])));
+      figureFollowers.get(carriedMesh.geometry)(frame.vertexSteps);
+    }
+  };
+  // A hat on the armor shell (a helmet) covers the hair; any other presses what's under it in.
+  const fitHairUnderHats = () => {
+    const hats = [...parts.values()].filter(({ statement }) => statement.part_kind === "hat");
+    const isHairCovered = hats.some(({ statement }) => statement.shell_name === "armor");
+    for (const { statement, mesh: hairMesh } of parts.values()) {
+      if (statement.part_kind !== "hair") continue;
+      hairMesh.visible = !isHairCovered;
+      const made = madeGeometries.get(statement.name);
+      const pressedBy = hats.map((hat) => hat.statement.name).join();
+      if (pressedBy === made.pressedBy) continue;
+      made.pressedBy = pressedBy;
+      const pointsM = Float32Array.from(made.pointsM);
+      const { spots, spotIds } = joinedSpots(made.pointsM);
+      const steps = spots.map((spot) => spot.map((value, axisIndex) => value - HAIR_MIDDLE_M[axisIndex]));
+      const distancesM = steps.map((step) => Math.hypot(...step));
+      const roomAlongM = (step) => {
+        const lengthM = Math.hypot(...step);
+        return Math.min(Infinity, ...hats.map((hat) => distanceAlongM(HAIR_MIDDLE_M, step.map((value) => value / lengthM), madeGeometries.get(hat.statement.name).pointsM, madeGeometries.get(hat.statement.name).indexes, 0.5) - PRESS_GAP_M));
+      };
+      // Hair a little below a hat's edge lies flat under it; what hangs lower hangs as it did.
+      const roomsM = steps.map(([across, up, forward]) => {
+        for (let raisedM = 0; hats.length && raisedM <= HAIR_FLATTENED_M; raisedM += 0.02) {
+          const roomM = roomAlongM([across, up + raisedM, forward]);
+          if (roomM < Infinity) return roomM + raisedM * HAIR_SLOPE;
+          if (up < HAIR_LIES_FLAT_FROM_M) break;
+        }
+        return Infinity;
+      });
+      spotIds.forEach((spotId, index) => {
+        if (distancesM[spotId] > roomsM[spotId]) for (let axisIndex = 0; axisIndex < 3; axisIndex += 1) pointsM[index * 3 + axisIndex] = HAIR_MIDDLE_M[axisIndex] + (steps[spotId][axisIndex] / distancesM[spotId]) * roomsM[spotId];
+      });
+      hairMesh.geometry.setAttribute("position", new THREE.BufferAttribute(pointsM, 3));
+    }
   };
   const addPart = async (partUrl) => {
     if (typeof partUrl !== "string") refuse("bad_part", { message: "addPart takes the address of a part's part.json.", field: "partUrl", fix: "Give the address of the part's statement, like DEFAULT_HAIR_PART_URL." });
@@ -767,6 +860,8 @@ export async function createBody(given = {}) {
     madeGeometries.set(partStatement.name, { pointsM, normals, indexes: geometry.getIndex()?.array ?? Uint32Array.from({ length: pointsM.length / 3 }, (unused, index) => index), pressedBy: "", isMetal: metalShare > 0 });
     pressCloth();
     tuckTrunk();
+    fitHairUnderHats();
+    layStraps();
     showRegions();
     paintUnderTop();
     return part;
@@ -791,6 +886,8 @@ export async function createBody(given = {}) {
     madeGeometries.delete(partName);
     pressCloth();
     tuckTrunk();
+    fitHairUnderHats();
+    layStraps();
     showRegions();
     paintUnderTop();
   };

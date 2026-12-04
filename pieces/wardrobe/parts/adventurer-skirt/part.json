@@ -1,0 +1,13 @@
+{
+  "part_statement_version_number": 1,
+  "name": "adventurer_skirt",
+  "part_kind": "bottom",
+  "standard": "@zaisma/standard",
+  "summary": "The tunic's skirt, split in front.",
+  "model_path": "model.glb",
+  "attach_kind": "skin",
+  "attach_bone_name": null,
+  "shell_name": "outer",
+  "hidden_region_names": [],
+  "color_kind": "own"
+}

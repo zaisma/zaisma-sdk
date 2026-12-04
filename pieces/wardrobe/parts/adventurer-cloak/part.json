@@ -1,0 +1,13 @@
+{
+  "part_statement_version_number": 1,
+  "name": "adventurer_cloak",
+  "part_kind": "accessory",
+  "standard": "@zaisma/standard",
+  "summary": "A green hooded cape.",
+  "model_path": "model.glb",
+  "attach_kind": "skin",
+  "attach_bone_name": null,
+  "shell_name": "armor",
+  "hidden_region_names": [],
+  "color_kind": "own"
+}

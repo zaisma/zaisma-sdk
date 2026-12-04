@@ -1,0 +1,13 @@
+{
+  "part_statement_version_number": 1,
+  "name": "knight_helmet",
+  "part_kind": "hat",
+  "standard": "@zaisma/standard",
+  "summary": "A steel helmet with a raised visor and cheek guards, its face open.",
+  "model_path": "model.glb",
+  "attach_kind": "bone",
+  "attach_bone_name": "head",
+  "shell_name": "armor",
+  "hidden_region_names": [],
+  "color_kind": "own"
+}

@@ -1,0 +1,13 @@
+{
+  "part_statement_version_number": 1,
+  "name": "street_backpack",
+  "part_kind": "accessory",
+  "standard": "@zaisma/standard",
+  "summary": "A mustard canvas backpack with a dark brown base.",
+  "model_path": "model.glb",
+  "attach_kind": "bone",
+  "attach_bone_name": "chest",
+  "shell_name": "armor",
+  "hidden_region_names": [],
+  "color_kind": "own"
+}

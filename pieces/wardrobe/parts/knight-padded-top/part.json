@@ -1,0 +1,20 @@
+{
+  "part_statement_version_number": 1,
+  "name": "knight_padded_top",
+  "part_kind": "top",
+  "standard": "@zaisma/standard",
+  "summary": "A fitted dark padded top, worn under armor.",
+  "model_path": "model.glb",
+  "attach_kind": "skin",
+  "attach_bone_name": null,
+  "shell_name": "clothes",
+  "hidden_region_names": [
+    "chest",
+    "waist",
+    "left_upper_arm",
+    "left_lower_arm",
+    "right_upper_arm",
+    "right_lower_arm"
+  ],
+  "color_kind": "own"
+}

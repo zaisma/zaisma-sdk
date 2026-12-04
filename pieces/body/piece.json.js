@@ -2,7 +2,7 @@
 export default {
   "statement_version_number": 1,
   "name": "@zaisma/body",
-  "piece_version": "3.0.0",
+  "piece_version": "4.0.0",
   "kind": "foundation",
   "standard": "@zaisma/standard",
   "summary": "The default body on the Zaisma skeleton, for three.js: a low-poly fighter with a face laid on, hair and other parts fitted to it, body shapes and every standard animation; with the character standard (regions, shells, landmarks) that parts are made to. Or put your own character on the skeleton and keep the animations.",
@@ -380,6 +380,16 @@ export default {
       "maximum_character_count": null,
       "choices": null,
       "summary": "How much of the slim body shape the body takes, from 0 (none) to 100 (all of it): a narrower trunk, thinner arms and legs."
+    },
+    {
+      "name": "shape_girl_pct",
+      "value_kind": "number",
+      "default_value": 0,
+      "minimum_number": 0,
+      "maximum_number": 100,
+      "maximum_character_count": null,
+      "choices": null,
+      "summary": "How much of the girl body shape the body takes, from 0 (none) to 100 (all of it): the girl's own figure, its shoulders, waist, hips, legs and arms."
     },
     {
       "name": "shape_big_head_pct",

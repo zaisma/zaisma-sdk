@@ -26,7 +26,7 @@ export type RegionName =
   | "left_upper_leg" | "left_lower_leg" | "left_foot" | "right_upper_leg" | "right_lower_leg" | "right_foot";
 /** The layers round the body, nearest first: skin 0 m, under 0.008, clothes 0.02, outer 0.04, armor 0.065. */
 export type ShellName = "skin" | "under" | "clothes" | "outer" | "armor";
-export type ShapeName = "tall" | "small" | "bulky" | "slim" | "big_head";
+export type ShapeName = "tall" | "small" | "bulky" | "slim" | "girl" | "big_head";
 export type LandmarkName =
   | "crown" | "hairline" | "brow" | "eye_line" | "mouth" | "nose" | "chin" | "left_ear" | "right_ear"
   | "neck" | "nape" | "chest" | "waist" | "hips"
@@ -97,8 +97,13 @@ export declare const STANDARD: {
   bind_pose: { about: string; joints_m: Record<BoneName, Point>; rotations: Partial<Record<BoneName, [number, number, number, number]>> };
   shells: { name: ShellName; distance_m: number; summary: string; vertex_reaches_m: number[] }[];
   outline_margins_m: { body: number; head: number };
-  /** Each shape as how much each bone's part is stretched, [x, y, z], 1 as made; a bone left out isn't. */
-  shapes: { name: ShapeName; summary: string; bone_scales: Partial<Record<BoneName, Point>> }[];
+  /**
+   * Each shape as how much each bone's part is stretched (bone_scales, [x, y, z], 1 as made; a bone left out isn't), how
+   * far each bone steps from its place, carrying all that hangs from it (bone_steps_m, in metres, in the body's own
+   * directions) and, for a shape with a figure of its own, each of vertices_m's step before its bones move it
+   * (point_steps_m; null for the others).
+   */
+  shapes: { name: ShapeName; summary: string; bone_scales: Partial<Record<BoneName, Point>>; bone_steps_m: Partial<Record<BoneName, Point>>; point_steps_m: Point[] | null }[];
   landmarks: { name: LandmarkName; kind: "point" | "line" | "ring"; bone_name: BoneName; points_m: Point[]; summary: string }[];
   face_frame: { about: string; bone_name: BoneName; center_x_m: number; top_y_m: number; width_m: number; height_m: number; brow_share: number; eye_share: number; mouth_share: number };
   /** The named faces: each an eyes set with its own mouth. */
@@ -130,6 +135,10 @@ export declare function bindPointsToBody(pointsM: readonly Point[]): Binding[];
 export declare function nearestOnBody(pointM: Point): Binding;
 /** The bones that move each bound point, blended from the skin it's tied to: give them to the part's mesh and it bends with the body. */
 export declare function skinWeightsFor(bindings: readonly Binding[]): PointWeights[];
+/** Points where a mix of body shapes puts them before the bones move them: a shape with a figure of its own (the girl) moves each with the skin nearest it; the others leave it. */
+export declare function pointsOnFigure(pointsM: readonly Point[], shapeShares?: ShapeShares): readonly Point[];
+/** Ties points to the skin once: the call it answers gives each point's step for a shapeFrame's vertexSteps. */
+export declare function figureMover(pointsM: readonly Point[]): (vertexSteps: readonly Point[]) => Point[];
 /**
  * Points under a mix of body shapes, with the body standing as it was made: each follows the bones in its weights,
  * exactly as the body's own skin does. For each of its bones a point is taken into the bone's own space (back from
@@ -155,9 +164,10 @@ export declare function boneScales(shapeShares?: ShapeShares): Point[];
 /**
  * A mix of shapes worked out once, in the skeleton's order: each bone's stretch (scales), each joint's place with the
  * body standing as it was made (joints), and each bone's step from its parent in its parent's own directions (steps;
- * the hips' is their place), which is where a rig puts its bones.
+ * the hips' is their place), which is where a rig puts its bones; vertexSteps is how far each of STANDARD.vertices_m
+ * moves before its bones move it, or null where no shape in the mix has a figure of its own.
  */
-export declare function shapeFrame(shapeShares?: ShapeShares): { scales: Point[]; joints: Point[]; steps: Point[] };
+export declare function shapeFrame(shapeShares?: ShapeShares): { scales: Point[]; vertexSteps: Point[] | null; joints: Point[]; steps: Point[] };
 /**
  * A shell's points, one for each of the body's (so STANDARD.triangles joins them into the shell's surface): the skin
  * pushed out until it lies the shell's distance from the body, further in a hollow, and only halfway across a gap too

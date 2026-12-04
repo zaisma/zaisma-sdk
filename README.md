@@ -9,7 +9,7 @@ Zaisma's developer tools are open source, so your game is never locked in.
 | [`packages/sdk`](packages/sdk) | The browser SDK games load with `<script src="_zaisma/v1.js"></script>`. Its reference is its types, [`zaisma.d.ts`](packages/sdk/zaisma.d.ts). | Comes with every game on Zaisma; nothing to install |
 | [`packages/game-server`](packages/game-server) | Write a game server once; run it in Zaisma's rooms or on your own Node server. | [`@zaisma/game-server`](https://www.npmjs.com/package/@zaisma/game-server) |
 | [`packages/cli`](packages/cli) | The `zaisma` command: check, play locally on a test bench, upload and publish. | [`@zaisma/cli`](https://www.npmjs.com/package/@zaisma/cli) |
-| [`pieces`](pieces) | Shared building blocks a game is made from, and the frame every piece stands on: what a piece states, how it's added and how its settings and hooks are opened ([docs/PIECES.md](docs/PIECES.md)). Anyone publishes pieces. | `npx @zaisma/cli pieces add <name>` |
+| [`pieces`](pieces) | The standards pieces are made to: the frame every piece stands on ([`pieces/piece`](pieces/piece)), the shared skeleton and its animations ([`pieces/skeleton`](pieces/skeleton)) and the character standard parts fit ([`pieces/body`](pieces/body), its standard files only). What a piece states, how it's added and how its settings and hooks are opened: [docs/PIECES.md](docs/PIECES.md). Anyone publishes pieces. | `npx @zaisma/cli pieces add <name>` |
 | [`skills/zaisma`](skills/zaisma), [`plugins/zaisma`](plugins/zaisma) | The Zaisma skill and the Claude Code plugin: teach your AI the whole way from an idea to a published game. | `npx @zaisma/cli skill` |
 | [`docs`](docs) | The [developer API](docs/DEVELOPER-API.md) behind the MCP, the upload command and the dashboard; [naming](docs/NAMING.md); the [cover](docs/COVERS.md) and [background](docs/BACKGROUNDS.md) guides. | |
 
@@ -18,6 +18,8 @@ In Claude Code, `/plugin marketplace add zaisma/zaisma-sdk`, then `/plugin insta
 **Never locked in.** Players arrive with signed player passes that any server can check, and room links can point anywhere: the same game server runs on Zaisma or on yours ([Run your game server yourself](#run-your-game-server-yourself), [Playing off Zaisma](#playing-off-zaisma)).
 
 This repository is a copy of the developer tools from Zaisma's own repository, updated as they change. Found a bug, or a security hole? See [SECURITY.md](SECURITY.md) for holes; for anything else, `zaisma forum post` or [zaisma.com/forum](https://zaisma.com/forum).
+
+**Zaisma's other pieces** (the online core, physics, input, save, lighting, the body, the character, the wardrobe) are on npm under the PolyForm Shield License 1.0.0: any game may use them, sold or free, on Zaisma, on its own server or anywhere else, and their source comes in every copy; only a product that competes with them, or with what Zaisma makes with them, is ruled out. Their source no longer lives here. Every version this repository published before the switch (net up to 2.4.0, physics up to 2.3.0, physics-party 1.0.0, input up to 1.2.0, save 1.0.0, lighting up to 1.1.0, lighting-effects up to 1.0.1, body up to 4.5.0, wardrobe up to 1.1.0, character up to 4.0.0) was MIT licensed and stays so, in this repository's history and on npm.
 
 <!-- The developer guide from Zaisma's README follows, written in by scripts/public-mirror.mjs. -->
 

@@ -15,6 +15,7 @@ import { assetHeadSizes } from "./performance.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
+import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
 
 const API = (process.env.ZAISMA_API || "https://zaisma.com").replace(/\/+$/, "");
 const KEY = process.env.ZAISMA_KEY || "";
@@ -2797,7 +2798,7 @@ async function searchPieces(values, flags) {
   if (!answer.pieces.length) console.log("No pieces match.");
   for (const piece of answer.pieces) {
     const ratingCount = piece.like_count + piece.dislike_count;
-    console.log(`${piece.name} ${piece.piece_version}  ${piece.kind}${piece.standard ? `, standard ${piece.standard}` : ""}, ${piece.is_open_source ? piece.license : "closed source"}${piece.contents_kind ? `, ${piece.contents_kind === "files_only" ? "no code" : "contains code"}` : ""}, ${ratingCount ? `${Math.round((piece.like_count / ratingCount) * 100)}% liked of ${ratingCount}` : "no ratings yet"}`);
+    console.log(`${piece.name} ${piece.piece_version}  ${piece.kind}${piece.standard ? `, standard ${piece.standard}` : ""}, ${isOpenLicense(piece.license) ? piece.license : licenseWords(piece.license).replace("Closed source", "closed source")}${piece.contents_kind ? `, ${piece.contents_kind === "files_only" ? "no code" : "contains code"}` : ""}, ${ratingCount ? `${Math.round((piece.like_count / ratingCount) * 100)}% liked of ${ratingCount}` : "no ratings yet"}`);
     console.log(`    ${piece.summary}`);
     console.log(`    ${piece.get_command}`);
   }

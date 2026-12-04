@@ -1,4 +1,4 @@
-# The only way Zaisma's pieces reach npm: from this repository's main, through npm's trusted publishing with
+# The only way Zaisma's MIT pieces (the standards: the piece frame and the skeleton) reach npm: from this repository's main, through npm's trusted publishing with
 # provenance, never from a laptop. Every folder in pieces/ with a piece.json is a piece, published when its
 # version is new. No token or secret is used anywhere: the only credential is the OIDC token that
 # `id-token: write` gives this job. The code was tested before it reached this repository; this job puts each
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: list
-        run: echo "pieces=$(node -e "const fs = require('fs'); console.log(JSON.stringify(fs.readdirSync('pieces').filter((name) => fs.existsSync('pieces/' + name + '/piece.json') && fs.existsSync('pieces/' + name + '/package.json'))))")" >> "$GITHUB_OUTPUT"
+        run: echo "pieces=$(node -e "const fs = require('fs'); console.log(JSON.stringify(fs.readdirSync('pieces').filter((name) => fs.existsSync('pieces/' + name + '/piece.json') && fs.existsSync('pieces/' + name + '/package.json') && require('./pieces/' + name + '/package.json').license === 'MIT')))")" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish ${{ matrix.piece }}

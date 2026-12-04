@@ -500,6 +500,14 @@ export interface GameServer<S = any> {
    */
   setup?(setupData: unknown): S;
   /**
+   * Build what every room shares outside its state, once in each copy of the game server and before any room runs in
+   * it: maps and navigation from data files, a WebAssembly engine. Keep it in the game server's own variables. When
+   * Cloudflare moves a room to a fresh copy, this runs there while the room still plays in the old one, so players
+   * don't wait for it. It can't be async, and has a start's CPU: stay under about 1 second. Requests and schedules
+   * don't wait for it, so onRequest must not rely on it. On your own server it runs once, before the first room.
+   */
+  prepareCopy?(server: Pick<Server, "readDataFile">): void;
+  /**
    * A request from the player's game outside any room (Zaisma.server.request(request)), like a
    * leaderboard, a shop or a daily reward in a single-player game. Answer what the game gets back:
    * plain JSON, up to 1 MB, within 10 seconds. request is plain JSON from the player's browser, up
@@ -912,6 +920,7 @@ export const GAME_SERVER_OPTIONS = [
   "maximumRoomCountPerPlayer",
   "stateSaveIntervalSec",
   "setup",
+  "prepareCopy",
   "onJoin",
   "canJoin",
   "onChat",
@@ -1590,6 +1599,16 @@ export function newServer(serverParts: Pick<Server, "database" | "secrets" | "ve
   };
 }
 
+/** Game servers whose prepareCopy has run in this process. */
+const preparedGameServers = new WeakSet<object>();
+/** prepareCopy, before a game server's first room here; one that throws is tried again by the next room. */
+function prepareCopyOnce(gameServer: Pick<GameServer, "prepareCopy">, findDataFile: (dataFilePath: string) => ArrayBuffer | null): void {
+  if (typeof gameServer.prepareCopy !== "function" || preparedGameServers.has(gameServer)) return;
+  const prepared: unknown = gameServer.prepareCopy({ readDataFile: (path) => checks.readDataFile(path, findDataFile, "server.readDataFile") });
+  if (isPromise(prepared)) throw new GameServerError("bad_handler_answer", "prepareCopy", "prepareCopy is async, so rooms would start before it's done.", "Do its work without waiting: read data files with server.readDataFile and start WebAssembly with new WebAssembly.Instance.");
+  preparedGameServers.add(gameServer);
+}
+
 /** room.secrets and server.secrets where a game has none. */
 export const NO_SECRETS: Readonly<Record<string, string>> = Object.freeze({});
 /** No data files: room.readDataFile and server.readDataFile find none. */
@@ -2236,6 +2255,7 @@ export class RoomCore<S = any> {
     for (const player of this.players.values()) this.remember(player.id);
     // A room waking up: its players were told their blocks before it slept.
     for (const id of this.players.keys()) this.toldBlocks.set(id, JSON.stringify(this.blockedWith(id)));
+    prepareCopyOnce(server, transport.findDataFile ?? NO_DATA_FILES);
     if (startOptions.state !== undefined) this.state = startOptions.state;
     else {
       if (typeof server.setup !== "function") throw noSetupError();

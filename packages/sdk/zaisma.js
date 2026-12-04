@@ -69,7 +69,7 @@
   var ITEMS_EVENTS = ["purchase", "refund", "sheetOpen", "sheetClose"];
   var VERSIONS_EVENTS = ["update"];
   var PAGE_EVENTS = ["coveredBy"];
-  var BUY_OPTIONS = ["itemCount", "gameAccountId"];
+  var BUY_OPTIONS = ["itemCount", "gameAccountId", "ownedCount"];
   /** The room messages this SDK speaks (zaisma.d.ts: the wire protocol), sent in the hello. */
   var PROTOCOL_VERSION_NUMBER = 1;
   /** Reliable sends kept while the connection isn't open or the player is away: a second or two of a busy game. */
@@ -2910,11 +2910,13 @@
     if (typeof itemCount !== "number" || itemCount % 1 !== 0 || itemCount < 1) return Promise.reject(codedError("bad_item_count", "itemCount is a whole number from 1, and 1 for a permanent item."));
     var gameAccountId = buyOptions.gameAccountId === undefined ? null : buyOptions.gameAccountId;
     if (gameAccountId !== null && (typeof gameAccountId !== "string" || gameAccountId.length > 200)) return Promise.reject(codedError("bad_game_account_id", "gameAccountId is your game's own account ID for the player, text of up to 200 characters, or null."));
+    var ownedCount = buyOptions.ownedCount === undefined ? null : buyOptions.ownedCount;
+    if (ownedCount !== null && (typeof ownedCount !== "number" || ownedCount % 1 !== 0 || ownedCount < 0)) return Promise.reject(codedError("bad_owned_count", "ownedCount is how many of this item the player already has in your game, a whole number from 0, or null."));
     // Only right after the player tapped or pressed a key in the game, so a sheet never opens by itself.
     if (navigator.userActivation && !navigator.userActivation.isActive) return Promise.reject(codedError("needs_player_tap", "The buy sheet opens only right after the player taps or presses a key in the game: call Zaisma.items.buy from that tap's handler."));
     if (!config.game) return Promise.reject(notOnZaisma("Buying goes through Zaisma's buy sheet, so the game needs its Zaisma link name."));
     var requestNumber = ++buyRequestCount;
-    var message = { type: "zaisma:buy", requestNumber: requestNumber, itemName: itemName, itemCount: itemCount, gameAccountId: gameAccountId };
+    var message = { type: "zaisma:buy", requestNumber: requestNumber, itemName: itemName, itemCount: itemCount, gameAccountId: gameAccountId, ownedCount: ownedCount };
     return new Promise(function (resolve, reject) {
       var waiter = { resolve: resolve, reject: reject, isOpen: false, itemName: itemName };
       if (config.site && window.parent !== window) {
@@ -2932,7 +2934,7 @@
       }
       // On the developer's own site: a zaisma.com window, which answers this page if its address is one the developer registered.
       var site = config.site || "https://zaisma.com";
-      var query = "?item_count=" + itemCount + "&request_number=" + requestNumber + (gameAccountId === null ? "" : "&game_account_id=" + encodeURIComponent(gameAccountId));
+      var query = "?item_count=" + itemCount + "&request_number=" + requestNumber + (gameAccountId === null ? "" : "&game_account_id=" + encodeURIComponent(gameAccountId)) + (ownedCount === null ? "" : "&owned_count=" + ownedCount);
       var opened = window.open(site + "/buy/" + encodeURIComponent(config.game) + "/" + encodeURIComponent(itemName) + query, "zaisma-buy", "popup,width=" + BUY_WINDOW_WIDTH_PX + ",height=" + BUY_WINDOW_HEIGHT_PX);
       if (!opened) return reject(codedError("needs_player_tap", "The browser didn't open the buy window: call Zaisma.items.buy from the tap's handler itself."));
       waiter.origin = new URL(site).origin;

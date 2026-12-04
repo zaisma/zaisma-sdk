@@ -1,0 +1,18 @@
+{
+  "part_statement_version_number": 1,
+  "name": "street_jacket",
+  "part_kind": "top",
+  "standard": "@zaisma/standard",
+  "summary": "An open bomber jacket with ribbed cuffs and hem and a pale zip.",
+  "model_path": "model.glb",
+  "attach_kind": "skin",
+  "attach_bone_name": null,
+  "shell_name": "outer",
+  "hidden_region_names": [
+    "left_upper_arm",
+    "left_lower_arm",
+    "right_upper_arm",
+    "right_lower_arm"
+  ],
+  "color_kind": "own"
+}

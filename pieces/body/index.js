@@ -29,6 +29,9 @@ export const DEFAULT_OUTFIT_PART_URLS = ["fighter-vest", "fighter-trousers", "fi
 const DEFAULT_EYE_COLOR = "#2f86d6";
 const DRAWN_IRIS_COLOR = [47, 134, 214];
 const KEPT_FACE_COUNT = 24;
+/** How far up the face picture the mouth sits on the girl's body, whose face is shorter below the eyes, as a share of the picture's height; how many steps it takes there as the body changes. */
+const GIRL_MOUTH_RAISE_SHARE = 0.014;
+const GIRL_MOUTH_STEP_COUNT = 4;
 /** The settings that change the face worn. */
 const FACE_SETTING_NAMES = ["faceName", "eyesKind", "eyesName", "boyEyesName", "girlEyesName", "eyeColor", "mouthName"];
 const BODY_ARGUMENTS = ["settings", "hooks", "hairPartUrl", "outfitPartUrls", "bodyFile", "skeletonFile"];
@@ -356,6 +359,8 @@ const [STRAP_GAP_M, STRAP_REACH_M, STRAP_START_M] = [0.005, 0.032, 0.12];
 const [STRAP_LIFT_M, STRAP_ACROSS_SHARE, STRAP_ROUND_COUNT] = [0.018, 0.25, 3];
 /** How near over the trunk a bottom counts as covering it, and how far the trunk is drawn in there. */
 const [TUCK_REACH_M, TUCK_M] = [0.07, 0.02];
+/** A shirt goes into the trousers when at least this share of where they meet lies inside them: a loose one hangs over them. */
+const TUCKED_SHARE = 0.5;
 
 /** How far from a place, along a way, the first of some triangles is met, up to a reach: else Infinity. */
 function distanceAlongM(from, way, pointsM, indexes, reachM) {
@@ -396,8 +401,19 @@ function joinedSpots(pointsM) {
   return { spots, spotIds };
 }
 
-/** Cloth's points drawn in under the outer parts worn over it, so it tucks into boots and never shows through plates; and its triangles that still show: those well inside (with isHiddenWhole), and those isTucked(regionName) says are tucked away, are left out. outers: [{ pointsM, indexes }], flat. */
-function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
+/** Cloth's points drawn in under the outer parts worn over it, so it tucks into boots and never shows through plates; and its triangles that still show: those well inside (with isHiddenWhole; with isCoveredTucked, all that's inside), and those isTucked(regionName) says are tucked away, are left out. outers: [{ pointsM, indexes }], flat. */
+/** What share of a top, where a bottom covers the same skin, lies inside that bottom. */
+function shareInside(top, bottom) {
+  const [insideCount, meetingCount] = joinedSpots(top.pointsM).spots.reduce(([inside, meeting], pointM) => {
+    const { nearestPointM, distanceM } = nearestOnBody(pointM);
+    if (distanceM <= PRESS_LEAST_M) return [inside, meeting];
+    const bottomM = distanceAlongM(nearestPointM, pointM.map((value, axisIndex) => (value - nearestPointM[axisIndex]) / distanceM), bottom.pointsM, bottom.indexes, TUCK_REACH_M);
+    return bottomM === Infinity ? [inside, meeting] : [inside + (bottomM > distanceM ? 1 : 0), meeting + 1];
+  }, [0, 0]);
+  return meetingCount ? insideCount / meetingCount : 0;
+}
+
+function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked, isCoveredTucked) {
   const { spots, spotIds } = joinedSpots(pointsM);
   const ways = spots.map((pointM) => {
     const { nearestPointM, distanceM, regionName } = nearestOnBody(pointM);
@@ -411,7 +427,8 @@ function pressed(pointsM, indexes, outers, isHiddenWhole, isTucked) {
   });
   const covered = limitsM.map((limitM) => limitM < Infinity);
   const isDeep = [...covered];
-  for (let index = 0; index < indexes.length; index += 3) {
+  // What's tucked into trousers goes right up to their edge: nothing of it is left to show through as they bend.
+  if (!isCoveredTucked) for (let index = 0; index < indexes.length; index += 3) {
     const corners = [0, 1, 2].map((corner) => spotIds[indexes[index + corner]]);
     if (corners.some((spotId) => !covered[spotId])) for (const spotId of corners) isDeep[spotId] = false;
   }
@@ -563,14 +580,15 @@ export async function createBody(given = {}) {
     }
     return piecePictures.get(name);
   };
+  const girlMouthStep = () => Math.round((settings.get("shapeGirlPct") / 100) * GIRL_MOUTH_STEP_COUNT);
   /** The pair the settings ask for: the eyes set of the eyes kind asked for, the mouth and the irises' colour; null for no face. */
   const wornPair = () => {
     if (settings.get("faceName") === "none") return null;
     const eyesKind = settings.get("eyesKind");
     const eyesName = settings.get(eyesKind === "boy" ? "boyEyesName" : eyesKind === "girl" ? "girlEyesName" : "eyesName");
-    return { eyesName, mouthName: settings.get("mouthName"), eyeColor: settings.get("eyeColor").toLowerCase() };
+    return { eyesName, mouthName: settings.get("mouthName"), eyeColor: settings.get("eyeColor").toLowerCase(), girlMouthStep: girlMouthStep() };
   };
-  const pairKey = (pair) => `${pair.eyesName}+${pair.mouthName}+${pair.eyeColor}`;
+  const pairKey = (pair) => `${pair.eyesName}+${pair.mouthName}+${pair.eyeColor}+${pair.girlMouthStep}`;
   /** The irises, drawn in one blue, given another colour; where the blue runs into a line or the white, its share of it. */
   const tintIrises = (canvasContext, width, height, eyeColor) => {
     const tint = [0, 1, 2].map((channel) => Number.parseInt(eyeColor.slice(1 + channel * 2, 3 + channel * 2), 16) - DRAWN_IRIS_COLOR[channel]);
@@ -599,7 +617,8 @@ export async function createBody(given = {}) {
         canvasContext.drawImage(eyes, 0, 0);
         if (pair.eyeColor !== DEFAULT_EYE_COLOR) tintIrises(canvasContext, eyes.width, eyes.height, pair.eyeColor);
         const mouthDropShare = STANDARD.eyes.find((piece) => piece.name === pair.eyesName).mouth_drop_share;
-        canvasContext.drawImage(mouth, 0, mouthDropShare * eyes.height, eyes.width, eyes.height);
+        const mouthRaiseShare = GIRL_MOUTH_RAISE_SHARE * (pair.girlMouthStep / GIRL_MOUTH_STEP_COUNT);
+        canvasContext.drawImage(mouth, 0, (mouthDropShare - mouthRaiseShare) * eyes.height, eyes.width, eyes.height);
         // A colour slid through leaves no pile of pictures behind: only a few are kept.
         if (faceTextures.size >= KEPT_FACE_COUNT) {
           const [oldestKey, oldest] = faceTextures.entries().next().value;
@@ -691,18 +710,21 @@ export async function createBody(given = {}) {
   // Each part's points as made, kept to press cloth under what's worn over it.
   const madeGeometries = new Map();
   const shellRank = ({ shell_name: shellName }) => STANDARD.shells.findIndex((shell) => shell.name === shellName);
+  /** Whether a top worn with a bottom of its own shell is close enough to the skin to go inside it. */
+  const isTuckedInto = (top, bottom) => top.part_kind === "top" && bottom.part_kind === "bottom" && shellRank(top) === shellRank(bottom) && shareInside(madeGeometries.get(top.name), madeGeometries.get(bottom.name)) >= TUCKED_SHARE;
   const pressCloth = () => {
     for (const { statement: inner, mesh: innerMesh } of parts.values()) {
       if (!PRESSED_KINDS.includes(inner.part_kind) || inner.attach_kind !== "skin") continue;
       const made = madeGeometries.get(inner.name);
-      const outers = [...parts.values()].filter(({ statement: outer }) => outer.attach_kind === "skin" && outer.color_kind !== "hair" && shellRank(outer) > shellRank(inner)).map(({ statement: outer }) => outer);
+      const tuckedInto = [...parts.values()].map(({ statement: outer }) => outer).filter((outer) => outer.attach_kind === "skin" && isTuckedInto(inner, outer));
+      const outers = [...parts.values()].filter(({ statement: outer }) => outer.attach_kind === "skin" && outer.color_kind !== "hair" && (shellRank(outer) > shellRank(inner) || tuckedInto.includes(outer))).map(({ statement: outer }) => outer);
       const isBottomWorn = [...parts.values()].some(({ statement }) => statement.part_kind === "bottom");
       // A shirt under an armored chest is tucked in.
       const isShirtTucked = inner.part_kind === "top" && isBottomWorn && outers.some((outer) => outer.part_kind === "top" && outer.shell_name === "armor");
       const pressedBy = `${outers.map((outer) => outer.name).join()}${isShirtTucked ? " tucked" : ""}`;
       if (pressedBy === made.pressedBy) continue;
       made.pressedBy = pressedBy;
-      const laid = outers.length ? pressed(made.pointsM, made.indexes, outers.map((outer) => ({ ...madeGeometries.get(outer.name), shellStepCount: shellRank(outer) - shellRank(inner) })), inner.part_kind === "top", (regionName) => isShirtTucked && regionName === "hips") : { pointsM: Float32Array.from(made.pointsM), shownIndexes: made.indexes };
+      const laid = outers.length ? pressed(made.pointsM, made.indexes, outers.map((outer) => ({ ...madeGeometries.get(outer.name), shellStepCount: tuckedInto.includes(outer) ? 2 : shellRank(outer) - shellRank(inner) })), inner.part_kind === "top", (regionName) => isShirtTucked && regionName === "hips", tuckedInto.length > 0) : { pointsM: Float32Array.from(made.pointsM), shownIndexes: made.indexes };
       innerMesh.geometry.userData.allIndexes = made.indexes;
       innerMesh.geometry.setIndex(Array.from(laid.shownIndexes));
       innerMesh.geometry.setAttribute("position", new THREE.BufferAttribute(laid.pointsM, 3));
@@ -917,7 +939,10 @@ export async function createBody(given = {}) {
     else if (name === "facePopPct") setFacePop();
     else if (name === "shadowsEnabled") {
       for (const skinned of skinnedMeshes) if (skinned !== faceMesh) skinned.castShadow = settings.get("shadowsEnabled");
-    } else if (name.startsWith("shape")) applyShapes();
+    } else if (name.startsWith("shape")) {
+      applyShapes();
+      if (name === "shapeGirlPct") showFace();
+    }
   });
 
   const body = {

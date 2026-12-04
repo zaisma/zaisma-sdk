@@ -1,0 +1,13 @@
+{
+  "part_statement_version_number": 1,
+  "name": "street_cap",
+  "part_kind": "hat",
+  "standard": "@zaisma/standard",
+  "summary": "A purple baseball cap with an off-white brim.",
+  "model_path": "model.glb",
+  "attach_kind": "bone",
+  "attach_bone_name": "head",
+  "shell_name": "outer",
+  "hidden_region_names": [],
+  "color_kind": "own"
+}

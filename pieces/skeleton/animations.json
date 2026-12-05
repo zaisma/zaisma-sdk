@@ -1,6 +1,6 @@
 {
   "standard": "@zaisma/skeleton",
-  "piece_version": "1.4.0",
+  "piece_version": "1.5.0",
   "about": "Each animation plays in place; a game moves the character itself, at speed_m_per_sec for the feet not to slide. A looping animation ends where it starts; the others hold their last pose.",
   "animations": [
     {

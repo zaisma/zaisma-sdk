@@ -2974,6 +2974,45 @@
   var links = { open: openLink };
 
   /*
+   * Demos (zaisma.d.ts: Zaisma.demo.end). A demo of a game sold elsewhere tells Zaisma its demo is over, and the page around it shows
+   * Zaisma's own end-of-demo card: the full game's button, Play again (which restarts the game) and Favorite. Off Zaisma there's no
+   * card, so the game draws its own end screen, with Zaisma.links.open for the full game.
+   */
+  var DEMO_ERROR_CODES = ["not_a_demo", "request_failed"];
+  var demoRequestCount = 0;
+  var demoWaiters = {};
+
+  window.addEventListener("message", function (event) {
+    if (!config.site || event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:demo-end") return;
+    var waiter = demoWaiters[event.data.requestNumber];
+    if (!waiter) return;
+    if (event.data.status === "showing") { waiter.isShown = true; return; }
+    delete demoWaiters[event.data.requestNumber];
+    clearTimeout(waiter.timer);
+    if (event.data.status === "closed") return waiter.resolve("closed");
+    var code = DEMO_ERROR_CODES.indexOf(event.data.code) === -1 ? "request_failed" : event.data.code;
+    waiter.reject(codedError(code, typeof event.data.message === "string" ? event.data.message : "Zaisma didn't answer, so check the connection and try again."));
+  });
+
+  /** The demo is over: Zaisma's end-of-demo card, resolving "closed" when the player closes it (zaisma.d.ts: Zaisma.demo.end). */
+  function endDemo() {
+    if (!config.site || window.parent === window) return Promise.reject(notOnZaisma("Zaisma's end-of-demo card shows when the game is played on its zaisma.com page; on your own site, draw your own end screen and open the full game with Zaisma.links.open."));
+    return new Promise(function (resolve, reject) {
+      var requestNumber = ++demoRequestCount;
+      var waiter = { resolve: resolve, reject: reject, isShown: false };
+      waiter.timer = setTimeout(function () {
+        if (waiter.isShown) return;
+        delete demoWaiters[requestNumber];
+        reject(notOnZaisma("No Zaisma page answered: the end-of-demo card shows when the game is played on its zaisma.com page."));
+      }, 3000);
+      demoWaiters[requestNumber] = waiter;
+      window.parent.postMessage({ type: "zaisma:demo-end", requestNumber: requestNumber }, config.site);
+    });
+  }
+
+  var demo = { end: endDemo };
+
+  /*
    * Items (zaisma.d.ts: Zaisma.items): what the player owns comes from their pass (owned_item_names), so it
    * needs no call of its own and matches what the game's server sees; what's for sale comes from Zaisma rooms,
    * priced in the player's currency by their country.
@@ -3973,7 +4012,7 @@
   };
 
   var friends = { list: listFriends, setRoom: setOwnRoom, sendRequest: sendFriendRequest };
-  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, items: items, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
+  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, items: items, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
 
   /**
    * Locked once loaded: window.Zaisma, every namespace and every call under it can't be replaced, redefined,

@@ -396,6 +396,37 @@ declare namespace Zaisma {
   }
 
   /**
+   * For a demo of a game sold elsewhere (update_game full_game_link_name, or a paid game here that names it as its demo): tell
+   * Zaisma when the demo is over ({@link Demo.end}).
+   */
+  const demo: Demo;
+
+  /** A demo's end ({@link demo}). */
+  interface Demo {
+    /**
+     * The demo is over: Zaisma shows its own end-of-demo card over the game, the same in every demo. It says the demo's over and offers
+     * the full game's button ("Wishlist on Steam", "Full game on itch.io"), Play again and Favorite. Play again starts the game again
+     * from the beginning, so the promise never settles then. Resolves with "closed" when the player closes the card and stays, so the
+     * game can show what it likes behind it. Zaisma counts presses on the full game's button for you (get_stats).
+     *
+     * Not on Zaisma (your own site, or the game's own server's page) there's no card: draw your own end screen and open the full game
+     * with Zaisma.links.open, with ownSiteUrl.
+     *
+     * Fails with error.code: not_a_demo (the game has no full game named), not_on_zaisma and request_failed.
+     *
+     * @example
+     * async function onDemoFinished() {
+     *   try {
+     *     await Zaisma.demo.end();
+     *   } catch (error) {
+     *     if (error.code === "not_on_zaisma") showOwnEndScreen();
+     *   }
+     * }
+     */
+    end(): Promise<"closed">;
+  }
+
+  /**
    * The game's items: what the player owns (from their player pass, so it matches what the game's server
    * sees) and what the game sells, priced in the player's currency. Developers set items with set_item;
    * buying comes with Zaisma's buy sheet.

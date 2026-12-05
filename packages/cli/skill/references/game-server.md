@@ -589,6 +589,7 @@ A room answers a refusal with `{ type: "error", code, message }`, then closes th
 | `voice_ticket_required` | `room.voice.join` in a room on your own server without a ticket from that server. |
 | `voice_ticket_refused` | A voice ticket for another player, channel or game, expired, or signed with another secret. |
 | `bad_voice_call` | The SDK's own: `room.voice.setSpeakerVolume` or `room.voice.setSpeakerPan` with a player ID, volume or position that isn't one. |
+| `bad_typing` | The SDK's own: `room.setTyping` with something other than `true` or `false`. |
 | `bad_region` | The SDK's own: a `region` that isn't a continent code (`"AF"`, `"AN"`, `"AS"`, `"EU"`, `"NA"`, `"OC"` or `"SA"`). |
 | `bad_idle_timeout` | The SDK's own: an `idleTimeoutSec` that isn't from 30 to 86400. |
 | `bad_transport` | The SDK's own: a `transport` that isn't `"websocket"` or `"webtransport"`. |

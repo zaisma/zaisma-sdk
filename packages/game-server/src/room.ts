@@ -1254,6 +1254,8 @@ export interface RoomSettings {
  * sentAt}; the sender gets {type: "chat_sent", chatNumber, sentAt}, {type: "chat_stopped", chatNumber,
  * reason, message}, or an error with its chatNumber (chat_not_allowed, chat_empty, chat_too_long,
  * chat_too_fast). chat_sent never says who read it. welcome says canChat: whether this player can chat at all.
+ * Typing (room.setTyping): a client sends {type: "typing", isTyping, toPlayerIds?}, and each player their chat
+ * could reach gets {type: "typing", fromPlayerId, isTyping}. No text rides on it, and a guest's is chat_not_allowed.
  *
  * The fast lane (WebTransport, own servers only: joinRoom({ transport: "webtransport" })): the client opens
  * a session at https://<server>/v1/rooms/<game>/<code>, the server checks its Origin as for the WebSocket,
@@ -1306,6 +1308,8 @@ export type ServerMessage =
   | { type: "chat"; fromPlayerId: string; text: string; hasSwearing: boolean; hasSlur: boolean; sentAt: string }
   | { type: "chat_sent"; chatNumber: number; sentAt: string }
   | { type: "chat_stopped"; chatNumber: number; reason: string; message: string }
+  // A player started or stopped typing a chat message: sent only to the players their chat could reach, and never any text.
+  | { type: "typing"; fromPlayerId: string; isTyping: boolean }
   // versionId: with other_version, the version the room runs, which the game reloads at. chatNumber: the chat message it refuses.
   | { type: "error"; code: RoomErrorCode; message: string; versionId?: string; chatNumber?: number }
   | { type: "ended"; message: string; endReason: EndReason };
@@ -1329,6 +1333,7 @@ export type ClientMessage =
     }
   | { type: "message"; data: unknown }
   | { type: "chat"; chatNumber: number; text: string; toPlayerIds?: string[] }
+  | { type: "typing"; isTyping: boolean; toPlayerIds?: string[] }
   | { type: "zaisma:purchase"; purchaseId: string; receipt?: string }
   | { type: "room"; room: Partial<RoomSettings> }
   | { type: "kick"; playerId: string; keepOut?: boolean }
@@ -1821,6 +1826,7 @@ export const ROOM_FRAME: Readonly<Record<string, unknown>> = {
     frameOf("friend_request"),
     frameOf("chat", { fromPlayerId: wireText, text: wireText, hasSwearing: wireYesOrNo, hasSlur: wireYesOrNo, sentAt: wireText }),
     frameOf("chat_sent", { chatNumber: wireNumber, sentAt: wireText }),
+    frameOf("typing", { fromPlayerId: wireText, isTyping: wireYesOrNo }),
     // Voice, from Zaisma's rooms (apps/rooms/src/voice.ts): joined, offer, tracks or error.
     frameOf("voice", { action: wireText }, { answerSdp: wireNullable("string"), offerSdp: wireText, tracks: { type: "array", items: looseObject }, code: wireText }),
     frameOf("chat_stopped", { chatNumber: wireNumber, reason: wireText, message: wireText }),
@@ -1908,6 +1914,8 @@ export const ROOM_MESSAGE_DOORS = {
     limit: { whyNoLimit: "room_token_bucket" },
   },
   chat: roomMessage("room_player", { chatNumber: realNumber(0, Number.MAX_SAFE_INTEGER), text: textUpTo(ROOM_LIMITS.maximumGameMessageSizeBytes), toPlayerIds: listOf(PLAYER_ID_SHAPE, 200) }, ["text"]),
+  // Typing (room.setTyping): whether the player is typing a chat message, told to the players their chat could reach; no text rides on it.
+  typing: roomMessage("room_player", { isTyping: yesOrNo, toPlayerIds: listOf(PLAYER_ID_SHAPE, 200) }, ["isTyping"]),
   block: roomMessage("room_player", { playerId: PLAYER_ID_SHAPE }, ["playerId"]),
   // Voice (room.voice): the host's to take before receive, like chat, in Zaisma's rooms (apps/rooms/src/voice.ts). A session's
   // descriptions grow with each voice pulled, so its door takes more than a game's message.
@@ -2624,6 +2632,21 @@ export class RoomCore<S = any> {
     if (receivers.length) this.sendEach(receivers, JSON.stringify({ type: "chat", fromPlayerId: senderPlayerId, text: chat.text, hasSwearing: chat.hasSwearing, hasSlur: chat.hasSlur, sentAt } satisfies ServerMessage), CHAT_MESSAGE_TYPE);
     this.sendText(senderPlayerId, JSON.stringify({ type: "chat_sent", chatNumber, sentAt } satisfies ServerMessage));
     return true;
+  }
+
+  /**
+   * A player started or stopped typing a chat message (room.setTyping): the players their chat could reach right now
+   * hear so (chatReceivers: choices, groups and blocks, or those of toPlayerIds among them), and nobody else. It carries
+   * no text, so the filter has nothing to read, and the game server isn't asked: a room that narrows chat in onChat
+   * narrows typing with toPlayerIds in its game. Counted against the room's message limit like any message.
+   */
+  private typingTold(playerId: string, message: Record<string, unknown>): RoomErrorCode | null {
+    if (typeof message.isTyping !== "boolean") return "bad_message";
+    if (!this.canChat(playerId)) return "chat_not_allowed";
+    const toPlayerIds = Array.isArray(message.toPlayerIds) ? (message.toPlayerIds as string[]) : undefined;
+    const receivers = this.chatReceivers(playerId, toPlayerIds).filter((id) => id !== playerId);
+    if (receivers.length) this.sendEach(receivers, JSON.stringify({ type: "typing", fromPlayerId: playerId, isTyping: message.isTyping } satisfies ServerMessage), CHAT_MESSAGE_TYPE);
+    return null;
   }
 
   /** Tell the sender their chat message was stopped: reason is the filter's, or stopped_by_game; message is what they see. */
@@ -3345,6 +3368,8 @@ export class RoomCore<S = any> {
       case "chat":
         // The room's host takes chat before it gets here (readChatMessage); a host that doesn't, doesn't take chat.
         return "chat_not_here";
+      case "typing":
+        return this.typingTold(playerId, message);
       case "voice":
         // Zaisma's rooms take voice before it gets here (readVoiceMessage); elsewhere there's no voice in the room itself.
         return "voice_not_here";

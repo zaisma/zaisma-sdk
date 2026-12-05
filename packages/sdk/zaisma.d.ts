@@ -1412,8 +1412,9 @@ declare namespace Zaisma {
      * toward muting someone. Resolves once they send it; rejects with error.code "report_not_sent" when they
      * close it without sending. Off Zaisma (a game's own site) the last chat lines (up to 20) they sent this
      * player, or this player sent them, go with it; nothing else about the reporting player is sent.
+     * On Zaisma the reason can be left out: the sheet asks the player. Off Zaisma a report needs one (bad_report).
      */
-    report(playerId: string, reason: ReportReason, details?: string): Promise<ReportAnswer>;
+    report(playerId: string, reason?: ReportReason, details?: string): Promise<ReportAnswer>;
     /**
      * Send a chat message: through the room to the players in it (or chatOptions.toPlayerIds of them) who
      * may chat with this player, on Zaisma's rooms or your own server's runner. It reaches only players in
@@ -1433,6 +1434,23 @@ declare namespace Zaisma {
      * room.chat(input.value).then(({ sentAt }) => addLine(room.me.name, input.value), (error) => showError(error.message));
      */
     chat(text: string, chatOptions?: ChatOptions): Promise<ChatSent>;
+    /**
+     * Say whether this player is typing a chat message, for the others' "Emma is typing…": the room tells the
+     * players their chat could reach right now (their settings, groups and blocks, or typingOptions.toPlayerIds of
+     * them, as {@link Room.chat} takes), and nobody else. No text goes with it. Call it with true on every key
+     * and false when the box empties or closes: it's sent once, then again every 3 seconds while it stays true,
+     * and it ends for the others by itself when the message arrives or 6 seconds pass without another word. For
+     * a player who can't chat ({@link Room.canChat}) it does nothing. Throws error.code "bad_typing" for
+     * anything but true or false, "bad_player_id" for toPlayerIds that isn't a list of player IDs, and
+     * "unknown_option". A room on a game server older than @zaisma/game-server 2.5 ignores it.
+     *
+     * @example
+     * input.oninput = () => room.setTyping(input.value !== "");
+     * room.on("typing", () => { typingLine.textContent = namesOf(room.typingPlayerIds).join(", ") + " typing…"; });
+     */
+    setTyping(isTyping: boolean, typingOptions?: TypingOptions): void;
+    /** The players typing a chat message this player could read, now (the "typing" event says when it changes). Never this player. */
+    readonly typingPlayerIds: readonly string[];
 
     /**
      * Listen for an event. Listening is optional: without "move" and "back" listeners, the SDK follows
@@ -1568,8 +1586,28 @@ declare namespace Zaisma {
     chat?: (chatMessage: ChatMessage) => void;
     /** A voice started or stopped speaking, this player's own included, from its level on this device ({@link Room.voice}). */
     speaking?: (speaking: Speaking) => void;
-    /** The voices this player hears changed: who's in {@link RoomVoice.speakerPlayerIds} now. */
-    voiceSpeakers?: (voiceSpeakers: { playerIds: string[] }) => void;
+    /**
+     * The voices this player hears changed, or one of them muted or unmuted their own microphone: who's in
+     * {@link RoomVoice.speakerPlayerIds} and {@link RoomVoice.microphoneMutedPlayerIds} now.
+     */
+    voiceSpeakers?: (voiceSpeakers: { playerIds: string[]; microphoneMutedPlayerIds: string[] }) => void;
+    /**
+     * A player started or stopped typing a chat message this player could read ({@link Room.setTyping}).
+     * Never a muted or blocked player's, and never this player's own.
+     */
+    typing?: (typing: Typing) => void;
+  }
+
+  /** The "typing" event's answer. */
+  interface Typing {
+    playerId: string;
+    isTyping: boolean;
+  }
+
+  /** What {@link Room.setTyping} takes. */
+  interface TypingOptions {
+    /** Tell only these players in the room, as the message itself will go ({@link ChatOptions.toPlayerIds}). */
+    toPlayerIds?: string[];
   }
 
   /** The "speaking" event's answer. */
@@ -1610,8 +1648,27 @@ declare namespace Zaisma {
     leave(): void;
     /** On your own server: new rules for this player (a team switch, a range), as a new ticket from your server for the same channel. */
     updateTicket(ticket: string): void;
-    /** Mute or unmute this player's microphone, for push-to-talk or a mute button. Muted, it sends almost nothing. */
+    /**
+     * Mute or unmute this player's microphone, for push-to-talk or a mute button. Muted, it sends almost nothing, and the
+     * players who hear this one are told ({@link RoomVoice.microphoneMutedPlayerIds}), so their games can cross the speaker out.
+     */
     setMicrophoneMuted(isMuted: boolean): void;
+    /** Whether this player's own microphone is muted ({@link RoomVoice.setMicrophoneMuted}, or joined with isMuted). */
+    readonly isMicrophoneMuted: boolean;
+    /** Whether this player is in voice with a microphone: false before joining, and for a player who joined to listen. */
+    readonly hasMicrophone: boolean;
+    /**
+     * How loud a voice is on this device right now, 0 to 100 (about -60 dB to 0 dB), measured ten times a second: any
+     * voice in {@link RoomVoice.speakerPlayerIds}, or this player's own microphone (0 while it's muted). 0 for a voice
+     * that isn't heard. For a speaker icon whose waves follow the voice: ease toward it each frame.
+     *
+     * @example
+     * function draw() {
+     *   for (const playerId of room.voice.speakerPlayerIds) setWaves(playerId, room.voice.levelPctOf(playerId));
+     *   requestAnimationFrame(draw);
+     * }
+     */
+    levelPctOf(playerId: string): number;
     /** A voice's volume here, 0 to 100 (100 unless you set it), for proximity voice or a volume slider. At 0 it isn't sent at all. */
     setSpeakerVolume(playerId: string, volumePct: number): void;
     /** Where a voice sits left to right, -100 (left) to 100 (right), 0 unless you set it. */
@@ -1629,8 +1686,10 @@ declare namespace Zaisma {
      * context's destination, and your game's own sound too, made in this context, while players talk on speakers.
      */
     readonly outputNode: AudioNode | null;
-    /** The players whose voices reach this player now (the "voiceSpeakers" event says when it changes). */
+    /** The players whose voices reach this player now (the "voiceSpeakers" event says when it changes). A player with no microphone is never one. */
     readonly speakerPlayerIds: readonly string[];
+    /** Those of {@link RoomVoice.speakerPlayerIds} who muted their own microphone (the "voiceSpeakers" event says when it changes). */
+    readonly microphoneMutedPlayerIds: readonly string[];
     readonly isJoined: boolean;
     /** Whether this player can talk, as {@link Room.canTalk}. */
     readonly canTalk: boolean;
@@ -2047,6 +2106,7 @@ declare namespace Zaisma {
    * - bad_delay: {@link Room.smoothedState}'s delayMs isn't from 0 to 1000.
    * - bad_region: a region that isn't a continent code ({@link Region}).
    * - bad_voice_call: room.voice.setSpeakerVolume or setSpeakerPan was given a player ID, volume or position that isn't one.
+   * - bad_typing: {@link Room.setTyping} was given something other than true or false.
    * - bad_idle_timeout: an idleTimeoutSec that isn't from 30 to 86400.
    * - bad_transport: a transport that isn't "websocket" or "webtransport".
    * - request_failed: Zaisma didn't answer (no connection, or a problem on Zaisma's side); try again.
@@ -2100,6 +2160,7 @@ declare namespace Zaisma {
     | "bad_delay"
     | "bad_region"
     | "bad_voice_call"
+    | "bad_typing"
     | "bad_idle_timeout"
     | "bad_transport"
     | "bad_server_url"

@@ -37,7 +37,7 @@
   /** A fast lane that isn't up in this long gives way to the WebSocket, for the rest of the room's life. */
   var FAST_LANE_CONNECT_TIMEOUT_MS = 3000;
   var ROOM_INFO_FIELDS = ["name", "labels"];
-  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "chat", "roomMessage", "speaking", "voiceSpeakers"];
+  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
   /** Voice (room.voice): what the SDK sends (Opus mono, packets this long), when a voice counts as speaking, and the report clip. Zaisma's VOICE_LIMITS has the same. */
   var VOICE_JOIN_OPTIONS = ["isMuted", "isListeningOnly", "ticket"];
   var VOICE_BITRATE_BITS_PER_SEC = 24000;
@@ -64,6 +64,9 @@
   /** Chat (room.chat): the longest message, the lines a room keeps in memory for reports, and how many of them a report carries. */
   var MAXIMUM_CHAT_CHARACTER_COUNT = 2000;
   var KEPT_CHAT_LINE_COUNT = 50;
+  /** Typing (room.setTyping): said again at most this often while the player types, and over for the others this long after the last word of it. */
+  var TYPING_SEND_INTERVAL_MS = 3000;
+  var TYPING_HOLD_DURATION_MS = 6000;
   var REPORTED_CHAT_LINE_COUNT = 20;
   var SAVES_EVENTS = ["conflict", "developerChange"];
   var ITEMS_EVENTS = ["purchase", "refund", "sheetOpen", "sheetClose"];
@@ -656,6 +659,11 @@
     this._chatNumber = 0;
     this._chats = new Map();
     this._chatLines = [];
+    // Typing (room.setTyping): who's typing now, each with the timer that ends it, and what this player last said of their own.
+    this.typingPlayerIds = [];
+    this._typingTimers = new Map();
+    this._isTypingSaid = false;
+    this._typingSaidAtMs = 0;
     // Voice (room.voice): whether this player can talk (from welcome), and the room's voice.
     this.canTalk = false;
     this.voice = new RoomVoice(this);
@@ -961,6 +969,7 @@
         room.players = playersOf(message.players);
         room.hostPlayerId = message.hostPlayerId || null;
         room._sayBlocks();
+        room.typingPlayerIds.filter(function (playerId) { return !room.players.some(function (each) { return each.id === playerId; }); }).forEach(function (playerId) { room._setTypingOf(playerId, false); });
         room._emit("players", room.players);
         room._tellPage();
       } else if (message.type === "blocks") {
@@ -973,6 +982,9 @@
         room._emit("message", message.data, typeof message.fromPlayerId === "string" ? message.fromPlayerId : null);
       } else if (message.type === "chat" || message.type === "chat_sent" || message.type === "chat_stopped" || (message.type === "error" && typeof message.chatNumber === "number")) {
         room._chatAnswer(message);
+      } else if (message.type === "typing") {
+        // Muted and blocked players' typing never reaches the game, as their chat doesn't.
+        if (typeof message.fromPlayerId === "string" && typeof message.isTyping === "boolean" && !(message.isTyping && room.isMuted(message.fromPlayerId))) room._setTypingOf(message.fromPlayerId, message.isTyping);
       } else if (message.type === "voice") {
         room.voice._answer(message);
       } else if (message.type === "state") {
@@ -1662,6 +1674,7 @@
     var hidden = new Set(Array.from(this._muted || []).concat(Array.from(blockedSet()), Array.from(lastingBlocked), Array.from(this._blocks || [])));
     var mutedPlayerIds = Array.from(hidden).filter(function (playerId) { return !room.me || playerId !== room.me.id; });
     this.voice._mutedChanged(mutedPlayerIds);
+    mutedPlayerIds.forEach(function (playerId) { room._setTypingOf(playerId, false); });
     this._emit("muted", mutedPlayerIds);
     this._tellPage();
   };
@@ -1851,6 +1864,8 @@
     }
     if (this._done) return Promise.reject(codedError("connection_closed", "This room is closed."));
     var room = this;
+    // The message ends the typing for whoever reads it, so the next key says it again.
+    this._isTypingSaid = false;
     var chatNumber = ++this._chatNumber;
     var payload = { type: "chat", chatNumber: chatNumber, text: text };
     if (toPlayerIds) payload.toPlayerIds = toPlayerIds.slice();
@@ -1873,6 +1888,7 @@
       if (this.isMuted(message.fromPlayerId)) return;
       var chat = { fromPlayerId: message.fromPlayerId, text: message.text, hasSwearing: message.hasSwearing === true, hasSlur: message.hasSlur === true, sentAt: typeof message.sentAt === "string" ? message.sentAt : new Date().toISOString() };
       this._keepChatLine({ fromPlayerId: chat.fromPlayerId, text: chat.text, sentAt: chat.sentAt, toPlayerIds: null });
+      this._setTypingOf(chat.fromPlayerId, false);
       this._emit("chat", chat);
       return;
     }
@@ -1889,6 +1905,44 @@
     } else {
       waiting.reject(codedError(message.code, message.message));
     }
+  };
+  /**
+   * Say whether this player is typing a chat message (zaisma.d.ts: room.setTyping): the room tells the players their
+   * chat could reach, with no text. Call it on every key; it's sent once, then again every few seconds while it stays true.
+   */
+  Room.prototype.setTyping = function (isTyping, typingOptions) {
+    var refused = unknownOption(typingOptions, ["toPlayerIds"], "room.setTyping");
+    if (refused) throw refused;
+    var toPlayerIds = typingOptions && typingOptions.toPlayerIds;
+    if (typeof isTyping !== "boolean") throw codedError("bad_typing", "room.setTyping takes true or false.");
+    if (toPlayerIds !== undefined && !(Array.isArray(toPlayerIds) && toPlayerIds.every(function (id) { return typeof id === "string"; }))) throw codedError("bad_player_id", "typingOptions.toPlayerIds takes a list of player IDs from room.players.");
+    // A player who can't chat types nothing anyone would read.
+    if (!this.canChat || this._done) return;
+    var nowMs = Date.now();
+    if (isTyping ? this._isTypingSaid && nowMs - this._typingSaidAtMs < TYPING_SEND_INTERVAL_MS : !this._isTypingSaid) return;
+    this._isTypingSaid = isTyping;
+    this._typingSaidAtMs = nowMs;
+    var payload = { type: "typing", isTyping: isTyping };
+    if (toPlayerIds) payload.toPlayerIds = toPlayerIds.slice();
+    this._say(payload);
+  };
+  /** A player started or stopped typing: the "typing" event when it changed, and an end by itself when no more word of it comes. */
+  Room.prototype._setTypingOf = function (playerId, isTyping) {
+    var room = this;
+    var timer = this._typingTimers.get(playerId);
+    if (timer) clearTimeout(timer);
+    if (isTyping) this._typingTimers.set(playerId, setTimeout(function () { room._setTypingOf(playerId, false); }, TYPING_HOLD_DURATION_MS));
+    else this._typingTimers.delete(playerId);
+    if ((this.typingPlayerIds.indexOf(playerId) !== -1) === isTyping) return;
+    this.typingPlayerIds = Array.from(this._typingTimers.keys());
+    this._emit("typing", { playerId: playerId, isTyping: isTyping });
+  };
+  /** Nobody types in a room this player left. */
+  Room.prototype._clearTyping = function () {
+    this._typingTimers.forEach(function (timer) { clearTimeout(timer); });
+    this._typingTimers.clear();
+    this.typingPlayerIds = [];
+    this._isTypingSaid = false;
   };
   /** Chat messages still waiting when the room closes don't go. */
   Room.prototype._failChats = function () {
@@ -1907,6 +1961,7 @@
     this._room = room;
     this.isJoined = false;
     this.speakerPlayerIds = [];
+    this.microphoneMutedPlayerIds = [];
     this.audioContext = null;
     this.outputNode = null;
     this._outputElement = null;
@@ -1924,6 +1979,8 @@
     this._ownLevel = { isSpeaking: false, levelPct: 0, sentAtMs: 0 };
     this._clip = null;
   }
+  Object.defineProperty(RoomVoice.prototype, "isMicrophoneMuted", { get: function () { return this._isMicrophoneMuted; } });
+  Object.defineProperty(RoomVoice.prototype, "hasMicrophone", { get: function () { return this.isJoined && this._microphone !== null; } });
   Object.defineProperty(RoomVoice.prototype, "canTalk", { get: function () { return this._channel ? this._channelCanTalk === true : this._room.canTalk === true; } });
   /** Joined without a microphone: a guest, a player who can't talk, one who chose to listen, or one who said no to the microphone. */
   Object.defineProperty(RoomVoice.prototype, "isListeningOnly", { get: function () { return this.isJoined && !this._microphone; } });
@@ -2106,6 +2163,8 @@
     if (message.action === "joined") {
       var done = function () {
         voice.isJoined = true;
+        // Joined muted: the others' games show it from the start.
+        if (voice._microphone && voice._isMicrophoneMuted) voice._sendVoice({ action: "microphone", isMuted: true });
         var waiter = voice._joinWaiter;
         voice._joinWaiter = null;
         if (waiter) waiter.resolve();
@@ -2118,7 +2177,9 @@
         .then(function (answer) { return pc.setLocalDescription(answer).then(function () { voice._sendVoice({ action: "answer", answerSdp: answer.sdp }); }); })
         .catch(function () { voice._rejoin(); });
     } else if (message.action === "tracks" && Array.isArray(message.tracks)) {
-      this._playerIdByMid = new Map(message.tracks.filter(function (track) { return track && typeof track.mid === "string" && typeof track.playerId === "string"; }).map(function (track) { return [track.mid, track.playerId]; }));
+      var tracks = message.tracks.filter(function (track) { return track && typeof track.mid === "string" && typeof track.playerId === "string"; });
+      this._playerIdByMid = new Map(tracks.map(function (track) { return [track.mid, track.playerId]; }));
+      this._microphoneMuted = new Set(tracks.filter(function (track) { return track.isMicrophoneMuted === true; }).map(function (track) { return track.playerId; }));
       this._wire();
       // A long session's description grows with every voice pulled: past this many, start a fresh one.
       if (pc.getTransceivers().length > VOICE_MAXIMUM_TRANSCEIVER_COUNT) this._rejoin();
@@ -2156,14 +2217,17 @@
       source.connect(gain);
       gain.connect(panner);
       panner.connect(voice.outputNode);
-      voice._speakers.set(playerId, { track: transceiver.receiver.track, element: element, source: source, analyser: analyser, gain: gain, panner: panner, isSpeaking: false, quietSinceMs: 0 });
+      voice._speakers.set(playerId, { track: transceiver.receiver.track, element: element, source: source, analyser: analyser, gain: gain, panner: panner, isSpeaking: false, quietSinceMs: 0, levelPct: 0 });
       voice._recordInto(gain);
     });
     Array.from(this._speakers.keys()).forEach(function (playerId) { if (!heard.has(playerId)) voice._unwire(playerId); });
     var speakerPlayerIds = Array.from(heard).sort();
-    if (speakerPlayerIds.join(",") !== this.speakerPlayerIds.join(",")) {
+    var microphoneMuted = this._microphoneMuted || new Set();
+    var microphoneMutedPlayerIds = speakerPlayerIds.filter(function (playerId) { return microphoneMuted.has(playerId); });
+    if (speakerPlayerIds.join(",") !== this.speakerPlayerIds.join(",") || microphoneMutedPlayerIds.join(",") !== this.microphoneMutedPlayerIds.join(",")) {
       this.speakerPlayerIds = speakerPlayerIds;
-      this._room._emit("voiceSpeakers", { playerIds: speakerPlayerIds.slice() });
+      this.microphoneMutedPlayerIds = microphoneMutedPlayerIds;
+      this._room._emit("voiceSpeakers", { playerIds: speakerPlayerIds.slice(), microphoneMutedPlayerIds: microphoneMutedPlayerIds.slice() });
     }
     this._watchLevels();
   };
@@ -2191,6 +2255,7 @@
       return Math.max(0, Math.min(100, Math.round(((decibelLevel + 60) / 60) * 100)));
     };
     var step = function (playerId, speaker, levelPct, nowMs) {
+      speaker.levelPct = levelPct;
       var isLoud = levelPct >= VOICE_SPEAKING_LEVEL_PCT;
       if (isLoud) speaker.quietSinceMs = 0;
       else if (!speaker.quietSinceMs) speaker.quietSinceMs = nowMs;
@@ -2220,7 +2285,7 @@
     var analyser = this.audioContext.createAnalyser();
     analyser.fftSize = 512;
     this.audioContext.createMediaStreamSource(microphone).connect(analyser);
-    this._ownSpeaker = { analyser: analyser, isSpeaking: false, quietSinceMs: 0 };
+    this._ownSpeaker = { analyser: analyser, isSpeaking: false, quietSinceMs: 0, levelPct: 0 };
     this._watchLevels();
   };
 
@@ -2258,8 +2323,16 @@
   };
 
   RoomVoice.prototype.setMicrophoneMuted = function (isMuted) {
+    var wasMuted = this._isMicrophoneMuted;
     this._isMicrophoneMuted = Boolean(isMuted);
     if (this._microphone) this._microphone.getAudioTracks().forEach(function (track) { track.enabled = !isMuted; });
+    // The players who hear this one are told, so their games can show a muted microphone.
+    if (this.isJoined && this._microphone && wasMuted !== this._isMicrophoneMuted) this._sendVoice({ action: "microphone", isMuted: this._isMicrophoneMuted });
+  };
+  /** How loud a voice is here right now, 0 to 100, this player's own included (zaisma.d.ts: room.voice.levelPctOf). */
+  RoomVoice.prototype.levelPctOf = function (playerId) {
+    var speaker = this._room.me && playerId === this._room.me.id ? this._ownSpeaker : this._speakers.get(playerId);
+    return speaker ? speaker.levelPct : 0;
   };
   RoomVoice.prototype.setSpeakerVolume = function (playerId, volumePct) {
     if (typeof playerId !== "string" || typeof volumePct !== "number" || !(volumePct >= 0 && volumePct <= 100)) throw codedError("bad_voice_call", "room.voice.setSpeakerVolume takes a player ID and a volume from 0 to 100.");
@@ -2371,9 +2444,11 @@
       try { channel.close(1000, "Left"); } catch (error) { /* already closed */ }
     }
     this.isJoined = false;
+    this._microphoneMuted = null;
     if (this.speakerPlayerIds.length) {
       this.speakerPlayerIds = [];
-      this._room._emit("voiceSpeakers", { playerIds: [] });
+      this.microphoneMutedPlayerIds = [];
+      this._room._emit("voiceSpeakers", { playerIds: [], microphoneMutedPlayerIds: [] });
     }
   };
   RoomVoice.prototype._sendVoice = function (fields) {
@@ -2391,6 +2466,7 @@
     this._outbox = [];
     this._clearOutboxTimer();
     this._failChats();
+    this._clearTyping();
     if (this._ws) this._ws.close(1000, "Left");
   };
 

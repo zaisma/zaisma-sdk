@@ -1511,12 +1511,13 @@ interface Room {
   readonly labels: Readonly<Record<string, string>>;
   /**
    * Whether this player can chat at all ({@link Room.chat}): a Zaisma account whose chat setting isn't
-   * nobody, playing (not watching). False for guests: hide your chat box, and offer preset phrases or emotes.
+   * nobody, playing (not watching). False for guests: they never type, so hide your chat box's input and offer preset
+   * phrases or emotes, but keep showing chat: a guest reads, as "chat" events, what players who chose Everyone type.
    */
   readonly canChat: boolean;
   /**
    * Whether this player can talk in voice ({@link Room.voice}): a Zaisma account whose voice setting reaches someone,
-   * playing (not watching). A player who can't talk can still join voice to listen.
+   * playing (not watching). A player who can't talk, a guest included, can still join voice to listen.
    */
   readonly canTalk: boolean;
   /**
@@ -1860,6 +1861,8 @@ interface Speaking {
 interface VoiceOptions {
   /** Join with the microphone muted (push-to-talk starts here). */
   isMuted?: boolean;
+  /** Join to listen only, without asking for the microphone: for a Listen only button. join() again from a tap asks for it, to talk. */
+  isListeningOnly?: boolean;
   /**
    * For a room on your own server: a voice ticket your server signed (voiceTicket in @zaisma/game-server, with the
    * game's ticket secret from create_ticket_secret), naming the voice channel and this player's team and range. Rooms
@@ -1875,11 +1878,15 @@ interface VoiceOptions {
 /** A room's voice: {@link Room.voice}. */
 interface RoomVoice {
   /**
-   * Join the room's voice: asks for the microphone when the player can talk ({@link Room.canTalk}), else joins to
-   * listen. Resolves once connected; rejects with microphone_refused (the player or browser said no, or the game's microphone_enabled
-   * setting is off), voice_not_allowed
-   * (a guest or a spectator), voice_unavailable or hosting_paused. Call it from a tap or key press: browsers play
-   * sound only after one.
+   * Join the room's voice: asks for the microphone when the player can talk ({@link Room.canTalk}) and you didn't
+   * ask for isListeningOnly, else joins to listen. Guests join to listen: they hear players who chose Everyone. A no
+   * to the microphone (from the player or browser, or the game's microphone_enabled setting off) still joins, to
+   * listen ({@link RoomVoice.isListeningOnly}), and the room's "error" event says microphone_refused, so you can say
+   * how to allow it; join() again from a tap asks again and, allowed, switches to talking. Resolves once connected;
+   * rejects with voice_not_allowed (a spectator), voice_unavailable (no microphone, or one another app holds: join with
+   * isListeningOnly to listen) or hosting_paused. Call it from a tap or key press: browsers play sound only after one.
+   * A guest who listens is on your meter as voice like anyone: to leave guests out, don't join them, and your server
+   * can silence anyone (room.setHeardSpeakers(guestId, [])), which stops what they cost too.
    */
   join(voiceOptions?: VoiceOptions): Promise<void>;
   /** Leave voice: the microphone stops and nobody's voice comes. Leaving the room does it too. */
@@ -1910,6 +1917,8 @@ interface RoomVoice {
   readonly isJoined: boolean;
   /** Whether this player can talk, as {@link Room.canTalk}. */
   readonly canTalk: boolean;
+  /** Joined without a microphone: a guest, a player who can't talk, one who joined with isListeningOnly, or one who said no to the microphone. */
+  readonly isListeningOnly: boolean;
 }
 ```
 
@@ -2178,7 +2187,7 @@ interface PlayerWithPass extends Player {
    * tags of the accounts it has a block with, either way (up to 100). Your own server checks it with
    * verifyPass, then two players with passesAreFriends(first, second), canChat(first, second) before
    * passing chat between them, and passesHaveBlockBetween(first, second) before matching them
-   * together, all from @zaisma/game-server; guests never chat and are never anyone's friend.
+   * together, all from @zaisma/game-server; guests never type, read only players who chose Everyone, and are never anyone's friend.
    */
   pass: string;
   /** When the pass runs out, as an ISO time in UTC. */

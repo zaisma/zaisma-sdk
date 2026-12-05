@@ -594,7 +594,9 @@ export function startServer(options) {
       }
     }
     if (!check.isAllowed) return room.core.stopChat(playerId, chat.chatNumber, check.reason ?? "unchecked", check.message ?? "");
-    const isDelivered = room.core.deliverChat(playerId, chat.chatNumber, started.receiverPlayerIds, { text: started.text, hasSwearing: check.hasSwearing, hasSlur: check.hasSlur }, { isEveryReaderNeeded: true });
+    // Guests read what senders chose Everyone for, and are never witnesses: one who left meanwhile doesn't stop it.
+    const guestReaderPlayerIds = started.receiverPlayerIds.filter((id) => room.core.players.get(id)?.kind === "guest");
+    const isDelivered = room.core.deliverChat(playerId, chat.chatNumber, started.receiverPlayerIds, { text: started.text, hasSwearing: check.hasSwearing, hasSlur: check.hasSlur }, { isEveryReaderNeeded: true, guestReaderPlayerIds });
     if (!isDelivered) room.core.stopChat(playerId, chat.chatNumber, "not_allowed_to_chat", "Chat isn't open for this message.");
   }
 

@@ -26,7 +26,7 @@ export interface PassClaims {
   /**
    * v1's chat setting, still sent for servers that don't read who_reads_my_chat: a stricter stand-in for it
    * (nobody when the account's chat is stopped or it reads no chat, friends for Friends, anyone otherwise),
-   * read by canChat only on a pass without who_reads_my_chat. Guests' passes have none: guests don't chat.
+   * read by canChat only on a pass without who_reads_my_chat. Guests' passes have none: guests never type.
    */
   who_can_chat?: WhoCanChat | (string & {});
   /**
@@ -104,10 +104,11 @@ export type ChatReach = "nobody" | "friends" | "my_age_band" | "everyone";
 /**
  * How far a pass's chat reaches, sending and reading. A pass with who_reads_my_chat says so directly (and reads
  * everyone's chat unless chat_reading_enabled is false); a v1 pass's who_can_chat counts for both sides, as v1's
- * two-way rule did (friends: friends; anyone: the chat group). Guests and unknown choices reach nobody.
+ * two-way rule did (friends: friends; anyone: the chat group). Unknown choices reach nobody. A guest (or a kind this
+ * copy doesn't know) sends to nobody and reads everyone, but only what senders chose Everyone for reaches them.
  */
 export function chatReachOf(claims: Pick<PassClaims, "kind" | "who_can_chat" | "who_reads_my_chat" | "chat_reading_enabled">): { sending: ChatReach; reading: ChatReach } {
-  if (claims.kind !== "account") return { sending: "nobody", reading: "nobody" };
+  if (claims.kind !== "account") return { sending: "nobody", reading: "everyone" };
   if (claims.who_reads_my_chat !== undefined) {
     const sending = (["friends", "my_age_band", "everyone"] as const).find((reach) => reach === claims.who_reads_my_chat) ?? "nobody";
     return { sending, reading: claims.chat_reading_enabled === false ? "nobody" : "everyone" };
@@ -170,23 +171,26 @@ export function passesAreFriends(first: PassClaims, second: PassClaims): boolean
  * Whether the first player's chat may reach the second: first is the sender, second the reader, and the order
  * matters (ask both ways for a two-way check, like voice between two players). Both accounts, no block between
  * them, the reader reads chat, and the sender's choice takes the reader in: everyone; anyone in the same chat
- * group (My age band); or a friend in it (passesAreFriends). Guests never chat. Use it on every message your own
+ * group (My age band); or a friend in it (passesAreFriends). A guest never sends, and reads only an account that
+ * chose Everyone (a guest has no chat group and is nobody's friend). Use it on every message your own
  * server delivers, text or voice; Zaisma's chat check (checkChat) applies the same rule, and the witness rule on
  * top (anyone under 18 types only where two independent players read it), and so do rooms (room.chat).
  */
 export function canChat(first: PassClaims, second: PassClaims): boolean {
   mustBePasses(first, second, "canChat");
-  if (first.kind !== "account" || second.kind !== "account" || first.sub === second.sub) return false;
+  if (first.kind !== "account" || first.sub === second.sub) return false;
   if (passesHaveBlockBetween(first, second)) return false;
-  if (typeof first.chat_group_id !== "string" || typeof second.chat_group_id !== "string") return false;
-  const other = { isSameChatGroup: first.chat_group_id === second.chat_group_id, isFriend: passesAreFriends(first, second) };
+  // A guest reads with no chat group: only Everyone reaches them. An account without one reads nothing.
+  if (typeof first.chat_group_id !== "string" || (second.kind === "account" && typeof second.chat_group_id !== "string")) return false;
+  const other = { isSameChatGroup: second.kind === "account" && first.chat_group_id === second.chat_group_id, isFriend: passesAreFriends(first, second) };
   return isWithinChatReach(chatReachOf(first).sending, other) && isWithinChatReach(chatReachOf(second).reading, other);
 }
 
 /**
  * Whether the first player's voice may reach the second: first is the speaker, second the listener, and the order
- * matters. canChat's rule over the voice choices: both accounts, no block between them, the listener hears voice, and
- * the speaker's who_hears_my_voice takes the listener in (everyone; the same chat group; or a friend in it). A pass
+ * matters. canChat's rule over the voice choices: the speaker an account, no block between them, the listener hears voice,
+ * and the speaker's who_hears_my_voice takes the listener in (everyone; the same chat group; or a friend in it). A guest
+ * never talks, and hears only accounts that chose Everyone. A pass
  * from before voice is heard as far as it's read. Zaisma's rooms apply it, and the witness rule on top (anyone under
  * 18 is heard only where two independent players hear them too); use it on any voice your own server passes on.
  */

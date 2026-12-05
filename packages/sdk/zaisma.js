@@ -3805,8 +3805,109 @@
     });
   });
 
+  /*
+   * The player's own settings (zaisma.d.ts: Zaisma.playerSettings): sound, voice, camera, controls, graphics and what shows
+   * on screen, which follow the player across every game that uses them. Zaisma's page keeps them (on the account, or in
+   * that browser for a guest) and answers here; nothing in them says who the player is. A game reads them; a change goes
+   * through only right after the player's own press in the game, so no game changes them in the player's name.
+   */
+  var PLAYER_SETTINGS_EVENTS = ["change"];
+  var PLAYER_SETTING_RULES = {
+    gameVolumePct: [0, 100], musicVolumePct: [0, 100], effectsVolumePct: [0, 100], voiceVolumePct: [0, 100],
+    talkMode: ["open_microphone", "push_to_talk", "muted"], otherVoicesEnabled: "boolean",
+    cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean",
+    keyBindings: "key_bindings", touchButtonSizePct: [50, 200],
+    graphicsMode: ["automatic", "low", "medium", "high"], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
+  };
+  var PLAYER_SETTING_NAMES = Object.keys(PLAYER_SETTING_RULES);
+  var PLAYER_SETTINGS_ERROR_CODES = ["needs_player_tap", "unknown_option", "bad_player_settings", "request_failed"];
+  var MAXIMUM_KEY_BINDING_COUNT = 64;
+  var playerSettingsEvents = new Emitter(PLAYER_SETTINGS_EVENTS, "Zaisma.playerSettings has");
+  var playerSettingsRequestCount = 0;
+  var playerSettingsWaiters = {};
+  /** Why a player setting's value isn't taken, or null when it is. */
+  function playerSettingRefusal(name, settingValue) {
+    var rule = PLAYER_SETTING_RULES[name];
+    if (rule === "boolean") return typeof settingValue === "boolean" ? null : name + " takes true or false.";
+    if (rule === "key_bindings") {
+      var actionNames = settingValue && typeof settingValue === "object" && !Array.isArray(settingValue) ? Object.keys(settingValue) : null;
+      var isTaken = actionNames !== null && actionNames.length <= MAXIMUM_KEY_BINDING_COUNT && actionNames.every(function (actionName) {
+        return /^[a-z][a-zA-Z0-9]{0,39}$/.test(actionName) && typeof settingValue[actionName] === "string" && /^[A-Za-z0-9]{1,24}$/.test(settingValue[actionName]);
+      });
+      return isTaken ? null : "keyBindings takes up to " + MAXIMUM_KEY_BINDING_COUNT + " actions in camelCase, each with the key it's on as KeyboardEvent.code names it, like { jump: \"Space\" }.";
+    }
+    if (name === "hiddenParts") {
+      var isList = Array.isArray(settingValue) && settingValue.every(function (part, index) { return rule.indexOf(part) !== -1 && settingValue.indexOf(part) === index; });
+      return isList ? null : "hiddenParts takes a list of the parts the player hid, each once: " + rule.join(", ") + ".";
+    }
+    if (typeof rule[0] === "number") return typeof settingValue === "number" && Math.floor(settingValue) === settingValue && settingValue >= rule[0] && settingValue <= rule[1] ? null : name + " takes a whole number from " + rule[0] + " to " + rule[1] + ".";
+    return rule.indexOf(settingValue) !== -1 ? null : name + " takes one of " + rule.join(", ") + ".";
+  }
+  /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
+  function playerSettingsOf(given) {
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, touchButtonSizePct: 100, graphicsMode: "automatic", hiddenParts: [] };
+    PLAYER_SETTING_NAMES.forEach(function (name) {
+      if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
+    });
+    return made;
+  }
+  function askPlayerSettings(message) {
+    if (!config.site || window.parent === window) return Promise.reject(notOnZaisma("The player's settings are kept by Zaisma's page, so they're there when the game is played on its zaisma.com page."));
+    return new Promise(function (resolve, reject) {
+      var requestNumber = ++playerSettingsRequestCount;
+      var timer = setTimeout(function () {
+        delete playerSettingsWaiters[requestNumber];
+        reject(codedError("request_failed", "Zaisma's page didn't answer: try again in a moment."));
+      }, 10000);
+      playerSettingsWaiters[requestNumber] = { resolve: resolve, reject: reject, timer: timer };
+      message.requestNumber = requestNumber;
+      window.parent.postMessage(message, config.site);
+    });
+  }
+  window.addEventListener("message", function (event) {
+    var told = event.data;
+    if (!config.site || event.origin !== config.site || event.source !== window.parent || !told || told.type !== "zaisma:player-settings") return;
+    var waiter = typeof told.requestNumber === "number" ? playerSettingsWaiters[told.requestNumber] : null;
+    if (waiter) {
+      delete playerSettingsWaiters[told.requestNumber];
+      clearTimeout(waiter.timer);
+      if (!told.error) return waiter.resolve(playerSettingsOf(told.playerSettings));
+      var code = PLAYER_SETTINGS_ERROR_CODES.indexOf(told.error.code) === -1 ? "request_failed" : told.error.code;
+      return waiter.reject(codedError(code, String(told.error.message || "Zaisma's page didn't take that.")));
+    }
+    // Changed elsewhere: this game's own settings screen, another tab, or Zaisma's own Sound.
+    if (told.requestNumber === null && told.playerSettings) playerSettingsEvents._emit("change", playerSettingsOf(told.playerSettings));
+  });
+  var playerSettings = {
+    get: function () { return askPlayerSettings({ type: "zaisma:player-settings-request" }); },
+    set: function (changes) {
+      if (!changes || typeof changes !== "object" || Array.isArray(changes)) return Promise.reject(codedError("unknown_option", "Zaisma.playerSettings.set takes an object of the settings the player changed, like { musicVolumePct: 40 }. It takes: " + PLAYER_SETTING_NAMES.join(", ") + "."));
+      var unknown = unknownOption(changes, PLAYER_SETTING_NAMES, "Zaisma.playerSettings.set");
+      if (unknown) return Promise.reject(unknown);
+      var names = Object.keys(changes);
+      for (var i = 0; i < names.length; i++) {
+        var refusal = playerSettingRefusal(names[i], changes[names[i]]);
+        if (refusal) {
+          var error = codedError("bad_player_settings", refusal);
+          error.field = names[i];
+          return Promise.reject(error);
+        }
+      }
+      if (navigator.userActivation && !navigator.userActivation.isActive) return Promise.reject(codedError("needs_player_tap", "The player's settings change only right after their own press in the game: call Zaisma.playerSettings.set from the handler of the control they changed."));
+      return askPlayerSettings({ type: "zaisma:player-settings-set", changes: JSON.parse(JSON.stringify(changes)) });
+    },
+    on: function (event, listener) {
+      playerSettingsEvents.on(event, listener);
+      return playerSettings;
+    },
+    off: function (event, listener) {
+      playerSettingsEvents.off(event, listener);
+      return playerSettings;
+    },
+  };
+
   var friends = { list: listFriends, setRoom: setOwnRoom, sendRequest: sendFriendRequest };
-  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, items: items, friends: friends, saves: saves, versions: versions, page: zaismaPage };
+  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, items: items, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
 
   /**
    * Locked once loaded: window.Zaisma, every namespace and every call under it can't be replaced, redefined,

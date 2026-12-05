@@ -1530,6 +1530,22 @@ cardButton.onclick = () => Zaisma.page.openPlayerCard(player.id);
 quitConfirm.onclick = () => Zaisma.page.leave();
 ```
 
+### The player's settings
+
+A player's own settings follow them across every game that uses them: sound (overall, music, effects, voices), voice (open mic, push to talk or muted, and whether they hear others), camera (sensitivity, inverted look, shift lock), controls (the keys they moved, by action name, and the size of touch buttons), graphics (`automatic` to `high`) and what shows on screen. Zaisma keeps them, on the player's account or, for a guest, in that browser only; nothing in them says who the player is. The game menu piece, [`@zaisma/game-menu`](PIECES.md#zaismas-pieces), draws the screen for them; a game with a settings screen of its own uses the same record:
+
+- `Zaisma.playerSettings.get()`: every setting, as made for any the player never changed.
+- `Zaisma.playerSettings.set(changes)`: the settings the player just changed on your settings screen, only right after their own press in the game (`needs_player_tap` otherwise): a game never changes them in the player's name. `bad_player_settings` names a value it doesn't take.
+- `Zaisma.playerSettings.on("change", listener)`: they changed in another game's menu, another tab or Zaisma's own Sound.
+
+The overall volume and the voices' are the guide's own Sound, which Zaisma applies to the whole game and every voice already: a game applies music, effects and the rest itself. Off Zaisma's page each call fails with `not_on_zaisma`, and the game keeps them its own way.
+
+```js
+const settings = await Zaisma.playerSettings.get();
+music.volume = settings.musicVolumePct / 100;
+musicSlider.onchange = () => Zaisma.playerSettings.set({ musicVolumePct: Number(musicSlider.value) });
+```
+
 ### Play that feels like an app
 
 On Zaisma's page, a game plays like an app or a console game, not a web page: while it plays it gets every input, and the browser keeps only the player's ways out (Zaisma's guide key, closing the tab, the phone's own home gesture).

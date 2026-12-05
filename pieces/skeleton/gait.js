@@ -632,13 +632,15 @@ export function airPose({ riseSpeedMPerSec = 0, fallingPct, splitPct = 0, isLeft
   // Rising, the arms are thrown up and out, elbows soft; falling, they come down and out for balance.
   const arm = (sideX) => ({ down: mix(-18, 42 + sideX * 4 * driftNumber, fallingNumber), forward: mix(34, 12 + sideX * 3 * flutterNumber, fallingNumber) - splitNumber * sideX * leadSideX * 30, bend: mix(30, 24 + sideX * 4 * flutterNumber, fallingNumber) + 30 * splitNumber });
   const leanDeg = settings.runLeanDeg * splitNumber * 0.5;
+  const [hipsPitchDeg, spinePitchDeg, chestPitchDeg] = [mix(-2, 3 + driftNumber, fallingNumber) + leanDeg, mix(-3, -2, fallingNumber), mix(-3, -3 - driftNumber, fallingNumber)];
   return solvePose(
     {
       hipsPositionM: [0, measures.standingHipsHeightM + 0.045 * legSizeNumber * (1 - fallingNumber), measures.hipsForwardM],
-      hipsRotation: aboutX(degrees(mix(-2, 3 + driftNumber, fallingNumber) + leanDeg)),
-      spineRotation: aboutX(degrees(mix(-3, -2, fallingNumber))),
-      chestRotation: aboutX(degrees(mix(-3, -3 - driftNumber, fallingNumber))),
-      headRotation: aboutX(degrees(mix(-6, 6, fallingNumber) - leanDeg)),
+      hipsRotation: aboutX(degrees(hipsPitchDeg)),
+      spineRotation: aboutX(degrees(spinePitchDeg)),
+      chestRotation: aboutX(degrees(chestPitchDeg)),
+      // The head takes back the body's tilt, so it keeps looking ahead through the jump, a touch down as it falls.
+      headRotation: aboutX(degrees(-(hipsPitchDeg + spinePitchDeg + chestPitchDeg) + 3 * fallingNumber)),
       arms: { left: arm(1), right: arm(-1) },
       feet: { left: foot(1), right: foot(-1) },
     },
@@ -663,7 +665,8 @@ export function jumpPose({ pushPct = 0, measures = STANDARD_MEASURES } = {}) {
       hipsRotation: aboutX(degrees(mix(14, -2, pushNumber))),
       spineRotation: aboutX(degrees(mix(9, -3, pushNumber))),
       chestRotation: aboutX(degrees(mix(6, -3, pushNumber))),
-      headRotation: aboutX(degrees(mix(-10, -6, pushNumber))),
+      // Crouched it looks a little down; stretched up, the head takes back the body's lean back and looks ahead.
+      headRotation: aboutX(degrees(mix(-14, 8, pushNumber))),
       arms: { left: arm, right: arm },
       feet: { left: foot(1), right: foot(-1) },
     },
@@ -698,7 +701,8 @@ const FALLING_FOLLOW_PER_SEC = 7;
  * Plays the gait frame by frame. Each frame, give update the time since the last and how the character is
  * moving, and it answers the pose: standing, walking, jogging or running at the speed, in the air when it
  * leaves the ground, and sinking into the landing when it comes back down, harder the faster it fell. Give
- * turnSpeedDegPerSec (to its left; below zero, to its right) and it leans into its turns.
+ * turnSpeedDegPerSec (to its left; below zero, to its right) and it leans into its turns; isBackward plays the stride
+ * backwards, for a character backing up.
  *
  * given.settings: a gait, from readGait; the standard's when left out. given.measures: the rig's, from
  * gaitMeasures. Both can be set again later (mover.settings, mover.measures).
@@ -714,7 +718,7 @@ export function createMover(given = {}) {
     /** "stand", "walk", "jog", "run" or "air": what the body is doing. */
     movementName: "stand",
     isOnGround: true,
-    update(deltaSec, { speedMPerSec = 0, isOnGround = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0 } = {}) {
+    update(deltaSec, { speedMPerSec = 0, isOnGround = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0, isBackward = false } = {}) {
       const stepSec = Math.max(0, deltaSec);
       const wantedSpeedMPerSec = clamp(Number.isFinite(speedMPerSec) ? speedMPerSec : 0, 0, speedOnLegsMPerSec((fastestSpeedMPerSec(mover.settings) * MOST_SPEED_PCT) / 100, mover.measures));
       mover.speedMPerSec += (wantedSpeedMPerSec - mover.speedMPerSec) * (1 - Math.exp(-stepSec * SPEED_FOLLOW_PER_SEC));
@@ -743,7 +747,8 @@ export function createMover(given = {}) {
       if (isOnGround) {
         // Standing still, the stride waits where the left foot is about to lift, so the first step starts by lifting it.
         if (timing.movePct === 0) mover.stridePct = timing.groundPct;
-        else mover.stridePct = (mover.stridePct + (100 * stepSec) / timing.cycleDurationSec) % 100;
+        // Backing up, the stride plays backwards: each foot lifts behind, swings forward and lands under, then pushes ahead.
+        else mover.stridePct = (mover.stridePct + ((isBackward ? -100 : 100) * stepSec) / timing.cycleDurationSec + 100) % 100;
         landingSec += stepSec;
         const dipPct = (landingDepthPct / 100) * landingDipPct(100 * Math.min(landingSec / LANDING_DURATION_SEC, 1));
         pose = movingPose({ speedMPerSec: mover.speedMPerSec, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct, leanDeg, settings: mover.settings, measures: mover.measures });

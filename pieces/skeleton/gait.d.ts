@@ -168,6 +168,8 @@ export interface Movement {
   riseSpeedMPerSec?: number;
   /** How fast it turns, in degrees a second, to its left (below zero, to its right): it leans into the turn. Default 0. */
   turnSpeedDegPerSec?: number;
+  /** Whether it's backing up, facing away from where it goes: the stride plays backwards. Default false. */
+  isBackward?: boolean;
 }
 
 /** What the body is doing: standing, walking, jogging, running, or in the air. */

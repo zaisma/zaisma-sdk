@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/skeleton",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "The shared skeleton: 19 bones, six standard animations (idle, walk, run, jump, fall, land) that any character on it plays, as files any engine loads, and the gait that makes them: standing, walking, jogging and running at any speed with feet that never slide.",
   "license": "MIT",
   "homepage": "https://zaisma.com",

@@ -697,6 +697,70 @@ declare namespace Zaisma {
   }
 
   /**
+   * The player's own settings, which follow them across every game that uses them: sound, voice, camera, controls,
+   * graphics and what shows on screen. Zaisma's page keeps them, on the player's account (or, for a guest, in that
+   * browser only), and nothing in them says who the player is. The game menu piece (@zaisma/game-menu) draws the
+   * screen for them; a game with a settings screen of its own uses the same record, so a player's choices made in one
+   * game are there in the next. A game reads them; it changes them only from the player's own press on its settings
+   * screen, never in the player's name. On Zaisma's page, gameVolumePct and voiceVolumePct are the guide's own Sound,
+   * which Zaisma already applies to the whole game and to every voice. Off Zaisma's page there's nothing to ask: each
+   * call fails with error.code "not_on_zaisma", and the game keeps them its own way.
+   * @example
+   * const settings = await Zaisma.playerSettings.get();
+   * music.volume = settings.musicVolumePct / 100;
+   * Zaisma.playerSettings.on("change", (changed) => (music.volume = changed.musicVolumePct / 100));
+   */
+  const playerSettings: PlayerSettingsCalls;
+
+  /** The player's settings ({@link playerSettings}): get them, change them from the player's own press, and hear changes. */
+  interface PlayerSettingsCalls {
+    /** The player's settings now, every one of them there (as made, for one the player never changed). Fails with error.code "not_on_zaisma" off Zaisma's page, and "request_failed" when the page doesn't answer. */
+    get(): Promise<PlayerSettings>;
+    /**
+     * Changes the settings the player just changed on the game's settings screen, and answers them all as they are now. Only right after the
+     * player's own press or key in the game, as Zaisma.invite: called at any other time it fails with error.code "needs_player_tap". Fails with
+     * "unknown_option" for a name it doesn't take, "bad_player_settings" for a value it doesn't take (error.field names it), and "not_on_zaisma"
+     * off Zaisma's page.
+     * @example
+     * musicSlider.onchange = () => Zaisma.playerSettings.set({ musicVolumePct: Number(musicSlider.value) });
+     */
+    set(changes: Partial<PlayerSettings>): Promise<PlayerSettings>;
+    /** Listen for "change": called with every setting as it is now when they change in another game's menu, another tab or Zaisma's own Sound. A wrong name fails with error.code "unknown_event". */
+    on(event: "change", listener: (playerSettings: PlayerSettings) => void): PlayerSettingsCalls;
+    off(event: "change", listener: (playerSettings: PlayerSettings) => void): PlayerSettingsCalls;
+  }
+
+  /** The player's own settings ({@link playerSettings}). Every one is there, as made until the player changes it. */
+  interface PlayerSettings {
+    /** The whole game's volume, from 0 to 100; 100 as made. On Zaisma's page, the guide's own game volume, which Zaisma applies to every sound the game makes. */
+    gameVolumePct: number;
+    /** The game's music, from 0 to 100; 100 as made. */
+    musicVolumePct: number;
+    /** Every other sound of the game's, from 0 to 100; 100 as made. */
+    effectsVolumePct: number;
+    /** Other players' voices, from 0 to 100; 100 as made. On Zaisma's page, the guide's own voice volume, which Zaisma applies to every voice. */
+    voiceVolumePct: number;
+    /** How the player talks in voice chat: "open_microphone" (as made), "push_to_talk" (on the key keyBindings.pushToTalk names, else V) or "muted". */
+    talkMode: "open_microphone" | "push_to_talk" | "muted";
+    /** Whether the player hears other players' voices at all; true as made. */
+    otherVoicesEnabled: boolean;
+    /** How fast the camera turns, as a share of the game's own speed, from 10 to 300; 100 as made. */
+    cameraSensitivityPct: number;
+    /** Whether looking up and down is turned over; false as made. */
+    invertLookYEnabled: boolean;
+    /** Whether the camera stays locked behind the shoulder, in a game with a shoulder camera; false as made. */
+    shiftLockEnabled: boolean;
+    /** The keys the player moved, by action name in camelCase, each as KeyboardEvent.code names it ({ jump: "KeyF" }): up to 64, across all their games. An action that isn't here is on the game's own key. Empty as made. */
+    keyBindings: Record<string, string>;
+    /** How big buttons on a touch screen are, as a share of the game's own size, from 50 to 200; 100 as made. */
+    touchButtonSizePct: number;
+    /** How the game should draw: "automatic" (as made: the game picks from how the device runs), "low", "medium" or "high". */
+    graphicsMode: "automatic" | "low" | "medium" | "high";
+    /** What the player hid from the screen: any of "chat", "player_list", "name_tags" and "bubbles". Empty as made. */
+    hiddenParts: ("chat" | "player_list" | "name_tags" | "bubbles")[];
+  }
+
+  /**
    * The game view ({@link Page.setGameView}): while a game plays it gets every input, as an app or a console game would. The browser keeps only the
    * player's ways out (Zaisma's guide key: holding Esc for half a second, or the key the player picked; closing the tab; the phone's own home gesture).
    * The guide's key is Zaisma's alone: Zaisma catches it before the game's own code, and no game can turn it off. A tap of Esc still reaches the game
@@ -2140,6 +2204,7 @@ declare namespace Zaisma {
     | "no_online_play_in_preview"
     | "unknown_option"
     | "bad_game_view"
+    | "bad_player_settings"
     | "unknown_event"
     | "slow_down"
     | "zaisma_rooms_not_used"

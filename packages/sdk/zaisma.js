@@ -511,6 +511,26 @@
     }
   }
 
+  // How a player came to a room and the kind of page the game is on, for the room's count of how joining goes (the game server's room-reliability.ts).
+  var LINK_JOIN_SOURCES = ["friend_status", "invite", "room_link", "room_list"];
+  var PAGE_KINDS = ["public", "private", "tester_link", "preview"];
+
+  /** How the player came to the linked room, as Zaisma's link said (?via=): a plain room link when it said nothing. */
+  function joinSourceFromPage() {
+    try {
+      var via = new URLSearchParams(location.search).get("via");
+      return LINK_JOIN_SOURCES.indexOf(via) !== -1 ? via : "room_link";
+    } catch (error) {
+      return "room_link";
+    }
+  }
+
+  /** The kind of page the game is on, as the game domain set it up. */
+  function pageKind() {
+    if (!config.rooms) return "off_zaisma";
+    return PAGE_KINDS.indexOf(config.pageKind) !== -1 ? config.pageKind : "unknown";
+  }
+
   /** Whether the page's link is a Watch (?watch=1 beside ?room=): the player came to watch that room, not to play. */
   function watchFromPage() {
     try {
@@ -606,6 +626,13 @@
     this._joinData = setup.joinData === undefined ? null : setup.joinData;
     this._serverUrl = setup.serverUrl;
     this._tries = 0;
+    // For the room's count of how joining goes: how the player came, when the game asked, the hellos said for this join,
+    // and, while the connection is gone, since when and what noticed.
+    this._joinSource = setup.joinSource || "unknown";
+    this._joinStartedAtMs = setup.joinStartedAtMs || Date.now();
+    this._helloCount = setup.priorTryCount || 0;
+    this._droppedAtMs = 0;
+    this._dropCause = null;
     this._done = false;
     // The room's protocolVersionNumber from its welcome, or null before one (or from a room too old to say).
     this._protocolVersionNumber = null;
@@ -858,7 +885,9 @@
     var room = this;
     var isFastLane = Boolean(this._fastLaneUrl && !this._isFastLaneOff && typeof WebTransport === "function");
     // From a tester link, Zaisma rooms hear which one, so its players leave when it's turned off.
-    var ws = isFastLane ? new FastLane(this._fastLaneUrl) : new WebSocket(this._url + (config.tester && !this._serverUrl ? "?tester=" + config.tester : ""));
+    // And how the player came, for joins the rooms' front door turns away before any room hears them.
+    var isZaismaRoom = !this._serverUrl && !this._isOffZaisma;
+    var ws = isFastLane ? new FastLane(this._fastLaneUrl) : new WebSocket(this._url + (isZaismaRoom ? "?join_source=" + this._joinSource + "&page_kind=" + pageKind() + (config.tester ? "&tester=" + config.tester : "") : ""));
     if (!isFastLane) ws.binaryType = "arraybuffer";
     this._ws = ws;
     this._isWelcomed = false;
@@ -893,6 +922,13 @@
       // The version this tab runs, so a Zaisma room on another one has the game reload at it first.
       if (config.version && !room._serverUrl) hello.versionId = config.version;
       if (room.isSpectator) hello.isSpectator = true;
+      // What only this side knows of the join: how long it took from the game's call (or, coming back, how long the player was out), and which try this is.
+      room._helloCount++;
+      if (isZaismaRoom) {
+        var nowMs = Date.now();
+        var droppedAtMs = room._droppedAtMs;
+        hello.joinReport = { joinSource: room._joinSource, pageKind: pageKind(), joinDurationMs: Math.max(0, nowMs - (droppedAtMs || room._joinStartedAtMs)), tryCount: room._helloCount, dropDurationMs: droppedAtMs ? Math.max(0, nowMs - droppedAtMs) : null, dropCause: room._dropCause };
+      }
       room._say(hello);
     };
     ws.onmessage = function (event) {
@@ -910,6 +946,9 @@
         room._isWelcomed = true;
         room._rejoining = false;
         room._tries = 0;
+        room._helloCount = 0;
+        room._droppedAtMs = 0;
+        room._dropCause = null;
         room._protocolVersionNumber = typeof message.protocolVersionNumber === "number" ? message.protocolVersionNumber : null;
         room.me = shownPlayerOf(message.me);
         room.isSpectator = message.isSpectator === true;
@@ -1070,20 +1109,32 @@
       if (event.code === 4002 || room._away) {
         room._ws = null;
         room._away = room._gone = true;
+        // Walked away, not dropped: coming back counts as neither.
+        room._droppedAtMs = 0;
+        room._dropCause = "walked_away";
         if (!room.awayReason) room.awayReason = "idle";
         room._setConnectionStatus("closed");
         return;
       }
       // The closed socket goes now, so a move while this waits connects once, not twice.
       room._ws = null;
+      room._noteDrop("socket_closed");
       room._setConnectionStatus("reconnecting");
       var waitMs = Math.min(8000, 500 * Math.pow(2, room._tries++));
       setTimeout(function () { if (!room._done && !room._ws) room._connect(); }, waitMs);
     };
   };
 
+  /** The connection went, as this side saw it: since when and what noticed, until the room welcomes the player back. Before the first welcome it's a join still being tried, not a drop. */
+  Room.prototype._noteDrop = function (dropCause) {
+    if (this._droppedAtMs || !this._joinedAtMs) return;
+    this._droppedAtMs = Date.now();
+    this._dropCause = dropCause;
+  };
+
   /** The connection stopped answering pings (lost signal, a laptop waking up): drop it and connect again. */
   Room.prototype._lost = function () {
+    this._noteDrop("no_answer");
     var ws = this._ws;
     if (ws) {
       ws.onclose = null;
@@ -1617,6 +1668,11 @@
     this._made = { isListed: false };
     this._joinData = null;
     this._tries = 0;
+    this._joinSource = "room_move";
+    this._joinStartedAtMs = Date.now();
+    this._helloCount = 0;
+    this._droppedAtMs = 0;
+    this._dropCause = null;
     this._moved = true;
     // Another room's state comes with its first update.
     this.state = null;
@@ -2475,10 +2531,16 @@
     var refused = unknownOption(joinOptions, JOIN_OPTIONS, "Zaisma.joinRoom");
     if (refused) return Promise.reject(refused);
     joinOptions = joinOptions || {};
-    return connect(joinOptions.roomCode ? String(joinOptions.roomCode).toUpperCase() : linkedRoomFor(joinOptions.serverUrl), joinOptions);
+    var linked = linkedRoomFor(joinOptions.serverUrl);
+    var asked = joinOptions.roomCode ? String(joinOptions.roomCode).toUpperCase() : null;
+    // A code the game names itself is its own; the link's room came the way the link says; with neither, a new room.
+    var joinSource = asked && asked !== linked ? "own_code" : linked ? joinSourceFromPage() : "new_room";
+    return connect(asked || linked, Object.assign({}, joinOptions, { joinSource: joinSource }));
   }
 
   function connect(roomCode, joinOptions, isRetry) {
+    // From the game's call, a new pass and room code included: what the player waits through.
+    var joinStartedAtMs = joinOptions.joinStartedAtMs || Date.now();
     var serverUrl = joinOptions.serverUrl ? String(joinOptions.serverUrl).replace(/\/+$/, "") : null;
     var offRefusal = offZaismaRefusal(serverUrl, "Zaisma.joinRoom");
     if (offRefusal) return Promise.reject(offRefusal);
@@ -2517,6 +2579,9 @@
         unchangedSkippingEnabled: joinOptions.unchangedSkippingEnabled,
         serverUrl: serverUrl,
         isSpectator: joinOptions.isSpectator === true,
+        joinSource: joinOptions.joinSource,
+        joinStartedAtMs: joinStartedAtMs,
+        priorTryCount: joinOptions.priorTryCount,
       });
       room._avoidsBlockedPlayers = joinOptions.avoidBlockedPlayers === true;
       room._isQuickJoin = joinOptions.isQuickJoin === true;
@@ -2530,7 +2595,7 @@
         // A pass this tab kept from before Zaisma changed its keys: get a new one and try once more. Off Zaisma, only the game can get a new token.
         if (error.code !== "bad_pass" || isRetry || isOffZaisma) throw error;
         try { sessionStorage.removeItem(passKey); } catch (storageError) { /* fine */ }
-        return connect(room.roomCode, joinOptions, true);
+        return connect(room.roomCode, Object.assign({}, joinOptions, { joinStartedAtMs: joinStartedAtMs, priorTryCount: room._helloCount }), true);
       });
     });
   }
@@ -2613,6 +2678,7 @@
     // Rooms quickJoin makes are for others to find too, unless the game says otherwise.
     if (joinOptions.isListed === undefined) joinOptions.isListed = true;
     joinOptions.isQuickJoin = true;
+    joinOptions.joinSource = "quick_join";
     var linked = linkedRoomFor(undefined);
     function fresh() { return connect(null, joinOptions); }
     function busiest() {
@@ -2637,7 +2703,7 @@
       }, fresh);
     }
     if (!linked) return busiest();
-    return connect(linked, joinOptions).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
+    return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage() })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
   }
 
   /*

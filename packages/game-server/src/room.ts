@@ -15,6 +15,7 @@ import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type P
 import type { Server } from "./requests.ts";
 import { readSchedules, type Schedule, type ScheduledRun } from "./schedules.ts";
 import { roomCallChecks, type CheckedDelivery } from "./room-calls.ts";
+import { JOIN_REPORT_SHAPE } from "./room-reliability.ts";
 import { newStateTracker, type StateChange, type StateFrame, type StateTracker } from "./state-sync.ts";
 import type { WebhookEvent } from "./webhooks.ts";
 
@@ -1886,6 +1887,7 @@ export const ROOM_MESSAGE_DOORS = {
           playShare: textUpTo(400),
           hasGraphicsChip: yesOrNo,
           isInputSeen: yesOrNo,
+          joinReport: JOIN_REPORT_SHAPE,
           ...IDLE_FIELDS,
         },
         required: ["type"],

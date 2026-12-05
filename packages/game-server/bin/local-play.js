@@ -705,7 +705,9 @@ export async function startLocalPlay(givenOptions) {
     const body = method === "GET" || method === "DELETE" ? {} : await readJson(request);
     const noPlayer = () => fail(404, "no_player", "The bench has no player with that player_id.", "GET /bench/api/players lists them.");
     if (path === "/bench/api" && method === "GET") {
-      const numbers = entry() ? ((await askRunner({ askKind: "numbers" }, NUMBERS_TIMEOUT_MS))?.numbers ?? null) : null;
+      const runnerAnswer = entry() ? await askRunner({ askKind: "numbers" }, NUMBERS_TIMEOUT_MS) : null;
+      const numbers = runnerAnswer?.numbers ?? null;
+      const roomReliability = runnerAnswer?.roomReliability ?? null;
       const places = numbers?.places ?? {};
       const roomCodes = [...new Set([...roomsTracked.keys(), ...Object.keys(places).filter((key) => /^[A-Z0-9]{6}$/.test(key))])];
       const copyTotals = Object.values(numbers?.copyNumbers ?? {}).reduce((total, each) => ({ ...total, callCount: total.callCount + each.callCount, cpuDurationMs: total.cpuDurationMs + each.cpuDurationMs, overCpuCallCount: total.overCpuCallCount + each.overCpuCallCount, stoppedCount: total.stoppedCount + each.stoppedCount }), noNumbers);
@@ -718,6 +720,15 @@ export async function startLocalPlay(givenOptions) {
               copy_number: numbers.copyNumber, started_at: numbers.startedAt, memory_size_bytes: numbers.memorySizeBytes, peak_memory_size_bytes: numbers.peakMemorySizeBytes, maximum_memory_size_bytes: numbers.maximumMemorySizeBytes,
               call_count: copyTotals.callCount, cpu_duration_ms: Math.round(copyTotals.cpuDurationMs * 10) / 10, over_cpu_call_count: copyTotals.overCpuCallCount, stopped_count: copyTotals.stoppedCount,
               outside_rooms: apiNumbers(places.outside_rooms ?? noNumbers),
+            }
+          : null,
+        // How playing in rooms went since the game server started, counted as Zaisma counts a live game's (get_stats' room_reliability).
+        room_reliability: roomReliability
+          ? {
+              reliability_pct: roomReliability.reliabilityPct, stay_count: roomReliability.stayCount, troubled_stay_count: roomReliability.troubledStayCount,
+              failed_join_count: roomReliability.failedJoinCount, refused_join_count: roomReliability.refusedJoinCount, slow_join_count: roomReliability.slowJoinCount,
+              drop_count: roomReliability.dropCount, quick_comeback_count: roomReliability.quickComebackCount, slow_comeback_count: roomReliability.slowComebackCount,
+              drop_not_resumed_count: roomReliability.dropNotResumedCount,
             }
           : null,
         microphone_enabled: microphoneEnabled,

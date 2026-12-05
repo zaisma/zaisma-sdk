@@ -18,6 +18,8 @@ const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
 const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
+// How startServer hands this runner how playing in its rooms went (node.js).
+const LOCAL_BENCH_RELIABILITY = Symbol.for("zaisma.localBenchReliability");
 
 const config = JSON.parse(process.argv[2] ?? "{}");
 try {
@@ -184,7 +186,7 @@ try {
     copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
     idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
     version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](["next_match", "at_once"].includes(asked.matchUpdateMode) ? asked.matchUpdateMode : "now", asked.isReloading === true),
-    numbers: () => ({ numbers: numbersNow() }),
+    numbers: () => ({ numbers: numbersNow(), roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null }),
   };
   let rest = "";
   process.stdin.setEncoding("utf8");

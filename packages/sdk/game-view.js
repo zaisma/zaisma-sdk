@@ -13,6 +13,7 @@
  * The guide's key (the player's own: holding Esc by default, Shift Tab or F1) is caught here first, before any of the game's own code, whatever the
  * engine: the page says which it is (zaisma:guide-key). It's Zaisma's alone: no game can turn it off, and only the player changes it.
  * Its pulse (zaisma:pulse) tells the page the game's page still runs, so a game that hangs never holds the player's keys.
+ * While one of Zaisma's sheets covers the game (zaisma:covered), a pointer the game holds is let go, so the sheet can be pressed.
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -105,7 +106,11 @@
   window.addEventListener("blur", function () { tellHold(false); });
   if (site) window.addEventListener("message", function (event) {
     var message = event.data;
-    if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:guide-key") return;
+    if (event.source !== window.parent || event.origin !== site || !message) return;
+    // One of Zaisma's sheets opened over the game (the guide, buying, Report): the mouse is the player's again, so they can press it. A game
+    // that holds the pointer (a shooter's aim) and has no pause menu of its own would keep it otherwise; it asks for it again on its next press.
+    if (message.type === "zaisma:covered" && message.coveredBy === "sheet") { try { if (document.exitPointerLock) document.exitPointerLock(); } catch (error) {} return; }
+    if (message.type !== "zaisma:guide-key") return;
     if (message.guideKey === "hold_escape" || message.guideKey === "shift_tab" || message.guideKey === "f1") playerGuideKey = message.guideKey;
   });
 

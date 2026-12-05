@@ -1502,7 +1502,7 @@ On your own server, the Node runner runs the same hooks. It needs `ZAISMA_KEY` s
 
 Zaisma puts nothing over a running game by default, but the player can open the guide beside it (the Z in the corner, or holding Esc for half a second) or one of its sheets (buying, Report), and a notice can come along the game's top edge (Still there?, Keep your progress). The SDK says when, so a game can pause or hold its input:
 
-- `Zaisma.page.coveredBy` is `"sheet"` while one of Zaisma's sheets is open over the game: the player is busy with it, so pausing makes sense. While a sheet is open, Still there? waits, since the player is there.
+- `Zaisma.page.coveredBy` is `"sheet"` while one of Zaisma's sheets is open over the game: the player is busy with it, so pausing makes sense. While a sheet is open, Still there? waits, since the player is there, and a pointer the game locked (`requestPointerLock`) is let go so the sheet can be pressed, whether or not the game uses the SDK: ask for it again on the player's next press.
 - `"card"` while one of its cards is over the game's corner: the game stays in view and playable.
 - `null` otherwise, and always outside Zaisma's page (your own site, `play-locally`).
 
@@ -1771,7 +1771,7 @@ A signed-in player's progress in a game with cloud saves on is mirrored to their
 
 ## Player feedback
 
-A player tells you what they think from inside your game, without leaving it, straight to you: no AI reads or sorts it on the way. Nothing of it shows while they play. **Tell the developer** leads the guide's menu for the game they're in; your own menu can open the same sheet (`Zaisma.page.openFeedback`); and leaving after 10 minutes of play, or with moments marked, asks **How was it?** once per game. **F8**, or holding the Z on a touch screen, marks a moment while they play: its picture and time, with Marked from Zaisma's corner, and nothing opens. They put words to their marks later, in the guide or as they leave.
+A player tells you what they think from inside your game, without leaving it, straight to you: no AI reads or sorts it on the way. Nothing of it shows while they play. **Send feedback** leads the guide's menu for the game they're in and opens the feedback sheet; your own menu opens the same sheet straight over the game (`Zaisma.page.openFeedback`); and leaving after 10 minutes of play, or with moments marked, asks **How was it?** once per game. **F8**, or holding the Z on a touch screen, marks a moment while they play: its picture and time, with Marked from Zaisma's corner, and nothing opens. They put words to their marks later, in the guide or as they leave.
 
 Each piece carries what they picked (`feedback_kind`: `loved_this`, `idea`, `something_off`, or `how_it_went` from the leave step with `how_it_went` `good`, `okay` or `bad`), what they wrote (up to 1,000 characters; contact details and links are refused as they type), the picture of the game as it was when they opened the guide or your menu (`picture_url`), the moments they marked and sent (`marks`, up to 5, each `at_session_sec` and `picture_url`), where your game said they were (`game_context`: its `facts`, each `name` and `text`, in the order the game gave them), the `version_id`, `device_kind`, `browser_name` and `session_duration_sec`. Never who sent it: `is_from_guest` says only whether you can answer. A player sends up to 10 a day to one game.
 

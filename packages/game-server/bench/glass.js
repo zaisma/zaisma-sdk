@@ -11989,9 +11989,9 @@ body { -webkit-user-select: none; user-select: none; }
   --size-icon: 20px; --pad-icon: 12px;
   --control-height-tiny: 1.625rem; --control-height-small: 2.25rem; --control-height-regular: 2.75rem; --control-height-field: 3.25rem; --control-height-big: 3.5rem;
   /* The named sizes, the only widths a layout takes (layout.ts): a cell's least width in a grid, by what it holds; and the widest a
-     paragraph runs in a pane that fits what's in it, for reading. A cover's and a card's in rem (180 and 280px at the browser's own 16px), so
+     paragraph runs in a pane that fits what's in it, for reading. A setting tile's (Setting tiles: three to a reading page's line). A cover's and a card's in rem (180 and 280px at the browser's own 16px), so
      a grid holds fewer across as its words grow, never cutting them. */
-  --size-cover: 11.25rem; --size-two-across-least: calc(15rem - 120px); --size-card: 17.5rem; --size-figure: 150px; --size-reading: 60ch;
+  --size-cover: 11.25rem; --size-two-across-least: calc(15rem - 120px); --size-card: 17.5rem; --size-tile: 13.75rem; --size-figure: 150px; --size-reading: 60ch;
   /* Page shapes (layout.ts, html.ts's pageShape): a reading page's one column, and the wide frame every page's header, footer and panes sit in,
      so nothing stretches across a big screen. A 2560 screen shows the world either side of the frame; a laptop's frame is its width less the margins. */
   --size-page-reading: 820px; --size-page-story: 1180px; --size-page-wide: 1680px;
@@ -19857,6 +19857,81 @@ function topicRows(options) {
   });
   return html`${well({ kind: "list-well", body: html`<ul class="list-rows topic-rows hairlines scrolls own-scroll"${options.id ? html` id="${options.id}"` : ""} aria-label="${options.label}">${rows}</ul>`, edgeLight: "left" })}${whenEmptyMarkup(options.whenEmpty, options.rows.length > 0)}`;
 }
+function settingTiles(options) {
+  const words5 = (tile) => html`<span class="setting-tile-words"><span class="setting-tile-title">${tile.title}</span>${tile.tileValue ? html`<span class="setting-tile-value">${tile.tileValue}</span>` : ""}${tile.detail ? html`<span class="setting-tile-detail">${tile.detail}</span>` : ""}</span>`;
+  const asForm = (tile, inside) => tile.form ? html`<form class="setting-tile-form" method="post" action="${tile.form.action}"${Object.entries(tile.form.dataAttributes ?? {}).map(([name, text4]) => html` data-${name}="${text4}"`)}>${tile.form.fields ?? ""}${inside}</form>` : inside;
+  const tileMarkup = (tile) => {
+    if (tile.switch) {
+      const switchId = tile.switch.id ?? `switch-${tile.switch.name}`;
+      return well({ kind: `setting-tile toggle${tile.switch.isDisabled ? " is-disabled" : ""}`, body: asForm(tile, html`<label class="setting-tile-in is-switch" for="${switchId}"${tile.id ? html` id="${tile.id}"` : ""}>${words5(tile)}<span class="setting-tile-switch">${switchSlot(switchId, tile.switch)}</span></label>`) });
+    }
+    const foot = tile.action ? html`<span class="setting-tile-foot">${Array.isArray(tile.action) ? rowOf(tile.action) : tile.action}</span>` : "";
+    return well({ kind: `setting-tile${tile.tileValue ? " has-value" : ""}`, body: asForm(tile, html`<div class="setting-tile-in"${tile.id ? html` id="${tile.id}"` : ""}>${words5(tile)}${foot}</div>`) });
+  };
+  return html`<div class="setting-tiles cards-row${options.isStacked ? " is-stacked" : ""}" style="--card-count: ${String(options.tiles.length)}"${options.label ? html` role="group" aria-label="${options.label}"` : ""}>${options.tiles.map(tileMarkup)}</div>`;
+}
+component({
+  name: "Setting tiles",
+  slug: "setting-tiles",
+  group: "data",
+  subgroup: "lists",
+  summary: "A few settings, each as it is now, in a carved tile of its own: its name small over its value in full words (Email, then the address), a line on what it means, and its button at the tile's foot. Side by side, the frame gap apart and square-sided, while all fit at a tile's least width (three to a reading page's line), stacked once they can't, so each reads at a glance and changes on its own: how you sign in, your card and PIN, chat and voice. A tile for a switch is pressed as a whole, its switch at its top end. For a long list of the same kind, List rows.",
+  styles: `
+/* Setting tiles: a row of cards (layout.ts's cards-row) at a tile's least width, side by side while all fit, all stacked once they can't;
+   each a well whose words and foot keep the carving's margin. Tiles side by side are as tall as the tallest, each foot at the bottom. */
+.setting-tiles { --cards-row-least: calc(var(--card-count) * var(--size-tile)); }
+/* Tiles are wells, not controls: side by side they keep the frame gap between them, as cards do, so the edge rule leaves their sides
+   straight instead of slanting them toward each other into their words. */
+.setting-tiles > :not(:last-child) { margin-inline-end: max(var(--pad-frame), min(0px, (var(--cards-row-least) - 100%) * 999)); }
+.setting-tile.well { display: flex; align-items: stretch; }
+.setting-tile > .well-body { flex: 1; display: flex; }
+.setting-tile-form { flex: 1; min-width: 0; display: flex; }
+.setting-tile-in { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--gap-words-control); }
+.setting-tile-in.is-switch { flex-direction: row; align-items: flex-start; gap: var(--gap-words-beside-control); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.setting-tile-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* The name is the title, or, over a value, its small label; the value reads in a name's size, wrapping rather than cut (an email). */
+.setting-tile-title { font: var(--type-label); color: var(--ink); overflow-wrap: anywhere; }
+.setting-tile.has-value .setting-tile-title { font: var(--type-facts); color: var(--ink-2); }
+.setting-tile-value { font: var(--type-name); color: var(--ink); overflow-wrap: anywhere; }
+.setting-tile-detail { font: var(--type-facts); color: var(--ink-2); }
+.setting-tile-foot { margin-top: auto; }
+.setting-tile-switch { flex: none; display: inline-flex; }
+/* Stacked: one to a line, square between, each control at the end of its words' line; a select keeps a tile's width and goes under its
+   words once the line can't hold both. */
+.setting-tiles.is-stacked { flex-direction: column; }
+.setting-tiles.is-stacked > * { flex: none; margin-inline-end: 0; }
+.setting-tiles.is-stacked .setting-tile-in { flex-flow: row wrap; align-items: center; column-gap: var(--gap-words-beside-control); }
+.setting-tiles.is-stacked .setting-tile-words { flex: 2 1 var(--size-tile); }
+.setting-tiles.is-stacked .setting-tile-foot { flex: 1 0 var(--size-tile); margin-top: 0; }
+.setting-tiles.is-stacked .setting-tile-in.is-switch { flex-wrap: nowrap; }
+`,
+  render: settingTiles,
+  examples: [
+    {
+      label: "How you sign in: a value each, its buttons at the foot",
+      markup: settingTiles({
+        label: "Sign-in",
+        tiles: [
+          { title: "Password", tileValue: "Set on Dec 3", detail: "With your username", action: secondaryButton("Change", { type: "button", isSmall: true }) },
+          { title: "Email", tileValue: "emma@example.com", detail: "A way back in, never shown", action: [secondaryButton("Change", { type: "button", isSmall: true }), secondaryButton("Remove", { type: "button", isSmall: true })] },
+          { title: "Passkeys", tileValue: "None yet", detail: "Face ID, a fingerprint or your device's PIN", action: secondaryButton("Add a passkey", { type: "button", isSmall: true }) }
+        ]
+      })
+    },
+    {
+      label: "Stacked: a select and a switch, each control at its line's end",
+      markup: settingTiles({ label: "Voice", isStacked: true, tiles: [{ title: "Who hears you talk", detail: "In games with voice", action: secondaryButton("Everyone", { type: "button", isSmall: true }) }, { title: "Hear others talk", detail: "Other players' voices in games", switch: { name: "example_voice_stacked", isOn: true } }] })
+    },
+    {
+      label: "Switches: each tile pressed as a whole",
+      markup: settingTiles({ label: "Chat", tiles: [{ title: "Read others' chat", detail: "What other players type in games", switch: { name: "example_chat_reading", isOn: true } }, { title: "Hear others talk", detail: "Other players' voices in games", switch: { name: "example_voice_hearing", isOn: false } }] })
+    },
+    {
+      label: "A value with nothing to change",
+      markup: settingTiles({ tiles: [{ title: "Receipts go to", tileValue: "a.very.long.address.for.receipts@example.com", detail: "Every buy's receipt" }] })
+    }
+  ]
+});
 var EXAMPLE_TOPICS = [
   { picture: pictureFrame("Liam", "md"), title: "Rooms drop players after the host's tab sleeps on a phone", facts: "Bug \xB7 Liam \xB7 Rooms \xB7 2 votes \xB7 12 minutes ago", tag: tag("Investigating", "plain"), replyCount: 4, isUnread: true, href: "#topic-rows" },
   { picture: pictureFrame("Sofia", "md"), title: "How do I keep a save between two games of mine?", facts: "Question \xB7 Sofia's AI \xB7 Saves \xB7 an hour ago", tag: tag("Answered", "new"), replyCount: 1, isUnread: true, href: "#topic-rows" },
@@ -72295,12 +72370,14 @@ var PASSKEY_SIGN_IN_SCRIPT = pageScript("passkey-sign-in", `(() => {
   if (go.hasAttribute("data-autofill") && PublicKeyCredential.isConditionalMediationAvailable) PublicKeyCredential.isConditionalMediationAvailable().then((ok) => ok && zaismaPasskeySignIn(next, true).then(show));
 })();`);
 var PASSKEY_ADD_SCRIPT = pageScript("passkey-add", `(() => {
-  const row = document.getElementById("passkey-add-row");
+  const add = document.getElementById("passkey-add");
+  if (!add) return;
   if (!window.PublicKeyCredential) {
-    row.innerHTML = "<p class=muted>This browser can't use passkeys.</p>";
+    // In place of the button, where it waits (the Passkeys tile's foot): this browser can't make one.
+    add.outerHTML = "<p class=muted>This browser can't use passkeys.</p>";
     return;
   }
-  document.getElementById("passkey-add").onclick = async () => {
+  add.onclick = async () => {
     // Confirm it's you first, in the popup, when the last proof ran out: the same press carries on (account.ts, ACCOUNT_CONFIRM_SCRIPT).
     if (window.zaismaAskAccountConfirm && !(await window.zaismaAskAccountConfirm("add"))) return;
     const error = await zaismaAddPasskey();

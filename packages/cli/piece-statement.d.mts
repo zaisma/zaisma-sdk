@@ -2,6 +2,8 @@
 export interface PieceStatement {
   statement_version_number: number;
   name: string;
+  /** The name people read in lists (Dash Move), from format 2; a format 1 statement has none (titleOf). */
+  title?: string;
   piece_version: string;
   kind: "foundation" | "extension" | "game_system" | "template" | "pack" | "preset" | "skill" | "tool";
   /** The standard it's built on; null only for a pack, preset, skill or tool built on none. */
@@ -40,6 +42,8 @@ export interface StatedHook {
 export declare const STATEMENT_VERSION_NUMBER: number;
 export declare const RECORD_VERSION_NUMBER: number;
 export declare const STATEMENT_FIELDS: string[];
+/** The name people read for a piece: its title, or for a format 1 statement with none, its name's last part. */
+export declare function titleOf(statement: { name: string; title?: string | null }): string;
 export declare const NEED_FIELDS: string[];
 export declare const SETTING_FIELDS: string[];
 export declare const HOOK_FIELDS: string[];
@@ -56,6 +60,8 @@ export declare const SOURCE_KINDS: SourceKind[];
 export declare const STATEMENT_PATH: string;
 export declare const STATEMENT_MODULE_PATH: string;
 export declare const RECORD_PATH: string;
+/** A piece name: an npm package name, scoped (@studio/dash-move) or not. */
+export declare const NAME_PATTERN: RegExp;
 export declare const PIECES_FOLDER: string;
 export declare const SERVER_PIECES_FOLDER: string;
 export declare const PIECE_LIMITS: Record<string, number>;

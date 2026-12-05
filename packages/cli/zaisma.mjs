@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
+import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
@@ -1426,6 +1427,11 @@ async function upload({ folder }, flags) {
   printProblems(problems, PROBLEM_GROUPS.slice(1, 2));
   printEngineExport(engineExport);
   if (gameFolder.hiddenPaths.length) say(`Leaving out hidden files: ${gameFolder.hiddenPaths.slice(0, 5).join(", ")}${gameFolder.hiddenPaths.length > 5 ? "…" : ""}`);
+  const pieceRecord = await builtGamePieceRecord(folder, gameFolder.files);
+  if (pieceRecord) {
+    gameFolder.files.push(pieceRecord);
+    say(`Sending the game's ${RECORD_PATH} with its build, from ${relative(process.cwd(), pieceRecord.full) || pieceRecord.full}: the pieces it names list the game as using them.`);
+  }
 
   const fixed = await fixUpload(gameFolder.files);
   try {
@@ -1437,6 +1443,22 @@ async function upload({ folder }, flags) {
   } finally {
     await rm(fixed.temporaryFolder, { recursive: true, force: true });
   }
+}
+
+/**
+ * A built game's record of its pieces (docs/PIECES.md): `zaisma pieces add` keeps it in the game's source, which a bundler's build folder
+ * leaves out. When the folder sent has none, the record beside the build (the build folder's parent's, else the current folder's) goes with it,
+ * so Zaisma knows which pieces the game uses and their marketplace listings show it. Null when the folder has its own, or there's none.
+ */
+async function builtGamePieceRecord(folder, files) {
+  if (files.some((file) => file.path === RECORD_PATH)) return null;
+  for (const sourceFolder of [dirname(resolve(folder)), process.cwd()]) {
+    if (resolve(sourceFolder) === resolve(folder)) continue;
+    const full = join(sourceFolder, ...RECORD_PATH.split("/"));
+    const found = await stat(full).catch(() => null);
+    if (found?.isFile()) return { path: RECORD_PATH, full, sizeBytes: found.size, contentText: CHECKED_TEXT_EXTENSIONS.includes(extensionOf(RECORD_PATH)) ? await readFile(full, "utf8") : null };
+  }
+  return null;
 }
 
 /** Sends the files Zaisma doesn't have yet, makes the version and waits for its scan. */
@@ -2799,7 +2821,7 @@ async function searchPieces(values, flags) {
   for (const piece of answer.pieces) {
     const ratingCount = piece.like_count + piece.dislike_count;
     console.log(`${piece.name} ${piece.piece_version}  ${piece.kind}${piece.standard ? `, standard ${piece.standard}` : ""}, ${isOpenLicense(piece.license) ? piece.license : licenseWords(piece.license).replace("Closed source", "closed source")}${piece.contents_kind ? `, ${piece.contents_kind === "files_only" ? "no code" : "contains code"}` : ""}, ${ratingCount ? `${Math.round((piece.like_count / ratingCount) * 100)}% liked of ${ratingCount}` : "no ratings yet"}`);
-    console.log(`    ${piece.summary}`);
+    console.log(`    ${piece.title ? `${piece.title}: ` : ""}${piece.summary}`);
     console.log(`    ${piece.get_command}`);
   }
   if (answer.next_cursor) console.log("More match: narrow it with --kind or more words.");

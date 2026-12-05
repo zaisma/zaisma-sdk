@@ -72,7 +72,7 @@ export function readPart(statement) {
   oneOf("color_kind", COLOR_KINDS);
   if (statement.swing_panels !== undefined) {
     const panels = statement.swing_panels;
-    const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+    const isNumber = (given) => typeof given === "number" && Number.isFinite(given);
     const isPanel = (panel) => typeof panel === "object" && panel !== null && Object.keys(panel).length === PANEL_FIELDS.length && PANEL_FIELDS.every((field) => field in panel) && Array.isArray(panel.pivot_m) && panel.pivot_m.length === 3 && panel.pivot_m.every(isNumber) && PANEL_FIELDS.slice(1).every((field) => isNumber(panel[field])) && panel.length_m > 0;
     if (!Array.isArray(panels) || panels.length > MAXIMUM_PANEL_COUNT || !panels.every(isPanel)) bad("swing_panels", `swing_panels lists up to ${MAXIMUM_PANEL_COUNT} panels, each with ${PANEL_FIELDS.join(", ")}.`, "Leave it out for a part with no cloth that hangs.");
     if (statement.attach_kind !== "skin") bad("swing_panels", "Only a part attached to the skin has panels that swing.", 'Use attach_kind "skin".');

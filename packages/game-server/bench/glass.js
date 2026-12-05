@@ -6625,7 +6625,7 @@ var ADMIN_ERROR_CODES = {
   // The outreach desk
   no_outreach_account: { httpStatus: 404, meaning: "There's no account with that username.", messageForPeople: "There's no account with that username." },
   no_outreach_person: { httpStatus: 404, meaning: "Nobody on the outreach desk has that handle or ID.", messageForPeople: "Nobody on the desk is that person." },
-  outreach_web_address: { httpStatus: 400, meaning: "A draft holds a web address; its only one is {founder_link}.", messageForPeople: "A draft can't hold a web address." },
+  outreach_web_address: { httpStatus: 400, meaning: "A draft holds a web address; its only one is {link}.", messageForPeople: "A draft can't hold a web address." },
   outreach_desk_full: { httpStatus: 409, meaning: "The outreach desk holds as many people as it can.", messageForPeople: "The desk is full." },
   bad_x_handle: { httpStatus: 400, meaning: "x_handle isn't 1 to 15 letters, digits or underscores, without @.", messageForPeople: "An X handle is 1 to 15 letters, digits or underscores." },
   bad_x_user_id: { httpStatus: 400, meaning: "x_user_id isn't X's number for the account, in digits.", messageForPeople: "An X user ID is digits." },
@@ -6636,8 +6636,8 @@ var ADMIN_ERROR_CODES = {
   bad_send_order_index: { httpStatus: 400, meaning: "send_order_index isn't a whole number from 0 to 999.", messageForPeople: "The order is a whole number from 0 to 999." },
   bad_greeting_name: { httpStatus: 400, meaning: "greeting_name isn't text of at most 40 characters.", messageForPeople: "A greeting's name is at most 40 characters." },
   bad_personal_text: { httpStatus: 400, meaning: "personal_text is empty, names a rival, holds { or }, or is over its limit.", messageForPeople: "The personal part is words alone and names no rival." },
-  bad_own_message_text: { httpStatus: 400, meaning: "own_message_text doesn't say there's no cut, names a rival, doesn't hold {founder_link} once, or is over its limit.", messageForPeople: "The message says there's no cut, names no rival and holds the link once." },
-  bad_pitch_text: { httpStatus: 400, meaning: "pitch_text doesn't say there's no cut, names a rival, doesn't hold {personal} and {founder_link} once each, or is over its limit.", messageForPeople: "The pitch says there's no cut, names no rival, and holds the personal part and the link once each." },
+  bad_own_message_text: { httpStatus: 400, meaning: "own_message_text doesn't say there's no cut, names a rival, doesn't hold {link} once, or is over its limit.", messageForPeople: "The message says there's no cut, names no rival and holds the link once." },
+  bad_pitch_text: { httpStatus: 400, meaning: "pitch_text doesn't say there's no cut, names a rival, doesn't hold {personal} and {link} once each, or is over its limit.", messageForPeople: "The pitch says there's no cut, names no rival, and holds the personal part and the link once each." },
   bad_adult_evidence: { httpStatus: 400, meaning: "adult_evidence isn't 1 to 200 characters.", messageForPeople: "What shows they're 18 or over is 1 to 200 characters." },
   // Page speed
   speed_not_set_up: { httpStatus: 503, meaning: "The site has no CLOUDFLARE_ACCOUNT_ID and ANALYTICS_API_TOKEN to read real visits' speed with.", messageForPeople: "Page speed isn't set up." },
@@ -8492,7 +8492,7 @@ var OUTREACH_LIMITS = {
   /** A sent invite with no answer is followed up after this long, unless the admin picks another day. */
   followUpDelayDays: 5
 };
-var FOUNDER_LINK_PLACE = "{founder_link}";
+var LINK_PLACE = "{link}";
 var PITCH_PLACES = { name: "{name}", game: "{game}", personal: "{personal}" };
 var RIVAL_NAMES = /\b(opengame|patch\.gg|roblox|itch\.io|vibecode\.game|newgrounds|crazygames|poki|steam)\b/i;
 var rivalIn = (writtenText) => RIVAL_NAMES.exec(writtenText)?.[0] ?? null;
@@ -8507,7 +8507,7 @@ function aiRivalProblem(writtenText) {
 var placeCount = (writtenText, place) => writtenText.split(place).length - 1;
 function messageProblem(messageText) {
   if (!/\bno cut\b|\bcut is 0%/i.test(messageText)) return 'It has to say "no cut" or "our cut is 0%".';
-  if (placeCount(messageText, FOUNDER_LINK_PLACE) !== 1) return `It has to hold ${FOUNDER_LINK_PLACE} once, where their link goes.`;
+  if (placeCount(messageText, LINK_PLACE) !== 1) return `It has to hold ${LINK_PLACE} once, where their link goes.`;
   return null;
 }
 function pitchProblem(pitchText) {
@@ -8519,7 +8519,7 @@ function personalProblem(personalText) {
 }
 function aiWordsProblem(writtenText) {
   const plain2 = writtenText.normalize("NFKC").replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, "").replace(/\{founder_link\}/g, " ");
-  return new RegExp(":\\/\\/|\\bwww\\.|[\\p{L}\\p{N}-]+\\.\\p{L}{2,}", "iu").test(plain2) ? "It holds a web address: an AI's draft has none but {founder_link}." : null;
+  return new RegExp(":\\/\\/|\\bwww\\.|[\\p{L}\\p{N}-]+\\.\\p{L}{2,}", "iu").test(plain2) ? "It holds a web address: an AI's draft has none but {link}." : null;
 }
 function isChangedByAi(person2, pitch, isPitchByAi2) {
   if (person2.sent_at_ms !== null) return false;
@@ -8582,8 +8582,8 @@ function notReadyReasons(person2, pitch) {
 }
 function filledMessage(person2, pitch, siteOrigin) {
   if (person2.sent_message_text !== null) return person2.sent_message_text;
-  const founderLink = person2.founder_link_code ? `${siteOrigin.replace(/^https:\/\//, "")}${founderLinkPath(person2.founder_link_code)}` : FOUNDER_LINK_PLACE;
-  const fills = { [PITCH_PLACES.game]: person2.game_title, [PITCH_PLACES.personal]: person2.personal_text, [FOUNDER_LINK_PLACE]: founderLink };
+  const founderLink = person2.founder_link_code ? `${siteOrigin.replace(/^https:\/\//, "")}${founderLinkPath(person2.founder_link_code)}` : LINK_PLACE;
+  const fills = { [PITCH_PLACES.game]: person2.game_title, [PITCH_PLACES.personal]: person2.personal_text, [LINK_PLACE]: founderLink };
   return (person2.own_message_text ?? pitch?.pitch_text ?? PITCH_PLACES.personal).replace(
     / ?\{name\}|\{game\}|\{personal\}|\{founder_link\}/g,
     (place) => place.endsWith(PITCH_PLACES.name) ? person2.greeting_name ? `${place.startsWith(" ") ? " " : ""}${person2.greeting_name}` : "" : fills[place]
@@ -17756,7 +17756,6 @@ ${iconAloneFace(".tertiary-btn.icon-only > .face")}
 `,
   render: tertiaryButton,
   examples: [
-    { label: "Copies what isn't shown, and says Copied for a moment", markup: copyButton("Copy for your AI", "# A version of Ashen Crown was refused") },
     ...stateExamples((state) => tertiaryButton("Skip for now", { type: "button", state }), "tertiary"),
     { label: "Busy", markup: tertiaryButton("Undo", { type: "button", isBusy: true }), isStill: true },
     { label: "Can't press", markup: tertiaryButton("Undo", { type: "button", isDisabled: true }), isStill: true },
@@ -17771,6 +17770,19 @@ ${iconAloneFace(".tertiary-btn.icon-only > .face")}
     },
     { label: "Tiny, only its icon: a game card's More", markup: tertiaryButton(action("more", "More for Kestrel"), { type: "button", isLabelHidden: true, isTiny: true }), isStill: true },
     { label: "Only its icon, pointed: its slab, with no orange line under it", markup: tertiaryButton(action("close"), { type: "button", isLabelHidden: true, isSmall: true, state: "is-pointed" }), isStill: true }
+  ]
+});
+component({
+  name: "Copy button",
+  slug: "copy-button",
+  group: "actions",
+  subgroup: "buttons",
+  after: "tertiary-button",
+  summary: "Copies a text that isn't shown as it's copied (a notice as Markdown for the developer's AI) and says Copied in its place for a moment. A small tertiary button, quiet beside the other housekeeping (Archive, Mark unread); what's shown and copied is a copy field or a code block.",
+  styles: "",
+  render: copyButton,
+  examples: [
+    { label: "Copies what isn't shown, and says Copied for a moment", markup: copyButton("Copy for your AI", "# A version of Ashen Crown was refused") }
   ]
 });
 component({
@@ -17908,6 +17920,44 @@ ${CARD_BRANDS.map((brand) => `.cut-btn.card-row[data-card-brand="${brand}"] .car
     ...stateExamples((state) => cardRow("Visa ending 4242", { type: "button", hiddenText: "Use another card", changeText: "Change", cardBrand: "visa", state }), "cut", true),
     ...[["mastercard", "Mastercard"], ["amex", "American Express"], ["discover", "Discover"], ["jcb", "JCB"], ["diners", "Diners Club"], ["unionpay", "UnionPay"], ["cartes_bancaires", "Cartes Bancaires"], ["eftpos_au", "A brand without a mark: the plain card"]].map(([brand, name]) => ({ label: name, markup: html`<div style="${COLUMN}">${cardRow(`${brand === "eftpos_au" ? "eftpos" : name} ending 4444`, { type: "button", hiddenText: "Use another card", changeText: "Change", cardBrand: brand })}</div>` })),
     { label: "Long words: one line, ending in an ellipsis", markup: html`<div style="${COLUMN}">${cardRow("American Express ending 1005 for the household budget", { type: "button", hiddenText: "Use another card" })}</div>` }
+  ]
+});
+function cardTile(options) {
+  const { card } = options;
+  const extra = html`${options.controls ? html` aria-controls="${options.controls}" aria-expanded="false"` : ""}${card ? html` aria-label="${options.label}"` : ""}`;
+  const face2 = card ? html`<span class="card-tile-top">${cardMark(card.cardBrand)}${icon("more")}</span><span class="card-tile-number">•••• ${card.lastDigits}</span><span class="card-tile-foot"><span>${card.expiryWords ?? ""}</span><span${card.defaultTagDataAttributes ? html`${Object.entries(card.defaultTagDataAttributes).map(([name, text4]) => html` data-${name}="${text4}"`)}` : ""}${card.isDefault ? "" : raw(" hidden")}>${tag("Default", "plain")}</span></span>` : html`<span class="card-tile-add">${icon("plus")}${options.label}</span>`;
+  return html`${opening(classes("card-tile", card ? void 0 : "is-add", options.state), { ...options, type: "button" }, void 0, extra)}<span class="slab card-tile-face" data-cut-line="12">${CUT_LINE}${face2}</span>${closing({})}`;
+}
+var STAND_IN_TILED_CARD = { cardBrand: "visa", lastDigits: "4242", expiryWords: "08/29", isDefault: false };
+component({
+  name: "Card tile",
+  slug: "card-tile",
+  group: "actions",
+  subgroup: "buttons",
+  after: "card-row",
+  summary: "A saved card as a raised slab at a card's shape, pressed to open its menu (Make default, Remove): its brand's mark, its last digits, its expiry, and the Default tag on the one paid with first. Every tile is one size, in a row that scrolls sideways past what fits; the tile that adds a card ends the row at the same size. The Wallet's cards.",
+  styles: `
+/* The tiles in one row at a card's shape, as many as fit, the rest a slide away on the rail under them. */
+.card-tile-row { display: flex; gap: var(--gap-block-block); width: max-content; }
+/* One size for every tile, at a card's shape: its mark and the more icon along the top, the digits large, the expiry and Default along the foot. */
+.card-tile { flex: none; width: 10.5rem; padding: 0; border: 0; background: none; cursor: pointer; }
+.card-tile-face { --control-height: auto; aspect-ratio: 1.586; width: 100%; height: auto; padding: 0.75rem 0.875rem; flex-direction: column; align-items: stretch; justify-content: space-between; white-space: normal; text-align: start; }
+.card-tile-top, .card-tile-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-words-words); min-height: 1.5rem; }
+.card-tile-top > .icon { color: var(--muted); }
+.card-tile-number { font: 600 1.0625rem var(--display); letter-spacing: 0.06em; }
+.card-tile-foot { font: 500 0.8125rem var(--body); color: var(--muted); }
+/* Adding one: the plus and its words in the middle of the same tile. */
+.card-tile-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; height: 100%; }
+.card-tile.is-add .card-tile-face { justify-content: center; }
+`,
+  render: cardTile,
+  examples: [
+    { label: "A saved card", markup: cardTile({ card: STAND_IN_TILED_CARD, label: "Visa ending 4242, expires 08/29" }) },
+    { label: "The default", markup: cardTile({ card: { ...STAND_IN_TILED_CARD, cardBrand: "mastercard", lastDigits: "5100", expiryWords: "02/28", isDefault: true }, label: "Mastercard ending 5100, expires 02/28" }) },
+    { label: "A brand with no mark, saved with no expiry", markup: cardTile({ card: { ...STAND_IN_TILED_CARD, cardBrand: "unionpay", lastDigits: "0005", expiryWords: null }, label: "Card ending 0005" }) },
+    { label: "Adds a card", markup: cardTile({ card: null, label: "Add a card" }) },
+    ...["is-pointed", "is-pressed", "is-focused"].map((state) => ({ label: { "is-pointed": "Pointed", "is-pressed": "Pressed", "is-focused": "Keyboard focus" }[state], markup: cardTile({ card: STAND_IN_TILED_CARD, label: "Visa ending 4242, expires 08/29", state }), isStill: true })),
+    { label: "A row of them, a slide away past what fits", isWide: true, markup: well({ scrollDirection: "across", body: html`<div class="card-tile-row">${[STAND_IN_TILED_CARD, { ...STAND_IN_TILED_CARD, cardBrand: "mastercard", lastDigits: "5100", isDefault: true }, { ...STAND_IN_TILED_CARD, cardBrand: "amex", lastDigits: "0005" }].map((card) => cardTile({ card, label: `Card ending ${card.lastDigits}` }))}${cardTile({ card: null, label: "Add a card" })}</div>` }) }
   ]
 });
 var edgePane = (body) => glassPane({ paneWidth: "fit", body: stackOfOne(body) });
@@ -25422,7 +25472,7 @@ function storePanel(options) {
   const closeButton = sheetClose(options.closeLabel);
   const itemWords = html`<div class="store-item"><h2 class="sheet-title" id="${id}-title">${soldItem.name}</h2><p class="store-price" id="${id}-item-price">${soldItem.priceText}</p><p class="store-owned" id="${id}-item-owned">${options.ownedText ?? ""}</p><p class="store-description" id="${id}-item-description">${soldItem.description ?? ""}</p></div>`;
   const side = html`<div class="store-side">${sheetScroll(html`${itemWords}${stack({ items: options.momentItems ?? [] })}`)}<div class="store-buying">${stack({ items: options.footItems })}</div></div>`;
-  const terms = html`<p class="store-terms"><span id="${id}-item-seller">${soldItem.sellerName ? `Sold by ${soldItem.sellerName}.` : ""}</span><span class="store-refunds" id="${id}-item-refunds">${soldItem.refundsText ? ` ${soldItem.refundsText}` : ""}</span></p>`;
+  const terms = html`<p class="store-terms"><span id="${id}-item-seller">${soldItem.sellerName ? `Sold by ${soldItem.sellerName}.` : ""}</span><span id="${id}-item-refunds">${soldItem.refundsText ? ` ${soldItem.refundsText}` : ""}</span></p>`;
   const parts2 = paneParts({
     head: { words: html`<div class="store-head"><span class="store-mark" aria-hidden="true">${logo("mark")}</span><p class="store-where" id="${id}-where">${options.whereText}</p></div>`, end: closeButton },
     body: html`<div class="store-room"><div class="store-art">${storeCover(soldItem.picture)}</div>${side}</div>`,
@@ -25461,22 +25511,6 @@ component({
 .store-cover { display: block; aspect-ratio: 1; max-height: 100%; }
 .store-cover-mark { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .store-cover-mark svg { width: 30%; height: auto; }
-/* Bought (storeBoughtMark): a check field's socket, grown for the moment. Bought, its orange piece slides up from under the glass into the
-   carving and seats flush, rising out of it lit, and a glint of light runs across it once. It stays. */
-.carving.socket.store-bought { width: 64px; height: 64px; }
-.store-bought .socket-piece > .ico { width: 34px; height: 34px; stroke-width: 2.6; }
-.store-bought > .cut-line { --band-top: rgba(255,240,214,0.85); --band-left: rgba(255,226,180,0.55); --band-right: rgba(150,72,0,0.32); --band-bottom: rgba(130,60,0,0.55); }
-.store-bought .socket-piece::before { opacity: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .sheet.store-panel.is-bought .store-bought .socket-piece { animation: store-bought-seat var(--motion-glide) var(--spring) 0.08s backwards; }
-  .sheet.store-panel.is-bought .store-bought .socket-piece::before { animation: store-bought-glint var(--motion-settle) var(--ease-standard) 0.5s backwards; }
-  .sheet.store-panel.is-bought .store-bought > .cut-line { animation: store-bought-edge var(--motion-glide) linear 0.08s backwards; }
-  .sheet.store-panel.is-bought .state-note.done .state-words { animation: store-bought-words var(--motion-glide) var(--ease-standard) 0.2s backwards; }
-}
-@keyframes store-bought-seat { from { transform: translateY(105%); } to { transform: none; } }
-@keyframes store-bought-glint { from { opacity: 1; transform: translateX(-110%); } to { opacity: 1; transform: translateX(110%); } }
-@keyframes store-bought-edge { from { opacity: 0.4; } to { opacity: 1; } }
-@keyframes store-bought-words { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .store-side { display: flex; flex-direction: column; gap: var(--gap-block-block); min-width: 0; min-height: 0; }
 .store-side .sheet-body > .layout-stack:not(:has(> .stack-cell:not([hidden]))) { display: none; }
 .store-buying { flex: none; }
@@ -25560,6 +25594,37 @@ component({
       isStill: true,
       markup: storePanel({ id: "example-store-panel-none", closeLabel: "Close", whereText: "The Northern Reach \xB7 Shop", isShown: true, soldItem: { ...STORE_GAME, picture: null, name: "The Complete Collector's Edition of the Northern Reach", priceText: "$149.99", description: "Every expansion and the soundtrack." }, footItems: [storeExampleCard, storeExampleBuy("example-store-panel-none-buy", "$149.99")] })
     }
+  ]
+});
+component({
+  name: "Bought mark",
+  slug: "bought-mark",
+  group: "panes",
+  subgroup: "buying",
+  after: "store-panel",
+  summary: "Bought's mark, in the store panel's done note: a check field's socket carved in the glass, grown for the moment. Bought, its orange piece slides up from under the glass into the carving and seats flush with a dark tick, rising out of it lit, and a glint of light runs across it once. It stays.",
+  styles: `
+/* Bought (storeBoughtMark): a check field's socket, grown for the moment. Bought, its orange piece slides up from under the glass into the
+   carving and seats flush, rising out of it lit, and a glint of light runs across it once. It stays. */
+.carving.socket.store-bought { width: 64px; height: 64px; }
+.store-bought .socket-piece > .ico { width: 34px; height: 34px; stroke-width: 2.6; }
+.store-bought > .cut-line { --band-top: rgba(255,240,214,0.85); --band-left: rgba(255,226,180,0.55); --band-right: rgba(150,72,0,0.32); --band-bottom: rgba(130,60,0,0.55); }
+.store-bought .socket-piece::before { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet.store-panel.is-bought .store-bought .socket-piece { animation: store-bought-seat var(--motion-glide) var(--spring) 0.08s backwards; }
+  .sheet.store-panel.is-bought .store-bought .socket-piece::before { animation: store-bought-glint var(--motion-settle) var(--ease-standard) 0.5s backwards; }
+  .sheet.store-panel.is-bought .store-bought > .cut-line { animation: store-bought-edge var(--motion-glide) linear 0.08s backwards; }
+  .sheet.store-panel.is-bought .state-note.done .state-words { animation: store-bought-words var(--motion-glide) var(--ease-standard) 0.2s backwards; }
+}
+@keyframes store-bought-seat { from { transform: translateY(105%); } to { transform: none; } }
+@keyframes store-bought-glint { from { opacity: 1; transform: translateX(-110%); } to { opacity: 1; transform: translateX(110%); } }
+@keyframes store-bought-edge { from { opacity: 0.4; } to { opacity: 1; } }
+@keyframes store-bought-words { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+`,
+  render: storeBoughtMark,
+  examples: [
+    { label: "Seated", markup: storeBoughtMark() },
+    { label: "In the done note", markup: stateNote({ stateKind: "done", title: "Bought", text: "Revive is yours. It's in your game now.", mark: storeBoughtMark() }) }
   ]
 });
 var GAME_PLATE = { tile: { tileKind: "game", cover: { imageUrl: "/design/covers/ashen-crown.webp", placeholderDataUrl: STAND_IN_COVER_PICTURES["ashen-crown"].placeholderDataUrl } }, name: "Ashen Crown", fact: "Listed \xB7 1,204 playing now" };
@@ -30256,8 +30321,8 @@ component({
 // apps/site/src/components/wallet.ts
 var WALLET_PANE_ID = "wallet";
 var cardMenuId = (card) => `wallet-card-menu-${card.savedCardId}`;
-var cardTile = (card) => html`<button class="shell wallet-card-tile" type="button" data-wallet-card="${card.savedCardId}" aria-controls="${cardMenuId(card)}" aria-expanded="false" aria-label="${card.words}${card.expiryWords ? `, expires ${card.expiryWords}` : ""}"><span class="slab wallet-card-face" data-cut-line="12">${CUT_LINE}<span class="wallet-card-top">${cardMark(card.cardBrand)}${icon("more")}</span><span class="wallet-card-number">•••• ${card.lastDigits}</span><span class="wallet-card-foot"><span>${card.expiryWords ?? ""}</span><span data-wallet-default-tag="${card.savedCardId}"${card.isDefault ? "" : raw(" hidden")}>${tag("Default", "plain")}</span></span></span></button>`;
-var ADD_CARD_TILE = html`<button class="shell wallet-card-tile is-add" type="button" data-wallet-add-card><span class="slab wallet-card-face" data-cut-line="12">${CUT_LINE}<span class="wallet-card-add">${icon("plus")}Add a card</span></span></button>`;
+var walletCardTile = (card) => cardTile({ card: { cardBrand: card.cardBrand, lastDigits: card.lastDigits, expiryWords: card.expiryWords, isDefault: card.isDefault, defaultTagDataAttributes: { "wallet-default-tag": card.savedCardId } }, label: `${card.words}${card.expiryWords ? `, expires ${card.expiryWords}` : ""}`, controls: cardMenuId(card), dataAttributes: { "wallet-card": card.savedCardId } });
+var ADD_CARD_TILE = cardTile({ card: null, label: "Add a card", dataAttributes: { "wallet-add-card": "" } });
 var cardMenu = (card) => dropdown({
   id: cardMenuId(card),
   label: card.words,
@@ -30285,14 +30350,14 @@ var receiptDetail = (receipt) => stack({ items: [
 ] });
 function walletPage(options) {
   const isAddShown = options.stripeMode !== "off";
-  const tiles = html`${options.cards.map(cardTile)}${isAddShown ? ADD_CARD_TILE : ""}`;
-  const cards = options.cards.length || isAddShown ? well({ kind: "wallet-cards-well", scrollDirection: "across", body: html`<div class="wallet-card-row">${tiles}</div>` }) : stateNote({ stateKind: "empty", title: "No cards yet", text: "Cards you save show here, ready for every game." });
+  const tiles = html`${options.cards.map(walletCardTile)}${isAddShown ? ADD_CARD_TILE : ""}`;
+  const cards = options.cards.length || isAddShown ? well({ scrollDirection: "across", body: html`<div class="card-tile-row">${tiles}</div>` }) : stateNote({ stateKind: "empty", title: "No cards yet", text: "Cards you save show here, ready for every game." });
   const limit = listRows({ label: "Monthly limit", isCompact: true, whenEmpty: NO_EMPTY_NOTE, rows: [
     { title: "Monthly limit", detail: `${options.limitText ?? "None"} \xB7 ${options.spentText} spent this month`, action: tertiaryButton(options.limitText ? action("change").label : "Set", { type: "button", isSmall: true, dataAttributes: { "wallet-limit": options.limitText ?? "" } }) }
   ] });
   const purchases = listRows({ label: "Purchases", isCompact: true, rows: options.receipts.map(receiptRow), whenEmpty: stateNote({ stateKind: "empty", title: "Nothing bought yet", text: "What you buy in any game shows here, with its receipt." }) });
   const details3 = html`${options.cards.map(cardMenu)}${options.receipts.map((receipt) => html`<template data-wallet-receipt-detail="${receipt.purchaseId}">${receiptDetail(receipt)}</template>`)}`;
-  return html`<div class="wallet" data-wallet data-wallet-shown="${options.openTab}" data-wallet-currency="${options.currencyCode}" data-wallet-stripe-mode="${options.stripeMode}">${stack({ items: [
+  return html`<div data-wallet data-wallet-shown="${options.openTab}" data-wallet-currency="${options.currencyCode}" data-wallet-stripe-mode="${options.stripeMode}">${stack({ items: [
     { kind: "words", markup: html`<h3>Payment methods</h3>` },
     { kind: "block", markup: cards },
     { kind: "block", markup: limit },
@@ -30369,16 +30434,6 @@ component({
   group: "panes",
   subgroup: "buying",
   styles: `
-/* The cards: one row of tiles at a card's shape, as many as fit, the rest a slide away on the rail under them. */
-.wallet-card-row { display: flex; gap: var(--gap-block-block); width: max-content; }
-.wallet-card-tile { flex: none; width: 10.5rem; padding: 0; border: 0; background: none; cursor: pointer; }
-.wallet-card-face { --control-height: auto; aspect-ratio: 1.586; width: 100%; height: auto; padding: 0.75rem 0.875rem; flex-direction: column; align-items: stretch; justify-content: space-between; white-space: normal; text-align: start; }
-.wallet-card-top, .wallet-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-words-words); min-height: 1.5rem; }
-.wallet-card-top > .icon { color: var(--muted); }
-.wallet-card-number { font: 600 1.0625rem var(--display); letter-spacing: 0.06em; }
-.wallet-card-foot { font: 500 0.8125rem var(--body); color: var(--muted); }
-.wallet-card-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; height: 100%; }
-.wallet-card-tile.is-add .wallet-card-face { justify-content: center; }
 /* Every step's end keeps the same room from the pane's foot as its sides do, so a long list never runs into the edge. */
 .sheet:is(.wallet-pane, .wallet-limit-sheet) .sheet-body { padding-bottom: var(--pad-pane); }
 /* Opened before its answer came (a slow one), it keeps a Wallet's room, so it doesn't grow under the player as it fills. */
@@ -36369,7 +36424,7 @@ var CHECKED_PAGE_LIST = [
 var CHECKED_PAGES = CHECKED_PAGE_LIST;
 
 // apps/site/src/password-hash.ts
-var COST = 2 ** 14;
+var COST_NUMBER = 2 ** 14;
 var MAXIMUM_MEMORY_SIZE_BYTES2 = 64 * 1024 * 1024;
 
 // apps/site/src/stripe.ts
@@ -65653,7 +65708,7 @@ var OUTREACH_READING = object({
   buyer_count: countOf("Different people who ever bought something in another developer's game."),
   month_sales_cents: countOf("What games took this month, in US cents.")
 });
-var OUTREACH_PITCH = object({ id: idOf("outreach_pitch"), pitch_text: text2("Shared by every message not sent yet, with {name}, {game}, {personal} and {founder_link} filled in for each developer."), created_at: isoTime2(), created_by: text2() });
+var OUTREACH_PITCH = object({ id: idOf("outreach_pitch"), pitch_text: text2("Shared by every message not sent yet, with {name}, {game}, {personal} and {link} filled in for each developer."), created_at: isoTime2(), created_by: text2() });
 var OUTREACH_PITCH_CHANGED = object({ pitch: OUTREACH_PITCH, next_steps: NEXT });
 var OUTREACH_DESK = object({
   pitch: describe({ ...OUTREACH_PITCH, type: ["object", "null"] }, "The pitch in use; null before one is written."),
@@ -73873,7 +73928,7 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
       formPane("What you know", `${personPath(person2)}/save`, [
         block2(checkField({ name: "is_game_played", label: "I played it", isChecked: typedKnown.is_game_played === "yes" })),
         block2(checkField({ name: "is_watched", label: "Watched", isChecked: typedKnown.is_watched === "yes" })),
-        control2(cutField({ name: "adult_evidence", label: "How we know they're 18 or over", type: "text", text: typedKnown.adult_evidence ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount })),
+        control2(cutField({ name: "adult_evidence", label: "How you know they're 18 or over", type: "text", text: typedKnown.adult_evidence ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount })),
         control2(selectField({ name: "invite_status", label: FIELD_LABELS.invite_status, ...errorOf("invite_status"), choices: INVITE_STATUSES.map((status) => ({ label: STATUS_WORDS2[status], choiceValue: status })), pickedValue: typedKnown.invite_status ?? "" })),
         control2(selectField({ name: "follow_up", label: FIELD_LABELS.follow_up, ...errorOf("follow_up"), choices: FOLLOW_UP_CHOICES, pickedValue: typedKnown.follow_up ?? "" })),
         control2(cutField({ name: "note", label: "Note", type: "text", text: typedKnown.note ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumNoteCharacterCount })),
@@ -73897,7 +73952,7 @@ async function adminOutreachPitchPage(env2, done, refused = null) {
         PITCH_PATH,
         [
           words3(html`${textLink("Outreach", "/admin/outreach")}`),
-          block2(longField({ name: "pitch_text", label: FIELD_LABELS.pitch_text, text: refused?.typed.pitch_text ?? pitch?.pitch_text ?? "", ...refused?.fieldErrors.pitch_text ? { error: refused.fieldErrors.pitch_text } : {}, rowCount: 12, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount, isRequired: true, hint: `${PITCH_PLACES.name}, ${PITCH_PLACES.game}, ${PITCH_PLACES.personal} and ${FOUNDER_LINK_PLACE} are filled in for each developer.` })),
+          block2(longField({ name: "pitch_text", label: FIELD_LABELS.pitch_text, text: refused?.typed.pitch_text ?? pitch?.pitch_text ?? "", ...refused?.fieldErrors.pitch_text ? { error: refused.fieldErrors.pitch_text } : {}, rowCount: 12, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount, isRequired: true, hint: `${PITCH_PLACES.name}, ${PITCH_PLACES.game}, ${PITCH_PLACES.personal} and ${LINK_PLACE} are filled in for each developer.` })),
           ...pitchRival ? [tagRow([tag(pitchRival, "warning")])] : [],
           buttons([primaryButton("Save the pitch", { type: "submit" })])
         ],
@@ -78252,7 +78307,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     name: "set_outreach_pitch",
     reaches: "zaisma_settings",
     title: "Change the shared pitch",
-    description: "Change the pitch every message not sent yet shares. It says no cut or our cut is 0%, names no rival, and holds {personal} once where each developer's own part goes and {founder_link} once where their link goes; {name} and {game} are filled in too. Messages already sent stay as sent, and the older wording is kept to compare. It runs at once: the desk marks every message it changed, and the admin reads each before sending. It holds no web address but {founder_link}.",
+    description: "Change the pitch every message not sent yet shares. It says no cut or our cut is 0%, names no rival, and holds {personal} once where each developer's own part goes and {link} once where their link goes; {name} and {game} are filled in too. Messages already sent stay as sent, and the older wording is kept to compare. It runs at once: the desk marks every message it changed, and the admin reads each before sending. It holds no web address but {link}.",
     inputSchema: object3({ pitch_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "The pitch, with its places." } }, ["pitch_text"]),
     outputSchema: OUTREACH_PITCH_CHANGED,
     annotations: draft,
@@ -78301,7 +78356,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     name: "draft_outreach_person",
     reaches: "any_account",
     title: "Draft an invite on the outreach desk",
-    description: "Put one developer on the outreach desk with the personal part written for them, or change the draft of the one with that x_handle (or, with none given, that developer_name); what the admin marked (sent, answered, played, notes) stays, and so does a message already sent: later wording goes to people not sent to yet. The admin reads the whole message, the shared pitch with this part in it, and sends it on X. The personal part names no rival and holds no { or }. own_message_text replaces the pitch for one person whose message has to differ, and left out, they get the pitch. It runs at once: the desk marks what changed, and the admin reads it before sending. It holds no web address but {founder_link}. set_outreach_identity says who they are on X, their link and their age.",
+    description: "Put one developer on the outreach desk with the personal part written for them, or change the draft of the one with that x_handle (or, with none given, that developer_name); what the admin marked (sent, answered, played, notes) stays, and so does a message already sent: later wording goes to people not sent to yet. The admin reads the whole message, the shared pitch with this part in it, and sends it on X. The personal part names no rival and holds no { or }. own_message_text replaces the pitch for one person whose message has to differ, and left out, they get the pitch. It runs at once: the desk marks what changed, and the admin reads it before sending. It holds no web address but {link}. set_outreach_identity says who they are on X, their link and their age.",
     inputSchema: object3(
       {
         developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name.", examples: ["Emma Walker"] },
@@ -78314,7 +78369,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         send_order_index: { type: "integer", minimum: 0, maximum: 999, description: "Where they come in the order to send, from 0.", examples: [0] },
         greeting_name: { type: "string", minLength: 0, maxLength: OUTREACH_LIMITS.maximumGreetingNameCharacterCount, description: "What the greeting calls them; empty for none.", examples: ["Emma"] },
         personal_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumPersonalCharacterCount, description: "The part written for them alone: what the admin liked in their game." },
-        own_message_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "A whole message for them, with {founder_link} once and no cut or our cut is 0% in it." }
+        own_message_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "A whole message for them, with {link} once and no cut or our cut is 0% in it." }
       },
       ["developer_name", "game_title", "why_invited", "maker_kind", "is_watched", "send_order_index", "greeting_name", "personal_text"]
     ),

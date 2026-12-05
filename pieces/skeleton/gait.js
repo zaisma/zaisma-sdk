@@ -205,13 +205,13 @@ const WALK_TOE_OUT_DEG = 9;
 const RUN_TOE_OUT_DEG = 4;
 const RUN_LANDING_HEEL_UP_DEG = 8;
 const SPRINT_HEEL_UP_DEG = 5;
-const SPRINT_LIFT_SHARE = 0.6;
+const SPRINT_LIFT_SHARE_NUMBER = 0.6;
 /** How many places in a cycle the hips' height is worked out at. */
 const HIPS_SAMPLE_COUNT = 96;
 /** How sharply the hips may curve up or down, in metres over a whole cycle squared: their height bends away from a limit by this times the share of the cycle apart, squared. */
 const HIPS_BEND_M = 4;
 /** Running, the steps come so fast that the hips bend only this share as sharply, so they flow instead of jolting. */
-const RUN_HIPS_BEND_SHARE = 0.3;
+const RUN_HIPS_BEND_SHARE_NUMBER = 0.3;
 /** The default body's foot: how far behind its joint the heel touches, how far ahead it pivots as it pushes off, and how far ahead its tip is. */
 const FOOT_HEEL_BACK_M = 0.08;
 const FOOT_PIVOT_FORWARD_M = 0.15;
@@ -386,7 +386,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures) {
     // The heel stays down late, so the leg behind stays long and reaches back before it bends to push off.
     heelOffNumber: mix(HEEL_OFF_SHARE.walk, HEEL_OFF_SHARE.run, runNumber),
     // Sprinting, the knees drive higher and the feet come through higher under the body.
-    liftM: styled(settings.walkFootLiftM, settings.runFootLiftM) * legSizeNumber * (1 + SPRINT_LIFT_SHARE * sprintNumber),
+    liftM: styled(settings.walkFootLiftM, settings.runFootLiftM) * legSizeNumber * (1 + SPRINT_LIFT_SHARE_NUMBER * sprintNumber),
     sprintNumber,
     // The foot is highest before the middle of its swing: sooner in a run, whose heel kicks up behind.
     liftPeakNumber: mix(0.42, 0.34, runNumber),
@@ -419,14 +419,14 @@ function gaitAtSpeed(speedMPerSec, settings, measures) {
     // millimetre under it, so the hips between two samples never pull a planted foot off the ground.
     for (let nearIndex = -2; nearIndex <= 2; nearIndex += 1) {
       const nearNumber = (strideNumber + nearIndex / (4 * HIPS_SAMPLE_COUNT) + 1) % 1;
-      for (const footPhase of [nearNumber, (nearNumber + 0.5) % 1]) if (footPhase < gait.groundNumber) limitM = Math.min(limitM, highestHipsM(footPhase, gait) - 0.001 * legSizeNumber);
+      for (const footPhaseNumber of [nearNumber, (nearNumber + 0.5) % 1]) if (footPhaseNumber < gait.groundNumber) limitM = Math.min(limitM, highestHipsM(footPhaseNumber, gait) - 0.001 * legSizeNumber);
     }
     return limitM;
   });
   // Never above any limit, and rounded: each limit lets the hips curve away from it no faster than a gentle bend,
   // so they ease down before a leg's tightest moment and ease back up after it instead of bouncing off it.
-  const bendM = HIPS_BEND_M * mix(1, RUN_HIPS_BEND_SHARE, runNumber) * legSizeNumber;
-  let heightsM = limitsM.map((unused, sampleIndex) => Math.min(...limitsM.map((limitM, otherIndex) => {
+  const bendM = HIPS_BEND_M * mix(1, RUN_HIPS_BEND_SHARE_NUMBER, runNumber) * legSizeNumber;
+  let heightsM = limitsM.map((unusedLimitM, sampleIndex) => Math.min(...limitsM.map((limitM, otherIndex) => {
     const apartNumber = Math.min(Math.abs(sampleIndex - otherIndex), HIPS_SAMPLE_COUNT - Math.abs(sampleIndex - otherIndex)) / HIPS_SAMPLE_COUNT;
     return limitM + bendM * apartNumber ** 2;
   })));

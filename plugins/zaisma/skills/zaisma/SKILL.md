@@ -63,7 +63,7 @@ The SDK is the script `_zaisma/v1.js` (`<script src="_zaisma/v1.js"></script>` i
 
 ## Guests, chat and preset phrases
 
-Guests never type or speak to other players: Zaisma allows no free text chat and no free voice chat for guests, so nobody can use chat to reach younger players or move them to another app. That limit is on free text and free voice, not on talking. Give guests preset phrases and emotes the game picks, and they can be funny, rude and edgy ("you're trash", "you suck" and the like are fine): send the phrase's ID with `room.send`, and draw it in the game. `room.canChat` says whether this player may use `room.chat`; hide the chat box when it's `false`.
+Guests never type or speak to other players: Zaisma allows no free text chat and no free voice chat from guests, so nobody can use chat to reach younger players or move them to another app. They do read chat and hear voice from players who chose Everyone, so keep chat showing for them and let them join voice to listen (`room.voice.join()`; `room.voice.isListeningOnly`). Give guests preset phrases and emotes the game picks, and they can be funny, rude and edgy ("you're trash", "you suck" and the like are fine): send the phrase's ID with `room.send`, and draw it in the game. `room.canChat` says whether this player may use `room.chat`; hide the chat box's input when it's `false`.
 
 ## Errors, holds and findings
 

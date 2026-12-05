@@ -1643,7 +1643,8 @@ export function errorMessage(code: RoomErrorCode, message?: string, details?: { 
 /**
  * How far an account player's chat reaches, from their pass (chatReachOf): who reads what they type (sending),
  * whose chat they read (reading), their chat group, and their sealed network for Zaisma's witness rule. Kept by
- * the room's host, never shown to the game. A guest has none and chats with nobody.
+ * the room's host, never shown to the game. A guest has no chat group: they send to nobody, and read and hear only
+ * players who chose Everyone (GUEST_CHAT_SETTINGS).
  */
 export interface PlayerChatSettings {
   sending: ChatReach;
@@ -1662,9 +1663,12 @@ export interface PlayerChatSettings {
  */
 export const OUTSIDE_ZAISMA_CHAT_SETTINGS: PlayerChatSettings = { sending: "everyone", reading: "everyone", chatGroupId: "outside_zaisma", networkSeal: null };
 
-/** A checked pass's chat settings, for RoomCore.setChatSettings: null for a guest. A choice this version doesn't know reaches nobody. */
-export function chatSettingsOf(claims: PassClaims): PlayerChatSettings | null {
-  if (claims.kind !== "account") return null;
+/** A guest's chat settings: they never type or talk, and read and hear only what senders chose Everyone for. */
+export const GUEST_CHAT_SETTINGS: PlayerChatSettings = { sending: "nobody", reading: "everyone", chatGroupId: null, networkSeal: null, voiceSending: "nobody", voiceHearing: "everyone" };
+
+/** A checked pass's chat settings, for RoomCore.setChatSettings: GUEST_CHAT_SETTINGS for a guest (or a kind this version doesn't know). A choice this version doesn't know reaches nobody. */
+export function chatSettingsOf(claims: PassClaims): PlayerChatSettings {
+  if (claims.kind !== "account") return GUEST_CHAT_SETTINGS;
   const voice = chatReachOf({ ...claims, who_reads_my_chat: claims.who_hears_my_voice ?? claims.who_reads_my_chat, chat_reading_enabled: claims.voice_hearing_enabled ?? claims.chat_reading_enabled });
   return { ...chatReachOf(claims), chatGroupId: typeof claims.chat_group_id === "string" ? claims.chat_group_id : null, networkSeal: typeof claims.network_seal === "string" ? claims.network_seal : null, voiceSending: voice.sending, voiceHearing: voice.reading };
 }
@@ -2461,7 +2465,7 @@ export class RoomCore<S = any> {
     this.pairChangeCount++;
   }
 
-  /** A player's chat settings from their pass, before join: null for a guest, who chats with nobody. */
+  /** A player's chat settings from their pass, before join (chatSettingsOf): null for a spectator, who reads and hears nobody. */
   setChatSettings(playerId: string, settings: PlayerChatSettings | null): void {
     if (settings) this.chatSettings.set(playerId, { sending: settings.sending, reading: settings.reading, chatGroupId: settings.chatGroupId, networkSeal: settings.networkSeal, ...(settings.voiceSending && settings.voiceHearing ? { voiceSending: settings.voiceSending, voiceHearing: settings.voiceHearing } : {}) });
     else if (!this.chatSettings.delete(playerId)) return;
@@ -2487,11 +2491,21 @@ export class RoomCore<S = any> {
    */
   private mayChat(senderPlayerId: string, receiverPlayerId: string): boolean {
     if (senderPlayerId === receiverPlayerId || !this.canChat(senderPlayerId) || this.hasBlockBetween(senderPlayerId, receiverPlayerId)) return false;
-    const sender = this.chatSettings.get(senderPlayerId)!;
+    return this.isWithinReach(senderPlayerId, receiverPlayerId, "chat");
+  }
+
+  /**
+   * Whether the sender's choice takes the receiver in, and the receiver reads (or hears) them: the sender needs a chat
+   * group; a receiver without one (a guest) is in no group and nobody's friend, so only Everyone reaches them.
+   */
+  private isWithinReach(senderPlayerId: string, receiverPlayerId: string, medium: "chat" | "voice"): boolean {
+    const sender = this.chatSettings.get(senderPlayerId);
     const receiver = this.chatSettings.get(receiverPlayerId);
-    if (!receiver || receiver.chatGroupId === null) return false;
-    const other = { isSameChatGroup: sender.chatGroupId === receiver.chatGroupId, isFriend: this.areFriends(senderPlayerId, receiverPlayerId) };
-    return isWithinChatReach(sender.sending, other) && isWithinChatReach(receiver.reading, other);
+    if (!sender || !receiver || sender.chatGroupId === null) return false;
+    const other = { isSameChatGroup: receiver.chatGroupId !== null && sender.chatGroupId === receiver.chatGroupId, isFriend: receiver.chatGroupId !== null && this.areFriends(senderPlayerId, receiverPlayerId) };
+    const sending = medium === "voice" ? (sender.voiceSending ?? sender.sending) : sender.sending;
+    const reading = medium === "voice" ? (receiver.voiceHearing ?? receiver.reading) : receiver.reading;
+    return isWithinChatReach(sending, other) && isWithinChatReach(reading, other);
   }
 
   /**
@@ -2501,11 +2515,7 @@ export class RoomCore<S = any> {
    */
   mayVoice(speakerPlayerId: string, listenerPlayerId: string): boolean {
     if (speakerPlayerId === listenerPlayerId || !this.players.has(speakerPlayerId) || !this.players.has(listenerPlayerId) || this.hasBlockBetween(speakerPlayerId, listenerPlayerId)) return false;
-    const speaker = this.chatSettings.get(speakerPlayerId);
-    const listener = this.chatSettings.get(listenerPlayerId);
-    if (!speaker || !listener || speaker.chatGroupId === null || listener.chatGroupId === null) return false;
-    const other = { isSameChatGroup: speaker.chatGroupId === listener.chatGroupId, isFriend: this.areFriends(speakerPlayerId, listenerPlayerId) };
-    return isWithinChatReach(speaker.voiceSending ?? speaker.sending, other) && isWithinChatReach(listener.voiceHearing ?? listener.reading, other);
+    return this.isWithinReach(speakerPlayerId, listenerPlayerId, "voice");
   }
 
   /** Whether a player can talk at all: an account whose voice reaches someone. */
@@ -2602,14 +2612,15 @@ export class RoomCore<S = any> {
   /**
    * Send a chat message Zaisma's filter let through to its receivers, and tell the sender it went
    * (chat_sent), even when it reached nobody: the sender never learns who can't read them. With isEveryReaderNeeded
-   * (Zaisma counted witnesses among them) it sends nothing and answers false when any of them can't read it now.
+   * (Zaisma counted witnesses among them) it sends nothing and answers false when any of them can't read it now, except
+   * guestReaderPlayerIds: guests are never witnesses, so one who left meanwhile doesn't stop it.
    */
-  deliverChat(senderPlayerId: string, chatNumber: number, receiverPlayerIds: readonly string[], chat: { text: string; hasSwearing: boolean; hasSlur: boolean }, options: { isEveryReaderNeeded?: boolean } = {}): boolean {
+  deliverChat(senderPlayerId: string, chatNumber: number, receiverPlayerIds: readonly string[], chat: { text: string; hasSwearing: boolean; hasSlur: boolean }, options: { isEveryReaderNeeded?: boolean; guestReaderPlayerIds?: readonly string[] } = {}): boolean {
     const sentAt = new Date(this.now()).toISOString();
     // Players who left, or blocked the sender, while the filter looked get nothing.
     const receivers = receiverPlayerIds.filter((id) => this.players.has(id) && this.mayChat(senderPlayerId, id));
     // A message Zaisma let through only for the witnesses it counted doesn't go to fewer: the host stops it instead.
-    if (options.isEveryReaderNeeded && receivers.length < receiverPlayerIds.length) return false;
+    if (options.isEveryReaderNeeded && receiverPlayerIds.some((id) => !receivers.includes(id) && !options.guestReaderPlayerIds?.includes(id))) return false;
     if (receivers.length) this.sendEach(receivers, JSON.stringify({ type: "chat", fromPlayerId: senderPlayerId, text: chat.text, hasSwearing: chat.hasSwearing, hasSlur: chat.hasSlur, sentAt } satisfies ServerMessage), CHAT_MESSAGE_TYPE);
     this.sendText(senderPlayerId, JSON.stringify({ type: "chat_sent", chatNumber, sentAt } satisfies ServerMessage));
     return true;

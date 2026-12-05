@@ -39,7 +39,7 @@
   var ROOM_INFO_FIELDS = ["name", "labels"];
   var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "chat", "roomMessage", "speaking", "voiceSpeakers"];
   /** Voice (room.voice): what the SDK sends (Opus mono, packets this long), when a voice counts as speaking, and the report clip. Zaisma's VOICE_LIMITS has the same. */
-  var VOICE_JOIN_OPTIONS = ["isMuted", "ticket"];
+  var VOICE_JOIN_OPTIONS = ["isMuted", "isListeningOnly", "ticket"];
   var VOICE_BITRATE_BITS_PER_SEC = 24000;
   var VOICE_PACKET_DURATION_MS = 40;
   var VOICE_SPEAKING_LEVEL_PCT = 30;
@@ -1925,6 +1925,8 @@
     this._clip = null;
   }
   Object.defineProperty(RoomVoice.prototype, "canTalk", { get: function () { return this._channel ? this._channelCanTalk === true : this._room.canTalk === true; } });
+  /** Joined without a microphone: a guest, a player who can't talk, one who chose to listen, or one who said no to the microphone. */
+  Object.defineProperty(RoomVoice.prototype, "isListeningOnly", { get: function () { return this.isJoined && !this._microphone; } });
 
   /** The channel a voice ticket names (its server signed it; Zaisma checks it), or null. */
   function voiceTicketChannel(ticket) {
@@ -1987,9 +1989,17 @@
     if (refused) return Promise.reject(refused);
     var voice = this;
     var room = this._room;
-    if (room._done || room.isSpectator || !room.me || room.me.kind !== "account") return Promise.reject(codedError("voice_not_allowed", "Voice is for players signed in to Zaisma."));
+    // Guests join too, to listen: they hear players who chose Everyone, and never talk (canTalk is false for them).
+    if (room._done || room.isSpectator || !room.me) return Promise.reject(codedError("voice_not_allowed", "Voice is for players in the room, not spectators."));
     if (typeof RTCPeerConnection !== "function" || typeof AudioContext !== "function") return Promise.reject(codedError("voice_unavailable", "This browser can't do voice."));
+    var isListeningOnlyAsked = Boolean(voiceOptions && voiceOptions.isListeningOnly);
     if (this._joinWaiter) return this._joinWaiter.promise;
+    // Listening and now asked to talk (a tap on a Talk button): a fresh session with the microphone.
+    if (this.isJoined && this.isListeningOnly && !isListeningOnlyAsked && this.canTalk && !this._isRejoining) {
+      this._isListeningOnlyAsked = false;
+      this._isMicrophoneRefused = false;
+      return this._restart();
+    }
     if (this.isJoined) return Promise.resolve();
     // A room on the game's own server talks through a voice channel on Zaisma, joined with a ticket that server signed.
     var ticket = voiceOptions && voiceOptions.ticket;
@@ -1997,6 +2007,9 @@
     if (ticket !== undefined && (typeof ticket !== "string" || !voiceTicketChannel(ticket))) return Promise.reject(codedError("voice_ticket_refused", VOICE_ERROR_TEXT.voice_ticket_refused));
     this._ticket = ticket || null;
     this._isMicrophoneMuted = Boolean(voiceOptions && voiceOptions.isMuted);
+    // A rejoin keeps what the player chose; a join the game calls (from a tap) asks for the microphone again.
+    if (!this._isRejoining) this._isMicrophoneRefused = false;
+    this._isListeningOnlyAsked = isListeningOnlyAsked;
     this._wantsJoin = true;
     // Made and woken here, inside the player's tap: made later, after the microphone's prompt, browsers keep it silent.
     // Voices are marked as such, so Zaisma's own sound (_zaisma/sound.js) plays them at the player's voice volume, apart from the game's.
@@ -2019,11 +2032,16 @@
     waiter.promise = new Promise(function (resolve, reject) { waiter.resolve = resolve; waiter.reject = reject; });
     this._joinWaiter = waiter;
     (this._ticket ? this._openChannel() : Promise.resolve())
-      .then(function () { return voice.canTalk ? navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(function (error) {
+      .then(function () { return voice.canTalk && !voice._isListeningOnlyAsked && !voice._isMicrophoneRefused ? navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(function (error) {
         // Only a no from the player or the browser is a refusal; no microphone, or one another app holds, says so.
         if (error && error.name === "NotFoundError") throw codedError("voice_unavailable", "No microphone was found. Plug one in, or join to listen.");
         if (error && error.name === "NotReadableError") throw codedError("voice_unavailable", "The microphone is busy in another app. Close it there and try again.");
-        throw codedError("microphone_refused", "The browser didn't let the game use the microphone. Allow it for this site, then join again.");
+        // A no still hears (Julius, Dec 4, 2026): it joins to listen, and the game hears why it can't talk.
+        if (!isCurrent()) return null;
+        voice._isMicrophoneRefused = true;
+        var refused = codedError("microphone_refused", "The browser didn't let the game use the microphone, so this player only listens. Allow it for this site, then join again to talk.");
+        voice._room._emit("error", { code: refused.code, message: refused.message, helpUrl: errorHelpUrl(refused.code) });
+        return null;
       }) : null; })
       .then(function (microphone) {
         // Left while the browser asked: the microphone is let go at once, never kept.
@@ -2309,17 +2327,27 @@
   /** A fresh session: after a reconnect, or when a long one grew too big. */
   RoomVoice.prototype._rejoin = function () {
     if (!this._wantsJoin) return;
-    var isMuted = this._isMicrophoneMuted;
-    var ticket = this._ticket;
-    // A join still on its way settles with the fresh one.
     var waiter = this._joinWaiter;
     this._joinWaiter = null;
-    this._close();
     var voice = this;
-    this.join(ticket ? { isMuted: isMuted, ticket: ticket } : { isMuted: isMuted }).then(function () { if (waiter) waiter.resolve(); }, function (error) {
+    this._restart().then(function () { if (waiter) waiter.resolve(); }, function (error) {
       if (waiter) waiter.reject(error);
       else if (voice._wantsJoin) voice._room._emit("error", { code: error.code, message: error.message, helpUrl: errorHelpUrl(error.code) });
     });
+  };
+  /** Close this session and join again as the player chose (muted, listening only, the ticket). */
+  RoomVoice.prototype._restart = function () {
+    var voiceOptions = { isMuted: this._isMicrophoneMuted };
+    if (this._isListeningOnlyAsked) voiceOptions.isListeningOnly = true;
+    if (this._ticket) voiceOptions.ticket = this._ticket;
+    this._close();
+    this._wantsJoin = true;
+    this._isRejoining = true;
+    try {
+      return this.join(voiceOptions);
+    } finally {
+      this._isRejoining = false;
+    }
   };
   RoomVoice.prototype._close = function () {
     var voice = this;

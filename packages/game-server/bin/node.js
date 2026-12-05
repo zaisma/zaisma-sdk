@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
 import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
 import { checkedStartServerOptions, dataFilesFrom, hasTypeStripping, newerNodeError, loadWasmAsModules, localDatabase, localRoomStates, passKeysFrom, profilesFrom, receiptKeysFrom, secretsFromEnvironment } from "./node-parts.js";
@@ -42,6 +43,8 @@ const HELLO_MS = 5000;
 const SWEEP_MS = 5 * 1000;
 /** A connection with no ping or message for this long is dropped. Games ping every 25 seconds (once a minute while hidden). */
 const DEAD_MS = 75 * 1000;
+/** How often the log says how playing in rooms went, when anything happened. */
+const RELIABILITY_LOG_INTERVAL_MS = 60 * 1000;
 /** The most of a request read: the request, its pass and the JSON around them. */
 const MAXIMUM_REQUEST_BODY_SIZE_BYTES = REQUEST_LIMITS.maximumRequestSizeBytes + REQUEST_LIMITS.maximumPassSizeBytes + 1024;
 /** The most of one WebSocket message: a hello with the fullest pass and joinData at its limit, with room for its other fields. Messages after it are held to ROOM_LIMITS.maximumGameMessageSizeBytes. */
@@ -700,8 +703,26 @@ export function startServer(options) {
 
   // Check on every room's players: connections that stopped answering, idle and hidden players, held seats that ran out.
   let roomStatesSweptAtMs = 0;
+  // How playing in rooms went, counted as Zaisma's own rooms count it (room-reliability.ts): joins, failed joins, drops and
+  // comebacks. A line in the log once a minute when something happened; the local bench's API reads the totals.
+  const reliability = noReliabilityCounts();
+  const reliabilityTotals = noReliabilityTotals();
+  let loggedReliabilityTotals = noReliabilityTotals();
+  let reliabilityLoggedAtMs = Date.now();
+  const reliabilityNow = () => {
+    settleDrops(reliability, Date.now());
+    if (hasReliabilityRows(reliability)) addReliabilityRows(reliabilityTotals, takeReliabilityRows(reliability));
+    return { ...reliabilityTotals, reliabilityPct: reliabilityPctOf(reliabilityTotals) };
+  };
   const sweeper = setInterval(() => {
     const nowMs = Date.now();
+    if (nowMs - reliabilityLoggedAtMs >= RELIABILITY_LOG_INTERVAL_MS) {
+      reliabilityLoggedAtMs = nowMs;
+      reliabilityNow();
+      const line = reliabilityLogLine(reliabilityTotals, loggedReliabilityTotals);
+      if (line) console.log(line);
+      loggedReliabilityTotals = { ...reliabilityTotals };
+    }
     for (const [code, room] of rooms) {
       for (const ws of room.sockets.values()) if (nowMs - ws.zaismaSeenAtMs > DEAD_MS) ws.terminate();
       room.core.sweep();
@@ -730,7 +751,11 @@ export function startServer(options) {
   /** A player's connection to /v1/rooms/<game>/<code>: a ws WebSocket, or a fast-lane socket with the same surface. */
   function connected(ws, url, origin) {
     const address = /^\/v1\/rooms\/([a-z0-9-]{1,40})\/([A-Z0-9]{6})$/.exec(url);
+    // What the player's side said of this join (the hello's joinReport): the way in, how long it took and how many tries.
+    let joinReport = readJoinReport(null);
     const refuse = (code, message) => {
+      // A page on another site can open sockets at will, so its refusals never count against the game.
+      if (code !== "bad_origin") noteJoinFailure(reliability, joinReport, code);
       ws.send(errorMessage(code, message));
       // Busy is a try-again (1013); every other refusal is final (4001).
       ws.close(code === "busy" ? BUSY_CLOSE_CODE : REMOVED_CLOSE_CODE, code);
@@ -775,6 +800,7 @@ export function startServer(options) {
         if (isOutside) playerToken = hello.playerToken;
         else pass = hello.pass;
         isSpectator = hello.isSpectator === true;
+        joinReport = readJoinReport(hello.joinReport);
         if (hello.room && typeof hello.room === "object") made = { ...(hello.room.isListed === true ? { isListed: true } : {}), ...(hello.room.friendJoinsEnabled === false ? { friendJoinsEnabled: false } : {}), ...tidyRoomInfo(hello.room) };
         made.clientIdle = clientIdle(hello);
         const checked = checkRoomData(hello.joinData, ROOM_LIMITS.maximumJoinDataSizeBytes);
@@ -824,12 +850,15 @@ export function startServer(options) {
       // Rooms here aren't in Zaisma's room lists, but listed, open and closed work the same for the game.
       // Players who come on their own take a seat; those the game moved here (or reserved this room for), reconnects and spectators don't.
       const takesSeat = !isSpectator && !room.core.players.has(player.id) && !room.core.isArrivingByMove(player.id);
+      // Still in the match (a dropped connection coming back): this hello ends a drop, and starts no new stay.
+      const isComeback = room.core.players.has(player.id);
       const joined = room.core.join(player, { ...made, isSpectator });
       if (!joined.isAllowed) {
         room.sockets.delete(player.id);
         closeIfEmpty(code, room);
         return refuse(joined.code, joined.message);
       }
+      if (!isSpectator) noteJoin(reliability, `${code} ${player.id}`, joinReport, isComeback, Date.now());
       playerId = player.id;
       room.joinedAtMs.set(player.id, Date.now());
       room.waiting = false;
@@ -853,7 +882,10 @@ export function startServer(options) {
       const room = rooms.get(code);
       if (!room || !playerId || room.sockets.get(playerId) !== ws) return;
       room.sockets.delete(playerId);
-      room.core.leave(playerId, closeCode === 1000 || closeCode === 1001 ? "left" : "lost");
+      const hasLeft = closeCode === 1000 || closeCode === 1001;
+      if (hasLeft) noteLeft(reliability, `${code} ${playerId}`);
+      else noteDrop(reliability, `${code} ${playerId}`, Date.now());
+      room.core.leave(playerId, hasLeft ? "left" : "lost");
       dismissSpectatorsIfAlone(room);
       pace(code, room);
       closeIfEmpty(code, room);
@@ -889,6 +921,8 @@ export function startServer(options) {
   Object.defineProperty(running, LOCAL_BENCH_ROOM_MESSAGE, { value: (message, roomCode) => (roomCode ? developerReach.sendToRoom(roomCode, message) : developerReach.sendToEveryRoom(message, null)) });
   // Its rooms' states, which the runner copies and puts back as Zaisma's rooms do when a copy of the game server starts again.
   Object.defineProperty(running, LOCAL_BENCH_ROOMS, { value: rooms });
+  // How playing in its rooms went so far, for GET /bench/api's room_reliability.
+  Object.defineProperty(running, LOCAL_BENCH_RELIABILITY, { value: reliabilityNow });
   // Players the bench's API opened, for scripts: their idle check stays off unless their game turns it on.
   Object.defineProperty(running, LOCAL_BENCH_IDLE_OFF, { value: (playerId) => (benchIdleOffPlayerIds.size < 1000 ? benchIdleOffPlayerIds.add(playerId) : null) });
   // A version published on the bench (POST /bench/api/version-updates): local-play-runner.js reaches it.
@@ -900,6 +934,8 @@ export function startServer(options) {
 const LOCAL_BENCH = Symbol.for("zaisma.localBench");
 /** Where the local bench's runner (local-play-runner.js) finds its way to send room messages as the developer: never part of what startServer answers. */
 const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
+/** Where the local bench's runner reads how playing in the rooms went: never part of what startServer answers. */
+const LOCAL_BENCH_RELIABILITY = Symbol.for("zaisma.localBenchReliability");
 /** Where the local bench's runner finds the rooms (code to { core }), for their states: never part of what startServer answers. */
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
 /** Where the local bench's runner publishes a version to the rooms: never part of what startServer answers. */

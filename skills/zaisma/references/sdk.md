@@ -349,7 +349,8 @@ const versions: Versions;
  * coveredBy is "sheet" while one of Zaisma's sheets is open over the game (buying, the guide, Report: the player is
  * busy with it), "card" while one of its cards is over the game's corner (Still there?, Keep your progress; the
  * game stays in view and playable), and null otherwise. Always null outside Zaisma's page (your own site, a
- * local test). Listen for "coveredBy" to hear each change.
+ * local test). Listen for "coveredBy" to hear each change. While a sheet is open, a pointer the game locked
+ * (requestPointerLock) is let go so the sheet can be pressed: ask for it again on the player's next press.
  * @example
  * Zaisma.page.on("coveredBy", (coveredBy) => {
  *   if (coveredBy === "sheet") pauseGame();
@@ -441,7 +442,7 @@ interface Friends {
   setRoom(room: OwnServerRoom | null): Promise<void>;
   /**
    * Offer the player to send another player a friend request, from your own scoreboard, lobby or menu.
-   * Zaisma asks the player first on its page ("Send Mia a friend request?", with the name Zaisma knows
+   * Zaisma asks the player first on its page ("Send a friend request?", with the name Zaisma knows
    * them by), so nothing is sent without them, and the other player gets it over their game's corner and
    * on zaisma.com/friends. Players can also send one from Players in Zaisma's bar, so a button of your
    * own is optional. Resolves with what happened: "sent"; "cancelled" when the player said no or another

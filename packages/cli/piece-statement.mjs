@@ -2,8 +2,11 @@
 // ranges it speaks in. Nothing here touches a disk or a network, so the command (pieces.mjs) and Zaisma's site read a
 // statement with exactly the same code: there is one statement, read one way.
 
-/** The format of a piece.json this command reads. A statement with a higher number is from a newer command. */
-export const STATEMENT_VERSION_NUMBER = 1;
+/**
+ * The format of a piece.json this command reads and writes. A statement with a higher number is from a newer command. Format 2 added the
+ * title; a format 1 statement, with no title, is still read, and lists show its name's last part in the title's place.
+ */
+export const STATEMENT_VERSION_NUMBER = 2;
 /** The format of a game's pieces/pieces.json this command reads and writes. */
 export const RECORD_VERSION_NUMBER = 1;
 /**
@@ -54,12 +57,13 @@ export const PIECE_LIMITS = {
   maximumSettingCount: 200,
   maximumHookCount: 200,
   maximumSummaryCharacterCount: 400,
+  maximumTitleCharacterCount: 60,
   maximumChoiceCount: 50,
   maximumTextCharacterCount: 10_000,
 };
 
 /** Every field of a piece.json, of one of its needs, settings and hooks: each is there every time, and nothing else is. */
-export const STATEMENT_FIELDS = ["statement_version_number", "name", "piece_version", "kind", "standard", "summary", "license", "entry_path", "server_entry_path", "file_paths", "server_file_paths", "needs", "settings", "hooks"];
+export const STATEMENT_FIELDS = ["statement_version_number", "name", "title", "piece_version", "kind", "standard", "summary", "license", "entry_path", "server_entry_path", "file_paths", "server_file_paths", "needs", "settings", "hooks"];
 export const NEED_FIELDS = ["name", "version_range", "kind"];
 export const SETTING_FIELDS = ["name", "value_kind", "default_value", "minimum_number", "maximum_number", "maximum_character_count", "choices", "summary"];
 export const HOOK_FIELDS = ["name", "hook_kind", "summary"];
@@ -205,6 +209,17 @@ export const isPlainObject = (given) => given !== null && typeof given === "obje
  * states"). Throws bad_piece_statement naming the field at fault, or piece_statement_newer for a statement
  * written for a newer command than this one.
  */
+/** Characters a title can't hold: controls, and those that hide or turn text around (as Zaisma's shown text refuses them). */
+const HIDDEN_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180e\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufeff\uffa0]|[\u{e0000}-\u{e007f}]/u;
+const isTitle = (title) => typeof title === "string" && title.trim() === title && title.length > 0 && title.length <= PIECE_LIMITS.maximumTitleCharacterCount && !HIDDEN_CHARACTERS.test(title);
+
+/** The name people read for a piece: its title, or for a format 1 statement with none, its name's last part in words (Dash move for @studio/dash-move). */
+export function titleOf(statement) {
+  if (typeof statement.title === "string") return statement.title;
+  const words = statement.name.split("/").pop().replace(/[-_.]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   const bad = (field, message, fix) => refuse("bad_piece_statement", { message: `${whereFrom}: ${message}`, field, fix });
   let statement;
@@ -219,8 +234,10 @@ export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   if (formatNumber > STATEMENT_VERSION_NUMBER) {
     refuse("piece_statement_newer", { message: `${whereFrom} is written in format ${formatNumber}, and this command reads up to ${STATEMENT_VERSION_NUMBER}.`, field: "statement_version_number", fix: `Run the newest command: ${NEWEST_COMMAND} pieces.` });
   }
-  for (const field of Object.keys(statement)) if (!STATEMENT_FIELDS.includes(field)) bad(field, `it has an unknown field "${field}".`, `A piece.json holds only: ${STATEMENT_FIELDS.join(", ")}.`);
-  for (const field of STATEMENT_FIELDS) if (!(field in statement)) bad(field, `it has no ${field}.`, `Give every field: ${STATEMENT_FIELDS.join(", ")}.`);
+  // Format 1 had no title; every later format has one.
+  const fields = formatNumber === 1 ? STATEMENT_FIELDS.filter((field) => field !== "title") : STATEMENT_FIELDS;
+  for (const field of Object.keys(statement)) if (!fields.includes(field)) bad(field, `it has an unknown field "${field}".`, `A piece.json in format ${formatNumber} holds only: ${fields.join(", ")}.${field === "title" ? ` A title needs format ${STATEMENT_VERSION_NUMBER}: give statement_version_number ${STATEMENT_VERSION_NUMBER}.` : ""}`);
+  for (const field of fields) if (!(field in statement)) bad(field, `it has no ${field}.`, `Give every field: ${fields.join(", ")}.`);
   const isName = (name) => typeof name === "string" && NAME_PATTERN.test(name) && name.length <= MAXIMUM_NAME_CHARACTER_COUNT;
   if (!isName(statement.name)) bad("name", `its name "${statement.name}" isn't a piece's name.`, 'Give a name as npm takes them, like "@studio/dash-move".');
   if (!parseVersion(statement.piece_version)) bad("piece_version", `its piece_version "${statement.piece_version}" isn't a version.`, 'Give three numbers, like "1.0.0".');
@@ -229,6 +246,7 @@ export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   if (isLayer ? !isName(statement.standard) : statement.standard !== null && !isName(statement.standard)) {
     bad("standard", `its standard "${statement.standard}" isn't a standard's name.`, `Name the standard the piece is built on, as its keeper holds it on npm, like "@studio/standard"${isLayer ? "" : `, or give null: a ${statement.kind} needn't be built on one`}.`);
   }
+  if (formatNumber > 1 && !isTitle(statement.title)) bad("title", `its title is missing, over ${PIECE_LIMITS.maximumTitleCharacterCount} characters, on more than one line or has hidden characters.`, 'Give the name people read in lists, in a few words, like "Dash Move".');
   const isSummary = (summary) => typeof summary === "string" && summary.trim().length > 0 && summary.length <= PIECE_LIMITS.maximumSummaryCharacterCount;
   if (!isSummary(statement.summary)) bad("summary", `its summary is missing or over ${PIECE_LIMITS.maximumSummaryCharacterCount} characters.`, "Say in a sentence or two what the piece gives a game.");
   if (typeof statement.license !== "string" || !LICENSE_PATTERN.test(statement.license) || statement.license.length > 100) bad("license", `its license "${statement.license}" isn't a licence's name.`, 'Name the licence the piece is under, as SPDX does, like "MIT" or "Apache-2.0"; a piece whose source is closed gives "UNLICENSED".');

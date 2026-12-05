@@ -169,8 +169,9 @@ A piece is a folder with a `piece.json` at its top, its statement: what it is, t
 
 ```json
 {
-  "statement_version_number": 1,
+  "statement_version_number": 2,
   "name": "@studio/dash-move",
+  "title": "Dash Move",
   "piece_version": "1.0.0",
   "kind": "extension",
   "standard": "@studio/standard",
@@ -202,8 +203,9 @@ Every field is there every time, and an unknown one is refused, so a typo never 
 
 | Field | What it holds |
 | --- | --- |
-| `statement_version_number` | The format this file is written in: `1`. A command that meets a higher number says to run the newest command instead of guessing. |
+| `statement_version_number` | The format this file is written in: `2`. A command that meets a higher number says to run the newest command instead of guessing. A file in format `1` is still read: it has no `title`. |
 | `name` | The piece's name, as npm takes them. |
+| `title` | The name people read in the marketplace's lists and on its listing, up to 60 characters on one line, like `Dash Move`. The full name stays beside it, since adding the piece takes it. A piece in format `1` shows its name's last part in words instead (`Dash move`). |
 | `piece_version` | Its version: three numbers, like `1.0.0`. Follow semver: a change that breaks games raises the first number, and Zaisma's marketplace refuses one that takes something away without it ([A version tells the truth](#a-version-tells-the-truth)). |
 | `kind` | `foundation`, `extension`, `game_system`, `template`, `pack`, `preset`, `skill` or `tool` ([The kinds](#the-kinds)). |
 | `standard` | The standard it's built on, by its name on npm ([Standards](#standards)); `null` only for a pack, preset, skill or tool built on none. |
@@ -299,6 +301,7 @@ Each needs `ZAISMA_KEY`. A developer's AI does the same through the MCP: `publis
 - **Names.** A scope (`@studio`) belongs to the first developer to publish under it on Zaisma; `@zaisma` is Zaisma's own.
 - **What a piece needs** shows on its listing from its own statement: each need with the versions it accepts, a link to its own listing, and the newest version there the range accepts. Zaisma says a piece fits a version only when it ran the two together; everything else says Not tested, never a guessed Fits.
 - **A test game.** A listing can link one of its maker's games that uses the piece, to try before using it.
+- **Games using it.** A listing shows the live games anyone can find that use the piece, by their names, with Zaisma's own labelled; a piece no game uses yet says New. Zaisma reads which pieces a game uses from the `pieces/pieces.json` in each version it checks, and the upload command sends a built game's record from beside its build folder (its parent, or the folder you run it in) when the build has none.
 - **Pictures of its own.** A listing can carry a cover and a gallery its maker made (see A listing's pictures).
 - **Looking before getting.** A listing shows every picture, sound and 3D model inside the piece, to look at, hear and turn (see Looking before getting).
 - **Ratings.** A like or a dislike, one per developer, anonymous. Good pieces rise in the marketplace's order and poor ones sink.

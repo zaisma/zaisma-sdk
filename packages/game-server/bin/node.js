@@ -313,6 +313,12 @@ export function startServer(options) {
     const saved = start ? null : readSaved(code);
     const toldRestore = saved ? (roomStates?.takeToldRestore(code) ?? null) : null;
     const sockets = new Map();
+    /** Tells a player's game to go to another room. One whose connection is gone right now hears it from the room when they're back. */
+    const tellMove = (id, next) => {
+      const ws = sockets.get(id);
+      if (ws) ws.send(JSON.stringify({ type: "move", roomCode: next }));
+      else core.moveMissed(id, next);
+    };
     const core = new RoomCore(
       definition,
       {
@@ -329,8 +335,9 @@ export function startServer(options) {
           console.log(reason === "idle" ? `Room ${code}: ${player.name} didn't answer "Still there?" in time, so they're away (idle). Join with idleTimeoutSec or idleCheckEnabled: false for players who don't press keys.` : `Room ${code}: ${player.name}'s game was hidden too long, so they're away (hidden).`),
         applyAvailableVersion: (versionAvailable) => benchVersions.switchRoom(code, versionAvailable),
         // delivery reaches a fast-lane socket, which sends latest-only ones as datagrams; ws doesn't read it.
-        send: (id, text, delivery) => sockets.get(id)?.send(text, { delivery }),
-        sendBytes: (id, frame, delivery) => sockets.get(id)?.send(frame, { binary: true, delivery }),
+        // A fast-lane socket answers true for one it sent as a datagram, which the room then doesn't count on the player's stay.
+        send: (id, text, delivery) => sockets.get(id)?.send(text, { delivery }) === true,
+        sendBytes: (id, frame, delivery) => sockets.get(id)?.send(frame, { binary: true, delivery }) === true,
         isBackedUp: (id) => (sockets.get(id)?.bufferedAmount ?? 0) >= BACKED_UP_SIZE_BYTES,
         close: (id, code, reason) => {
           const ws = sockets.get(id);
@@ -341,7 +348,7 @@ export function startServer(options) {
         reserve: (next, how) => {
           // It waits for its players, then goes like any room once it's empty. It knows where it came from (awayMode "lobby").
           wait(next, roomFor(next, { ...how, lobbyRoomCode: code }), RESERVED_MS);
-          for (const id of how.playerIds) sockets.get(id)?.send(JSON.stringify({ type: "move", roomCode: next }));
+          for (const id of how.playerIds) tellMove(id, next);
         },
         // Another room here takes the players it wants; they're told to go, and this room hears who went.
         moveTo: (next, ask) => {
@@ -352,7 +359,7 @@ export function startServer(options) {
           answer
             .then((moveAnswer) => {
               if (target && moveAnswer.movedPlayerIds.length) wait(next, target, SEAT_MS);
-              for (const id of moveAnswer.movedPlayerIds) sockets.get(id)?.send(JSON.stringify({ type: "move", roomCode: next }));
+              for (const id of moveAnswer.movedPlayerIds) tellMove(id, next);
               core.moved(next, moveAnswer, ask.players);
             })
             .catch((error) => console.error("Couldn't move players:", error));
@@ -523,8 +530,12 @@ export function startServer(options) {
     });
   }
 
+  // Once the server is stopping, its rooms are saved and stay as they are: nothing ticks or saves after that.
+  let isStopping = false;
+
   /** A real-time room ticks while someone's playing, saving its state every stateSaveIntervalSec, and stops while everyone's walked away. */
   function pace(code, room) {
+    if (isStopping) return;
     if (!definition.ticksPerSec) return keep(code, room);
     if (room.core.playingCount > 0 && !room.core.ended) {
       if (room.timer) return;
@@ -782,7 +793,7 @@ export function startServer(options) {
         const chat = text === null ? null : readChatMessage(text);
         if (chat && room) return chatIn(room, playerId, chat);
         // Bytes (a binary frame) go to the game server's onBytes, under the same limits as messages.
-        const errorCode = text === null ? room?.core.receiveBytes(playerId, binaryBytes(received)) : room?.core.receive(playerId, text);
+        const errorCode = text === null ? room?.core.receiveBytes(playerId, binaryBytes(received), isDatagram) : room?.core.receive(playerId, text, isDatagram);
         if (errorCode) ws.send(errorMessage(errorCode));
         if (room) pace(code, room);
         return;
@@ -806,6 +817,8 @@ export function startServer(options) {
         joinReport = readJoinReport(hello.joinReport, hello.unusedLinkJoinSource);
         if (hello.room && typeof hello.room === "object") made = { ...(hello.room.isListed === true ? { isListed: true } : {}), ...(hello.room.friendJoinsEnabled === false ? { friendJoinsEnabled: false } : {}), ...tidyRoomInfo(hello.room) };
         made.clientIdle = clientIdle(hello);
+        // The stay the player's game carries on after a dropped connection, which the room reads itself.
+        made.resume = hello.resume;
         const checked = checkRoomData(hello.joinData, ROOM_LIMITS.maximumJoinDataSizeBytes);
         if (!checked.isValid) return refuse("too_big");
         made.joinData = checked.checkedData;
@@ -894,6 +907,14 @@ export function startServer(options) {
       dismissSpectatorsIfAlone(room);
       pace(code, room);
       closeIfEmpty(code, room);
+      // A lost connection is the room's own business for ROOM_TUNING.dropGraceMs: right after it, the room looks, so a game
+      // server that doesn't tick hears of a drop that lasted on time and not at the next sweep.
+      if (!hasLeft) setTimeout(() => {
+        if (isStopping || rooms.get(code) !== room) return;
+        room.core.sweep();
+        pace(code, room);
+        closeIfEmpty(code, room);
+      }, ROOM_TUNING.dropGraceMs + 1).unref?.();
     });
   }
 
@@ -907,6 +928,7 @@ export function startServer(options) {
         stopTimers(room);
         saveRoom(code, room);
       }
+      isStopping = true;
       // Players' games hear a restart (1012) and reconnect, to the same room once this server is back.
       for (const ws of wss.clients) ws.close(1012, "Server restarting");
       setTimeout(() => {

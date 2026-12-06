@@ -80,6 +80,19 @@ export interface TestRoomOptions {
   database?: GameDatabase;
   /** The game's secrets, as room.secrets. */
   secrets?: Readonly<Record<string, string>>;
+  /**
+   * What a call does when the game server's own code throws while it runs (in a handler, a tick, a hook): "throw"
+   * (the default) throws that error from the call that ran it (join, run, runUntilTrue and the rest), so a game
+   * server that failed never passes for an empty room; "log" only writes it to the console, as a real room does.
+   * An async handler's error comes after its call ended: the room's next call throws it.
+   */
+  gameServerErrorMode?: "throw" | "log";
+  /**
+   * true: while one of the room's calls runs, Math.random is a seeded one (from seedNumber) and Date.now is the
+   * room's clock, both put back as the call ends. A game server or a game that rolls dice or reads the time then
+   * runs the same every time, as the room's own delays and jitter already do.
+   */
+  isRepeatable?: boolean;
 }
 
 export interface JoinOptions {
@@ -93,9 +106,45 @@ export type StandInRoom = ReturnType<TestRoom["join"]>;
 export type TestRoom = ReturnType<typeof createTestRoom>;
 
 export function createTestRoom(options: TestRoomOptions = {}) {
-  const { delayMs = 40, jitterMs = 0, seedNumber = 7, frameDurationMs = 1000 / 60, datagramLossPct = 0, tickLateMs = 0, streamLossPct = 0 } = options;
+  const { delayMs = 40, jitterMs = 0, seedNumber = 7, frameDurationMs = 1000 / 60, datagramLossPct = 0, tickLateMs = 0, streamLossPct = 0, gameServerErrorMode = "throw", isRepeatable = false } = options;
+  if (gameServerErrorMode !== "throw" && gameServerErrorMode !== "log") throw new Error(`createTestRoom's gameServerErrorMode is ${JSON.stringify(gameServerErrorMode)}: give "throw" or "log".`);
   const random = seededRandom(seedNumber);
+  /** The game's own dice in a repeatable room: apart from the room's, so a game that rolls more doesn't change the network's jitter. */
+  const gameRandom = seededRandom(seedNumber ^ 0x5bd1e995);
   let nowMs = 1_800_000_000_000;
+  let roomCallDepthCount = 0;
+  /**
+   * Runs one of the room's calls: with what a repeatable room replaces in place for as long as it runs, and the game
+   * server's own errors (which a room catches and writes to the console as "Game server error") thrown from it.
+   */
+  function roomCall<Answer>(run: () => Answer): Answer {
+    if (roomCallDepthCount > 0) return run();
+    const realRandom = Math.random;
+    const realNow = Date.now;
+    roomCallDepthCount += 1;
+    if (isRepeatable) {
+      Math.random = gameRandom;
+      Date.now = () => Math.floor(nowMs);
+    }
+    let answer: Answer;
+    try {
+      answer = run();
+    } finally {
+      roomCallDepthCount -= 1;
+      Math.random = realRandom;
+      Date.now = realNow;
+    }
+    // The first one is the cause; what it broke after it would only hide it.
+    const failure = gameServerErrors.shift();
+    gameServerErrors.length = 0;
+    if (failure !== undefined) throw failure instanceof Error ? failure : new Error(String(failure));
+    return answer;
+  }
+  /** What the game server's own code threw and hasn't been thrown from a call yet: an async handler's comes after its call ended, and the next call throws it. */
+  const gameServerErrors: unknown[] = [];
+  /** What each room is started with: the room's clock, and in "throw" mode the game server's errors here instead of the console. */
+  const coreStart = { now: () => nowMs, ...(gameServerErrorMode === "throw" ? { onGameServerError: (error: unknown) => void gameServerErrors.push(error) } : {}) };
+
   let deliveryIndex = 0;
   const deliveries: { atMs: number; deliveryIndex: number; run: () => void }[] = [];
   const linkFreeAtMs = new Map<string, number>();
@@ -191,7 +240,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
   const nextRoomCode = () => `R${String((reservedCount += 1)).padStart(5, "0")}`;
   const gameServer = options.gameServer ? defineGameServer(options.gameServer) : relay;
   const transport = transportOf(FIRST_ROOM_CODE);
-  let core = new RoomCore(gameServer, transport, { now: () => nowMs });
+  let core = roomCall(() => new RoomCore(gameServer, transport, coreStart));
   cores.set(FIRST_ROOM_CODE, core);
   const tickDurationMs = gameServer.ticksPerSec ? 1000 / gameServer.ticksPerSec : null;
   /** When the game server's next tick call is due by its rhythm, and when it actually comes (late, on a busy machine). */
@@ -267,6 +316,8 @@ export function createTestRoom(options: TestRoomOptions = {}) {
         return (delays.get(playerId)?.delayMs ?? delayMs) * 2;
       },
       serverTimeMs: () => nowMs,
+      /** This room's own clock, unrounded: the online core keeps time by it here instead of the device's. */
+      localTimeMs: () => nowMs,
       send(message: unknown) {
         if (isSpectator) throw new Error("spectator_cannot_send");
         room.sentMessageCount += 1;
@@ -386,12 +437,12 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     traffic: (playerId: string): Traffic => JSON.parse(JSON.stringify(trafficOf(playerId))),
     /** Moves the clock on, running everything due on the way. */
     run(durationMs: number) {
-      runUntil(nowMs + durationMs);
+      roomCall(() => runUntil(nowMs + durationMs));
     },
     /** Runs until something is true, at most a few seconds on the clock. */
     runUntilTrue(isDone: () => boolean, maximumDurationMs = 5000) {
       const untilMs = nowMs + maximumDurationMs;
-      runUntil(untilMs, isDone);
+      roomCall(() => runUntil(untilMs, isDone));
       if (!isDone()) throw new Error("It never happened.");
     },
     /** A player joins (or comes to watch), and their game has its room once the room has welcomed them. */
@@ -399,7 +450,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
       const room = standIn(playerId, Boolean(joinOptions.isSpectator));
       if (joinOptions.delayMs !== undefined) delays.set(playerId, { delayMs: joinOptions.delayMs, jitterMs: joinOptions.jitterMs ?? 0 });
       rooms.set(playerId, room);
-      const answer = coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator: joinOptions.isSpectator });
+      const answer = roomCall(() => coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator: joinOptions.isSpectator }));
       if (!answer.isAllowed) throw new Error(`${playerId} couldn't join: ${answer.code}`);
       this.runUntilTrue(() => room.isWelcomed);
       return room;
@@ -408,18 +459,21 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     leave(playerId: string) {
       rooms.delete(playerId);
       goneConnectionNumbers.set(playerId, connectionNumberOf(playerId) + 1);
-      coreOf(playerId).leave(playerId);
+      roomCall(() => coreOf(playerId).leave(playerId));
     },
-    /** A player's connection is lost: nothing reaches them or comes from them until they're back, and the room holds their place. */
+    /**
+     * A player's connection is lost, and stays lost: nothing reaches them or comes from them until they're back, and the room
+     * holds their place. (A drop under 3 seconds never reaches a game server, so there's nothing of it to test.)
+     */
     drop(playerId: string) {
       goneConnectionNumbers.set(playerId, connectionNumberOf(playerId) + 1);
-      coreOf(playerId).leave(playerId, "lost");
+      roomCall(() => coreOf(playerId).leave(playerId, "lost", true));
     },
     /** A dropped player is back, on the same room object as the SDK keeps it. */
     comeBack(playerId: string) {
       const room = rooms.get(playerId)!;
       room.isWelcomed = false;
-      const answer = coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" });
+      const answer = roomCall(() => coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }));
       if (!answer.isAllowed) throw new Error(`${playerId} couldn't come back: ${answer.code}`);
       this.runUntilTrue(() => room.isWelcomed);
     },
@@ -444,7 +498,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
      */
     restart(savedState: unknown = JSON.parse(JSON.stringify((core as any).state))) {
       const players = [...((core as any).players as Map<string, { id: string; name: string; kind: string }>).values()];
-      core = new RoomCore(gameServer, transport, { now: () => nowMs, state: savedState as never, players: players as never, restoreInfo: { lostDurationSec: 1, savedAt: new Date(nowMs).toISOString() } as never });
+      core = roomCall(() => new RoomCore(gameServer, transport, { ...coreStart, state: savedState as never, players: players as never, restoreInfo: { lostDurationSec: 1, savedAt: new Date(nowMs).toISOString() } as never }));
       cores.set(FIRST_ROOM_CODE, core);
     },
     /** Every room's code in this test: the first, then the ones it reserved, in order. */
@@ -457,7 +511,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     /** Starts another room of the same game, empty, as a lobby's match room or the next map; answers its code. Players go there with the first room's moveTo, or join it with joinRoom. */
     addRoom() {
       const roomCode = nextRoomCode();
-      cores.set(roomCode, new RoomCore(gameServer, transportOf(roomCode), { now: () => nowMs }));
+      cores.set(roomCode, roomCall(() => new RoomCore(gameServer, transportOf(roomCode), coreStart)));
       return roomCode;
     },
     /** A copy of the room's state as plain JSON, as Zaisma saves it. */

@@ -161,7 +161,7 @@ class FastLaneSocket extends EventEmitter {
     return typeof maximumSizeBytes === "number" && maximumSizeBytes > 0 ? maximumSizeBytes : DEFAULT_MAXIMUM_DATAGRAM_SIZE_BYTES;
   }
 
-  /** A text, or a binary frame with { binary: true }. A latest-only one goes as a datagram when it fits; the rest on the stream, in order. */
+  /** A text, or a binary frame with { binary: true }. A latest-only one goes as a datagram when it fits (the answer is then true); the rest on the stream, in order. */
   send(message, options = {}) {
     if (!this.isOpen) return;
     const kindNumber = options.binary ? BYTES_KIND_NUMBER : TEXT_KIND_NUMBER;
@@ -171,7 +171,7 @@ class FastLaneSocket extends EventEmitter {
       datagram[0] = kindNumber;
       datagram.set(payload, 1);
       this.datagramWriter.write(datagram).catch(ignore);
-      return;
+      return true;
     }
     const frame = Buffer.alloc(FRAME_HEADER_SIZE_BYTES + payload.length);
     frame.writeUInt32BE(payload.length, 0);

@@ -9,7 +9,7 @@
 
 import { CHAT_CHECK_LIMITS, CHAT_ROOM_LIMITS, VOICE_ROOM_LIMITS } from "./chat.ts";
 import { DatabaseError, type GameDatabase } from "./database.ts";
-import { answersJson, checkDoor, fieldsOf, gameData, listOf, orNothing, realNumber, schemaProblems, text as textUpTo, yesOrNo, type DoorBody, type DoorCaller, type DoorContract, type DoorShape } from "./doors.ts";
+import { answersJson, checkDoor, fieldsOf, gameData, integer, listOf, orNothing, realNumber, schemaProblems, text as textUpTo, yesOrNo, type DoorBody, type DoorCaller, type DoorContract, type DoorShape } from "./doors.ts";
 import { isRoomCode, roomCode } from "./names.ts";
 import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type PlayerKind, type ReceiptClaims } from "./pass.ts";
 import type { Server } from "./requests.ts";
@@ -966,7 +966,11 @@ export const GAME_SERVER_LIMITS = {
   maximumCodeSizeBytes: 32 * 1024 * 1024,
   /** Files in the zaisma-server/ folder: each is read once whenever a copy of the game server loads. */
   maximumFileCount: 500,
-  /** CPU for one call: a tick with the messages since the last one, a join, a request, a schedule's run. */
+  /**
+   * CPU for one call: a join, a request, a schedule's run. A call that carries a real-time room's ticks (up to 30, each with
+   * the messages since the last one) has this much for each tick it carries, as one budget: 30 ticks share 1,500 ms, so one
+   * slow tick among fast ones is within it. It's never a limit on a single tick.
+   */
   maximumCallCpuDurationMs: 50,
   /** CPU for one start: loading the game server, setup, onRestored, and a real-time room's first tick after any of them, or after its state is put back in a fresh copy of the game server, onRestored or not. */
   maximumStartCpuDurationMs: 5000,
@@ -1063,7 +1067,29 @@ export const ROOM_TUNING = {
    */
   backedUpSizeBytes: 64 * 1024,
   backedUpDelayMs: 250,
+  /**
+   * A dropped connection is the room's own business this long: the game server and the other players hear of it
+   * (onAway, reason "lost") only when the player isn't back by then.
+   */
+  dropGraceMs: 3000,
+  /**
+   * A ticking room sends a player a beat (BEAT_TEXT) once it has sent them nothing for this long, so their game
+   * notices a connection that died in well under a second.
+   */
+  beatIntervalMs: 250,
+  /**
+   * The game's messages and bytes a room keeps for each player, to send again when their connection comes back: this
+   * many, this big together, and none older than this while the connection is there.
+   */
+  maximumResumeFrameCount: 256,
+  maximumResumeSizeBytes: 256 * 1024,
+  maximumResumeFrameAgeMs: 30_000,
 } as const;
+
+/** What a ticking room sends a player it has sent nothing else for ROOM_TUNING.beatIntervalMs: the text, never JSON, like "pong". */
+export const BEAT_TEXT = "beat";
+/** What a ticking room sends when it stops beating because nobody is playing (everyone walked away); its next beat says it runs again. */
+export const REST_TEXT = "rest";
 
 /** The room protocol's version: hello and welcome say it, so either side can tell what the other speaks. */
 export const PROTOCOL_VERSION_NUMBER = 1;
@@ -1235,6 +1261,18 @@ export interface RoomSettings {
  * ROOM_TUNING.probeAnswerTimeoutSec, or ROOM_TUNING.maximumUnansweredSentSizeBytes sent since the last
  * answered one, closes the connection with NO_ANSWER_CLOSE_CODE.
  *
+ * Coming back with nothing lost: a hello may say resume: {resumeNumber, receivedFrameCount}, null and 0 the first
+ * time. The welcome then says resume: {resumeNumber, isResumed, receivedFrameCount} and beatIntervalMs. Both sides count
+ * the game's frames on the stay the number names (each {type: "message"} or {type: "messages"} frame and each binary
+ * frame, either way; nothing is added to a frame), and keep the last ones they sent. A hello that names the stay's
+ * number and how many of the room's frames arrived is resumed: the room sends the reliable ones after that again, in
+ * order, and its welcome's receivedFrameCount says how many of the player's it had, so the client sends the rest again.
+ * Past what the room kept (ROOM_TUNING.maximumResumeFrameCount), or after the player left the match, isResumed is
+ * false, a new stay starts, and what was sent meanwhile is gone, as before. A player back within
+ * ROOM_TUNING.dropGraceMs was never away to the game server or the other players. While a ticking room runs, a player it
+ * has sent nothing for beatIntervalMs gets the text BEAT_TEXT; REST_TEXT says the beats stop until the next one
+ * (nobody is playing). {type: "back"} may carry resume too, for the stay a held seat's player starts.
+ *
  * Bytes: after hello, a client may also send binary frames (room.sendBytes), each up to
  * ROOM_LIMITS.maximumGameMessageSizeBytes and counted with its messages, for the game server's onBytes.
  * Every binary frame the room sends starts with one byte, the length in UTF-8 bytes of the player ID
@@ -1287,6 +1325,10 @@ export type ServerMessage =
       canTalk?: boolean;
       /** The room takes { type: "messages", data: [...] }: the SDK combines what a game sends at once only where this says so. */
       canCombineMessages: boolean;
+      /** For a hello that said resume: this stay's number, whether it carries on from the last connection, and how many of the player's frames the room has had on it. Else null. */
+      resume?: WelcomeResume | null;
+      /** How long a running room lets a player hear nothing before it sends a beat, or null: a room that doesn't tick, or a hello that didn't say resume. */
+      beatIntervalMs?: number | null;
     }
   | { type: "probe"; probeNumber: number; serverTimeMs: number; pingDurationMs: number | null }
   | { type: "ending"; endsAt: string }
@@ -1331,6 +1373,7 @@ export type ClientMessage =
       isSpectator?: boolean;
       isQuickJoin?: boolean;
       avoidBlockedPlayers?: boolean;
+      resume?: ResumeAsk | null;
     }
   | { type: "message"; data: unknown }
   | { type: "chat"; chatNumber: number; text: string; toPlayerIds?: string[] }
@@ -1346,7 +1389,28 @@ export type ClientMessage =
   | { type: "idle" }
   | { type: "hidden" }
   | { type: "shown" }
-  | { type: "back"; joinData?: unknown; idleTimeoutSec?: number; idleCheckEnabled?: boolean };
+  | { type: "back"; joinData?: unknown; idleTimeoutSec?: number; idleCheckEnabled?: boolean; resume?: ResumeAsk | null };
+
+/** What a hello says to carry on a stay: the stay's number from its welcome (null for none yet) and how many of the room's game frames arrived on it. */
+export interface ResumeAsk {
+  resumeNumber: number | null;
+  receivedFrameCount: number;
+}
+
+/** What a welcome answers a hello that said resume. */
+export interface WelcomeResume {
+  resumeNumber: number;
+  isResumed: boolean;
+  receivedFrameCount: number;
+}
+
+/** A hello's resume as the room reads it, or null when the client didn't say one (an older SDK) or said it wrongly. */
+export function readResumeAsk(sent: unknown): ResumeAsk | null {
+  if (!sent || typeof sent !== "object") return null;
+  const { resumeNumber, receivedFrameCount } = sent as Record<string, unknown>;
+  if (!Number.isSafeInteger(receivedFrameCount) || (receivedFrameCount as number) < 0) return null;
+  return { resumeNumber: Number.isSafeInteger(resumeNumber) ? (resumeNumber as number) : null, receivedFrameCount: receivedFrameCount as number };
+}
 
 /**
  * Why a match ended: the game ended it (room.end), its hosting paused, its game server stopped working,
@@ -1509,12 +1573,14 @@ export interface Transport {
   /**
    * A text. delivery says how the game sent it: "latest_only" may go as a datagram on the fast lane to
    * your own server (WebTransport); everything else, and every send on a WebSocket, goes in order.
+   * An answer of true says it went as a datagram: that one can be lost, so it isn't counted on the player's
+   * stay. Anything else answered is ignored.
    */
-  send(playerId: string, text: string, delivery?: Delivery): void;
-  /** A binary frame (bytesFrame), with its delivery as for send. Without it, rooms can't send bytes. */
-  sendBytes?(playerId: string, frame: Uint8Array, delivery?: Delivery): void;
+  send(playerId: string, text: string, delivery?: Delivery): unknown;
+  /** A binary frame (bytesFrame), with its delivery and answer as for send. Without it, rooms can't send bytes. */
+  sendBytes?(playerId: string, frame: Uint8Array, delivery?: Delivery): unknown;
   close(playerId: string, closeCode: number, reason: string): void;
-  /** Set up a reserved room, then send each of its players a "move" message. Without it, rooms can't reserve. */
+  /** Set up a reserved room, then send each of its players a "move" message (or, for one with no connection just then, call the room's moveMissed). Without it, rooms can't reserve. */
   reserve?(roomCode: string, start: RoomStart): void;
   /**
    * Ask another room of the game to take some players (its expect()), send each player it takes a
@@ -1810,7 +1876,7 @@ const wirePlayers = { type: "array", items: looseObject } as const;
 const WIRE_DATA = {} as const;
 export const ROOM_FRAME: Readonly<Record<string, unknown>> = {
   anyOf: [
-    frameOf("welcome", { me: looseObject, isSpectator: wireYesOrNo, players: wirePlayers, room: looseObject, spectatorCount: wireNumber, hostPlayerId: wireNullable("string"), awayChecks: looseObject, endsAt: wireNullable("string"), probeIntervalSec: wireNullable("number"), protocolVersionNumber: wireNumber, canChat: wireYesOrNo, canCombineMessages: wireYesOrNo }, { canTalk: wireYesOrNo }),
+    frameOf("welcome", { me: looseObject, isSpectator: wireYesOrNo, players: wirePlayers, room: looseObject, spectatorCount: wireNumber, hostPlayerId: wireNullable("string"), awayChecks: looseObject, endsAt: wireNullable("string"), probeIntervalSec: wireNullable("number"), protocolVersionNumber: wireNumber, canChat: wireYesOrNo, canCombineMessages: wireYesOrNo }, { canTalk: wireYesOrNo, resume: wireNullable("object"), beatIntervalMs: wireNullable("number") }),
     frameOf("probe", { probeNumber: wireNumber, serverTimeMs: wireNumber, pingDurationMs: wireNullable("number") }),
     frameOf("ending", { endsAt: wireText }),
     frameOf("ending_cancelled"),
@@ -1848,6 +1914,8 @@ const PLAYER_ID_SHAPE = textUpTo(80);
 /** A voice message's most: an offer or answer for a session pulling many voices. */
 const VOICE_MESSAGE_MAXIMUM_SIZE_BYTES = 200_000;
 const IDLE_FIELDS = { idleTimeoutSec: realNumber(0, Number.MAX_SAFE_INTEGER), idleCheckEnabled: yesOrNo };
+/** A hello's (and a back's) resume: the stay to carry on and how many of the room's game frames arrived on it (ResumeAsk). */
+const RESUME_SHAPE = orNothing(fieldsOf({ resumeNumber: orNothing(integer()), receivedFrameCount: integer() }, ["resumeNumber", "receivedFrameCount"]));
 /** A connection's limit is a room's message bucket, which takes a token per player before any of these runs. */
 const roomMessage = (whoMayCall: "room_member" | "room_player" | "room_host", fields: Record<string, DoorShape> = {}, required: readonly string[] = []): DoorContract => ({
   whoMayCall,
@@ -1892,6 +1960,7 @@ export const ROOM_MESSAGE_DOORS = {
           joinReport: JOIN_REPORT_SHAPE,
           // The page's link named a room the game never tried before this join to a code of its own: how that link came (room-reliability.ts).
           unusedLinkJoinSource: UNUSED_LINK_JOIN_SOURCE_SHAPE,
+          resume: RESUME_SHAPE,
           ...IDLE_FIELDS,
         },
         required: ["type"],
@@ -1908,7 +1977,7 @@ export const ROOM_MESSAGE_DOORS = {
   idle: roomMessage("room_player"),
   hidden: roomMessage("room_player"),
   shown: roomMessage("room_player"),
-  back: roomMessage("room_player", { joinData: gameData(ROOM_LIMITS.maximumJoinDataSizeBytes * 2), ...IDLE_FIELDS }),
+  back: roomMessage("room_player", { joinData: gameData(ROOM_LIMITS.maximumJoinDataSizeBytes * 2), resume: RESUME_SHAPE, ...IDLE_FIELDS }),
   message: roomMessage("room_player", { data: gameData(ROOM_LIMITS.maximumGameMessageSizeBytes) }),
   messages: roomMessage("room_player", { data: listOf(gameData(ROOM_LIMITS.maximumGameMessageSizeBytes), ROOM_LIMITS.maximumCombinedMessageCount, 2) }, ["data"]),
   bytes: {
@@ -2090,6 +2159,16 @@ export class RoomCore<S = any> {
   readonly kept = new Map<string, AwayReason>();
   /** Players whose connection dropped (kept as "lost"): when their time to reconnect runs out. */
   readonly reconnectUntilMs = new Map<string, number>();
+  /** Players whose connection went less than ROOM_TUNING.dropGraceMs ago, and when: still playing to the game server and everyone else. */
+  private readonly dropped = new Map<string, number>();
+  /** Moves told to players whose connection was gone just then: where to, and when, so they hear it once they're back. */
+  private readonly missedMoves = new Map<string, { roomCode: string; missedAtMs: number }>();
+  /** Each player's stay as their game can carry it on (a hello that said resume): its number, the counts and the frames kept to send again. */
+  private readonly resumes = new Map<string, Resume>();
+  /** Stays this room has numbered, so two that start in the same millisecond differ. */
+  private resumeCount = 0;
+  /** Whether the room told its players it stopped beating, because nobody is playing. */
+  private isResting = false;
   /** The room that made this one, where awayMode "lobby" sends players who walk away. */
   lobbyRoomCode: string | null = null;
   /** Blocks between players from their accounts (Zaisma's own record, or passes on your own server), either way: pairKey(first, second). */
@@ -2135,6 +2214,13 @@ export class RoomCore<S = any> {
   /** Latest-only messages waiting for each backed-up player, by "<kind>:<latestKey>", least recently replaced first. */
   private readonly latestSlots = new Map<string, Map<string, Outgoing>>();
   private readonly now: () => number;
+  private readonly onGameServerError: ((error: unknown) => void) | null;
+  /** The game server's own code threw, or answered what a handler can't: to whoever asked to hear of it, or else the logs, where its developer reads it. */
+  private gameServerFailed(error: unknown): void {
+    if (this.onGameServerError) this.onGameServerError(error);
+    else if (typeof error === "string") console.error(`Game server error: ${error}`);
+    else console.error("Game server error:", error);
+  }
   readonly maximumPlayerCount: number;
   readonly maximumSpectatorCount: number;
   private readonly api: Room;
@@ -2194,11 +2280,14 @@ export class RoomCore<S = any> {
       restoreInfo?: RestoreInfo;
       lostPlayers?: Player[];
       now?: () => number;
+      /** Hears what the game server's own code threw or answered wrongly, in place of the console's "Game server error" line (the test room throws it from the test). */
+      onGameServerError?: (error: unknown) => void;
     } = {},
   ) {
     this.server = server;
     this.transport = transport;
     this.now = startOptions.now ?? Date.now;
+    this.onGameServerError = startOptions.onGameServerError ?? null;
     this.maximumPlayerCount = server.maximumPlayerCount ?? ROOM_LIMITS.defaultMaximumPlayerCount;
     this.maximumSpectatorCount = server.maximumSpectatorCount ?? 0;
     this.stateTracker = server.stateSyncEnabled && !(server as { [SYNCS_STATE]?: unknown })[SYNCS_STATE] ? newStateTracker(ROOM_LIMITS.maximumStateViewSizeBytes) : null;
@@ -2431,7 +2520,7 @@ export class RoomCore<S = any> {
       ...(this.expected.size ? { expected: Object.fromEntries(this.expected) } : {}),
       ...(this.held.size ? { held: Object.fromEntries(this.held) } : {}),
       ...(this.kept.size ? { kept: Object.fromEntries(this.kept) } : {}),
-      ...(this.reconnectUntilMs.size ? { reconnecting: Object.fromEntries([...this.reconnectUntilMs].map(([id, untilMs]) => [id, { player: this.players.get(id)!, untilMs }])) } : {}),
+      ...(this.reconnectUntilMs.size || this.dropped.size ? { reconnecting: Object.fromEntries([...this.reconnectUntilMs, ...this.droppedUntilMs()].map(([id, untilMs]) => [id, { player: this.players.get(id)!, untilMs }])) } : {}),
       ...(this.lobbyRoomCode ? { lobbyRoomCode: this.lobbyRoomCode } : {}),
       ...(this.endsAt ? { endsAt: this.endsAt } : {}),
       ...(this.isKept ? { isKept: true } : {}),
@@ -2607,11 +2696,11 @@ export class RoomCore<S = any> {
       try {
         answer = await this.server.onChat(this.state, player, this.chatRoom, { text: chat.text, toPlayerIds: [...toPlayerIds] });
       } catch (error) {
-        console.error("Game server error:", error);
+        this.gameServerFailed(error);
         answer = false;
       }
       const read = readChatAnswer(answer);
-      if ("mistake" in read) console.error("Game server error:", read.mistake);
+      if ("mistake" in read) this.gameServerFailed(read.mistake);
       if ("mistake" in read || !read.isAllowed) {
         this.stopChat(playerId, chat.chatNumber, "stopped_by_game", STOPPED_BY_GAME_MESSAGE);
         return null;
@@ -2857,12 +2946,12 @@ export class RoomCore<S = any> {
     try {
       answer = await this.server.canJoin(this.state, player, this.canJoinRoom, joinData, joinInfo);
     } catch (error) {
-      console.error("Game server error:", error);
+      this.gameServerFailed(error);
       return { isAllowed: false, code: "refused" };
     }
     const read = readJoinAnswer(answer);
     if ("mistake" in read) {
-      console.error("Game server error:", read.mistake);
+      this.gameServerFailed(read.mistake);
       return { isAllowed: false, code: "refused" };
     }
     if (!read.isAllowed) {
@@ -2973,9 +3062,10 @@ export class RoomCore<S = any> {
    */
   join(
     player: Player,
-    joinOptions: { isListed?: boolean; friendJoinsEnabled?: boolean; joinData?: unknown; clientIdle?: ClientIdle; isSpectator?: boolean } & RoomInfo = {},
+    joinOptions: { isListed?: boolean; friendJoinsEnabled?: boolean; joinData?: unknown; clientIdle?: ClientIdle; isSpectator?: boolean; resume?: unknown } & RoomInfo = {},
   ): { isAllowed: true; isRejoin: boolean } | { isAllowed: false; code: RoomErrorCode; message?: string } {
-    if (joinOptions.isSpectator) return this.watch(player);
+    const resumeAsk = readResumeAsk(joinOptions.resume);
+    if (joinOptions.isSpectator) return this.watch(player, resumeAsk !== null);
     // A player whose time to reconnect ran out while the room slept comes back to their held seat instead.
     this.expireReconnects();
     const isRejoin = this.players.has(player.id);
@@ -3001,14 +3091,24 @@ export class RoomCore<S = any> {
       this.kept.delete(player.id);
       this.reconnectUntilMs.delete(player.id);
     }
+    // Back within the grace: nobody heard they were gone, so nobody hears they're back.
+    this.dropped.delete(player.id);
     this.players.set(player.id, player);
     this.remember(player.id);
-    this.presence.set(player.id, newPresence(this.now(), joinOptions.clientIdle === undefined ? (this.presence.get(player.id)?.clientIdle ?? {}) : clientIdle(joinOptions.clientIdle)));
+    this.presence.set(player.id, newPresence(this.now(), joinOptions.clientIdle === undefined ? (this.presence.get(player.id)?.clientIdle ?? {}) : clientIdle(joinOptions.clientIdle), resumeAsk !== null));
     const probeIntervalSec = this.ticking ? ROOM_TUNING.probeIntervalSec : null;
+    const carried = this.carryOn(player.id, isRejoin, resumeAsk);
     this.sendText(
       player.id,
-      JSON.stringify({ type: "welcome", me: shownPlayer(player), isSpectator: false, players: this.list(), room: this.settings(), spectatorCount: this.spectators.size, hostPlayerId: this.hostPlayerId, awayChecks: this.checks(player.id), endsAt: this.endsAt, probeIntervalSec, protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canChat: this.canChat(player.id), canTalk: this.canTalk(player.id), canCombineMessages: true } satisfies ServerMessage),
+      JSON.stringify({ type: "welcome", me: shownPlayer(player), isSpectator: false, players: this.list(), room: this.settings(), spectatorCount: this.spectators.size, hostPlayerId: this.hostPlayerId, awayChecks: this.checks(player.id), endsAt: this.endsAt, probeIntervalSec, protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canChat: this.canChat(player.id), canTalk: this.canTalk(player.id), canCombineMessages: true, ...(resumeAsk !== null ? { resume: carried.resume, beatIntervalMs: this.beatIntervalMsFor(true) } : {}) } satisfies ServerMessage),
     );
+    // What the room sent while the connection was gone, in order, before anything new.
+    for (const outgoing of carried.sendAgain) this.sendOut([player.id], outgoing, 0, "reliable");
+    // And a move they didn't hear, while the other room still expects them.
+    const missedMove = this.missedMoves.get(player.id);
+    this.missedMoves.delete(player.id);
+    if (missedMove && this.now() - missedMove.missedAtMs < SEAT_MS) this.sendText(player.id, JSON.stringify({ type: "move", roomCode: missedMove.roomCode } satisfies ServerMessage));
+    if (resumeAsk !== null && this.isResting) this.transport.send(player.id, REST_TEXT);
     // Every room gets a first ping and clock sample right away, ticking or not.
     this.probe(player.id);
     // A new connection starts with nothing of the state: a full copy comes with the next round.
@@ -3036,17 +3136,18 @@ export class RoomCore<S = any> {
    * A spectator comes to watch: welcomed with the players and the room, probed for their ping and the
    * room's clock like a player, and the game hears it (onSpectatorJoin). Nothing they do counts as playing.
    */
-  private watch(spectator: Player): { isAllowed: true; isRejoin: boolean } | { isAllowed: false; code: RoomErrorCode; message?: string } {
+  private watch(spectator: Player, hasBeats = false): { isAllowed: true; isRejoin: boolean } | { isAllowed: false; code: RoomErrorCode; message?: string } {
     const door = this.spectatorDoor(spectator.id);
     if (door && !door.isAllowed) return door;
     const isRejoin = this.spectators.has(spectator.id);
     this.spectators.set(spectator.id, spectator);
-    this.presence.set(spectator.id, newPresence(this.now(), {}));
+    this.presence.set(spectator.id, newPresence(this.now(), {}, hasBeats));
     const probeIntervalSec = this.ticking ? ROOM_TUNING.probeIntervalSec : null;
     this.sendText(
       spectator.id,
-      JSON.stringify({ type: "welcome", me: shownPlayer(spectator), isSpectator: true, players: this.list(), room: this.settings(), spectatorCount: this.spectators.size, hostPlayerId: this.hostPlayerId, awayChecks: { idleTimeoutSec: null, hiddenTimeoutSec: null }, endsAt: this.endsAt, probeIntervalSec, protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canChat: false, canTalk: false, canCombineMessages: true } satisfies ServerMessage),
+      JSON.stringify({ type: "welcome", me: shownPlayer(spectator), isSpectator: true, players: this.list(), room: this.settings(), spectatorCount: this.spectators.size, hostPlayerId: this.hostPlayerId, awayChecks: { idleTimeoutSec: null, hiddenTimeoutSec: null }, endsAt: this.endsAt, probeIntervalSec, protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canChat: false, canTalk: false, canCombineMessages: true, ...(hasBeats ? { resume: null, beatIntervalMs: this.beatIntervalMsFor(true) } : {}) } satisfies ServerMessage),
     );
+    if (hasBeats && this.isResting) this.transport.send(spectator.id, REST_TEXT);
     this.probe(spectator.id);
     // A new connection starts with nothing of the state: a full copy comes with the next round.
     if (this.server.stateSyncEnabled) {
@@ -3083,10 +3184,13 @@ export class RoomCore<S = any> {
 
   /**
    * A player's connection closed: they left (closed the game, or followed a move), or it was lost. A
-   * lost player stays in the match as away for reconnectTimeoutSec (onAway, reason "lost"), then
-   * leaves it with their seat held for a while, so they can still come straight back. A spectator just goes.
+   * lost connection is the room's own business for ROOM_TUNING.dropGraceMs: back within it, the game server
+   * and the other players never hear of it. Past it, the player stays in the match as away for the rest of
+   * reconnectTimeoutSec (onAway, reason "lost"), then leaves it with their seat held for a while, so they
+   * can still come straight back. isLasting says the drop has lasted already (the room stopped hearing from
+   * them long ago, or a test plays a drop that lasts): the game server hears now. A spectator just goes.
    */
-  leave(playerId: string, reason: "left" | "lost" = "left"): void {
+  leave(playerId: string, reason: "left" | "lost" = "left", isLasting = false): void {
     if (this.spectators.has(playerId)) return this.stopWatching(playerId);
     if (this.held.has(playerId)) {
       // A player out of the match went for good: their seat is free. A lost connection keeps it held.
@@ -3099,13 +3203,34 @@ export class RoomCore<S = any> {
     }
     const player = this.players.get(playerId);
     if (!player) return;
-    const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
-    if (reason === "lost" && !this.ended && reconnectTimeoutSec > 0) {
+    if (reason === "lost" && !this.ended) {
       // A second close, or the runtime's close after the room already dropped them, changes nothing.
-      if (this.kept.get(playerId) === "lost") return;
-      this.kept.set(playerId, "lost");
-      this.reconnectUntilMs.set(playerId, this.now() + reconnectTimeoutSec * 1000);
+      if (this.isLost(playerId)) return;
       this.presence.get(playerId)?.unansweredProbes.clear();
+      this.dirty = true;
+      // The room's own business for ROOM_TUNING.dropGraceMs: back within it, nobody ever heard they were gone (expireDrops).
+      if (isLasting) this.lose(playerId, this.now());
+      else this.dropped.set(playerId, this.now());
+      return;
+    }
+    this.out(playerId);
+    if (this.ended) return;
+    this.run(() => this.server.onLeave?.(this.state, player, this.api, { reason }), "onLeave");
+    this.broadcastPlayers();
+  }
+
+  /**
+   * A player whose connection went droppedAtMs ago isn't back: away as "lost" for what's left of reconnectTimeoutSec
+   * (onAway), or, with none left, out of the match with their seat held (onLeave, reason "lost").
+   */
+  private lose(playerId: string, droppedAtMs: number): void {
+    const player = this.players.get(playerId);
+    if (!player || this.ended) return;
+    const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
+    const untilMs = droppedAtMs + reconnectTimeoutSec * 1000;
+    if (untilMs > this.now()) {
+      this.kept.set(playerId, "lost");
+      this.reconnectUntilMs.set(playerId, untilMs);
       this.listingChanged = true;
       this.dirty = true;
       if (this.server.onAway) this.run(() => this.server.onAway!(this.state, player, this.api, { reason: "lost" }), "onAway");
@@ -3113,10 +3238,20 @@ export class RoomCore<S = any> {
       return;
     }
     this.out(playerId);
-    if (this.ended) return;
-    if (reason === "lost") this.hold(player, "lost");
-    this.run(() => this.server.onLeave?.(this.state, player, this.api, { reason }), "onLeave");
+    this.hold(player, "lost");
+    this.run(() => this.server.onLeave?.(this.state, player, this.api, { reason: "lost" }), "onLeave");
     this.broadcastPlayers();
+  }
+
+  /** Players whose connection went ROOM_TUNING.dropGraceMs ago and who aren't back: now the game server and everyone else hear it. */
+  private expireDrops(): void {
+    if (this.ended) return;
+    const nowMs = this.now();
+    for (const [id, droppedAtMs] of [...this.dropped]) {
+      if (nowMs - droppedAtMs < ROOM_TUNING.dropGraceMs) continue;
+      this.dropped.delete(id);
+      this.lose(id, droppedAtMs);
+    }
   }
 
   /** Take a player out of the match, forgetting what the room knew about them while they were in. */
@@ -3129,6 +3264,9 @@ export class RoomCore<S = any> {
     this.fullCopyPlayerIds.delete(playerId);
     this.kept.delete(playerId);
     this.reconnectUntilMs.delete(playerId);
+    this.dropped.delete(playerId);
+    this.missedMoves.delete(playerId);
+    this.resumes.delete(playerId);
     this.presence.delete(playerId);
     this.buckets.delete(playerId);
     this.combinedBuckets.delete(playerId);
@@ -3192,7 +3330,7 @@ export class RoomCore<S = any> {
   }
 
   /** A player who walked away is back: kept in the room by onAway, or coming back to their held seat. */
-  private back(playerId: string, joinData?: unknown, asked?: ClientIdle): RoomErrorCode | null {
+  private back(playerId: string, joinData?: unknown, asked?: ClientIdle, resume?: unknown): RoomErrorCode | null {
     const player = this.players.get(playerId);
     if (player) {
       if (!this.kept.delete(playerId)) return null;
@@ -3203,7 +3341,7 @@ export class RoomCore<S = any> {
     const held = this.holding(playerId);
     if (!held) return null;
     const checked = checkRoomData(joinData, ROOM_LIMITS.maximumJoinDataSizeBytes);
-    const joined = this.join(held.player, { joinData: checked.isValid ? checked.checkedData : null, clientIdle: asked });
+    const joined = this.join(held.player, { joinData: checked.isValid ? checked.checkedData : null, clientIdle: asked, resume });
     return joined.isAllowed ? null : joined.code;
   }
 
@@ -3218,6 +3356,7 @@ export class RoomCore<S = any> {
   /** Players whose time to reconnect ran out leave the match, with their seat held (onLeave, reason "lost"). */
   private expireReconnects(): void {
     if (this.ended) return;
+    this.expireDrops();
     const nowMs = this.now();
     for (const [id, untilMs] of [...this.reconnectUntilMs]) {
       if (untilMs > nowMs) continue;
@@ -3235,12 +3374,14 @@ export class RoomCore<S = any> {
   nextReconnectDeadlineMs(): number | null {
     let deadlineMs: number | null = null;
     for (const untilMs of this.reconnectUntilMs.values()) if (deadlineMs === null || untilMs < deadlineMs) deadlineMs = untilMs;
+    // A connection that just went: the moment the room stops keeping it to itself.
+    for (const droppedAtMs of this.dropped.values()) if (deadlineMs === null || droppedAtMs + ROOM_TUNING.dropGraceMs < deadlineMs) deadlineMs = droppedAtMs + ROOM_TUNING.dropGraceMs;
     return deadlineMs;
   }
 
-  /** Whether a player is in the match without a connection: dropped, and still within reconnectTimeoutSec. */
+  /** Whether a player is in the match without a connection: dropped a moment ago (still playing to everyone), or away as "lost" within reconnectTimeoutSec. */
   private isLost(playerId: string): boolean {
-    return this.kept.get(playerId) === "lost";
+    return this.kept.get(playerId) === "lost" || this.dropped.has(playerId);
   }
 
   /**
@@ -3278,7 +3419,7 @@ export class RoomCore<S = any> {
     const nowMs = this.now();
     for (const [id, presence] of [...this.presence]) {
       // Spectators give no input, so they're never idle or away; a dead connection still drops them.
-      if (this.kept.has(id) || this.spectators.has(id)) continue;
+      if (this.kept.has(id) || this.dropped.has(id) || this.spectators.has(id)) continue;
       const idleTimeoutSec = this.idleTimeoutSecFor(id);
       if (idleTimeoutSec !== null && nowMs - presence.seenAtMs >= idleTimeoutSec * 1000 + IDLE_ASK_MS + IDLE_GRACE_MS) this.walkAway(id, "idle");
       else if (this.ticking && presence.hiddenAtMs !== undefined && nowMs - presence.hiddenAtMs >= ROOM_LIMITS.hiddenTimeoutSec * 1000) this.walkAway(id, "hidden");
@@ -3303,7 +3444,7 @@ export class RoomCore<S = any> {
   }
 
   /** A raw text message from a client. Returns an error code if it was refused. */
-  receive(playerId: string, text: string): RoomErrorCode | null {
+  receive(playerId: string, text: string, wasDatagram = false): RoomErrorCode | null {
     if (this.spectators.has(playerId)) return this.receiveFromSpectator(playerId, text);
     const player = this.players.get(playerId);
     const isHeld = !player && this.held.has(playerId);
@@ -3323,6 +3464,9 @@ export class RoomCore<S = any> {
     const message = (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
     // A probe answer is automatic, not the player's input: it isn't counted, takes no token and doesn't count as seen.
     if (message.type === "probe_answer" && this.answer(playerId, message.probeNumber)) return null;
+    // A game frame arrived: counted for the player's stay whatever becomes of it, as their game counted it going out
+    // (one too big to read is a game's too). A datagram isn't: one can be lost, so neither side counts it.
+    if (!wasDatagram && (isTooBig || message.type === "message" || message.type === "messages")) this.noteReceivedFrame(playerId);
     this.messageCount++;
     const combined = message.type === "messages" && Array.isArray(message.data) && message.data.length <= ROOM_LIMITS.maximumCombinedMessageCount ? (message.data as unknown[]) : null;
     // A combined frame is billed once, and each message in it counts by its own type, sharing the frame's size.
@@ -3332,7 +3476,7 @@ export class RoomCore<S = any> {
     if (!this.take(playerId)) return "too_fast";
     if (!isParsed) return "bad_message";
     // Out of the match with their seat held, a player can only come back; anything else waits.
-    if (isHeld) return message.type === "back" ? this.back(playerId, message.joinData, message as ClientIdle) : null;
+    if (isHeld) return message.type === "back" ? this.back(playerId, message.joinData, message as ClientIdle, message.resume) : null;
     const presence = this.presence.get(playerId);
     if (presence) presence.seenAtMs = this.now();
     const type = isRoomMessageType(message.type) ? message.type : null;
@@ -3395,12 +3539,13 @@ export class RoomCore<S = any> {
   }
 
   /** Bytes from a client (a binary frame). Returns an error code if they were refused. */
-  receiveBytes(playerId: string, bytes: Uint8Array): RoomErrorCode | null {
+  receiveBytes(playerId: string, bytes: Uint8Array, wasDatagram = false): RoomErrorCode | null {
     // Spectators send nothing; limited like anyone's messages, so refusing them costs little.
     if (this.spectators.has(playerId)) return this.ended ? "ended" : this.take(playerId) ? "spectator_cannot_send" : "too_fast";
     const player = this.players.get(playerId);
     const isHeld = !player && this.held.has(playerId);
     if ((!player && !isHeld) || this.ended) return "ended";
+    if (!wasDatagram) this.noteReceivedFrame(playerId);
     this.messageCount++;
     this.countTraffic("inbound", BYTES_MESSAGE_TYPE, 1, bytes.length);
     if (bytes.length > ROOM_LIMITS.maximumGameMessageSizeBytes) return "too_big";
@@ -3440,7 +3585,7 @@ export class RoomCore<S = any> {
     try {
       handler();
     } catch (error) {
-      console.error("Game server error:", error);
+      this.gameServerFailed(error);
     }
   }
 
@@ -3594,6 +3739,14 @@ export class RoomCore<S = any> {
   }
 
   /**
+   * The transport had nobody to tell: a player's connection was gone when their "move" message was due (a room
+   * reserved for them, or one that took them). They hear it when they're back, while the other room still expects them.
+   */
+  moveMissed(playerId: string, toRoomCode: string): void {
+    if (this.players.has(playerId)) this.missedMoves.set(playerId, { roomCode: toRoomCode, missedAtMs: this.now() });
+  }
+
+  /**
    * The other room's answer to room.moveTo, for onMoved. Players it took who already left, or who
    * aren't here, are left out.
    */
@@ -3737,6 +3890,7 @@ export class RoomCore<S = any> {
     this.expireReconnects();
     this.probeDue();
     this.catchUp();
+    this.beat();
     // A room where everyone walked away stops running until someone's back.
     if (this.playingCount === 0) return;
     // State sync's round comes after onTick; without one, every tick.
@@ -3805,7 +3959,7 @@ export class RoomCore<S = any> {
     const stateView = this.server.stateView;
     const state = this.state;
     const round = tracker.round(state, viewerIds, stateView ? (viewerId) => stateView(state, { ...(this.players.get(viewerId) ?? this.spectators.get(viewerId))! }, this.stateViewRoom) : null, this.backedUpViewers(viewerIds));
-    for (const problem of round.problems) console.error(`Game server error: ${problem}`);
+    for (const problem of round.problems) this.gameServerFailed(problem);
     for (const { playerIds, frame } of round.frames) this.sendState(playerIds, frame);
   }
 
@@ -3847,6 +4001,8 @@ export class RoomCore<S = any> {
    * a backed-up player; latest-only ones wait in a slot for each backed-up player, replacing an older one there.
    */
   private deliver(playerIds: string[], outgoing: Outgoing, delivery: CheckedDelivery): void {
+    // A reliable one for a player whose connection is gone is kept for them: it goes, in its place, when they're back.
+    if (!delivery.isLatestOnly) for (const id of playerIds) if (this.isLost(id)) this.noteSentFrame(id, outgoing);
     const ids = playerIds.filter((id) => !this.isLost(id));
     if (!delivery.isLatestOnly) return this.sendOut(ids, outgoing, ids.filter((id) => this.isBackedUp(id)).length, "reliable");
     const ready: string[] = [];
@@ -3875,8 +4031,10 @@ export class RoomCore<S = any> {
   }
 
   private sendOut(playerIds: string[], outgoing: Outgoing, backedUpMessageCount: number, delivery: Delivery): void {
-    if ("frame" in outgoing) this.sendFrame(playerIds, outgoing.frame, backedUpMessageCount, delivery);
-    else this.sendEach(playerIds, outgoing.text, outgoing.messageType, backedUpMessageCount, delivery);
+    // A game frame, counted on each player's stay: a reliable one is kept to send again, a latest-only one only counted.
+    const counted = delivery === "reliable" ? outgoing : null;
+    if ("frame" in outgoing) this.sendFrame(playerIds, outgoing.frame, backedUpMessageCount, delivery, counted);
+    else this.sendEach(playerIds, outgoing.text, outgoing.messageType, backedUpMessageCount, delivery, counted);
   }
 
   /**
@@ -3946,6 +4104,8 @@ export class RoomCore<S = any> {
     this.held.clear();
     this.kept.clear();
     this.reconnectUntilMs.clear();
+    this.dropped.clear();
+    this.resumes.clear();
     this.presence.clear();
     this.latestSlots.clear();
     this.stateSkippedPlayerIds.clear();
@@ -3957,14 +4117,15 @@ export class RoomCore<S = any> {
   }
 
   /** Send a binary frame to some players, counting it like text: toward each one's backlog, and the room's traffic. */
-  private sendFrame(given: string[], frame: Uint8Array, backedUpMessageCount = 0, delivery: Delivery = "reliable"): void {
+  private sendFrame(given: string[], frame: Uint8Array, backedUpMessageCount = 0, delivery: Delivery = "reliable", counted?: Outgoing | null): void {
     if (!this.transport.sendBytes) throw new Error("Sending bytes isn't available here");
     const playerIds = given.filter((id) => !this.isLost(id));
     this.countTraffic("outbound", BYTES_MESSAGE_TYPE, playerIds.length, frame.length, backedUpMessageCount);
     this.depth++;
     try {
       for (const id of playerIds) {
-        this.transport.sendBytes(id, frame, delivery);
+        const wasDatagram = this.transport.sendBytes(id, frame, delivery) === true;
+        if (counted !== undefined && !wasDatagram) this.noteSentFrame(id, counted);
         this.sent(id, frame.length);
       }
     } finally {
@@ -3975,19 +4136,122 @@ export class RoomCore<S = any> {
 
   private broadcastPlayers(): void {
     this.sendEach(this.everyone(), JSON.stringify({ type: "players", players: this.list(), hostPlayerId: this.hostPlayerId } satisfies ServerMessage));
+    this.tellRest();
+  }
+
+  /** How long this room lets a player who hears beats go without one (welcome's beatIntervalMs): its tick when that's slower, and null for a room that doesn't tick or ticks too slowly to promise it. */
+  private beatIntervalMsFor(hasBeats: boolean): number | null {
+    if (!hasBeats || !this.ticking) return null;
+    const tickIntervalMs = Math.ceil(1000 / this.server.ticksPerSec!);
+    return tickIntervalMs > MAXIMUM_BEAT_INTERVAL_MS ? null : Math.max(ROOM_TUNING.beatIntervalMs, tickIntervalMs);
+  }
+
+  /** A beat for every connected player the running room has sent nothing for a beat's interval: their game knows the connection lives. Not to players away or hidden: their games don't listen for it. */
+  private beat(): void {
+    if (this.isResting || this.playingCount === 0) return;
+    const nowMs = this.now();
+    for (const [id, presence] of this.presence) {
+      if (!presence.hasBeats || presence.hiddenAtMs !== undefined || this.kept.has(id) || this.dropped.has(id)) continue;
+      if (nowMs - presence.sentAtMs < ROOM_TUNING.beatIntervalMs) continue;
+      presence.sentAtMs = nowMs;
+      this.transport.send(id, BEAT_TEXT);
+    }
+  }
+
+  /**
+   * The room stops running when nobody is playing (everyone walked away) and runs again when someone is: players who
+   * hear beats are told it rests, so the silence isn't taken for a dead connection, and get a beat at once when it runs again.
+   */
+  private tellRest(): void {
+    if (!this.ticking || this.ended) return;
+    const isResting = this.playingCount === 0;
+    if (isResting === this.isResting) return;
+    this.isResting = isResting;
+    const nowMs = this.now();
+    for (const [id, presence] of this.presence) {
+      if (!presence.hasBeats || this.isLost(id)) continue;
+      presence.sentAtMs = nowMs;
+      this.transport.send(id, isResting ? REST_TEXT : BEAT_TEXT);
+    }
+  }
+
+  /** A stay's number: the room's clock and a count, so one never repeats, across a restart of the room too. */
+  private newResumeNumber(): number {
+    this.resumeCount = (this.resumeCount + 1) % 1000;
+    return Math.floor(this.now()) * 1000 + this.resumeCount;
+  }
+
+  /**
+   * A player's stay as a hello's resume finds it: carried on when the hello names it and the room still has every
+   * reliable frame the player is missing (they go again, in order, as sendAgain), else a new one. A hello that said
+   * no resume has no stay, and its welcome says null.
+   */
+  private carryOn(playerId: string, isRejoin: boolean, ask: ResumeAsk | null): { resume: WelcomeResume | null; sendAgain: Outgoing[] } {
+    const kept = isRejoin ? this.resumes.get(playerId) : undefined;
+    if (!ask) {
+      this.resumes.delete(playerId);
+      return { resume: null, sendAgain: [] };
+    }
+    if (kept && ask.resumeNumber === kept.resumeNumber && ask.receivedFrameCount <= kept.sentFrameCount && ask.receivedFrameCount >= kept.forgottenFrameNumber) {
+      const sendAgain = kept.frames.filter((frame) => frame.frameNumber > ask.receivedFrameCount).map((frame) => frame.outgoing);
+      // The count carries on from what arrived: frames that weren't kept (latest-only ones) are skipped, and those going again are counted as they go.
+      kept.frames = [];
+      kept.sizeBytes = 0;
+      kept.sentFrameCount = ask.receivedFrameCount;
+      kept.forgottenFrameNumber = ask.receivedFrameCount;
+      return { resume: { resumeNumber: kept.resumeNumber, isResumed: true, receivedFrameCount: kept.receivedFrameCount }, sendAgain };
+    }
+    const started: Resume = { resumeNumber: this.newResumeNumber(), sentFrameCount: 0, receivedFrameCount: 0, forgottenFrameNumber: 0, frames: [], sizeBytes: 0 };
+    this.resumes.set(playerId, started);
+    return { resume: { resumeNumber: started.resumeNumber, isResumed: false, receivedFrameCount: 0 }, sendAgain: [] };
+  }
+
+  /** A game frame for a player, counted on their stay: a reliable one is kept to send again (outgoing), a latest-only one only counted (null). */
+  private noteSentFrame(playerId: string, outgoing: Outgoing | null): void {
+    const resume = this.resumes.get(playerId);
+    if (!resume) return;
+    const frameNumber = ++resume.sentFrameCount;
+    if (outgoing === null) return;
+    const nowMs = this.now();
+    const sizeBytes = "frame" in outgoing ? outgoing.frame.length : outgoing.text.length;
+    resume.frames.push({ frameNumber, sentAtMs: nowMs, sizeBytes, outgoing });
+    resume.sizeBytes += sizeBytes;
+    // While the connection is there, what's older than a comeback could need goes; once it's gone, everything waits for the player (up to the count and size).
+    const oldestKeptAtMs = this.isLost(playerId) ? Number.NEGATIVE_INFINITY : nowMs - ROOM_TUNING.maximumResumeFrameAgeMs;
+    while (resume.frames.length > ROOM_TUNING.maximumResumeFrameCount || resume.sizeBytes > ROOM_TUNING.maximumResumeSizeBytes || (resume.frames.length && resume.frames[0]!.sentAtMs < oldestKeptAtMs)) {
+      const forgotten = resume.frames.shift()!;
+      resume.sizeBytes -= forgotten.sizeBytes;
+      resume.forgottenFrameNumber = forgotten.frameNumber;
+    }
+  }
+
+  /** A game frame from a player arrived, counted on their stay. */
+  private noteReceivedFrame(playerId: string): void {
+    const resume = this.resumes.get(playerId);
+    if (resume) resume.receivedFrameCount++;
+  }
+
+  /** Players in their drop's grace, each with when their time to come back would run out: saved as reconnecting, so a room that sleeps meanwhile keeps them. */
+  private droppedUntilMs(): [string, number][] {
+    const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
+    return [...this.dropped].map(([id, droppedAtMs]) => [id, droppedAtMs + Math.max(ROOM_TUNING.dropGraceMs, reconnectTimeoutSec * 1000)]);
   }
 
   /**
    * Send one text to several players, counting its bytes once. A player it drops for falling behind
    * leaves once everyone has it, so nobody hears of the leave before the rest of this text.
    */
-  private sendEach(playerIds: Iterable<string>, text: string, messageType = ZAISMA_MESSAGE_TYPE, backedUpMessageCount = 0, delivery: Delivery = "reliable"): void {
+  private sendEach(playerIds: Iterable<string>, text: string, messageType = ZAISMA_MESSAGE_TYPE, backedUpMessageCount = 0, delivery: Delivery = "reliable", counted?: Outgoing | null): void {
     const byteCount = utf8ByteCount(text);
     const ids = [...playerIds].filter((id) => !this.isLost(id));
     this.countTraffic("outbound", messageType, ids.length, byteCount, backedUpMessageCount);
     this.depth++;
     try {
-      for (const id of ids) this.sendText(id, text, byteCount, null, delivery);
+      for (const id of ids) {
+        const wasDatagram = this.sendText(id, text, byteCount, null, delivery);
+        // A game frame (counted is given) counts on the player's stay, but for one that went as a datagram.
+        if (counted !== undefined && !wasDatagram) this.noteSentFrame(id, counted);
+      }
     } finally {
       this.depth--;
       this.flush();
@@ -3999,19 +4263,22 @@ export class RoomCore<S = any> {
    * ROOM_TUNING.maximumUnansweredSentSizeBytes since the last probe they answered, they're dropped;
    * every ROOM_TUNING.probeSentSizeBytes, they're probed, so a backed-up connection shows as a late answer.
    * A player whose connection dropped gets nothing: nothing is sent, counted or probed until they're back.
+   * Answers whether it went as a datagram, which can be lost.
    */
-  private sendText(playerId: string, text: string, byteCount = utf8ByteCount(text), messageType: string | null = ZAISMA_MESSAGE_TYPE, delivery: Delivery = "reliable"): void {
-    if (this.isLost(playerId)) return;
-    this.transport.send(playerId, text, delivery);
+  private sendText(playerId: string, text: string, byteCount = utf8ByteCount(text), messageType: string | null = ZAISMA_MESSAGE_TYPE, delivery: Delivery = "reliable"): boolean {
+    if (this.isLost(playerId)) return false;
+    const wasDatagram = this.transport.send(playerId, text, delivery) === true;
     // sendEach counts its text once for everyone (messageType null).
     if (messageType !== null) this.countTraffic("outbound", messageType, 1, byteCount);
     this.sent(playerId, byteCount);
+    return wasDatagram;
   }
 
   /** Bytes that went out to a player, for the probes and the backlog. */
   private sent(playerId: string, byteCount: number): void {
     const presence = this.presence.get(playerId);
     if (!presence) return;
+    presence.sentAtMs = this.now();
     presence.sentByteCount += byteCount;
     if (presence.sentByteCount - presence.answeredSentByteCount > ROOM_TUNING.maximumUnansweredSentSizeBytes) this.dropBehind(playerId);
     else if (presence.sentByteCount - presence.lastProbeSentByteCount >= ROOM_TUNING.probeSentSizeBytes) this.probe(playerId);
@@ -4020,9 +4287,10 @@ export class RoomCore<S = any> {
   /** Probe a player for their ping and a clock sample. Probes aren't counted as bytes sent, so a probe never sets off another. */
   private probe(playerId: string): void {
     const presence = this.presence.get(playerId);
-    if (!presence) return;
+    if (!presence || this.isLost(playerId)) return;
     const probeNumber = ++this.probeCount;
     const nowMs = this.now();
+    presence.sentAtMs = nowMs;
     presence.unansweredProbes.set(probeNumber, { sentAtMs: nowMs, sentByteCount: presence.sentByteCount });
     if (presence.unansweredProbes.size > ROOM_TUNING.maximumUnansweredProbeCount) presence.unansweredProbes.delete(presence.unansweredProbes.keys().next().value!);
     presence.lastProbeAtMs = nowMs;
@@ -4086,7 +4354,8 @@ export class RoomCore<S = any> {
   private dropBehind(playerId: string): void {
     if (!this.presence.delete(playerId)) return;
     this.transport.close(playerId, NO_ANSWER_CLOSE_CODE, "Connection too far behind");
-    this.soon(() => this.leave(playerId, "lost"));
+    // No answer for seconds, or far behind: this drop has lasted already, so the game server hears now.
+    this.soon(() => this.leave(playerId, "lost", true));
   }
 
   /** Token bucket per player: a short burst is fine, a flood is dropped. */
@@ -4118,7 +4387,7 @@ export class RoomCore<S = any> {
     // A sandboxed game server hands back its state after every call; one that is not an object or an array and did not change is not an answer.
     if (answer === undefined || answer === this.state) return;
     if (handlerName === "setup" || isStateAnswer(answer)) this.state = answer as S;
-    else console.error("Game server error:", badHandlerAnswer(handlerName, answer));
+    else this.gameServerFailed(badHandlerAnswer(handlerName, answer));
   }
 
   /**
@@ -4232,7 +4501,7 @@ export class RoomCore<S = any> {
       try {
         next = handler();
       } catch (error) {
-        console.error("Game server error:", error);
+        this.gameServerFailed(error);
         this.depth--;
         this.flush();
         return;
@@ -4258,7 +4527,7 @@ export class RoomCore<S = any> {
         this.dirty = true;
         if (isSyncing) this.syncState();
       } catch (error) {
-        console.error("Game server error:", error);
+        this.gameServerFailed(error);
       } finally {
         this.waitingCount--;
         this.depth--;
@@ -4340,11 +4609,32 @@ interface Presence {
   pingProbeAtMs: number;
   /** Their ping changed and their game hasn't heard it yet: the sweep probes them. */
   isPingStale: boolean;
+  /** Their hello said resume: their game listens for beats in a running room. */
+  hasBeats: boolean;
+  /** When the room last sent them anything: a beat goes once that's ROOM_TUNING.beatIntervalMs ago. */
+  sentAtMs: number;
+}
+
+/** A ticking room slower than this doesn't promise beats: its players' games notice a dead connection by its probes. */
+const MAXIMUM_BEAT_INTERVAL_MS = 1000;
+
+/**
+ * A player's stay, as their game can carry it on after a dropped connection: its number (said in the welcome), how
+ * many game frames the room sent and had on it, the reliable ones it keeps to send again, oldest first, with their
+ * size together, and the number of the newest one it no longer has (a comeback missing that one or an older starts anew).
+ */
+interface Resume {
+  resumeNumber: number;
+  sentFrameCount: number;
+  receivedFrameCount: number;
+  forgottenFrameNumber: number;
+  frames: { frameNumber: number; sentAtMs: number; sizeBytes: number; outgoing: Outgoing }[];
+  sizeBytes: number;
 }
 
 /** A player's presence as they come in: nothing sent and nothing measured yet. A room waking from sleep starts its probes afresh. */
-function newPresence(seenAtMs: number, clientIdle: ClientIdle): Presence {
-  return { seenAtMs, clientIdle, sentByteCount: 0, answeredSentByteCount: 0, lastProbeSentByteCount: 0, lastProbeAtMs: 0, unansweredProbes: new Map(), pingDurationMs: null, pingProbeAtMs: Number.NEGATIVE_INFINITY, isPingStale: false };
+function newPresence(seenAtMs: number, clientIdle: ClientIdle, hasBeats = false): Presence {
+  return { seenAtMs, clientIdle, hasBeats, sentAtMs: seenAtMs, sentByteCount: 0, answeredSentByteCount: 0, lastProbeSentByteCount: 0, lastProbeAtMs: 0, unansweredProbes: new Map(), pingDurationMs: null, pingProbeAtMs: Number.NEGATIVE_INFINITY, isPingStale: false };
 }
 
 /** A game's message or bytes on their way out: the text or binary frame, and its type for the traffic counts. */

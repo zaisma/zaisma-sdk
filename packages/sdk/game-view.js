@@ -14,6 +14,8 @@
  * engine: the page says which it is (zaisma:guide-key). It's Zaisma's alone: no game can turn it off, and only the player changes it.
  * Its pulse (zaisma:pulse) tells the page the game's page still runs, so a game that hangs never holds the player's keys.
  * While one of Zaisma's sheets covers the game (zaisma:covered), a pointer the game holds is let go, so the sheet can be pressed.
+ * A game that holds the mouse and draws its own pointer (@zaisma/input) says when that pointer is in Zaisma's corner and when it's
+ * pressed there (zaisma:pointer-corner, zaisma:corner-press): the Z comes down, and a press opens the guide, as the system's pointer would.
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -104,12 +106,33 @@
   }, true);
   window.addEventListener("keyup", function (event) { if (event.key === "Escape") tellHold(false); }, true);
   window.addEventListener("blur", function () { tellHold(false); });
+  // Keys let go here that were never pressed here: their press came to Zaisma's page first, and is passed on (zaisma:key-pass).
+  var pressedCodes = {}, unpressedKeyUpAtMs = {};
+  window.addEventListener("keydown", function (event) { if (event.isTrusted) pressedCodes[event.code] = true; }, true);
+  window.addEventListener("keyup", function (event) {
+    if (!event.isTrusted) return;
+    if (pressedCodes[event.code]) delete pressedCodes[event.code];
+    else unpressedKeyUpAtMs[event.code] = Date.now();
+  }, true);
   if (site) window.addEventListener("message", function (event) {
     var message = event.data;
     if (event.source !== window.parent || event.origin !== site || !message) return;
     // One of Zaisma's sheets opened over the game (the guide, buying, Report): the mouse is the player's again, so they can press it. A game
     // that holds the pointer (a shooter's aim) and has no pause menu of its own would keep it otherwise; it asks for it again on its next press.
     if (message.type === "zaisma:covered" && message.coveredBy === "sheet") { try { if (document.exitPointerLock) document.exitPointerLock(); } catch (error) {} return; }
+    // A key pressed on Zaisma's page before the game had the keyboard: pressed here as well, so the game's first press is never lost.
+    if (message.type === "zaisma:key-pass" && (message.keyEventType === "keydown" || message.keyEventType === "keyup") && typeof message.key === "string" && typeof message.code === "string" && message.key.length <= 30 && message.code.length <= 30) {
+      var keyTarget = document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body || document;
+      var pressKey = function (keyEventType) {
+        try { keyTarget.dispatchEvent(new KeyboardEvent(keyEventType, { key: message.key, code: message.code, location: Number(message.location) || 0, shiftKey: message.shiftKey === true, bubbles: true, cancelable: true, composed: true })); } catch (error) {}
+      };
+      // A quick tap's let go can reach here before its press does: then the press is let go at once, so no key stays held.
+      var isLetGo = message.keyEventType === "keydown" && Date.now() - (unpressedKeyUpAtMs[message.code] || 0) < 1000;
+      pressKey(message.keyEventType);
+      if (isLetGo) pressKey("keyup");
+      delete unpressedKeyUpAtMs[message.code];
+      return;
+    }
     if (message.type !== "zaisma:guide-key") return;
     if (message.guideKey === "hold_escape" || message.guideKey === "shift_tab" || message.guideKey === "f1") playerGuideKey = message.guideKey;
   });
@@ -187,6 +210,16 @@
   window.addEventListener("pointerdown", tellPressed, true);
   // A touch is a press only as it ends, and some browsers move the focus between the two.
   window.addEventListener("pointerup", tellPressed, true);
+
+  // The game's own pointer in Zaisma's corner, while the game holds the mouse: the page brings the Z down, and a press there opens the guide.
+  window.addEventListener("zaisma:pointer-corner", function (event) { window.parent.postMessage({ type: "zaisma:pointer-corner", isOver: Boolean(event.detail && event.detail.isOver) }, site); });
+  window.addEventListener("zaisma:corner-press", function () { window.parent.postMessage({ type: "zaisma:corner-press" }, site); });
+  // What a phone or a controller can't press in a game on @zaisma/input: the page tells the game's developer in its preview.
+  window.addEventListener("zaisma:input-reach", function (event) {
+    var detail = event.detail || {};
+    var namesOf = function (names) { return Array.isArray(names) ? names.filter(function (name) { return typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name); }).slice(0, 32) : []; };
+    window.parent.postMessage({ type: "zaisma:input-reach", touchActionNames: namesOf(detail.touchActionNames), gamepadActionNames: namesOf(detail.gamepadActionNames) }, site);
+  });
 
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
   window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);

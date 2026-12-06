@@ -789,8 +789,16 @@ declare namespace Zaisma {
     shiftLockEnabled: boolean;
     /** The keys the player moved, by action name in camelCase, each as KeyboardEvent.code names it ({ jump: "KeyF" }): up to 64, across all their games. An action that isn't here is on the game's own key. Empty as made. */
     keyBindings: Record<string, string>;
+    /** The actions the player toggles instead of holding (one press on, the next off), by name in camelCase: up to 64, across all their games. Empty as made. */
+    toggledActionNames: string[];
+    /** Whether a controller's right stick moves and its left one turns the view; false as made. */
+    gamepadSticksSwappedEnabled: boolean;
+    /** Whether a controller, or a phone that can vibrate, shakes when the game asks; true as made. */
+    rumbleEnabled: boolean;
     /** How big buttons on a touch screen are, as a share of the game's own size, from 50 to 200; 100 as made. */
     touchButtonSizePct: number;
+    /** Whether a touch screen's stick is on the right and its buttons on the left, for playing the other way round or with one hand; false as made. */
+    touchSidesSwappedEnabled: boolean;
     /** How the game should draw: "automatic" (as made: the game picks from how the device runs), "low", "medium" or "high". */
     graphicsMode: "automatic" | "low" | "medium" | "high";
     /** What the player hid from the screen: any of "chat", "player_list", "name_tags" and "bubbles". Empty as made. */

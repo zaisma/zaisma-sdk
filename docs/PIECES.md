@@ -79,11 +79,12 @@ A piece that imports a library's sub-entries adds a line for each (`"three/webgp
 ## Moving a version
 
 ```
-npx @zaisma/cli pieces newer                              # what has a newer version where it came from, and what holds it back
+npx @zaisma/cli pieces newer                              # what has a newer version where it came from, what holds it back, and what changed
 npx @zaisma/cli pieces update @studio/dash-move           # move one to the newest
 npx @zaisma/cli pieces update @studio/dash-move --version "^1.4"
 npx @zaisma/cli pieces update @studio/dash-move --from ./dash-move-1.5.0.tgz   # one that came from a folder or a .tgz
 npx @zaisma/cli pieces update @studio/dash-move --from @studio/dash-move       # the same version, now from where it's published
+npx @zaisma/cli pieces diff @studio/dash-move             # what the game changed in its copy, line by line
 npx @zaisma/cli pieces remove @studio/dash-move
 ```
 
@@ -91,6 +92,8 @@ npx @zaisma/cli pieces remove @studio/dash-move
 - **`pieces newer` looks where each piece came from:** Zaisma's marketplace for one added from there (it needs `ZAISMA_KEY`), npm for one from npm, and each line says which. One added from a folder or a `.tgz` has nowhere to be looked up, and is named as such.
 - **A piece added from a folder gets updates once it's moved to where it's published.** `pieces update <name> --from <name>`, at the version the game has, looks the name up on the marketplace (then npm) and checks that its files there are exactly the game's copy. If they are, the record says it comes from there now, and what it brought from a folder (the pieces and libraries it needs, and theirs) moves with it, each checked the same way; one that isn't published at that version, or whose files differ, stays and is named with why. Nothing is written but the record. A piece whose published files differ from the game's copy is refused (`piece_files_differ`); `--discard-edits` takes the published files instead. From then on, `pieces newer` and `pieces update` ask there.
 
+- **What changed comes with the version.** A piece that lists a `CHANGELOG.md`, with a `## <version>` heading over each version's changes, has those sections read to the game: `pieces newer` shows the ones between the game's version and the newest it can take, and `pieces update` the ones it just moved across (`changelog_sections`, each `{ piece_version, changes_markdown }`, newest first). A piece without one says nothing.
+- **A game's own edits are never lost by surprise.** `pieces update` and `pieces remove` refuse a piece whose files were changed by hand (`piece_edited`). `pieces diff <name>` shows those changes against the files that were added, as `changed_files`, each `{ file_path, change_kind, diff_text }` with `change_kind` `changed` or `removed`: what to carry over by hand before `--discard-edits`. A piece that came from a folder or a `.tgz` needs `--from` to read its version again.
 - **A version moves when the game chooses,** one piece at a time: `pieces update` moves the piece named and nothing else. What its new version needs and the game lacks is brought; a piece the game has that it no longer accepts is a clash, with the ways out.
 - **Only when everything else accepts it.** If another piece in the game needs a range the new version is outside, nothing moves, and the error names that piece. `pieces newer` shows this before you try: the newest version, the newest the rest of the game accepts, and which pieces hold it back.
 - **Removing** takes one piece out, unless another needs it (`piece_still_needed`). What it needed stays: the answer names what no piece needs any more, for you to remove or keep.
@@ -406,13 +409,13 @@ The command's errors, each with a `fix`:
 | `piece_version_breaks` | `pieces publish`: the version keeps the first number of the one below it but takes away or changes something games use; the error names what, and the version it should carry. |
 | `piece_file_changed` | A file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed. |
 | `piece_already_added` | `pieces add`: the game already has this piece at another version; a piece moves to another version only with `pieces update`. |
-| `piece_not_added` | `pieces update`, `pieces remove`: the game has no such piece. |
+| `piece_not_added` | `pieces update`, `pieces remove`, `pieces diff`: the game has no such piece. |
 | `piece_version_clash` | Two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out. |
 | `piece_need_unmet` | Something a piece needs wasn't found, so nothing was changed. |
 | `piece_edited` | `pieces update`, `pieces remove`: the piece's files in the game were changed by hand; `--discard-edits` loses the edits. |
-| `piece_source_needed` | `pieces update`: the piece came from a folder or a `.tgz`, so `--from` must say where the new version is, or `--from <its name>` moves it to where it's published. |
-| `piece_files_differ` | `pieces update --from`: that source's copy of the same version isn't the game's files, so nothing was changed; `--discard-edits` takes that source's files. |
-| `piece_not_updatable` | `pieces update`: a template is copied once and is the game's own. |
+| `piece_source_needed` | `pieces update`, `pieces diff`: the piece came from a folder or a `.tgz`, so `--from` must say where the version is (for update, `--from <its name>` moves it to where it's published). |
+| `piece_files_differ` | `pieces update --from`, `pieces diff --from`: that source's copy of the same version isn't the files the game added, so nothing was changed; for update, `--discard-edits` takes that source's files. |
+| `piece_not_updatable` | `pieces update`, `pieces diff`: a template is copied once and is the game's own. |
 | `piece_not_removable` | `pieces remove`: a template's files are the game's own. |
 | `piece_still_needed` | `pieces remove`: another of the game's pieces needs this one, so nothing was changed. |
 | `template_file_exists` | `pieces add`: a template would write over a file the game already has, so nothing was changed. |

@@ -13,7 +13,7 @@ import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
@@ -177,13 +177,13 @@ const COMMAND_ERROR_CODES = {
   piece_not_ready: "pieces publish: the piece's own check found something that refuses it, so nothing was sent.",
   piece_file_changed: "pieces: a file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed.",
   piece_already_added: "pieces add: the game already has this piece at another version; a piece moves to another version only with pieces update.",
-  piece_not_added: "pieces update, pieces remove: the game has no such piece.",
+  piece_not_added: "pieces update, pieces remove, pieces diff: the game has no such piece.",
   piece_version_clash: "pieces: two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out.",
   piece_need_unmet: "pieces: something a piece needs wasn't found, so nothing was changed.",
   piece_edited: "pieces update, pieces remove: the piece's files in the game were changed by hand; --discard-edits loses the edits.",
-  piece_source_needed: "pieces update: the piece came from a folder or a .tgz, so --from must say where the new version is, or --from <its name> moves it to where it's published.",
-  piece_files_differ: "pieces update --from: the same version from that source isn't the same files as the game's copy; --discard-edits takes that source's files.",
-  piece_not_updatable: "pieces update: a template is copied once and is the game's own.",
+  piece_source_needed: "pieces update, pieces diff: the piece came from a folder or a .tgz, so --from must say where the version is (for update, --from <its name> moves it to where it's published).",
+  piece_files_differ: "pieces update --from, pieces diff --from: the same version from that source isn't the same files as the game added; for update, --discard-edits takes that source's files.",
+  piece_not_updatable: "pieces update, pieces diff: a template is copied once and is the game's own.",
   piece_not_removable: "pieces remove: a template's files are the game's own.",
   piece_still_needed: "pieces remove: another of the game's pieces needs this one, so nothing was changed.",
   template_file_exists: "pieces add: a template would write over a file the game already has, so nothing was changed.",
@@ -466,9 +466,14 @@ const COMMANDS = {
     flags: { folder: GAME_FOLDER, "discard-edits": { hasValue: false, about: "Remove the piece's files even though they were changed by hand" }, "dry-run": DRY_RUN },
   },
   "pieces newer": {
-    about: "Which of a game's pieces have a newer version where each came from (Zaisma's marketplace or npm), the newest the rest of the game accepts, and what holds it back. It changes nothing: a version moves only with pieces update",
+    about: "Which of a game's pieces have a newer version where each came from (Zaisma's marketplace or npm), the newest the rest of the game accepts, what holds it back, and what the piece's CHANGELOG.md says the versions between changed. It changes nothing: a version moves only with pieces update",
     arguments: [],
     flags: { folder: GAME_FOLDER },
+  },
+  "pieces diff": {
+    about: "What a game changed in one of its pieces, file by file and line by line, against the files that were added: what pieces update --discard-edits would lose. It changes nothing",
+    arguments: [{ name: "name" }],
+    flags: { folder: GAME_FOLDER, from: { hasValue: true, placeholder: "<source>", about: "Where the version the game has can be read again: a folder or a .tgz. Needed for a piece that came from one" } },
   },
   "pieces check": {
     about: "Check a piece you're making before you publish it: its piece.json, the files it lists, that every import is a listed file or a stated need, its package.json beside it, and for a pack or preset what opening every file finds (No code, or Contains code)",
@@ -500,7 +505,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { pieces: ["add", "update", "remove", "newer", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { pieces: ["add", "update", "remove", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -2911,6 +2916,7 @@ async function pieces(command, values, flags) {
     else if (command === "pieces update") answer = await updatePiece(folder, values.name, { versionRange: flags.version ?? "*", source: flags.from ?? null, isDiscardingEdits, isDryRun, marketplace });
     else if (command === "pieces remove") answer = await removePiece(folder, values.name, { isDiscardingEdits, isDryRun });
     else if (command === "pieces newer") answer = await newerPieces(folder, { marketplace });
+    else if (command === "pieces diff") answer = await diffPiece(folder, values.name, { source: flags.from ?? null, marketplace });
     else answer = await checkPiece(folder, { isFixing: Boolean(flags.fix) });
   } catch (error) {
     if (error instanceof PiecesError) throw new CommandError(error.error, EXIT_CODES.failed.exitCode);
@@ -2945,6 +2951,14 @@ async function pieces(command, values, flags) {
     // A game's first pieces bring its first standards, which is no news; a standard beside the ones it had is.
     if (brought.new_standards.length && brought.standards.length > brought.new_standards.length) console.log(`${isDryRun ? "It would bring" : "The game now holds"} pieces built on ${brought.new_standards.join(" and ")}${brought.new_standards.length === 1 ? ", a standard" : ", standards"} it didn't have before: pieces of different standards aren't made to fit each other.`);
   };
+  // What a piece's CHANGELOG.md says of the versions crossed, newest first, under the line that names the move.
+  const sayChangelog = (sections) => {
+    for (const section of sections) {
+      console.log(`\n  ${section.piece_version}`);
+      for (const line of section.changes_markdown.split("\n")) console.log(`  ${line}`);
+    }
+    if (sections.length) console.log("");
+  };
   const dryRunLine = "Nothing was changed: this was a dry run.";
   if (command === "pieces") {
     if (!answer.pieces.length && !answer.libraries.length) console.log("This game has no pieces yet. Add one with: zaisma pieces add <a piece's folder, .tgz or npm name>");
@@ -2965,6 +2979,7 @@ async function pieces(command, values, flags) {
       if (updated !== earlierVersion) console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} from ${earlierVersion} to ${updated}${sourceKind !== answer.earlier_source_kind ? `, now from ${placeName(sourceKind)}` : ""}.`);
       else if (sourceKind === answer.earlier_source_kind) console.log(`${isDryRun ? "Would replace" : "Replaced"} ${answer.name} ${updated}'s files with that source's.`);
       else console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} ${updated} from ${placeName(answer.earlier_source_kind)} to ${placeName(sourceKind)}: its files are that source's own.`);
+      sayChangelog(answer.changelog_sections);
       for (const moved of answer.moved_sources.filter((entry) => entry.name !== answer.name)) console.log(`${isDryRun ? "Would move" : "Moved"} ${moved.name} with it, from ${placeName(moved.earlier_source_kind)} to ${placeName(moved.source_kind)}.`);
       for (const left of answer.unmoved_sources) console.log(`Left ${left.name} from ${placeName(left.source_kind)}: ${unmovedWhy[left.unmoved_reason](left.name)}.`);
       if (answer.moved_sources.some((entry) => entry.source_kind === "npm" || entry.source_kind === "marketplace")) console.log(`zaisma pieces newer now looks for newer versions of ${answer.moved_sources.length === 1 ? "it" : "them"} there.`);
@@ -2981,7 +2996,10 @@ async function pieces(command, values, flags) {
       if (newestAccepted === newest) return `${name} ${current} → ${newest}: zaisma pieces update ${name}`;
       return `${name} ${current} → ${newest}, held back by ${heldBackByNames.join(" and ")}${newestAccepted ? `; the newest they accept is ${newestAccepted}: zaisma pieces update ${name} --version ${newestAccepted}` : ""}`;
     };
-    for (const shown of answer.newer_pieces) console.log(`${newerLine(shown.name, shown.piece_version, shown.newest_piece_version, shown.newest_accepted_piece_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
+    for (const shown of answer.newer_pieces) {
+      console.log(`${newerLine(shown.name, shown.piece_version, shown.newest_piece_version, shown.newest_accepted_piece_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
+      sayChangelog(shown.changelog_sections);
+    }
     for (const shown of answer.newer_libraries) console.log(`${newerLine(shown.name, shown.library_version, shown.newest_library_version, shown.newest_accepted_library_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
     // One line per place looked in, and one per reason a piece wasn't looked up.
     for (const sourceKind of ["marketplace", "npm"]) {
@@ -2998,6 +3016,14 @@ async function pieces(command, values, flags) {
       const names = uncheckedNames("not_found", sourceKind);
       if (names.length) console.log(`Not found on ${placeName(sourceKind)}, where ${names.length === 1 ? "it" : "they"} came from: ${names.join(", ")}.`);
     }
+  } else if (command === "pieces diff") {
+    if (!answer.is_edited) console.log(`${answer.name} ${answer.piece_version ?? answer.library_version}'s files in the game are the ones that were added: nothing was changed.`);
+    for (const file of answer.changed_files) {
+      console.log(`${file.change_kind === "removed" ? "removed" : "changed"}: ${file.file_path}`);
+      if (file.diff_text) console.log(file.diff_text);
+      else if (file.change_kind === "changed") console.log("  (not text, or too long to show line by line)");
+    }
+    if (answer.is_edited) console.log(`\n${answer.changed_files.length} file${answer.changed_files.length === 1 ? "" : "s"} of ${answer.name} changed in the game. zaisma pieces update ${answer.name} --discard-edits replaces them with the piece's own.`);
   } else {
     for (const problem of answer.problems) console.log(`${problem.problem_kind === "refused" ? "✗" : "·"} ${problem.path ? `${problem.path}: ` : ""}${problem.message} ${problem.fix} (${problem.code})`);
     console.log(answer.is_ready ? `${answer.name} ${answer.piece_version} is ready: add it to a game with zaisma pieces add ${values.folder}, or publish it with npm publish.` : "Fix what's marked ✗, then check again.");

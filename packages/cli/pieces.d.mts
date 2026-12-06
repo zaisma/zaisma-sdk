@@ -79,6 +79,11 @@ export interface Brought {
   new_standards: string[];
   import_map: ImportMap;
 }
+/** What a piece's CHANGELOG.md says one version changed: the text under its "## <version>" heading. */
+export interface ChangelogSection {
+  piece_version: string;
+  changes_markdown: string;
+}
 export interface UpdateAnswer extends Brought {
   name: string;
   updated_piece: ShownPiece | null;
@@ -91,6 +96,17 @@ export interface UpdateAnswer extends Brought {
   moved_sources: { name: string; earlier_source_kind: SourceKind; source_kind: SourceKind }[];
   /** What it brought that stayed where it was, and why: not at that version there, other files there, or changed by hand. */
   unmoved_sources: { name: string; source_kind: SourceKind; unmoved_reason: "not_found" | "files_differ" | "edited" }[];
+  /** What the piece's CHANGELOG.md says each version it moved across changed, newest first; empty when it lists none. */
+  changelog_sections: ChangelogSection[];
+}
+/** What a game changed in one of its pieces, against the files that were added. */
+export interface DiffAnswer {
+  name: string;
+  piece_version: string | null;
+  library_version: string | null;
+  is_edited: boolean;
+  /** Each file that differs: diff_text is its lines as a unified diff, null for a file that isn't text, was removed or differs too much to show. */
+  changed_files: { file_path: string; change_kind: "changed" | "removed"; diff_text: string | null }[];
 }
 export interface RemoveAnswer {
   is_dry_run: boolean;
@@ -101,7 +117,7 @@ export interface RemoveAnswer {
 }
 export interface NewerAnswer {
   /** Each with source_kind: where it came from, and so where it was looked up. */
-  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; held_back_by_names: string[]; source_kind: SourceKind }[];
+  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; held_back_by_names: string[]; source_kind: SourceKind; changelog_sections: ChangelogSection[] }[];
   newer_libraries: { name: string; library_version: string; newest_library_version: string; newest_accepted_library_version: string | null; held_back_by_names: string[]; source_kind: SourceKind }[];
   /** Pieces and libraries looked up where they came from, with nothing newer there. */
   up_to_date_pieces: { name: string; source_kind: SourceKind }[];
@@ -180,6 +196,8 @@ export declare function importMapOf(record: PiecesRecord): ImportMap;
 export declare function listPieces(gameFolder: string): Promise<PiecesList>;
 export declare function addPiece(gameFolder: string, source: string, options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;
 export declare function updatePiece(gameFolder: string, name: string, options?: { versionRange?: string; source?: string | null; isDiscardingEdits?: boolean; isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<UpdateAnswer>;
+/** Throws PiecesError piece_not_added, piece_not_updatable, piece_source_needed, piece_not_found, piece_files_differ. */
+export declare function diffPiece(gameFolder: string, name: string, options?: { source?: string | null; marketplace?: MarketplaceReader | null }): Promise<DiffAnswer>;
 export declare function removePiece(gameFolder: string, name: string, options?: { isDiscardingEdits?: boolean; isDryRun?: boolean }): Promise<RemoveAnswer>;
 /** Where a source kind is, as a line says it: "a folder", "a .tgz", "npm", "Zaisma's marketplace". */
 export declare const placeName: (sourceKind: SourceKind) => string;

@@ -791,6 +791,8 @@ declare namespace Zaisma {
     keyBindings: Record<string, string>;
     /** The actions the player toggles instead of holding (one press on, the next off), by name in camelCase: up to 64, across all their games. Empty as made. */
     toggledActionNames: string[];
+    /** The control schemes the player picked in games' menus (Classic, Modern, left-handed), by name in camelCase, the latest first: up to 16, across all their games. A game uses the first it offers, else its own. Empty as made. */
+    controlSchemeNames: string[];
     /** Whether a controller's right stick moves and its left one turns the view; false as made. */
     gamepadSticksSwappedEnabled: boolean;
     /** Whether a controller, or a phone that can vibrate, shakes when the game asks; true as made. */

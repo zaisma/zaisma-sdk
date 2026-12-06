@@ -4456,7 +4456,7 @@
     gameVolumePct: [0, 100], musicVolumePct: [0, 100], effectsVolumePct: [0, 100], voiceVolumePct: [0, 100],
     talkMode: ["open_microphone", "push_to_talk", "muted"], otherVoicesEnabled: "boolean",
     cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean",
-    keyBindings: "key_bindings", toggledActionNames: "action_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
+    keyBindings: "key_bindings", toggledActionNames: "action_names", controlSchemeNames: "scheme_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
     touchButtonSizePct: [50, 200], touchSidesSwappedEnabled: "boolean",
     graphicsMode: ["automatic", "low", "medium", "high"], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
   };
@@ -4481,6 +4481,10 @@
       var isNames = Array.isArray(settingValue) && settingValue.length <= MAXIMUM_KEY_BINDING_COUNT && settingValue.every(function (actionName, index) { return typeof actionName === "string" && /^[a-z][a-zA-Z0-9]{0,39}$/.test(actionName) && settingValue.indexOf(actionName) === index; });
       return isNames ? null : "toggledActionNames takes a list of up to " + MAXIMUM_KEY_BINDING_COUNT + " action names in camelCase, each once: the actions the player toggles instead of holding.";
     }
+    if (rule === "scheme_names") {
+      var isSchemes = Array.isArray(settingValue) && settingValue.length <= 16 && settingValue.every(function (schemeName, index) { return typeof schemeName === "string" && /^[a-z][a-zA-Z0-9]{0,39}$/.test(schemeName) && settingValue.indexOf(schemeName) === index; });
+      return isSchemes ? null : "controlSchemeNames takes a list of up to 16 control scheme names in camelCase, each once, the latest the player picked first.";
+    }
     if (name === "hiddenParts") {
       var isList = Array.isArray(settingValue) && settingValue.every(function (part, index) { return rule.indexOf(part) !== -1 && settingValue.indexOf(part) === index; });
       return isList ? null : "hiddenParts takes a list of the parts the player hid, each once: " + rule.join(", ") + ".";
@@ -4490,7 +4494,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", hiddenParts: [] };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

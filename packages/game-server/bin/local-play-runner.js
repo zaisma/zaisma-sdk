@@ -7,7 +7,7 @@
 // its own variables is gone, and each room carries on from its state (a real-time room's as of its last copy, taken
 // every STATE_COPY_INTERVAL_MS), with no onRestored.
 import { createServer } from "node:net";
-import { GAME_SERVER_LIMITS, MEMORY_RESTART_STOP_COUNT, MEMORY_RESTART_WINDOW_MS, MEMORY_WARNING_PCT, MEMORY_WARNING_SIZE_BYTES, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay, restoreInfoOf } from "../src/internal.ts";
+import { GAME_SERVER_LIMITS, MEMORY_RESTART_STOP_COUNT, MEMORY_RESTART_WINDOW_MS, MEMORY_WARNING_PCT, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay, restoreInfoOf } from "../src/internal.ts";
 import { localDatabase, preloadDataFiles } from "./node-parts.js";
 import { startServer } from "./node.js";
 import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZaismaLimits, loadCopy, memoryBaselineBytes, memorySizeBytes } from "./like-zaisma.js";
@@ -52,6 +52,9 @@ try {
     if (!first || typeof first !== "object") gameServer = first;
     else {
       const isRealTime = first.ticksPerSec !== undefined;
+      // On Zaisma a copy holds this many rooms, and each copy has the memory. The rooms here run in one copy, so it has that
+      // much for every copy they'd be on there: 4 rooms to a copy share 128 MB, and a fifth room brings 128 MB more.
+      const roomCountPerCopy = first.maximumRoomCountPerCopy ?? ROOM_LIMITS.defaultMaximumRoomCountPerCopy;
       // The copy running now: its game server held to Zaisma's limits, its number and when it started.
       let copy = null;
       let copyCount = 0;
@@ -69,12 +72,14 @@ try {
       // The most the game server held since the bench started, and whether its logs said it passed MEMORY_WARNING_PCT yet.
       let peakMemorySizeBytes = 0;
       let isMemoryWarned = false;
+      const maximumMemorySizeBytes = () => GAME_SERVER_LIMITS.maximumMemorySizeBytes * Math.max(1, Math.ceil(roomsNow().size / roomCountPerCopy));
       const measureMemory = () => {
         const sizeBytes = memorySizeBytes(baselineBytes + keptCopyBytes());
         peakMemorySizeBytes = Math.max(peakMemorySizeBytes, sizeBytes);
-        if (!isMemoryWarned && sizeBytes >= MEMORY_WARNING_SIZE_BYTES && sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) {
+        const maximumSizeBytes = maximumMemorySizeBytes();
+        if (!isMemoryWarned && sizeBytes >= (maximumSizeBytes * MEMORY_WARNING_PCT) / 100 && sizeBytes <= maximumSizeBytes) {
           isMemoryWarned = true;
-          print("warn", `Zaisma: the game server holds ${Math.round(sizeBytes / 1024 / 1024)} MB, past ${MEMORY_WARNING_PCT}% of its ${GAME_SERVER_LIMITS.maximumMemorySizeBytes / 1024 / 1024} MB. Past it, its copy starts again, empty, on Zaisma too. Keep less in memory: load only what a match uses, cap lists and caches.`);
+          print("warn", `Zaisma: the game server holds ${Math.round(sizeBytes / 1024 / 1024)} MB, past ${MEMORY_WARNING_PCT}% of its ${maximumSizeBytes / 1024 / 1024} MB. Past it, its copy starts again, empty, on Zaisma too. Keep less in memory: load only what a match uses, cap lists and caches.`);
         }
         return sizeBytes;
       };
@@ -101,7 +106,7 @@ try {
       numbersNow = () => {
         const places = new Map([...earlierNumbers].map(([key, numbers]) => [key, { ...numbers }]));
         for (const [key, numbers] of copy.held[NUMBERS]()) places.set(key, addNumbers(places.get(key) ?? emptyNumbers(), numbers));
-        return { copyNumber: copy.copyNumber, startedAt: copy.startedAt, memorySizeBytes: measureMemory(), peakMemorySizeBytes, maximumMemorySizeBytes: GAME_SERVER_LIMITS.maximumMemorySizeBytes, copyNumbers: Object.fromEntries(copy.held[NUMBERS]()), places: Object.fromEntries(places) };
+        return { copyNumber: copy.copyNumber, startedAt: copy.startedAt, memorySizeBytes: measureMemory(), peakMemorySizeBytes, maximumMemorySizeBytes: maximumMemorySizeBytes(), copyNumbers: Object.fromEntries(copy.held[NUMBERS]()), places: Object.fromEntries(places) };
       };
       /** Starts the copy again, as Zaisma's rooms do: line is what its logs say. Answers how many rooms carried on. */
       copyAgain = async (line, level) => {
@@ -133,7 +138,7 @@ try {
       checkMemory = () => {
         if (copy.isStartingAgain) return;
         const sizeBytes = measureMemory();
-        if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes) return;
+        if (sizeBytes <= maximumMemorySizeBytes()) return;
         copy.isStartingAgain = true;
         const nowMs = Date.now();
         memoryRestartsAtMs = [...memoryRestartsAtMs.filter((atMs) => nowMs - atMs < MEMORY_RESTART_WINDOW_MS), nowMs];

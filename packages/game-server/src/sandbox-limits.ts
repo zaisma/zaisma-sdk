@@ -88,9 +88,10 @@ export const MEMORY_WARNING_SIZE_BYTES = Math.round((GAME_SERVER_LIMITS.maximumM
 /**
  * Why a room's copy of its game server went: Cloudflare moved the room to a fresh copy while the old one still answered
  * (moved), the old one was gone (ended), it forgot a room that made no call for two minutes (unused), another room of the version
- * ran past its CPU and took the copy with it (other_room_stopped), or nothing says (unknown).
+ * ran past its CPU and took the copy with it (other_room_stopped), the room's own call was stopped or failed and took it
+ * (stopped), or nothing says (unknown).
  */
-export type CopyLostCause = "moved" | "ended" | "unused" | "other_room_stopped" | "unknown";
+export type CopyLostCause = "moved" | "ended" | "unused" | "other_room_stopped" | "stopped" | "unknown";
 
 /** A call of more CPU than this in all, a start's or one carrying several ticks, has Cloudflare move its room to a fresh copy (measured Nov 19 to Dec 2, 2026). */
 export const COPY_MOVE_CPU_DURATION_MS = 1000;

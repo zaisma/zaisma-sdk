@@ -1084,6 +1084,8 @@ export const ROOM_TUNING = {
   maximumResumeFrameCount: 256,
   maximumResumeSizeBytes: 256 * 1024,
   maximumResumeFrameAgeMs: 30_000,
+  /** A room that restarts on purpose keeps each player's sent frames from this long back: older ones reached a player who was still connected. */
+  plannedRestartFrameAgeMs: 5000,
 } as const;
 
 /** What a ticking room sends a player it has sent nothing else for ROOM_TUNING.beatIntervalMs: the text, never JSON, like "pong". */
@@ -2279,6 +2281,8 @@ export class RoomCore<S = any> {
       presence?: Record<string, { seenAtMs?: number; clientIdle?: ClientIdle }>;
       restoreInfo?: RestoreInfo;
       lostPlayers?: Player[];
+      /** With restoreInfo, after a restart the room was told of (plannedRestart()): the players connected as it stopped come back as from a drop within the grace, each on the stay they had. */
+      plannedRestart?: PlannedRestart;
       now?: () => number;
       /** Hears what the game server's own code threw or answered wrongly, in place of the console's "Game server error" line (the test room throws it from the test). */
       onGameServerError?: (error: unknown) => void;
@@ -2473,13 +2477,9 @@ export class RoomCore<S = any> {
     this.canJoinRoom = readOnlyRoom(this.api, "canJoin");
     this.chatRoom = readOnlyRoom(this.api, "onChat");
     this.stateViewRoom = readOnlyRoom(this.api, "stateView");
-    if (restoreInfo) this.restored(restoreInfo, lostPlayers);
+    if (restoreInfo) this.restored(restoreInfo, lostPlayers, startOptions.plannedRestart ?? null);
   }
 
-  /**
-   * A restarted room's players who aren't connected are away as lost, with the whole reconnectTimeoutSec
-   * from now, whatever they had before the restart; then onRestored runs, and onAway for each.
-   */
   /**
    * The game server's copy started again under a room that never stopped (it went over its memory): every player is
    * still here, so only onRestored runs, with the state the room carried on from.
@@ -2489,16 +2489,30 @@ export class RoomCore<S = any> {
     this.run(() => this.server.onRestored?.(this.state, restoreInfo, this.api), "onRestored");
   }
 
-  private restored(restoreInfo: RestoreInfo, lostPlayers: Player[]): void {
+  /**
+   * A restarted room's players who aren't connected are away as lost, with the whole reconnectTimeoutSec
+   * from now, whatever they had before the restart; then onRestored runs, and onAway for each.
+   */
+  private restored(restoreInfo: RestoreInfo, lostPlayers: Player[], plannedRestart: PlannedRestart | null): void {
     const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
+    // After a restart the room was told of, the players connected as it stopped are on their way back: a drop within the grace,
+    // on the stay they had, so nobody hears they were gone and nothing either side sent is lost or sent twice.
+    const nowMs = this.now();
+    const droppedPlayers = lostPlayers.filter((player) => plannedRestart?.playerIds.includes(player.id));
+    for (const player of droppedPlayers) {
+      this.dropped.set(player.id, nowMs);
+      const stay = plannedRestart!.stays[player.id];
+      if (stay) this.resumes.set(player.id, { ...stay, frames: stay.frames.map((frame) => ({ ...frame, sentAtMs: nowMs })), sizeBytes: stay.frames.reduce((sizeBytes, frame) => sizeBytes + frame.sizeBytes, 0) });
+    }
+    const awayPlayers = lostPlayers.filter((player) => !droppedPlayers.includes(player));
     if (reconnectTimeoutSec > 0) {
-      for (const player of lostPlayers) {
+      for (const player of awayPlayers) {
         this.kept.set(player.id, "lost");
-        this.reconnectUntilMs.set(player.id, this.now() + reconnectTimeoutSec * 1000);
+        this.reconnectUntilMs.set(player.id, nowMs + reconnectTimeoutSec * 1000);
       }
     }
     this.run(() => this.server.onRestored?.(this.state, restoreInfo, this.api), "onRestored");
-    for (const player of lostPlayers) {
+    for (const player of awayPlayers) {
       // With reconnectTimeoutSec 0, they leave at once, as a dropped connection does.
       if (reconnectTimeoutSec === 0) this.leave(player.id, "lost");
       else if (this.server.onAway) this.run(() => this.server.onAway!(this.state, player, this.api, { reason: "lost" }), "onAway");
@@ -2508,7 +2522,31 @@ export class RoomCore<S = any> {
     this.broadcastPlayers();
   }
 
-  /** What a sleeping room saves besides the game's state. */
+  /**
+   * What a room about to restart on purpose keeps beside its saved state: the players connected now, and each one's stay (its
+   * counts, and the frames a comeback could still ask for), for the room that starts again (startOptions.plannedRestart). Read
+   * once nothing more is sent or heard, so the counts are the instant the state was saved at.
+   */
+  plannedRestart(): PlannedRestart {
+    const oldestKeptAtMs = this.now() - ROOM_TUNING.plannedRestartFrameAgeMs;
+    const playerIds = [...this.players.keys()].filter((id) => !this.isLost(id));
+    const stays: Record<string, SavedStay> = {};
+    for (const id of playerIds) {
+      const resume = this.resumes.get(id);
+      if (!resume) continue;
+      const frames = resume.frames.filter((frame) => frame.sentAtMs >= oldestKeptAtMs);
+      const lastForgotten = resume.frames[resume.frames.length - frames.length - 1];
+      stays[id] = {
+        resumeNumber: resume.resumeNumber,
+        sentFrameCount: resume.sentFrameCount,
+        receivedFrameCount: resume.receivedFrameCount,
+        forgottenFrameNumber: lastForgotten ? lastForgotten.frameNumber : resume.forgottenFrameNumber,
+        frames: frames.map(({ frameNumber, sizeBytes, outgoing }) => ({ frameNumber, sizeBytes, outgoing })),
+      };
+    }
+    return { playerIds, stays };
+  }
+
   get saved(): SavedRoom {
     this.countHeldSeats();
     return {
@@ -4623,6 +4661,24 @@ const MAXIMUM_BEAT_INTERVAL_MS = 1000;
  * many game frames the room sent and had on it, the reliable ones it keeps to send again, oldest first, with their
  * size together, and the number of the newest one it no longer has (a comeback missing that one or an older starts anew).
  */
+/** A player's stay as a room that restarts on purpose keeps it: what a comeback is counted against, and the frames it could still ask for. */
+export interface SavedStay {
+  resumeNumber: number;
+  sentFrameCount: number;
+  receivedFrameCount: number;
+  forgottenFrameNumber: number;
+  frames: { frameNumber: number; sizeBytes: number; outgoing: SavedOutgoing }[];
+}
+
+/** A game's message or bytes as kept for a comeback: see Outgoing. */
+export type SavedOutgoing = { text: string; messageType: string } | { frame: Uint8Array; messageType: string };
+
+/** What a room that restarts on purpose keeps beside its state (RoomCore.plannedRestart): the players connected as it stopped, and each one's stay. */
+export interface PlannedRestart {
+  playerIds: string[];
+  stays: Record<string, SavedStay>;
+}
+
 interface Resume {
   resumeNumber: number;
   sentFrameCount: number;
@@ -4638,7 +4694,7 @@ function newPresence(seenAtMs: number, clientIdle: ClientIdle, hasBeats = false)
 }
 
 /** A game's message or bytes on their way out: the text or binary frame, and its type for the traffic counts. */
-type Outgoing = { text: string; messageType: string } | { frame: Uint8Array; messageType: string };
+type Outgoing = SavedOutgoing;
 
 /** How many bytes a text takes on the wire. */
 function utf8ByteCount(text: string): number {

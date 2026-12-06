@@ -33,6 +33,15 @@ A standard's name is a name on npm, like `@studio/standard`. Two makers' standar
 
 Adding a piece built on a standard the game didn't have says so, plainly. Nothing stops it: a game chooses its pieces.
 
+### Shapes a standard shares
+
+Pieces that work together agree on a few shapes, kept in their standard as descriptions, never as code a piece must load: each piece declares its own copy in its `index.d.ts`, so a piece reads another's without needing it. A shape joins a standard only once two real pieces use it. `@zaisma/standard`'s:
+
+- **A surface:** what a thing is made of, as a lowercase word every hit, footstep and mark names. The base kinds are `stone`, `concrete`, `metal`, `wood`, `dirt`, `gravel`, `sand`, `grass`, `mud`, `water`, `snow`, `ice`, `glass`, `carpet` and `flesh`: parts gives every shape one, physics answers it in every hit, effects and sound play by it (sound's own materials and a game's own surface names map onto them).
+- **A seat:** `{ positionM, facingYawDeg, widthM }`: the point on the seat's top where a sitter rests, the way they face (0 looks along +z), and the room along it, so a bench seats several (0 for one). Parts answers a place's seats, the character sits in any it's given, and a physics body carries its own.
+- **An action:** its name in camelCase, the same in every game that has it (`jump`, `interact`, `sprint`), a word or two for players, and its keys as `KeyboardEvent.code` names them (`Space`, `KeyE`). Input holds the game's actions; prompts, the corner controls and the game menu's Controls show the key the player has now from it, so a player who moves `jump` to F has it on F everywhere.
+- **What a menu holds:** a page a piece or the game hands it (`{ name, title, render }`), a player's setting it keeps for every game (look speed, volumes), and a shared value every piece that cares follows: graphics quality (`automatic`, `low`, `medium`, `high`), which lighting and effects take from the game menu in one line each.
+
 ## Adding pieces to a game
 
 ```
@@ -77,6 +86,34 @@ Each piece's `index.d.ts` is its reference, with every call, setting, hook and e
 A piece that imports a library's sub-entries adds a line for each (`"three/webgpu": "./pieces/three/build/three.webgpu.js"`), so the map is printed again whenever adding or updating a piece changes it: paste the new one over the old.
 
 **Uploading:** `zaisma check` and `zaisma upload` leave every `.d.ts` out of what they check and send, since type files never run. Uploading through the MCP's `upload_files`, leave them out the same way.
+
+## Pieces that work together
+
+A piece needs only what it can't run without. Parts needs no physics and no character, and isn't blank without them: alone, its doors swing and its lifts move on its own clock. With physics in the game too, they're bodies every player sees the same. A piece says what it works with in its `piece.json` (`works_with`), and **the game connects two in one line it can see**, in `pieces/connections.js`:
+
+```js
+export function connectPieces(made) {
+  const piece = (name) => made?.[name] ?? missingPiece(name);
+  piece("parts").connectPhysics(piece("physics")); // @zaisma/parts works with @zaisma/physics: real collisions, and every player sees the same
+  piece("lighting").connectGameMenu(piece("gameMenu")); // @zaisma/lighting works with @zaisma/game-menu: follows the player's graphics quality
+}
+```
+
+The game calls it once, after making the pieces its lines name, with each piece's object by the name in its lines (a piece's name's last part in camelCase, with its scope when two pieces share one):
+
+```js
+import { connectPieces } from "./pieces/connections.js";
+connectPieces({ parts, physics, lighting, gameMenu: menu });
+```
+
+- **Adding writes the line.** `pieces add` connects the piece it adds with every piece the game has that it works with, or that works with it, at a version in range, and says so ("@zaisma/parts works with @zaisma/physics: connected"). One that isn't in the game yet is named with what it would bring; one at a version outside the range, with the move that connects it.
+- **Deleting the line disconnects them,** and nothing writes it back by itself: `pieces connect <name> <other_name>` writes it again, and connects two after `pieces update` brings one into range (updating writes no line, and says which connections the new version allows).
+- **Removing a piece** takes its lines with it.
+- **Pieces never find each other on their own,** so an AI reading the game sees every connection in one file. The command keeps the file: one changed in any other way than deleting a line is refused (`connections_file_changed`), so the game's own code goes in a file of its own.
+- **Some connect another way** (`connect_method_name` `null`): one is given to the other when it's made (effects draws with lighting's renderer, so it's given lighting in `createEffects`), or a level or world file names it (a place in a physics world). `pieces add` says so, and the piece's README shows the line.
+- **No piece sits between two others** for the glue: the piece that knows both sides holds it (parts makes physics' bodies from a place). A piece of its own comes only when the glue is real work neither side should carry.
+
+`zaisma pieces` lists every connection with where it stands (`connections`, each `connection_status`: `connected`, `not_connected`, `not_in_game`, `version_outside_range`, `connected_another_way`, or `not_stated` for a line neither piece states any more).
 
 ## Moving a version
 
@@ -189,7 +226,7 @@ A piece is a folder with a `piece.json` at its top, its statement: what it is, t
 
 ```json
 {
-  "statement_version_number": 2,
+  "statement_version_number": 3,
   "name": "@studio/dash-move",
   "title": "Dash Move",
   "piece_version": "1.0.0",
@@ -205,6 +242,9 @@ A piece is a folder with a `piece.json` at its top, its statement: what it is, t
     { "name": "@studio/body", "version_range": "^1.0.0", "kind": "piece" },
     { "name": "@zaisma/piece", "version_range": "^1.0.0", "kind": "piece" },
     { "name": "three", "version_range": ">=0.160.0 <1.0.0", "kind": "library" }
+  ],
+  "works_with": [
+    { "name": "@studio/trails", "version_range": "^2.0.0", "summary": "a streak behind every dash", "connect_method_name": "connectTrails" }
   ],
   "settings": [
     { "name": "dash_speed_m_per_sec", "value_kind": "number", "default_value": 14, "minimum_number": 1, "maximum_number": 60, "maximum_character_count": null, "choices": null, "summary": "How fast a dash moves the character." },
@@ -223,7 +263,7 @@ Every field is there every time, and an unknown one is refused, so a typo never 
 
 | Field | What it holds |
 | --- | --- |
-| `statement_version_number` | The format this file is written in: `2`. A command that meets a higher number says to run the newest command instead of guessing. A file in format `1` is still read: it has no `title`. |
+| `statement_version_number` | The format this file is written in: `3`. A command that meets a higher number says to run the newest command instead of guessing. Files in formats `1` and `2` are still read: neither has `works_with`, and format `1` has no `title`. |
 | `name` | The piece's name, as npm takes them. |
 | `title` | The name people read in the marketplace's lists and on its listing, up to 60 characters on one line, like `Dash Move`. The full name stays beside it, since adding the piece takes it. A piece in format `1` shows its name's last part in words instead (`Dash move`). |
 | `piece_version` | Its version: three numbers, like `1.0.0`. Follow semver: a change that breaks games raises the first number, and Zaisma's marketplace refuses one that takes something away without it ([A version tells the truth](#a-version-tells-the-truth)). |
@@ -236,6 +276,7 @@ Every field is there every time, and an unknown one is refused, so a typo never 
 | `file_paths` | Every file a game gets, each by its path inside the piece: forward slashes, nothing hidden (no part starting with a dot) and nothing in `node_modules`. The `piece.json` always comes too and isn't listed. A template's are copied into the game's own folder. |
 | `server_file_paths` | Every file a game server gets. A file both sides share is listed in both. Empty for a template, whose game server files are the game's own, under `zaisma-server/` in `file_paths`. |
 | `needs` | What it needs: each `{ name, version_range, kind }`. |
+| `works_with` | Pieces it works with when the game has them too, never brings and never imports: each `{ name, version_range, summary, connect_method_name }` ([Pieces that work together](#pieces-that-work-together)). |
 | `settings` | Its settings: each `{ name, value_kind, default_value, minimum_number, maximum_number, maximum_character_count, choices, summary }`. Empty for anything but a foundation, an extension or a game system. |
 | `hooks` | Its hooks: each `{ name, hook_kind, summary }`. Empty the same way. |
 
@@ -246,6 +287,8 @@ Every field is there every time, and an unknown one is refused, so a typo never 
 | `piece` | Another piece, by its name. Brought when the game lacks it. |
 | `library` | A library on npm that isn't a piece. The game's own is used when its `package.json` has one; else its browser files are brought. |
 | `engine` | An engine that isn't a library on npm, by its name in lowercase (`godot`). Stated to the developer, never brought or checked. |
+
+**What it works with** is `{ name, version_range, summary, connect_method_name }`: another piece, the versions it works with, what it brings in a line a developer reads (up to 120 characters: `real collisions, and every player sees the same`), and the method of the piece's own object that takes the other's (`connectPhysics`, or one level down, `bind.physics`), which `pieces add` writes into the game's connections. `null` when the two connect another way: one is given to the other when it's made, or a level or world file names it; the README shows how. A piece needs only what it can't run without: everything else is something it works with, and it works fully without it.
 
 **A setting** names what it holds and its unit, in lowercase with underscores ([`docs/NAMING.md`](naming.md)): `jump_height_m`, `shadows_enabled`. Its `value_kind` says what it takes, and the fields that don't apply to that kind are `null`:
 
@@ -292,6 +335,7 @@ The check reads the statement and the files it lists, and runs nothing. It ends 
 | `package_disagrees` | refused | The package.json beside it has another name or version, or leaves a listed file out of what npm packs. |
 | `unlisted_import` | refused | A file imports a file of the piece's own that the piece.json doesn't list, so a game wouldn't get it. |
 | `undeclared_need` | refused | A file imports another piece or a library that isn't in needs. |
+| `works_with_imported` | refused | A file imports a piece the piece only works with: it would fail in a game without it. The game connects the two in one line instead. |
 | `forbidden_file` | refused | A file is a program for Windows, macOS or Linux, a shell script, an archive or a PDF, which Zaisma's marketplace takes in no piece, as in no game. |
 | `file_mislabeled` | refused | A pack's or preset's file isn't what its name says: its bytes are another kind of file. Zaisma's marketplace refuses it. |
 | `skill_file_not_text` | refused | A skill's file isn't text: a skill is read in full before anyone gets it. |
@@ -300,6 +344,7 @@ The check reads the statement and the files it lists, and runs nothing. It ends 
 | `no_reference` | note | The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code. |
 | `no_readme` | note | There's no README.md among the piece's files. |
 | `no_cover` | note | There's no `listing/cover.png`, `.jpg`, `.jpeg` or `.webp`, so the marketplace shows the piece without a picture. |
+| `connect_method_missing` | note | A works_with names a connect method that no file of the piece's names, so the line the command writes would fail. |
 
 Publish it to [Zaisma's marketplace](#the-marketplace) with `zaisma pieces publish`, to npm with `npm publish` (its `package.json` giving the same name and version as its `piece.json` and packing every file it lists), or both; anyone adds it by name. A piece that's on neither is added from its folder or its `.tgz`.
 

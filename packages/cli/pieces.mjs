@@ -805,7 +805,36 @@ export async function writePieceCopy(piece, toFolder, { isDryRun = false } = {})
 }
 
 const noSuchPiece = (name) => refuse("piece_not_added", { message: `The game has no piece or library ${name} in its ${PIECES_FOLDER} folder.`, field: "name", fix: `zaisma pieces lists what it has; zaisma pieces add ${name} adds it. A library in the game's own package.json is the game's to move.` });
-const refuseEdited = (name, command) => refuse("piece_edited", { message: `${name}'s files in the game aren't the ones that were added: someone changed them.`, field: "name", fix: `Nothing was changed. A piece is changed through its settings and hooks, never its files; if a change is missing, tell its maker. To lose the edits anyway: zaisma pieces ${command} ${name} --discard-edits.` });
+/** The file a piece says what each of its versions changed in, when it has one: a "## <version>" heading for each, newest first. */
+export const CHANGELOG_PATH = "CHANGELOG.md";
+const MAXIMUM_CHANGELOG_SECTION_COUNT = 20;
+const MAXIMUM_CHANGELOG_SECTION_CHARACTER_COUNT = 6000;
+
+/**
+ * What a piece's CHANGELOG.md says of the versions after one and up to another, newest first: each
+ * { piece_version, changes_markdown }. None for a piece without the file, or with nothing under those versions.
+ */
+export function changelogSections(unit, afterVersion, upToVersion) {
+  const bytes = unit?.files?.[CHANGELOG_PATH];
+  if (!bytes) return [];
+  const sections = [];
+  let section = null;
+  for (const line of bytes.toString("utf8").split(/\r?\n/)) {
+    const heading = /^##\s+v?(\d+\.\d+\.\d+)\s*$/.exec(line);
+    if (heading) {
+      section = { piece_version: heading[1], changes_markdown: "" };
+      sections.push(section);
+    } else if (/^#\s/.test(line)) section = null;
+    else if (section) section.changes_markdown += `${line}\n`;
+  }
+  return sections
+    .filter((each) => compareVersions(each.piece_version, afterVersion) > 0 && compareVersions(each.piece_version, upToVersion) <= 0)
+    .sort((first, second) => compareVersions(second.piece_version, first.piece_version))
+    .slice(0, MAXIMUM_CHANGELOG_SECTION_COUNT)
+    .map((each) => ({ piece_version: each.piece_version, changes_markdown: each.changes_markdown.trim().slice(0, MAXIMUM_CHANGELOG_SECTION_CHARACTER_COUNT) }));
+}
+
+const refuseEdited = (name, command) => refuse("piece_edited", { message: `${name}'s files in the game aren't the ones that were added: someone changed them.`, field: "name", fix: `Nothing was changed. zaisma pieces diff ${name} shows the edits. A piece is changed through its settings and hooks, never its files; if a change is missing, tell its maker. To lose the edits anyway: zaisma pieces ${command} ${name} --discard-edits.` });
 
 /**
  * zaisma pieces update: moves one piece (or one library brought for pieces) to another version, on the
@@ -842,6 +871,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       updated_library: updated && isLibrary ? shownLibrary(recordedOf(updated), false) : null,
       earlier_piece_version: isLibrary ? null : current.version,
       earlier_library_version: isLibrary ? current.version : null,
+      changelog_sections: updated && !isLibrary ? changelogSections(updated, current.version, updated.version) : [],
       added_pieces: shown.pieces,
       added_libraries: shown.libraries,
       kept_names: plan?.keptNames ?? [],
@@ -885,6 +915,101 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   if (!isDryRun && moves.moved_sources.length) await writeRecord(gameFolder, record);
   if (current.sourceKind !== next.sourceKind) moves.moved_sources.unshift({ name, earlier_source_kind: current.sourceKind, source_kind: next.sourceKind });
   return { ...answer(next, plan.added.filter((unit) => unit.name !== name), plan, newStandards), earlier_source_kind: current.sourceKind, ...moves };
+}
+
+const MAXIMUM_DIFFED_LINE_COUNT = 6000;
+const DIFF_CONTEXT_LINE_COUNT = 3;
+
+/**
+ * The lines that differ between two texts, as a unified diff ("-" what the piece had, "+" what the game has), with
+ * a few lines round each change. null when either is too long to compare line by line.
+ */
+export function lineDiff(earlierText, laterText) {
+  const earlier = earlierText.split(/\r?\n/);
+  const later = laterText.split(/\r?\n/);
+  let startCount = 0;
+  while (startCount < earlier.length && startCount < later.length && earlier[startCount] === later[startCount]) startCount += 1;
+  let endCount = 0;
+  while (endCount < earlier.length - startCount && endCount < later.length - startCount && earlier[earlier.length - 1 - endCount] === later[later.length - 1 - endCount]) endCount += 1;
+  const earlierCount = earlier.length - startCount - endCount;
+  const laterCount = later.length - startCount - endCount;
+  if (earlierCount > MAXIMUM_DIFFED_LINE_COUNT || laterCount > MAXIMUM_DIFFED_LINE_COUNT) return null;
+  // The longest run of lines both keep, between the first and the last line that differ.
+  const rowLengthCount = laterCount + 1;
+  const keptCounts = new Uint16Array((earlierCount + 1) * rowLengthCount);
+  for (let earlierIndex = earlierCount - 1; earlierIndex >= 0; earlierIndex -= 1) {
+    for (let laterIndex = laterCount - 1; laterIndex >= 0; laterIndex -= 1) {
+      keptCounts[earlierIndex * rowLengthCount + laterIndex] = earlier[startCount + earlierIndex] === later[startCount + laterIndex] ? keptCounts[(earlierIndex + 1) * rowLengthCount + laterIndex + 1] + 1 : Math.max(keptCounts[(earlierIndex + 1) * rowLengthCount + laterIndex], keptCounts[earlierIndex * rowLengthCount + laterIndex + 1]);
+    }
+  }
+  const lines = [];
+  for (let index = 0; index < startCount; index += 1) lines.push({ mark: " ", text: earlier[index] });
+  let earlierIndex = 0;
+  let laterIndex = 0;
+  while (earlierIndex < earlierCount || laterIndex < laterCount) {
+    if (earlierIndex < earlierCount && laterIndex < laterCount && earlier[startCount + earlierIndex] === later[startCount + laterIndex]) {
+      lines.push({ mark: " ", text: earlier[startCount + earlierIndex] });
+      earlierIndex += 1;
+      laterIndex += 1;
+    } else if (laterIndex < laterCount && (earlierIndex === earlierCount || keptCounts[earlierIndex * rowLengthCount + laterIndex + 1] > keptCounts[(earlierIndex + 1) * rowLengthCount + laterIndex])) {
+      lines.push({ mark: "+", text: later[startCount + laterIndex] });
+      laterIndex += 1;
+    } else {
+      lines.push({ mark: "-", text: earlier[startCount + earlierIndex] });
+      earlierIndex += 1;
+    }
+  }
+  for (let index = earlier.length - endCount; index < earlier.length; index += 1) lines.push({ mark: " ", text: earlier[index] });
+  const isShown = new Uint8Array(lines.length);
+  lines.forEach((line, index) => {
+    if (line.mark === " ") return;
+    for (let nearIndex = Math.max(index - DIFF_CONTEXT_LINE_COUNT, 0); nearIndex <= Math.min(index + DIFF_CONTEXT_LINE_COUNT, lines.length - 1); nearIndex += 1) isShown[nearIndex] = 1;
+  });
+  const shownLines = [];
+  let earlierLineNumber = 1;
+  let laterLineNumber = 1;
+  lines.forEach((line, index) => {
+    if (isShown[index]) {
+      if (index === 0 || !isShown[index - 1]) shownLines.push(`@@ -${earlierLineNumber} +${laterLineNumber} @@`);
+      shownLines.push(`${line.mark}${line.text}`);
+    }
+    if (line.mark !== "+") earlierLineNumber += 1;
+    if (line.mark !== "-") laterLineNumber += 1;
+  });
+  return shownLines.join("\n");
+}
+
+/**
+ * zaisma pieces diff: what a game changed in one of its pieces, file by file, against the files that were added
+ * (read again from where the piece came from, at the version the game has). It changes nothing.
+ */
+export async function diffPiece(gameFolder, name, { source = null, marketplace = null } = {}) {
+  const record = await readRecord(gameFolder);
+  const current = hadOf(record)[name];
+  if (!current) noSuchPiece(name);
+  if (current.kind === "template") refuse("piece_not_updatable", { message: `${name} is a template: it was copied once and is the game's own now.`, field: "name", fix: "Nothing to compare: its files are the game's to change." });
+  const answer = (changedFiles) => ({ name, piece_version: current.kind === "library" ? null : current.version, library_version: current.kind === "library" ? current.version : null, is_edited: changedFiles.length > 0, changed_files: changedFiles });
+  if (!(await isEdited(gameFolder, current))) return answer([]);
+  const sources = sourcesReader(marketplace);
+  let added;
+  if (source !== null && current.kind === "library") refuse("bad_piece_source", { message: `${name} is a library, which comes from npm.`, field: "from", fix: "Leave --from out." });
+  if (source !== null) added = await readSource(source, { sources });
+  else if (current.kind === "library") {
+    const archive = await sources.npm.archiveOf(name, [current.version]);
+    added = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm", current.library.sub_entries.map((subEntry) => subEntry.import_name)) : null;
+  } else if (current.sourceKind === "npm" || current.sourceKind === "marketplace") added = await readSource(`${name}@${current.version}`, { sources });
+  else refuse("piece_source_needed", { message: `${name} was added from a ${current.sourceKind}, so there's nowhere to read the files it was added with.`, field: "from", fix: `Say where that version is: zaisma pieces diff ${name} --from <folder or .tgz>.` });
+  if (!added || added.name !== name || added.version !== current.version) refuse("piece_not_found", { message: `${name} ${current.version} wasn't found there.`, field: "from", fix: `Give a source of ${name} at ${current.version}, the version the game has.` });
+  if (sourceHash(added) !== current.recorded.files_sha256) refuse("piece_files_differ", { message: `${name} ${current.version} from ${placeName(added.sourceKind)} isn't the files the game added, though both say ${current.version}.`, field: "from", fix: "Give the source the piece was added from." });
+  const changedFiles = [];
+  for (const place of placesOf(added)) {
+    const addedBytes = added.files[place.filePath];
+    const gameBytes = await readFile(join(gameFolder, ...place.path.split("/"))).catch(() => null);
+    if (gameBytes && gameBytes.equals(addedBytes)) continue;
+    const isBothText = gameBytes !== null && isText(addedBytes) && isText(gameBytes);
+    changedFiles.push({ file_path: place.path, change_kind: gameBytes ? "changed" : "removed", diff_text: isBothText ? lineDiff(addedBytes.toString("utf8"), gameBytes.toString("utf8")) : null });
+  }
+  return answer(changedFiles);
 }
 
 /** Where a source kind is, as a line says it. */
@@ -995,7 +1120,12 @@ export async function newerPieces(gameFolder, { marketplace = null } = {}) {
     const newestAccepted = newestSatisfying(Object.keys(versions).filter(isNewer), ["*", ...needers.map(({ need }) => need.version_range)]);
     const heldBackByNames = needers.filter(({ need }) => !satisfies(newest, need.version_range)).map(({ holder }) => holder.name);
     if (unit.kind === "library") newer.newer_libraries.push({ name: unit.name, library_version: unit.version, newest_library_version: newest, newest_accepted_library_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind });
-    else newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind });
+    else {
+      // What the versions between say they changed, from the newest the game can move to: none when it can't be read.
+      const reachedVersion = newestAccepted ?? newest;
+      const reached = await readSource(`${unit.name}@${reachedVersion}`, { sources }).catch(() => null);
+      newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind, changelog_sections: reached?.name === unit.name ? changelogSections(reached, unit.version, reachedVersion) : [] });
+    }
   }
   return newer;
 }

@@ -383,8 +383,21 @@
    * This tab's player: { id, name, kind, pass, expiresAt }. The signed-in account, or a guest. Kept for
    * the tab, so a guest who reloads stays the same guest and gets their seat back.
    */
+  // A pass asked for ahead of the join it's for: as the game loads from a room link, and while quick join reads the room list.
+  // The join then waits only for its connection. Kept a minute, and handed out once.
+  var EARLY_PASS_DURATION_MS = 60000;
+  var earlyPass = null;
+  function getPassEarly() {
+    if (!config.rooms || earlyPass) return;
+    getPass().then(function (mine) { earlyPass = { mine: mine, gotAtMs: Date.now() }; }, function () { /* the join asks again and says why */ });
+  }
   function getPass() {
     if (!config.rooms) return Promise.reject(notOnZaisma("Player passes come from Zaisma, so they work only in games played on Zaisma."));
+    if (earlyPass && !passPromise) {
+      var early = earlyPass;
+      earlyPass = null;
+      if (Date.now() - early.gotAtMs < EARLY_PASS_DURATION_MS) return Promise.resolve(early.mine);
+    }
     if (!passPromise) {
       passPromise = roomKey().then(function (given) {
         // A guest keeps their pass, so a reload is the same guest. An account gets a new one with each page's key: the key is for
@@ -3000,7 +3013,85 @@
     var isBack = recent && joined.some(function (room) { return room.roomCode === recent.roomCode && !room._done && !room._away; });
     if (leftAgoMs >= 0 && leftAgoMs < 30000 && !isBack) query.push("left=" + recent.roomCode + "." + leftAgoMs + "." + (Date.now() - recent.joinedAtMs));
     if (config.tester) query.push("tester=" + config.tester);
-    return fetch(config.rooms + "/v1/rooms/" + config.game + (query.length ? "?" + query.join("&") : "")).then(answered, requestFailed).then(readRoomList);
+    return fetch(config.rooms + "/v1/rooms/" + config.game + (query.length ? "?" + query.join("&") : "")).then(answered, requestFailed).then(function (answer) {
+      var list = readRoomList(answer);
+      return withExpectedPings(list, (Array.isArray(answer.rooms) ? answer.rooms : []).map(function (room) { return room.locationHint; }));
+    });
+  }
+
+  // How long a ping takes from this player to each part of Zaisma's network that rooms run in. A room says which part it runs
+  // nearest to (its location hint), and each part has an echo that answers nothing: three pings to it one after another (the
+  // first finds the way there, so it's slower), the fastest kept for the session. Only the parts the listed rooms run in are
+  // measured, once each, all at the same time.
+  var LOCATION_HINTS = ["wnam", "enam", "sam", "weur", "eeur", "apac-ne", "apac-se", "oc", "afr", "me"];
+  var PING_COUNT = 3;
+  // A room list waits this long at most for its pings: a part still being measured by then is a slow one, its rooms say null
+  // (the next list has them) and quick join takes them last.
+  var MAXIMUM_PING_WAIT_MS = 800;
+  // A part that didn't answer is asked again after this long.
+  var PING_RETRY_DELAY_MS = 60000;
+  var pingDurationsMs = {};
+  var pingMeasures = {};
+  var pingFailedAtMs = {};
+  function measurePing(locationHint) {
+    if (pingMeasures[locationHint]) return pingMeasures[locationHint];
+    if (pingFailedAtMs[locationHint] && Date.now() - pingFailedAtMs[locationHint] < PING_RETRY_DELAY_MS) return Promise.resolve();
+    function ping() {
+      var startedAtMs = performance.now();
+      return fetch(config.rooms + "/v1/pings/" + config.game + "/" + locationHint, { cache: "no-store" }).then(function (response) {
+        if (!response.ok) requestFailed();
+        return performance.now() - startedAtMs;
+      });
+    }
+    function pinged(fastestDurationMs, leftCount) {
+      if (!leftCount) return fastestDurationMs;
+      return ping().then(function (durationMs) { return pinged(Math.min(fastestDurationMs, durationMs), leftCount - 1); });
+    }
+    pingMeasures[locationHint] = pinged(Infinity, PING_COUNT).then(function (fastestDurationMs) {
+      pingDurationsMs[locationHint] = Math.round(fastestDurationMs);
+    }, function () {
+      pingFailedAtMs[locationHint] = Date.now();
+      delete pingMeasures[locationHint];
+    });
+    return pingMeasures[locationHint];
+  }
+  // Where each room of the last list runs, by its code: quick join's order reads it.
+  var listedLocationHints = {};
+  /** The list with each room's expectedPingDurationMs, measuring the parts of the network not measured yet. */
+  function withExpectedPings(list, locationHints) {
+    locationHints = locationHints.map(function (locationHint) { return LOCATION_HINTS.indexOf(locationHint) === -1 ? null : locationHint; });
+    listedLocationHints = {};
+    list.rooms.forEach(function (room, index) { listedLocationHints[room.roomCode] = locationHints[index]; });
+    function filled() {
+      list.rooms.forEach(function (room, index) {
+        var durationMs = locationHints[index] === null ? undefined : pingDurationsMs[locationHints[index]];
+        room.expectedPingDurationMs = typeof durationMs === "number" ? durationMs : null;
+      });
+      return list;
+    }
+    var unmeasured = locationHints.filter(function (locationHint, index) { return locationHint !== null && pingDurationsMs[locationHint] === undefined && locationHints.indexOf(locationHint) === index; });
+    if (!unmeasured.length) return filled();
+    return Promise.race([Promise.all(unmeasured.map(measurePing)), new Promise(function (resolve) { setTimeout(resolve, MAXIMUM_PING_WAIT_MS); })]).then(filled);
+  }
+  // Rooms about this close to the fastest count as just as fast: Zaisma's own order decides between them.
+  var SAME_PING_DURATION_MS = 20;
+  /**
+   * Rooms for quick join, fastest first by the ping measured to each. Rooms about as fast as the fastest keep Zaisma's order
+   * (the player's country, then the busiest), and so does a nearby room that doesn't say where it runs; the rest follow,
+   * fastest first, and last the ones whose part of the network was still being measured: it's a slow one.
+   */
+  function fastestFirst(rooms) {
+    var measured = rooms.filter(function (room) { return room.expectedPingDurationMs !== null; });
+    if (!measured.length) return rooms;
+    var fastestMs = Math.min.apply(null, measured.map(function (room) { return room.expectedPingDurationMs; }));
+    function lateness(room) {
+      if (room.expectedPingDurationMs === null) return room.isNear && !pingMeasures[listedLocationHints[room.roomCode]] ? 0 : Infinity;
+      return room.expectedPingDurationMs <= fastestMs + SAME_PING_DURATION_MS ? 0 : room.expectedPingDurationMs;
+    }
+    return rooms
+      .map(function (room, index) { return { room: room, index: index, lateness: lateness(room) }; })
+      .sort(function (first, second) { return first.lateness === second.lateness ? first.index - second.index : first.lateness - second.lateness; })
+      .map(function (entry) { return entry.room; });
   }
 
   function badRegion() {
@@ -3030,6 +3121,7 @@
           isOpen: room.isOpen !== false,
           location: location ? { countryCode: location.countryCode, countryName: location.countryName, region: regionOf(location.region) } : null,
           isNear: room.isNear === true,
+          expectedPingDurationMs: null,
           name: typeof room.name === "string" ? room.name : null,
           labels: room.labels && typeof room.labels === "object" ? room.labels : {},
           isKept: room.isKept === true,
@@ -3053,7 +3145,7 @@
   // A room that can't take this player, so another may: hosting_paused is an empty room that can't open again while its game's hosting is paused.
   var TRY_ANOTHER = ["room_full", "room_closed", "ended", "hosting_paused", "room_not_running"];
 
-  /** The linked room if it has space, else a listed room with space (nearby and busy first), else a new room. */
+  /** The linked room if it has space, else a listed room with space (the fastest measured first, then nearby and busy), else a new room. */
   function quickJoin(quickJoinOptions) {
     var refused = unknownOption(quickJoinOptions, QUICK_JOIN_OPTIONS, "Zaisma.rooms.quickJoin");
     if (refused) return Promise.reject(refused);
@@ -3065,11 +3157,12 @@
     if (joinOptions.isListed === undefined) joinOptions.isListed = true;
     joinOptions.isQuickJoin = true;
     joinOptions.joinSource = "quick_join";
+    getPassEarly();
     var linked = linkedRoomFor(undefined);
     function fresh() { return connect(null, joinOptions); }
     function busiest() {
       return listRooms({ region: quickJoinOptions.region, labels: quickJoinOptions.labels }).then(function (found) {
-        var tries = found.rooms.filter(function (room) { return room.isOpen && room.playerCount + room.heldSeatCount < room.maximumPlayerCount && room.roomCode !== linked; }).slice(0, 3);
+        var tries = fastestFirst(found.rooms.filter(function (room) { return room.isOpen && room.playerCount + room.heldSeatCount < room.maximumPlayerCount && room.roomCode !== linked; })).slice(0, 3);
         // Rooms with someone this player blocked come after the others, and before a new room.
         var later = [];
         function next() {
@@ -4305,6 +4398,8 @@
   var REASONS = [["real_life_threat", "Threatening them in real life"], ["personal_details", "Sharing someone's personal details"], ["following_after_block", "Following me after I blocked them"], ["sexual", "Sexual behavior"], ["harassment", "Harassing or bullying"], ["cheating", "Cheating"], ["other", "Something else"]];
 
   var rooms = { list: listRooms, quickJoin: quickJoin, linkedRoomCode: roomCodeFromPage(), linkedServerUrl: roomCodeFromPage() ? serverUrlFromPage() : null, isLinkedAsSpectator: watchFromPage() };
+  // A link to a Zaisma room means a join is coming: its pass is asked for now, while the game loads.
+  if (rooms.linkedRoomCode && !rooms.linkedServerUrl) getPassEarly();
   /*
    * Friend requests (zaisma.d.ts: Friends.sendRequest): the Zaisma page asks the player before anything is
    * sent, with the name Zaisma knows the other player by, so no game sends one on a player's behalf. Once one

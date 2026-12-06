@@ -13,7 +13,7 @@ import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece, diffPiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, checkPiece, connectPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
@@ -177,7 +177,9 @@ const COMMAND_ERROR_CODES = {
   piece_not_ready: "pieces publish: the piece's own check found something that refuses it, so nothing was sent.",
   piece_file_changed: "pieces: a file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed.",
   piece_already_added: "pieces add: the game already has this piece at another version; a piece moves to another version only with pieces update.",
-  piece_not_added: "pieces update, pieces remove, pieces diff: the game has no such piece.",
+  piece_not_added: "pieces update, pieces remove, pieces diff, pieces connect: the game has no such piece.",
+  pieces_not_connectable: "pieces connect: neither piece says it works with the other, the game has one at a version the other doesn't work with, or they connect another way (its README shows how).",
+  connections_file_changed: "pieces: the game's pieces/connections.js was changed by hand in another way than deleting a line, so nothing was changed.",
   piece_version_clash: "pieces: two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out.",
   piece_need_unmet: "pieces: something a piece needs wasn't found, so nothing was changed.",
   piece_edited: "pieces update, pieces remove: the piece's files in the game were changed by hand; --discard-edits loses the edits.",
@@ -465,6 +467,11 @@ const COMMANDS = {
     arguments: [{ name: "name" }],
     flags: { folder: GAME_FOLDER, "discard-edits": { hasValue: false, about: "Remove the piece's files even though they were changed by hand" }, "dry-run": DRY_RUN },
   },
+  "pieces connect": {
+    about: "Connect two of a game's pieces when one says it works with the other: writes their one line in pieces/connections.js, for a line deleted earlier or a version moved into range. pieces add writes these lines by itself; delete a line to disconnect",
+    arguments: [{ name: "name" }, { name: "other_name" }],
+    flags: { folder: GAME_FOLDER, "dry-run": DRY_RUN },
+  },
   "pieces newer": {
     about: "Which of a game's pieces have a newer version where each came from (Zaisma's marketplace or npm), the newest the rest of the game accepts, what holds it back, and what the piece's CHANGELOG.md says the versions between changed. It changes nothing: a version moves only with pieces update",
     arguments: [],
@@ -505,7 +512,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { pieces: ["add", "update", "remove", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -2915,6 +2922,7 @@ async function pieces(command, values, flags) {
     else if (command === "pieces add") answer = await addPiece(folder, values.source, { isDryRun, marketplace });
     else if (command === "pieces update") answer = await updatePiece(folder, values.name, { versionRange: flags.version ?? "*", source: flags.from ?? null, isDiscardingEdits, isDryRun, marketplace });
     else if (command === "pieces remove") answer = await removePiece(folder, values.name, { isDiscardingEdits, isDryRun });
+    else if (command === "pieces connect") answer = await connectPiece(folder, values.name, values.other_name, { isDryRun });
     else if (command === "pieces newer") answer = await newerPieces(folder, { marketplace });
     else if (command === "pieces diff") answer = await diffPiece(folder, values.name, { source: flags.from ?? null, marketplace });
     else answer = await checkPiece(folder, { isFixing: Boolean(flags.fix) });
@@ -2960,14 +2968,38 @@ async function pieces(command, values, flags) {
     if (sections.length) console.log("");
   };
   const dryRunLine = "Nothing was changed: this was a dry run.";
+  // Where each piece's works_with stands: what's connected, what could be, and what the game would need.
+  const sayConnections = (shown) => {
+    const statusWords = {
+      connected: (each) => `${each.piece_name} works with ${each.works_with_name}: connected.`,
+      not_connected: (each) => `${each.piece_name} works with ${each.works_with_name}, not connected: zaisma pieces connect ${each.piece_name} ${each.works_with_name}`,
+      not_in_game: (each) => `${each.piece_name} works with ${each.works_with_name} ${each.version_range}, not in the game: ${each.summary}.`,
+      version_outside_range: (each) => `${each.piece_name} works with ${each.works_with_name} ${each.version_range}, and the game has another version${each.line ? " (its line is still there)" : ""}: move one of them to connect.`,
+      connected_another_way: (each) => `${each.piece_name} works with ${each.works_with_name}: ${each.summary}. They connect when one is made or in a world file, as ${each.piece_name}'s README shows.`,
+      not_stated: (each) => `A line connects ${each.piece_name} and ${each.works_with_name}, and neither says it works with the other now: delete it from ${shown.connections_path}.`,
+    };
+    const lines = shown.connections.map((each) => `  ${statusWords[each.connection_status](each)}${each.connection_status === "connected" ? `\n      ${each.summary}` : ""}`);
+    if (lines.length) console.log(`\nWorks with:\n${lines.join("\n")}`);
+    if (shown.written_connection_lines?.length) {
+      console.log(`\n${isDryRun ? "Would write" : "Wrote"} in ${shown.connections_path}:`);
+      for (const line of shown.written_connection_lines) console.log(`  ${line}`);
+    }
+    if (shown.connect_call && (shown.written_connection_lines?.length || command === "pieces")) console.log(`The game calls it once its pieces are made: import { connectPieces } from "./${shown.connections_path}"; ${shown.connect_call};`);
+  };
   if (command === "pieces") {
     if (!answer.pieces.length && !answer.libraries.length) console.log("This game has no pieces yet. Add one with: zaisma pieces add <a piece's folder, .tgz or npm name>");
     for (const shown of answer.pieces) sayPiece(shown, "");
     for (const shown of answer.libraries) sayLibrary(shown, "");
+    sayConnections(answer);
     sayImportMap(answer.import_map);
+  } else if (command === "pieces connect") {
+    if (!answer.written_connection_lines.length) console.log("They're connected already: nothing to do.");
+    sayConnections(answer);
+    if (isDryRun) console.log(dryRunLine);
   } else if (command === "pieces add") {
     if (!answer.added_pieces.length && !answer.added_libraries.length) console.log("The game already has it: nothing to do.");
     sayBrought(answer, isDryRun ? "Would add" : "Added");
+    sayConnections(answer);
     sayImportMap(answer.import_map);
     console.log(isDryRun ? `\n${dryRunLine}` : "\nEach piece's index.d.ts and README say how to use it. Change a piece through its settings and hooks, never its files.");
   } else if (command === "pieces update") {
@@ -2980,6 +3012,7 @@ async function pieces(command, values, flags) {
       else if (sourceKind === answer.earlier_source_kind) console.log(`${isDryRun ? "Would replace" : "Replaced"} ${answer.name} ${updated}'s files with that source's.`);
       else console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} ${updated} from ${placeName(answer.earlier_source_kind)} to ${placeName(sourceKind)}: its files are that source's own.`);
       sayChangelog(answer.changelog_sections);
+      sayConnections({ ...answer, connections: answer.connections.filter((each) => each.connection_status !== "connected" && each.connection_status !== "not_in_game") });
       for (const moved of answer.moved_sources.filter((entry) => entry.name !== answer.name)) console.log(`${isDryRun ? "Would move" : "Moved"} ${moved.name} with it, from ${placeName(moved.earlier_source_kind)} to ${placeName(moved.source_kind)}.`);
       for (const left of answer.unmoved_sources) console.log(`Left ${left.name} from ${placeName(left.source_kind)}: ${unmovedWhy[left.unmoved_reason](left.name)}.`);
       if (answer.moved_sources.some((entry) => entry.source_kind === "npm" || entry.source_kind === "marketplace")) console.log(`zaisma pieces newer now looks for newer versions of ${answer.moved_sources.length === 1 ? "it" : "them"} there.`);
@@ -2989,6 +3022,7 @@ async function pieces(command, values, flags) {
     }
   } else if (command === "pieces remove") {
     console.log(`${isDryRun ? "Would remove" : "Removed"} ${answer.removed_name} (${answer.removed_folders.join(", ")}).`);
+    if (answer.removed_connection_lines.length) console.log(`${isDryRun ? "Would take" : "Took"} its connections out of pieces/connections.js:\n${answer.removed_connection_lines.map((line) => `  ${line}`).join("\n")}`);
     if (answer.no_longer_needed_names.length) console.log(`No piece needs these any more: ${answer.no_longer_needed_names.join(", ")}. They stay until you remove them: the game's own code may use them.`);
     if (isDryRun) console.log(dryRunLine);
   } else if (command === "pieces newer") {

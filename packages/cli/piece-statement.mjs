@@ -4,9 +4,10 @@
 
 /**
  * The format of a piece.json this command reads and writes. A statement with a higher number is from a newer command. Format 2 added the
- * title; a format 1 statement, with no title, is still read, and lists show its name's last part in the title's place.
+ * title; a format 1 statement, with no title, is still read, and lists show its name's last part in the title's place. Format 3 added
+ * works_with; a statement in an earlier format works with nothing (worksWithOf).
  */
-export const STATEMENT_VERSION_NUMBER = 2;
+export const STATEMENT_VERSION_NUMBER = 3;
 /** The format of a game's pieces/pieces.json this command reads and writes. */
 export const RECORD_VERSION_NUMBER = 1;
 /**
@@ -60,13 +61,19 @@ export const PIECE_LIMITS = {
   maximumTitleCharacterCount: 60,
   maximumChoiceCount: 50,
   maximumTextCharacterCount: 10_000,
+  maximumWorksWithCount: 20,
+  maximumWorksWithSummaryCharacterCount: 120,
 };
 
 /** Every field of a piece.json, of one of its needs, settings and hooks: each is there every time, and nothing else is. */
-export const STATEMENT_FIELDS = ["statement_version_number", "name", "title", "piece_version", "kind", "standard", "summary", "license", "entry_path", "server_entry_path", "file_paths", "server_file_paths", "needs", "settings", "hooks"];
+export const STATEMENT_FIELDS = ["statement_version_number", "name", "title", "piece_version", "kind", "standard", "summary", "license", "entry_path", "server_entry_path", "file_paths", "server_file_paths", "needs", "works_with", "settings", "hooks"];
 export const NEED_FIELDS = ["name", "version_range", "kind"];
 export const SETTING_FIELDS = ["name", "value_kind", "default_value", "minimum_number", "maximum_number", "maximum_character_count", "choices", "summary"];
 export const HOOK_FIELDS = ["name", "hook_kind", "summary"];
+/** One piece a piece works with: which, at which versions, what it brings, and the method on the piece's own object that connects them (null: connected another way, as its README shows). */
+export const WORKS_WITH_FIELDS = ["name", "version_range", "summary", "connect_method_name"];
+/** A connect method: a method of the piece's own object, or of one object on it ("connectPhysics", "bind.physics"). */
+export const CONNECT_METHOD_NAME_PATTERN = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)?$/;
 export const NAME_PATTERN = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const MAXIMUM_NAME_CHARACTER_COUNT = 100;
 const STATED_NAME_PATTERN = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
@@ -234,9 +241,9 @@ export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   if (formatNumber > STATEMENT_VERSION_NUMBER) {
     refuse("piece_statement_newer", { message: `${whereFrom} is written in format ${formatNumber}, and this command reads up to ${STATEMENT_VERSION_NUMBER}.`, field: "statement_version_number", fix: `Run the newest command: ${NEWEST_COMMAND} pieces.` });
   }
-  // Format 1 had no title; every later format has one.
-  const fields = formatNumber === 1 ? STATEMENT_FIELDS.filter((field) => field !== "title") : STATEMENT_FIELDS;
-  for (const field of Object.keys(statement)) if (!fields.includes(field)) bad(field, `it has an unknown field "${field}".`, `A piece.json in format ${formatNumber} holds only: ${fields.join(", ")}.${field === "title" ? ` A title needs format ${STATEMENT_VERSION_NUMBER}: give statement_version_number ${STATEMENT_VERSION_NUMBER}.` : ""}`);
+  // Format 1 had no title, and formats 1 and 2 no works_with; every later format has both.
+  const fields = STATEMENT_FIELDS.filter((field) => !(field === "title" && formatNumber === 1) && !(field === "works_with" && formatNumber < 3));
+  for (const field of Object.keys(statement)) if (!fields.includes(field)) bad(field, `it has an unknown field "${field}".`, `A piece.json in format ${formatNumber} holds only: ${fields.join(", ")}.${field === "title" || field === "works_with" ? ` A ${field} needs format ${field === "title" ? 2 : 3} or later: give statement_version_number ${STATEMENT_VERSION_NUMBER}${formatNumber === 1 ? ", and a title" : ""}.` : ""}`);
   for (const field of fields) if (!(field in statement)) bad(field, `it has no ${field}.`, `Give every field: ${fields.join(", ")}.`);
   const isName = (name) => typeof name === "string" && NAME_PATTERN.test(name) && name.length <= MAXIMUM_NAME_CHARACTER_COUNT;
   if (!isName(statement.name)) bad("name", `its name "${statement.name}" isn't a piece's name.`, 'Give a name as npm takes them, like "@studio/dash-move".');
@@ -288,6 +295,23 @@ export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   }
   if (new Set(statement.needs.map((need) => need.name)).size !== statement.needs.length) bad("needs", "it needs the same thing twice.", "List each need once.");
   if (statement.needs.some((need) => need.name === statement.name)) bad("needs", "it needs itself.", "Take the piece's own name out of its needs.");
+  if (formatNumber >= 3) {
+    const worksWith = statement.works_with;
+    if (!Array.isArray(worksWith) || worksWith.length > PIECE_LIMITS.maximumWorksWithCount) bad("works_with", `its works_with isn't a list of at most ${PIECE_LIMITS.maximumWorksWithCount}.`, "Give a list, empty when the piece works with nothing in particular.");
+    for (const entry of worksWith) {
+      if (!isPlainObject(entry)) bad("works_with", "one of its works_with isn't an object.", `Each is { ${WORKS_WITH_FIELDS.join(", ")} }.`);
+      for (const field of Object.keys(entry)) if (!WORKS_WITH_FIELDS.includes(field)) bad("works_with", `a works_with has an unknown field "${field}".`, `One holds only: ${WORKS_WITH_FIELDS.join(", ")}.`);
+      for (const field of WORKS_WITH_FIELDS) if (!(field in entry)) bad("works_with", `a works_with has no ${field}.`, `Give every field, null where it doesn't apply: ${WORKS_WITH_FIELDS.join(", ")}.`);
+      if (!isName(entry.name)) bad("works_with", `a works_with's name "${entry.name}" isn't a piece's name.`, "Name the piece as npm names it.");
+      if (!parseRange(entry.version_range)) bad("works_with", `${entry.name}'s version_range "${entry.version_range}" isn't a range.`, 'Give the versions it works with, like "^2.9.0".');
+      const isOneLine = typeof entry.summary === "string" && entry.summary.trim().length > 0 && entry.summary.length <= PIECE_LIMITS.maximumWorksWithSummaryCharacterCount && !/[\u0000-\u001f\u007f]/.test(entry.summary);
+      if (!isOneLine) bad("works_with", `${entry.name}'s summary is missing, over ${PIECE_LIMITS.maximumWorksWithSummaryCharacterCount} characters or on more than one line.`, 'Say in a line what it brings, like "real collisions, and every player sees the same".');
+      if (entry.connect_method_name !== null && !(typeof entry.connect_method_name === "string" && CONNECT_METHOD_NAME_PATTERN.test(entry.connect_method_name) && entry.connect_method_name.length <= MAXIMUM_STATED_NAME_CHARACTER_COUNT)) bad("works_with", `${entry.name}'s connect_method_name "${entry.connect_method_name}" isn't a method's name.`, 'Name the method of the piece\'s own object that takes the other piece, like "connectPhysics" or "bind.physics", or give null when they connect another way.');
+      if (entry.name === statement.name) bad("works_with", "it works with itself.", "Take the piece's own name out of its works_with.");
+      if (statement.needs.some((need) => need.name === entry.name)) bad("works_with", `it needs ${entry.name} and works with it too.`, "A need always comes with the piece: list it in needs alone.");
+    }
+    if (new Set(worksWith.map((entry) => entry.name)).size !== worksWith.length) bad("works_with", "it works with the same piece twice.", "List each piece once.");
+  }
   if (!Array.isArray(statement.settings) || statement.settings.length > PIECE_LIMITS.maximumSettingCount) bad("settings", `its settings isn't a list of at most ${PIECE_LIMITS.maximumSettingCount}.`, "Give a list, empty when the piece has no settings.");
   const isStatedName = (name) => typeof name === "string" && STATED_NAME_PATTERN.test(name) && name.length <= MAXIMUM_STATED_NAME_CHARACTER_COUNT;
   for (const setting of statement.settings) {
@@ -332,6 +356,9 @@ export function readStatement(statementText, whereFrom = STATEMENT_PATH) {
   }
   return statement;
 }
+
+/** What a statement works with: its works_with, or none for a statement in a format from before them. */
+export const worksWithOf = (statement) => statement.works_with ?? [];
 
 /** piece.json as a module (piece.json.js), so a piece's own code reads the one statement and never a second copy of it. */
 export function statementModuleText(statementText) {

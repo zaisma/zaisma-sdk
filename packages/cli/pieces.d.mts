@@ -1,5 +1,16 @@
 import type { PieceNeed, PieceStatement, SourceKind, StatedHook, StatedSetting } from "./piece-statement.mjs";
+import type { ShownConnection } from "./piece-connections.mjs";
 export * from "./piece-statement.mjs";
+
+/** Where a game's connections stand (docs/PIECES.md, "Pieces that work together"). */
+export interface ConnectionsAnswer {
+  connections: ShownConnection[];
+  /** The lines this call wrote in pieces/connections.js. */
+  written_connection_lines: string[];
+  connections_path: string;
+  /** connectPieces' call for the lines in the file, like "connectPieces({ parts, physics })", or null with none. */
+  connect_call: string | null;
+}
 
 /** A library a game's pieces brought, as its record keeps it. */
 export interface RecordedLibrary {
@@ -63,13 +74,13 @@ export interface EngineNeed {
   version_range: string;
   needed_by_name: string;
 }
-export interface PiecesList {
+export interface PiecesList extends ConnectionsAnswer {
   pieces: ShownPiece[];
   libraries: ShownLibrary[];
   standards: string[];
   import_map: ImportMap;
 }
-export interface Brought {
+export interface Brought extends Partial<ConnectionsAnswer> {
   is_dry_run: boolean;
   added_pieces: ShownPiece[];
   added_libraries: ShownLibrary[];
@@ -110,6 +121,9 @@ export interface DiffAnswer {
 }
 export interface RemoveAnswer {
   is_dry_run: boolean;
+  /** Its lines taken out of pieces/connections.js. */
+  removed_connection_lines: string[];
+  connect_call: string | null;
   removed_name: string;
   removed_folders: string[];
   no_longer_needed_names: string[];
@@ -198,6 +212,8 @@ export declare function addPiece(gameFolder: string, source: string, options?: {
 export declare function updatePiece(gameFolder: string, name: string, options?: { versionRange?: string; source?: string | null; isDiscardingEdits?: boolean; isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<UpdateAnswer>;
 /** Throws PiecesError piece_not_added, piece_not_updatable, piece_source_needed, piece_not_found, piece_files_differ. */
 export declare function diffPiece(gameFolder: string, name: string, options?: { source?: string | null; marketplace?: MarketplaceReader | null }): Promise<DiffAnswer>;
+/** Throws PiecesError piece_not_added, pieces_not_connectable, connections_file_changed. */
+export declare function connectPiece(gameFolder: string, name: string, otherName: string, options?: { isDryRun?: boolean }): Promise<ConnectionsAnswer & { is_dry_run: boolean }>;
 export declare function removePiece(gameFolder: string, name: string, options?: { isDiscardingEdits?: boolean; isDryRun?: boolean }): Promise<RemoveAnswer>;
 /** Where a source kind is, as a line says it: "a folder", "a .tgz", "npm", "Zaisma's marketplace". */
 export declare const placeName: (sourceKind: SourceKind) => string;

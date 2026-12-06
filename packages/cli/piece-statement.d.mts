@@ -15,9 +15,23 @@ export interface PieceStatement {
   file_paths: string[];
   server_file_paths: string[];
   needs: PieceNeed[];
+  /** What it works with when the game has it too, from format 3; an earlier statement has none (worksWithOf). */
+  works_with?: PieceWorksWith[];
   settings: StatedSetting[];
   hooks: StatedHook[];
 }
+/** A piece this one works with: never brought, never loaded by it, connected by one line in the game's pieces/connections.js. */
+export interface PieceWorksWith {
+  name: string;
+  version_range: string;
+  /** What it brings, in a line: "real collisions, and every player sees the same". */
+  summary: string;
+  /** The method of this piece's own object that takes the other ("connectPhysics", "bind.physics"), or null when they connect another way. */
+  connect_method_name: string | null;
+}
+export declare function worksWithOf(statement: { works_with?: PieceWorksWith[] }): PieceWorksWith[];
+export declare const WORKS_WITH_FIELDS: string[];
+export declare const CONNECT_METHOD_NAME_PATTERN: RegExp;
 export interface PieceNeed {
   name: string;
   version_range: string;

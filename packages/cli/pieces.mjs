@@ -16,9 +16,10 @@ import { parse as parseJavaScript } from "acorn";
 import { GAME_FILE_EXTENSIONS, extensionOf } from "./check.mjs";
 import {
   HOOK_FIELDS, HOOK_KINDS, NEED_FIELDS, NEED_KINDS, PIECE_KINDS, PIECE_LIMITS, PIECES_FOLDER, PiecesError, RECORD_PATH, RECORD_VERSION_NUMBER, SERVER_PIECES_FOLDER, SETTING_FIELDS, SETTING_VALUE_KINDS,
-  SOURCE_KINDS, STATEMENT_FIELDS, STATEMENT_MODULE_PATH, STATEMENT_PATH, STATEMENT_VERSION_NUMBER, camelName, compareVersions, newestSatisfying, parseRange, parseVersion, readStatement, satisfies,
+  SOURCE_KINDS, STATEMENT_FIELDS, STATEMENT_MODULE_PATH, STATEMENT_PATH, STATEMENT_VERSION_NUMBER, camelName, compareVersions, newestSatisfying, parseRange, parseVersion, readStatement, satisfies, worksWithOf,
   FETCHED_KINDS, LAYER_KINDS, NAME_PATTERN, NEWEST_COMMAND, SKILL_ENTRY_PATH, isOpenLicense, isPlainObject, isSafePath, refuse, statementModuleText,
 } from "./piece-statement.mjs";
+import { CONNECTIONS_PATH, connectCallOf, connectionStatuses, readConnections, refuseUnconnectable, withNewConnections, withoutPiece, connectionsText } from "./piece-connections.mjs";
 import { CONTENT_HEAD_SIZE_BYTES, contentsKindOf, fileContentsOf, isText, neededHeadSizeBytes, refusedFileOf } from "./piece-contents.mjs";
 
 export {
@@ -683,6 +684,51 @@ const shownUnits = (units) => ({
 });
 
 /** zaisma pieces: what the game has. */
+// ---- Connections: pieces that work together, one line each in pieces/connections.js (piece-connections.mjs) ----
+
+/** The game's pieces as connections see them: every piece but a template, which is the game's own once copied. */
+const connectablePiecesOf = (record) => record.pieces.filter((entry) => entry.statement.kind !== "template").map((entry) => ({ name: entry.statement.name, version: entry.statement.piece_version, statement: entry.statement }));
+
+/** The game's connections file, read; one changed by hand in any way but deleting lines is refused before anything is written. */
+async function readGameConnections(gameFolder) {
+  return readConnections(await readFile(join(gameFolder, ...CONNECTIONS_PATH.split("/")), "utf8").catch(() => null));
+}
+
+/** Writes the connections file: a game with no connections and no file yet gets none. */
+async function writeGameConnections(gameFolder, connections) {
+  const target = join(gameFolder, ...CONNECTIONS_PATH.split("/"));
+  if (!connections.length && !(await lstat(target).catch(() => null))) return;
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, connectionsText(connections));
+}
+
+/** What every answer that touches connections says: where each stands (only those naming one of names, unless names is null), the lines just written, and connectPieces' call. */
+function connectionsAnswer(record, connections, names, writtenConnections = []) {
+  const statuses = connectionStatuses(connectablePiecesOf(record), connections);
+  return {
+    connections: names === null ? statuses : statuses.filter((status) => names.includes(status.piece_name) || names.includes(status.works_with_name)),
+    written_connection_lines: writtenConnections.map((connection) => connectionStatuses([], [connection])[0].line),
+    connections_path: CONNECTIONS_PATH,
+    connect_call: connectCallOf(connections),
+  };
+}
+
+/**
+ * zaisma pieces connect: writes the line that connects two of the game's pieces, one of which states that it works
+ * with the other: for a line deleted earlier, or a version moved into range. Writes nothing else.
+ */
+export async function connectPiece(gameFolder, name, otherName, { isDryRun = false } = {}) {
+  const record = await readRecord(gameFolder);
+  const connections = await readGameConnections(gameFolder);
+  const pieces = connectablePiecesOf(record);
+  refuseUnconnectable(pieces, name, otherName);
+  const isPair = (connection) => [connection.pieceName, connection.otherName].sort().join(" ") === [name, otherName].sort().join(" ");
+  const written = withNewConnections(pieces, connections, [name, otherName]).writtenConnections.filter(isPair);
+  const kept = [...connections, ...written];
+  if (!isDryRun && written.length) await writeGameConnections(gameFolder, kept);
+  return { is_dry_run: isDryRun, ...connectionsAnswer(record, kept, [name, otherName], written) };
+}
+
 export async function listPieces(gameFolder) {
   const record = await readRecord(gameFolder);
   const had = hadOf(record);
@@ -690,7 +736,7 @@ export async function listPieces(gameFolder) {
   for (const entry of record.pieces) pieces.push(shownPiece(entry, await isEdited(gameFolder, had[entry.statement.name])));
   const libraries = [];
   for (const entry of record.libraries) libraries.push(shownLibrary(entry, await isEdited(gameFolder, had[entry.name])));
-  return { pieces, libraries, standards: standardsOf(record), import_map: importMapOf(record) };
+  return { pieces, libraries, standards: standardsOf(record), import_map: importMapOf(record), ...connectionsAnswer(record, await readGameConnections(gameFolder), null) };
 }
 
 /**
@@ -742,6 +788,7 @@ export async function addPiece(gameFolder, source, { isDryRun = false, marketpla
   const piece = await readSource(source, { sources });
   if (FETCHED_KINDS.includes(piece.kind)) refuse("piece_not_addable", { message: `${piece.name} is a ${piece.kind}: it's for you or your AI, and a game never holds one.`, field: "source", fix: `Fetch it instead: zaisma pieces get ${piece.name}.` });
   const record = await readRecord(gameFolder);
+  const connections = await readGameConnections(gameFolder);
   const find = needFinder(piece, sources);
   const libraries = gameLibrariesReader(gameFolder);
   await libraries.note(piece);
@@ -759,7 +806,11 @@ export async function addPiece(gameFolder, source, { isDryRun = false, marketpla
   plan.keptNames = plan.keptNames.filter((keptName) => !plan.added.some((unit) => unit.name === keptName));
   const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
   const shown = shownUnits(plan.added);
-  return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds, standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record) };
+  // A piece that works with one the game has is connected as it's added, in one line the game can see.
+  const addedNames = plan.added.map((unit) => unit.name);
+  const { connections: nextConnections, writtenConnections } = withNewConnections(connectablePiecesOf(record), connections, addedNames);
+  if (!isDryRun && writtenConnections.length) await writeGameConnections(gameFolder, nextConnections);
+  return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds, standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record), ...connectionsAnswer(record, nextConnections, addedNames, writtenConnections) };
 }
 
 /**
@@ -843,6 +894,7 @@ const refuseEdited = (name, command) => refuse("piece_edited", { message: `${nam
  */
 export async function updatePiece(gameFolder, name, { versionRange = "*", source = null, isDiscardingEdits = false, isDryRun = false, marketplace = null } = {}) {
   const record = await readRecord(gameFolder);
+  const connections = await readGameConnections(gameFolder);
   const had = hadOf(record);
   const current = had[name];
   if (!current) noSuchPiece(name);
@@ -882,6 +934,8 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       earlier_source_kind: current.sourceKind,
       moved_sources: [],
       unmoved_sources: [],
+      // Updating writes no connection: it says where each stands now, and pieces connect writes one in range.
+      ...connectionsAnswer(record, connections, [name, ...added.map((unit) => unit.name)]),
     };
   };
   // The same version from another source (a folder's copy to its marketplace one): the record moves there once the
@@ -1072,6 +1126,9 @@ export async function removePiece(gameFolder, name, { isDiscardingEdits = false,
   const needers = needersOf(name, had);
   if (needers.length) refuse("piece_still_needed", { message: `${needers.map(({ holder, need }) => `${named(holder)} needs ${name} ${need.version_range}`).join(", and ")}.`, field: "name", fix: `Nothing was changed. Remove ${needers.map(({ holder }) => holder.name).join(" and ")} first, or keep ${name}.` });
   if ((await isEdited(gameFolder, current)) && !isDiscardingEdits) refuseEdited(name, "remove");
+  const connections = await readGameConnections(gameFolder);
+  const leftConnections = withoutPiece(connections, name);
+  const removedConnectionLines = connectionStatuses([], connections.filter((connection) => !leftConnections.includes(connection))).map((status) => status.line);
   const others = Object.fromEntries(Object.entries(had).filter(([hadName]) => hadName !== name));
   const noLongerNeededNames = current.needs.filter((need) => isNeedBrought(need) && others[need.name] && !needersOf(need.name, others).length).map((need) => need.name);
   takeFromRecord(record, name);
@@ -1084,8 +1141,9 @@ export async function removePiece(gameFolder, name, { isDiscardingEdits = false,
       if (left && !left.length) await rm(scopeFolder, { recursive: true, force: true });
     }
     await writeRecord(gameFolder, record);
+    if (removedConnectionLines.length) await writeGameConnections(gameFolder, leftConnections);
   }
-  return { is_dry_run: isDryRun, removed_name: name, removed_folders: foldersOf(current), no_longer_needed_names: noLongerNeededNames, import_map: importMapOf(record) };
+  return { is_dry_run: isDryRun, removed_name: name, removed_folders: foldersOf(current), no_longer_needed_names: noLongerNeededNames, import_map: importMapOf(record), removed_connection_lines: removedConnectionLines, connect_call: connectCallOf(leftConnections) };
 }
 
 /**
@@ -1183,6 +1241,7 @@ export const PIECE_CHECK_CODES = {
   package_disagrees: { problemKind: "refused", meaning: "The package.json beside it has another name or version, or leaves a listed file out of what npm packs." },
   unlisted_import: { problemKind: "refused", meaning: "A file imports a file of the piece's own that the piece.json doesn't list, so a game wouldn't get it." },
   undeclared_need: { problemKind: "refused", meaning: "A file imports another piece or a library that isn't in needs." },
+  works_with_imported: { problemKind: "refused", meaning: "A file imports a piece the piece only works with: it would fail in a game without it. The game connects the two in one line instead." },
   forbidden_file: { problemKind: "refused", meaning: "A file is a program for Windows, macOS or Linux, a shell script, an archive or a PDF, which Zaisma's marketplace takes in no piece, as in no game." },
   file_mislabeled: { problemKind: "refused", meaning: "A pack's or preset's file isn't what its name says: its bytes are another kind of file. Zaisma's marketplace refuses it." },
   skill_file_not_text: { problemKind: "refused", meaning: "A skill's file isn't text: a skill is read in full before anyone gets it." },
@@ -1191,6 +1250,7 @@ export const PIECE_CHECK_CODES = {
   no_reference: { problemKind: "note", meaning: "The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code." },
   no_readme: { problemKind: "note", meaning: "There's no README.md among the piece's files." },
   no_cover: { problemKind: "note", meaning: "There's no listing/cover.png, .jpg, .jpeg or .webp, so the marketplace shows the piece without a picture." },
+  connect_method_missing: { problemKind: "note", meaning: "A works_with names a connect method that no file of the piece's names, so the line the command writes would fail." },
 };
 
 /** The modules a JavaScript file imports, by what's between the quotes; null when it can't be parsed. */
@@ -1311,7 +1371,8 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
           if (inside !== STATEMENT_PATH) for (const side of sides) if (!side.includes(inside)) add("unlisted_import", `${path} imports ${module}, and ${inside} isn't in ${side === statement.file_paths ? "file_paths" : "server_file_paths"}.`, path, `List ${inside} there, so a game gets it.`);
         } else if (target.startsWith(`${PIECES_FOLDER}/`)) {
           const neighbour = /^((?:@[^/]+\/)?[^/]+)\//.exec(target.slice(PIECES_FOLDER.length + 1))?.[1];
-          if (!neighbour || needKinds[neighbour] !== "piece") add("undeclared_need", `${path} imports ${module}, and ${neighbour ?? "that"} isn't a piece in its needs.`, path, `Add { "name": "${neighbour ?? "<its name>"}", "version_range": "…", "kind": "piece" } to needs: what a piece needs is always stated.`);
+          if (neighbour && worksWithOf(statement).some((entry) => entry.name === neighbour)) add("works_with_imported", `${path} imports ${module}, and ${neighbour} is a piece it works with, not one it needs: in a game without it, the import fails.`, path, `Take the import out: the piece's connect method takes ${neighbour}'s object from the game (connectPieces), and the piece works fully without it.`);
+          else if (!neighbour || needKinds[neighbour] !== "piece") add("undeclared_need", `${path} imports ${module}, and ${neighbour ?? "that"} isn't a piece in its needs.`, path, `Add { "name": "${neighbour ?? "<its name>"}", "version_range": "…", "kind": "piece" } to needs: what a piece needs is always stated.`);
         } else if (isTemplate) {
           if (!statement.file_paths.includes(target)) add("unlisted_import", `${path} imports ${module}, and ${target} isn't in file_paths.`, path, `List ${target} there, so a game gets it.`);
         } else add("undeclared_need", `${path} imports ${module}, which leaves the ${PIECES_FOLDER} folder.`, path, `Import only the piece's own files and its needs, each from where a game has it: ${PIECES_FOLDER}/<name>/.`);
@@ -1325,6 +1386,12 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
     // A skill and a tool never go into a game's folder, so what a game's upload takes doesn't hold them.
     if (FETCHED_KINDS.includes(statement.kind) || path.endsWith(".d.ts") || GAME_FILE_EXTENSIONS.includes(extensionOf(path))) continue;
     add("file_not_uploadable", `${path} is of a type Zaisma's upload doesn't take.`, path, "A game whose folder is uploaded as it is can't hold this file. Rename it (a licence travels as LICENSE.txt), or leave it out if the game never reads it.");
+  }
+  // A connect method the piece's own code never names would fail in the game's connections: read, never run.
+  const codeWords = new Set(Object.entries(files).filter(([path]) => /\.m?js$/.test(path)).flatMap(([, bytes]) => bytes.toString("utf8").match(/[A-Za-z_$][\w$]*/g) ?? []));
+  for (const entry of worksWithOf(statement)) {
+    const lastName = entry.connect_method_name?.split(".").pop();
+    if (lastName && !codeWords.has(lastName)) add("connect_method_missing", `It works with ${entry.name} through ${entry.connect_method_name}, and no file of the piece names ${lastName}.`, STATEMENT_PATH, `Give the piece's own object a ${entry.connect_method_name}(${entry.name.split("/").pop()}) method, or give null when they connect another way.`);
   }
   const entryPath = statement.entry_path;
   if (isLayer && !isTemplate && entryPath && /\.m?js$/.test(entryPath) && !statement.file_paths.includes(entryPath.replace(/\.m?js$/, ".d.ts"))) add("no_reference", `${entryPath} has no ${entryPath.replace(/\.m?js$/, ".d.ts")} among the piece's files.`, entryPath, "Write one with every call, setting, hook and error explained and an example: it's what an AI reads instead of the code.");

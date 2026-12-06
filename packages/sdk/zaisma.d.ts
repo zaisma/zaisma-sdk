@@ -1211,7 +1211,8 @@ declare namespace Zaisma {
     readonly isLinkedAsSpectator: boolean;
     /**
      * The game's listed rooms on Zaisma, for a game's own lobby or server browser: rooms with space
-     * first (the player's country, then region, then the busiest), up to 50. Never who's in them.
+     * first (the player's country, then region, then the busiest), up to 50, each with the ping this player
+     * can expect in it (expectedPingDurationMs). Never who's in them.
      * Fails with error.code "not_on_zaisma" in a game that isn't hosted on Zaisma.
      *
      * @example
@@ -1221,7 +1222,7 @@ declare namespace Zaisma {
     list(listOptions?: ListOptions): Promise<RoomList>;
     /**
      * Drop the player into a match: the room their link points to if it has space, otherwise a listed
-     * room with space (nearby and busy first), otherwise a new room. When the linked room can't take them,
+     * room with space (the fastest by its measured ping first, then nearby and busy), otherwise a new room. When the linked room can't take them,
      * its Zaisma page says why while they land in another. Rooms with someone the player
      * blocked come after the others, and before a new room; the linked room is the player's own choice.
      *
@@ -2411,6 +2412,12 @@ declare namespace Zaisma {
     location: { countryCode: string; countryName: string; region: Region | null } | null;
     /** In the same region as the player asking. */
     isNear: boolean;
+    /**
+     * About how long a message takes to reach the room and come back, in ms, measured from this player to the
+     * part of Zaisma's network the room runs in (three pings, once a session for each part). Null when it
+     * isn't measured: a room that just opened, or one so far away that the list didn't wait for it (the next one has it).
+     */
+    expectedPingDurationMs: number | null;
     /** The room's name, or null. */
     name: string | null;
     /** The room's labels. */

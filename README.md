@@ -161,13 +161,15 @@ async onMessage(state, player, room, message) {
 Open rooms are listed on the game's page (how full each is and where it runs, never who's in it), with "playing now" under the title (every room counts, hidden ones too), and the game gets the same list to show its own way:
 
 ```js
-const { rooms, playingPlayerCount, regions } = await Zaisma.rooms.list();   // how full each room is and where it runs, never who's in it
+const { rooms, playingPlayerCount, regions } = await Zaisma.rooms.list();   // how full each room is, where it runs and its expectedPingDurationMs, never who's in it
 Zaisma.rooms.list({ region: "EU", labels: { Mode: "Classic" } }); // one region, or rooms with these labels
-const room = await Zaisma.rooms.quickJoin();  // the linked room, else a busy room with space nearby, else a new one
+const room = await Zaisma.rooms.quickJoin();  // the linked room, else the room with space this player's ping is fastest to, else a new one
 Zaisma.joinRoom({ isListed: true });          // a new room others find in room lists (by default only its code and link reach it)
 Zaisma.joinRoom({ name: "Ana's castle", labels: { Mode: "Classic", Map: "Docks" } });  // name and label a new room
 await Zaisma.checkChat(typed);               // { isAllowed, reason, message, hasSwearing, text }: Zaisma's chat check
 ```
+
+A room opens close to its first player. Before `quickJoin` picks a room, the player's game measures a ping to each part of Zaisma's network that has rooms (three small requests each, once a session) and takes the fastest room with space; among rooms about as fast, the player's country and then the busiest. `Zaisma.rooms.list()` gives the same number on each room, `expectedPingDurationMs`, for a server browser's ping column (null for a room that just opened).
 
 Rooms can have a name and up to 4 labels (like Mode and Map), set by your game server with `room.setInfo({ name, labels })`, by the room's first player with the relay, or when the room is made. Names and labels players type are fine; on zaisma.com they show only if they pass Zaisma's text filter (no links, handles, emails, phone numbers or contact apps; no slurs or sexual words), and players can report them. Inside your game they're yours to look after, under the content rules.
 

@@ -36,6 +36,8 @@
   var TRANSPORTS = ["websocket", "webtransport"];
   /** A fast lane that isn't up in this long gives way to the WebSocket, for the rest of the room's life. */
   var FAST_LANE_CONNECT_TIMEOUT_MS = 3000;
+  // A connection to a room that hasn't opened this long after it was asked for gets a second try beside it (Room._connect).
+  var HEDGE_MS = 1500;
   var ROOM_INFO_FIELDS = ["name", "labels"];
   var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
   /** Voice (room.voice): what the SDK sends (Opus mono, packets this long), when a voice counts as speaking, and the report clip. Zaisma's VOICE_LIMITS has the same. */
@@ -525,6 +527,18 @@
     }
   }
 
+  // Room codes Zaisma gave this tab (the page's link, a room list, a friend's room, a join the page asked for), each with the way it came.
+  // Joining one is a strict join: it gets into that room or hears why not, and never opens a new, empty room under its code.
+  var givenRoomCodes = {};
+  function noteGivenRoomCode(roomCode, joinSource) {
+    if (typeof roomCode === "string" && ROOM_CODE.test(roomCode) && !givenRoomCodes[roomCode]) givenRoomCodes[roomCode] = joinSource;
+  }
+
+  // A game that joins a room of its own choosing while the page's link names one it never tried didn't use the link. The room it
+  // joins hears so, once (the hello's unusedLinkJoinSource), and counts it with the game's joins that didn't land.
+  var isLinkedRoomTried = false;
+  var isUnusedLinkSaid = false;
+
   /** The kind of page the game is on, as the game domain set it up. */
   function pageKind() {
     if (!config.rooms) return "off_zaisma";
@@ -629,6 +643,11 @@
     // For the room's count of how joining goes: how the player came, when the game asked, the hellos said for this join,
     // and, while the connection is gone, since when and what noticed.
     this._joinSource = setup.joinSource || "unknown";
+    this._unusedLinkJoinSource = setup.unusedLinkJoinSource || null;
+    // A join to a code Zaisma gave the player, until the room lets them in: it never opens a room. And whether Zaisma's page asked for it
+    // (its link, or a Join pressed on it), so the page says why when the room refuses.
+    this._isStrictJoin = setup.isStrictJoin === true;
+    this._isPageJoin = setup.isPageJoin === true;
     this._joinStartedAtMs = setup.joinStartedAtMs || Date.now();
     this._helloCount = setup.priorTryCount || 0;
     this._droppedAtMs = 0;
@@ -887,20 +906,65 @@
     // From a tester link, Zaisma rooms hear which one, so its players leave when it's turned off.
     // And how the player came, for joins the rooms' front door turns away before any room hears them.
     var isZaismaRoom = !this._serverUrl && !this._isOffZaisma;
-    var ws = isFastLane ? new FastLane(this._fastLaneUrl) : new WebSocket(this._url + (isZaismaRoom ? "?join_source=" + this._joinSource + "&page_kind=" + pageKind() + (config.tester ? "&tester=" + config.tester : "") : ""));
-    if (!isFastLane) ws.binaryType = "arraybuffer";
-    this._ws = ws;
+    var address = this._url + (isZaismaRoom ? "?join_source=" + this._joinSource + "&page_kind=" + pageKind() + (config.tester ? "&tester=" + config.tester : "") + (this._isStrictJoin ? "&strict_join=1" : "") : "");
     this._isWelcomed = false;
     watch();
-    // The fast lane didn't come up (no UDP on this network, a server without it): the WebSocket, from now on.
-    ws.onfail = function (reason) {
-      if (room._ws !== ws) return;
-      room._isFastLaneOff = true;
-      if (typeof console !== "undefined") console.warn("Zaisma: the fast lane (WebTransport) to " + room._fastLaneUrl + " didn't connect (" + reason + "), so this room uses the WebSocket.");
-      room._ws = null;
-      if (!room._done) room._connect();
-    };
-    ws.onopen = function () {
+    // This connect, so a try that opens after the room moved on (left, moved, connected again) knows it's stale.
+    var attempt = this._attempt = {};
+    var ws;
+    if (isFastLane) {
+      ws = new FastLane(this._fastLaneUrl);
+      this._ws = ws;
+      // The fast lane didn't come up (no UDP on this network, a server without it): the WebSocket, from now on.
+      ws.onfail = function (reason) {
+        if (room._ws !== ws) return;
+        room._isFastLaneOff = true;
+        if (typeof console !== "undefined") console.warn("Zaisma: the fast lane (WebTransport) to " + room._fastLaneUrl + " didn't connect (" + reason + "), so this room uses the WebSocket.");
+        room._ws = null;
+        if (!room._done) room._connect();
+      };
+      ws.onopen = opened;
+      ws.onmessage = heard;
+      ws.onclose = closed;
+    } else {
+      // Hedged: a try that hasn't opened in HEDGE_MS (a packet lost on a phone's network waits seconds to be sent again) gets a second
+      // beside it, and whichever opens first is the connection. The connect failed only once no try is left.
+      var tries = [];
+      var isChosen = false;
+      var hedgeTimer = null;
+      var letGo = function (socket) {
+        socket.onopen = socket.onmessage = socket.onclose = null;
+        try { socket.close(); } catch (error) { /* fine */ }
+      };
+      var tryOnce = function () {
+        var socket = new WebSocket(address);
+        socket.binaryType = "arraybuffer";
+        tries.push(socket);
+        socket.onopen = function () {
+          if (isChosen || room._done || room._attempt !== attempt) { letGo(socket); return; }
+          isChosen = true;
+          clearTimeout(hedgeTimer);
+          tries.forEach(function (other) { if (other !== socket) letGo(other); });
+          ws = socket;
+          room._ws = socket;
+          socket.onmessage = heard;
+          socket.onclose = closed;
+          opened();
+        };
+        socket.onclose = function (event) {
+          tries.splice(tries.indexOf(socket), 1);
+          if (isChosen || room._attempt !== attempt) return;
+          if (tries.length) { if (room._ws === socket) room._ws = tries[0]; return; }
+          clearTimeout(hedgeTimer);
+          closed(event);
+        };
+        return socket;
+      };
+      ws = tryOnce();
+      this._ws = ws;
+      hedgeTimer = setTimeout(function () { if (!isChosen && !room._done && room._attempt === attempt && tries.length === 1) tryOnce(); }, HEDGE_MS);
+    }
+    function opened() {
       room.transport = isFastLane ? "webtransport" : "websocket";
       room._pingAtMs = room._pongAtMs = room._heardAtMs = Date.now();
       room._probeIntervalSec = null;
@@ -922,16 +986,19 @@
       // The version this tab runs, so a Zaisma room on another one has the game reload at it first.
       if (config.version && !room._serverUrl) hello.versionId = config.version;
       if (room.isSpectator) hello.isSpectator = true;
+      // A code Zaisma gave the player: the room lets them in or says why, and never opens anew for them (a game's own server reads it here).
+      if (room._isStrictJoin) hello.isStrictJoin = true;
       // What only this side knows of the join: how long it took from the game's call (or, coming back, how long the player was out), and which try this is.
       room._helloCount++;
       if (isZaismaRoom) {
         var nowMs = Date.now();
         var droppedAtMs = room._droppedAtMs;
+        if (room._unusedLinkJoinSource && !isUnusedLinkSaid) hello.unusedLinkJoinSource = room._unusedLinkJoinSource;
         hello.joinReport = { joinSource: room._joinSource, pageKind: pageKind(), joinDurationMs: Math.max(0, nowMs - (droppedAtMs || room._joinStartedAtMs)), tryCount: room._helloCount, dropDurationMs: droppedAtMs ? Math.max(0, nowMs - droppedAtMs) : null, dropCause: room._dropCause };
       }
       room._say(hello);
-    };
-    ws.onmessage = function (event) {
+    }
+    function heard(event) {
       room._heardAtMs = Date.now();
       if (event.data === "pong") { room._pongAtMs = Date.now(); return; }
       if (typeof event.data !== "string") { room._bytes(event.data); return; }
@@ -944,6 +1011,9 @@
         var wasComing = room._coming;
         var wasRejoining = room._rejoining === true;
         room._isWelcomed = true;
+        if (room._unusedLinkJoinSource) { isUnusedLinkSaid = true; room._unusedLinkJoinSource = null; }
+        // In: coming back after a lost connection is no strict join (the room knows this player), and nothing for the page to speak of.
+        room._isStrictJoin = room._isPageJoin = false;
         room._rejoining = false;
         room._tries = 0;
         room._helloCount = 0;
@@ -1075,14 +1145,16 @@
       } else if (message.type === "error") {
         room._emit("error", { code: message.code, message: message.message, helpUrl: errorHelpUrl(message.code) });
         if (message.code === "rented_share_used") tellRentedShareUsed();
+        // A join Zaisma's page asked for (its link, a Join pressed on it): the page says why and what the player can do, whatever the game shows.
+        if (room._isPageJoin && REFUSED.indexOf(message.code) !== -1) tellJoinRefused(room, message.code);
         if (room._ready && REFUSED.indexOf(message.code) !== -1) {
           room._done = true;
           room._ready.reject(codedError(message.code, message.message));
           room._ready = null;
         }
       }
-    };
-    ws.onclose = function (event) {
+    }
+    function closed(event) {
       if (room._isReloadingForOtherVersion) return;
       // The match switched to a new version: its files changed, so the page reloads the game at it, back into this room.
       if (event.code === VERSION_UPDATE_CLOSE_CODE && room._isReloadingForVersion && config.site && window.parent !== window) {
@@ -1122,8 +1194,15 @@
       room._setConnectionStatus("reconnecting");
       var waitMs = Math.min(8000, 500 * Math.pow(2, room._tries++));
       setTimeout(function () { if (!room._done && !room._ws) room._connect(); }, waitMs);
-    };
+    }
   };
+
+  /** A join Zaisma's page asked for and the room refused, said to the page: its notice gives the reason and one thing to do (zaisma.com's game page). */
+  function tellJoinRefused(room, errorCode) {
+    if (!onZaismaPage() || room._isJoinRefusalSaid) return;
+    room._isJoinRefusalSaid = true;
+    window.parent.postMessage({ type: "zaisma:join-refused", code: room.roomCode, errorCode: errorCode, joinSource: room._joinSource, serverUrl: room._serverUrl || null, isSpectator: room.isSpectator === true, isQuickJoin: room._isQuickJoin === true }, config.site);
+  }
 
   /** The connection went, as this side saw it: since when and what noticed, until the room welcomes the player back. Before the first welcome it's a join still being tried, not a drop. */
   Room.prototype._noteDrop = function (dropCause) {
@@ -1641,7 +1720,7 @@
       join: function (joinOptions) {
         var refused = unknownOption(joinOptions, MOVE_JOIN_OPTIONS, "move.join");
         if (refused) return Promise.reject(refused);
-        return connect(message.roomCode, Object.assign({}, joinOptions || {}, { serverUrl: serverUrl, transport: transport }));
+        return connect(message.roomCode, Object.assign({}, joinOptions || {}, { serverUrl: serverUrl, transport: transport }, isAskedByPlayer === true ? { joinSource: "room_link", isStrictJoin: true, isPageJoin: true } : {}));
       },
     };
   };
@@ -1668,7 +1747,11 @@
     this._made = { isListed: false };
     this._joinData = null;
     this._tries = 0;
-    this._joinSource = "room_move";
+    // A move the game server made goes to a room it reserved; one the player asked for on Zaisma's page (a friend's Join, an invite, a typed
+    // code) is a join like any link's: into that room, or told why not.
+    this._joinSource = isAskedByPlayer === true ? "room_link" : "room_move";
+    this._isStrictJoin = this._isPageJoin = isAskedByPlayer === true;
+    this._isJoinRefusalSaid = false;
     this._joinStartedAtMs = Date.now();
     this._helloCount = 0;
     this._droppedAtMs = 0;
@@ -2534,8 +2617,15 @@
     var linked = linkedRoomFor(joinOptions.serverUrl);
     var asked = joinOptions.roomCode ? String(joinOptions.roomCode).toUpperCase() : null;
     // A code the game names itself is its own; the link's room came the way the link says; with neither, a new room.
-    var joinSource = asked && asked !== linked ? "own_code" : linked ? joinSourceFromPage() : "new_room";
-    return connect(asked || linked, Object.assign({}, joinOptions, { joinSource: joinSource }));
+    var isLinked = Boolean(linked && (!asked || asked === linked));
+    // A code from one of Zaisma's lists (Zaisma.rooms.list, Zaisma.friends.list) came that way, whoever draws the list.
+    var joinSource = isLinked ? joinSourceFromPage() : asked ? givenRoomCodes[asked] || "own_code" : "new_room";
+    var joining = Object.assign({}, joinOptions, { joinSource: joinSource, isStrictJoin: isLinked || Boolean(asked && givenRoomCodes[asked]), isPageJoin: isLinked });
+    if (isLinked) isLinkedRoomTried = true;
+    else if (linked && joinSource === "own_code" && !isLinkedRoomTried && !isUnusedLinkSaid) joining.unusedLinkJoinSource = joinSourceFromPage();
+    // A Watch link (?watch=1) is for watching: the join is a spectator's unless the game says which itself.
+    if (isLinked && joinOptions.isSpectator === undefined && watchFromPage()) joining.isSpectator = true;
+    return connect(asked || linked, joining);
   }
 
   function connect(roomCode, joinOptions, isRetry) {
@@ -2580,6 +2670,10 @@
         serverUrl: serverUrl,
         isSpectator: joinOptions.isSpectator === true,
         joinSource: joinOptions.joinSource,
+        unusedLinkJoinSource: joinOptions.unusedLinkJoinSource,
+        // Only a code that was there before this call: a room this join opens itself is never strict.
+        isStrictJoin: joinOptions.isStrictJoin === true && Boolean(roomCode),
+        isPageJoin: joinOptions.isPageJoin === true && Boolean(roomCode),
         joinStartedAtMs: joinStartedAtMs,
         priorTryCount: joinOptions.priorTryCount,
       });
@@ -2634,6 +2728,7 @@
     return {
       rooms: (Array.isArray(answer.rooms) ? answer.rooms : []).map(function (room) {
         var location = room.location;
+        noteGivenRoomCode(room.roomCode, "room_list");
         return {
           roomCode: room.roomCode,
           playerCount: countOf(room.playerCount),
@@ -2665,7 +2760,7 @@
   }
 
   // A room that can't take this player, so another may: hosting_paused is an empty room that can't open again while its game's hosting is paused.
-  var TRY_ANOTHER = ["room_full", "room_closed", "ended", "hosting_paused"];
+  var TRY_ANOTHER = ["room_full", "room_closed", "ended", "hosting_paused", "room_not_running"];
 
   /** The linked room if it has space, else a listed room with space (nearby and busy first), else a new room. */
   function quickJoin(quickJoinOptions) {
@@ -2689,7 +2784,7 @@
         function next() {
           var room = tries.shift();
           if (room) {
-            return connect(room.roomCode, Object.assign({}, joinOptions, { avoidBlockedPlayers: true })).catch(function (error) {
+            return connect(room.roomCode, Object.assign({}, joinOptions, { avoidBlockedPlayers: true, isStrictJoin: true })).catch(function (error) {
               if (error.code === "blocked_player_here") later.push(room);
               else if (TRY_ANOTHER.indexOf(error.code) === -1) throw error;
               return next();
@@ -2697,13 +2792,15 @@
           }
           room = later.shift();
           if (!room) return fresh();
-          return connect(room.roomCode, joinOptions).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return next(); throw error; });
+          return connect(room.roomCode, Object.assign({}, joinOptions, { isStrictJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return next(); throw error; });
         }
         return next();
       }, fresh);
     }
     if (!linked) return busiest();
-    return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage() })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
+    // The linked room first. When it can't take the player, the page says why (isPageJoin) while quick join finds them another room.
+    isLinkedRoomTried = true;
+    return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage(), isStrictJoin: true, isPageJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
   }
 
   /*
@@ -2741,6 +2838,7 @@
       answer: friendsCall("/v1/friends", {}, false).then(function (found) {
         return {
           friends: found.friends.map(function (friend) {
+            noteGivenRoomCode(friend.room_code, "friend_status");
             return { id: friend.player_id, name: friend.username, username: friend.username, roomCode: friend.room_code, serverUrl: friend.server_url, joinRefusal: friend.join_refusal };
           }),
         };

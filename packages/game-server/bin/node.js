@@ -792,6 +792,8 @@ export function startServer(options) {
       let made = {};
       // Come to watch, not to play (joinRoom({ isSpectator: true })).
       let isSpectator = false;
+      // A join to a code Zaisma gave the player (a link, a friend's Join, an invite, a list): it never opens a room.
+      let isStrictJoin = false;
       try {
         const hello = JSON.parse(text ?? "");
         // A Zaisma pass, or from a game played off Zaisma, its playerToken (null for a guest).
@@ -800,7 +802,8 @@ export function startServer(options) {
         if (isOutside) playerToken = hello.playerToken;
         else pass = hello.pass;
         isSpectator = hello.isSpectator === true;
-        joinReport = readJoinReport(hello.joinReport);
+        isStrictJoin = hello.isStrictJoin === true;
+        joinReport = readJoinReport(hello.joinReport, hello.unusedLinkJoinSource);
         if (hello.room && typeof hello.room === "object") made = { ...(hello.room.isListed === true ? { isListed: true } : {}), ...(hello.room.friendJoinsEnabled === false ? { friendJoinsEnabled: false } : {}), ...tidyRoomInfo(hello.room) };
         made.clientIdle = clientIdle(hello);
         const checked = checkRoomData(hello.joinData, ROOM_LIMITS.maximumJoinDataSizeBytes);
@@ -817,6 +820,8 @@ export function startServer(options) {
       if (benchIdleOffPlayerIds.has(player.id) && made.clientIdle && made.clientIdle.idleCheckEnabled === undefined) made.clientIdle.idleCheckEnabled = false;
       // A spectator watches a match: one with nobody in it isn't running, and a spectator never starts one.
       if (isSpectator && !(rooms.get(code)?.core.players.size > 0)) return refuse("room_not_running");
+      // As in Zaisma's rooms: a strict join to a room that isn't running, with no saved match to wake, says so and opens nothing.
+      if (isStrictJoin && !rooms.has(code) && !roomStates?.read(code)) return refuse("room_not_running");
       const room = roomFor(code);
       // The room's rules and the game's canJoin, before anyone hears about this player.
       const admitted = await room.core.admit(player, made.joinData, { isSpectator });

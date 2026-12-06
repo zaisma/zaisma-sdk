@@ -46709,7 +46709,7 @@ component({
 /* A light box: what it shows on one glass pane in the middle of the screen, dimmed deep behind it (a QR code keeps its white), its head saying what
    it is with Close at its corner. It fades in as a layer over the page, its size kept: nothing grows. It's a sheet to the stack (LAYERS_SCRIPT), so
    it's the top layer and closes like one. */
-.sheet.light-box:not(.in-place) { inset: 0; inset-inline-end: var(--sheet-room-end, 0px); width: calc(100% - var(--sheet-room-end, 0px)); max-width: none; max-height: none; margin: 0; background: transparent; box-shadow: none; }
+.sheet.light-box:not(.in-place) { inset: 0; width: 100%; max-width: none; max-height: none; margin: 0; background: transparent; box-shadow: none; }
 .sheet.light-box:not(.in-place, [data-media-viewer]) { cursor: zoom-out; }
 .sheet.light-box:is(:not([open]), .is-leaving, .is-arriving) { transform: none; }
 @starting-style { .sheet.light-box[open] { transform: none; } }
@@ -46910,7 +46910,7 @@ var SHEET_STYLES = `
    little as it opens and drops away as it closes, the dimming fading with it; nothing in it waits for that. Centered on a wide screen; on
    a phone it rises from the foot of the screen, a gap from its edges. Like a pane that fits, it's as wide as what's in it, its words running
    to a reading width at most, and never wider than a sheet (--size-sheet) or the screen less its margins: past its height, its body scrolls. */
-.sheet { width: fit-content; max-width: min(var(--size-sheet), calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); margin: auto; padding: 0; border: 0; overflow: visible; color: var(--ink);
+.sheet { width: fit-content; max-width: min(var(--size-sheet), calc(100% - 2 * var(--pad-pane))); margin: auto; padding: 0; border: 0; overflow: visible; color: var(--ink);
   --glass-tint: var(--glass-dropdown);
   transition: var(--glass-transition), transform var(--motion-arrive) var(--ease-glide), overlay var(--motion-arrive) allow-discrete, display var(--motion-arrive) allow-discrete; }
 /* It fades what's on it, never itself, as a floating pane does: its glass arrives whole, blurred from the first frame, as it rises and grows
@@ -46921,14 +46921,10 @@ var SHEET_STYLES = `
 .sheet:is(:not([open]), .is-leaving)::before, .sheet:is(:not([open]), .is-leaving, .is-arriving) > :not([popover], .floating-cast) { opacity: 0; }
 @starting-style { .sheet[open] > :not([popover], .floating-cast) { opacity: 0; } }
 /* A picture's sheet: as wide as the screen allows, up to its own size, so a screenshot or a screen shows large. */
-.sheet.is-picture { max-width: min(var(--size-sheet-picture), calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); }
-/* Over the page, fixed to the window whether it's opening, open or closing (it stops being :modal the moment it starts to close), centered in
-   the room it has: with the guide docked open at the window's end, the room beside it (--sheet-room-end, the guide's width). Its widths
-   count the window less that room. */
-.sheet:not(.in-place) { position: fixed; inset: 0; inset-inline-end: var(--sheet-room-end, 0px); z-index: 40; }
-@media ${SCREEN_QUERIES.notPhoneUpright} {
-  html:has(.sheet.placement-docked:not(.in-place)[open]:not(.is-leaving)) .sheet:not(.in-place, .placement-docked, .placement-start) { --sheet-room-end: calc(var(--guide-width) - 12px); }
-}
+.sheet.is-picture { max-width: min(var(--size-sheet-picture), calc(100% - 2 * var(--pad-pane))); }
+/* Over the page, fixed to the window whether it's opening, open or closing (it stops being :modal the moment it starts to close). Its veil
+   dims the whole window, the guide docked open included, so it's centered on the whole window, over the guide too (Julius, Dec 6, 2026). */
+.sheet:not(.in-place) { position: fixed; inset: 0; z-index: 40; }
 /* The sheet itself takes the focus when a press opened it (LAYERS_SCRIPT): no ring, a ring is for the keyboard. */
 .sheet:focus-visible { outline: none; }
 .sheet:is(:not([open]), .is-leaving, .is-arriving) { transform: translateY(16px) scale(0.98); pointer-events: none; transition-timing-function: ease, ease, var(--ease-leave); }
@@ -47198,7 +47194,7 @@ component({
   summary: "Where a player buys, the same over a running game, on a game's page and in Zaisma's window: centered with room over the dimmed screen, as a console's store is. Zaisma's mark and where it's bought in its head; the picture large in a well; beside it the item, its price, what you already have of it and what it is; at the foot of that side Apple Pay or Google Pay when offered, the saved card with Change, and Buy carrying the price. Who sells it and the refund terms run under both. Only the item's words and what the moment adds scroll, so the ways to pay and Buy are in reach on every screen. A phone upright gets the screen's height when it needs it, the picture on top giving up its room first; a phone on its side gets the whole screen, the picture on its start side and Buy at the foot of the other. Pressing Buy is the confirmation: only when Zaisma needs to know it's them does Confirm it's you ask first. Bought stays until it's closed, its green check set down on the spring. It rises into place on the spring as what's behind it dims.",
   styles: `
 /* Centered, roomy: its own width, wider than a task sheet's, whatever its words. */
-.sheet.store-panel { width: min(var(--size-store-panel), calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); max-width: none; }
+.sheet.store-panel { width: min(var(--size-store-panel), calc(100% - 2 * var(--pad-pane))); max-width: none; }
 .sheet.store-panel.in-place { width: min(var(--size-store-panel), 100%); }
 /* It rises a little further than a task sheet, on the spring, so it settles like a piece of glass set down; what's behind dims with it. */
 .sheet.store-panel:not(.in-place) { transition: var(--glass-transition), transform var(--motion-arrive) var(--spring), overlay var(--motion-arrive) allow-discrete, display var(--motion-arrive) allow-discrete; }
@@ -47886,7 +47882,7 @@ component({
 .event-spot-note { margin: 0; font: var(--type-note); color: var(--ink-2); }
 /* The same art in the one-time sheet that announces it (event-sheet.ts): whole, at its shape, its name big under it. */
 /* An announcement, not a form: wide, its art beside its words where there's room, all of it in view without scrolling. */
-.sheet.is-picture:has(.event-sheet-body) { width: min(1040px, calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); max-width: min(1040px, calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); }
+.sheet.is-picture:has(.event-sheet-body) { width: min(1040px, calc(100% - 2 * var(--pad-pane))); max-width: min(1040px, calc(100% - 2 * var(--pad-pane))); }
 .event-sheet-body .lead-and-side-side { align-self: center; }
 .event-sheet-well { aspect-ratio: 3 / 2; width: 100%; }
 @media (max-width: 760px) { .event-sheet-well { aspect-ratio: 2 / 1; } }
@@ -51677,6 +51673,7 @@ var HINT_WORDS = {
   touch: html`Tap for Zaisma`
 };
 var zaismaHint = (key) => html`<span class="zaisma-hint" data-hint-key="${key}" aria-hidden="true">${HINT_WORDS[key]}</span>`;
+var CORNER_POINTER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="24" viewBox="0 0 17 18.55" aria-hidden="true"><path d="M1.5 1.5 L1.5 16.5 L6 12.8 L13.5 12.3 Z" fill="#fff" stroke="#1c1c1c" stroke-opacity="0.65" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 function zaismaButton(options = {}) {
   const open = html`<button class="zaisma-press" type="button"${options.isShown ? "" : raw(' id="zaisma-open"')} aria-label="${action("zaisma").label}" aria-controls="${GUIDE_ID}"></button><span class="zaisma-shard glass docked pinned" data-glass data-glass-corners="0 0 0 0" data-glass-lean="${String(MARK_LEAN_NUMBER)}" data-edge-light="left">${EDGE}${EDGE_LIGHT}<span class="zaisma-trace"></span><span class="logo mark">${MARK}</span><i class="zaisma-mark"></i></span>`;
   const hint = html`<span class="zaisma-hint-slot${options.isHinting ? " is-hinting" : ""}" aria-hidden="true">${GUIDE_KEYS.map(zaismaHint)}${zaismaHint("touch")}</span>`;
@@ -51826,6 +51823,9 @@ html.is-leaving body > main > :not(.zaisma-button, .playing-card, .playing-check
 .zaisma-press { position: absolute; inset: 0; display: block; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
   clip-path: polygon(calc(var(--shard-height) * ${MARK_LEAN_NUMBER}) 0, 100% 0, 100% 100%, 0 100%); }
 .zaisma-press:focus-visible { outline: none; }
+/* The game's pointer, drawn over the Z while it's there (game-guide.ts), its point at the pointer's own: over the shard and its light, never pressed. */
+.zaisma-corner-pointer { position: absolute; left: -2px; top: -2px; z-index: 10; width: 22px; height: 24px; pointer-events: none; }
+.zaisma-corner-pointer[hidden] { display: none; }
 /* The hint: the keys slide out of the Z along the screen's top as play starts (is-hinting, the game page's script), and fold back into it. A keyboard's
    on a computer, "Tap for Zaisma" on a touch screen; no box of its own, only the thick glass's words over the game. */
 .zaisma-hint-slot { position: absolute; top: calc(var(--shard-overhang) + env(safe-area-inset-top, 0px) + 14px); right: calc(var(--shard-width) + 4px); display: flex; pointer-events: none;
@@ -52165,7 +52165,7 @@ component({
 /* Opened before its answer came (a slow one), it keeps a Wallet's room, so it doesn't grow under the player as it fills. */
 [data-wallet-fill][aria-busy="true"]:empty { min-height: 26rem; }
 /* A step over the Wallet (a card, a receipt, adding a card, the limit, a refund) is a form's width, not the Wallet's. */
-.sheet.store-panel.wallet-pane:has([data-sheet-step="wallet"][hidden]) { width: min(var(--size-sheet), calc(100% - var(--sheet-room-end, 0px) - 2 * var(--pad-pane))); }
+.sheet.store-panel.wallet-pane:has([data-sheet-step="wallet"][hidden]) { width: min(var(--size-sheet), calc(100% - 2 * var(--pad-pane))); }
 `,
   summary: "Its own pane for paying in games, centered with room as the buy screen is: your payment methods first, each card an equal tile (its mark, last digits and expiry, the default marked) in one row that scrolls sideways, opening its menu (Make default, Remove), with Add a card at the row's end; the monthly limit as one line; then everything bought in every game, each opening its receipt with Ask for a refund. Adding a card and a refund request are its steps, with Back; the limit is a small sheet over it.",
   render: walletPage,
@@ -88056,39 +88056,43 @@ function jamEntryJson(entry) {
 
 // apps/site/src/play-check.ts
 var PLAY_CHECK_RETRY_COUNT = 2;
+var PLAY_CHECK_SHEET_ID = `play-${BOT_CHECK_SHEET_ID}`;
 var PLAY_CHECK_PART = `// Cloudflare's invisible check starts as the page opens, so its answer is ready by the time the player
 // taps Play. Each answer works once and lasts 5 minutes; Cloudflare renews it while the page stays open.
 let answer = null, answeredAt = 0, widget = null, broken = !SITE_KEY, failureCount = 0, isAsking = Boolean(SITE_KEY), isInteractive = false;
 // Whoever waits for an answer (Play, a room's key) waits 20 seconds, inside the 30 the game's SDK waits for its key.
 const WAIT_DURATION_MS = 20000;
+// Play waits this long for a check still running, so a press it wants is asked for before the game, not over it.
+const RUNNING_WAIT_DURATION_MS = 3000;
+// Once the game shows, Cloudflare is never asked to show its box: a check that wants one is started again once, this long after.
+const QUIET_RETRY_DELAY_MS = 3000;
 const waiting = [];
-// Cloudflare's box shows over the game only while Cloudflare wants it pressed and something waits for the answer. Cloudflare leaves it up
-// after the tick, and asks again by itself as an answer runs out, with nobody waiting, so the page hides it itself (components/playing.ts).
-const place = document.getElementById("play-check");
-const showBox = () => {
-  if (!place) return;
-  const wasAsking = place.classList.contains("is-asking"), isBoxUp = isInteractive && waiting.length > 0;
-  place.classList.toggle("is-asking", isBoxUp);
-  if (!wasAsking || isBoxUp) return;
-  // Ticked, the box goes, and the keyboard with it (game-view.ts).
-  if (place.contains(document.activeElement)) document.activeElement.blur();
-  if (window.zaismaGameView) zaismaGameView.giveKeyboard(true);
+let isGameShown = false, quietRetryCount = 0, beforeGameWaiter = null, beforeGameWait = null;
+const sheet = document.getElementById("${PLAY_CHECK_SHEET_ID}"), place = sheet && sheet.querySelector(".bot-check-place");
+const settle = () => { waiting.splice(0).forEach((waiter) => waiter.finish()); if (beforeGameWaiter) beforeGameWaiter(); };
+// Cloudflare wants its box pressed. Before the game, with Play waiting, the sheet asks; once the game shows, the check starts again once,
+// unseen (Managed mode often passes the second time), and otherwise whoever waits goes on without an answer.
+const interactive = (isNow) => {
+  isInteractive = isNow;
+  if (!isNow) return;
+  if (!isGameShown) { if (beforeGameWaiter && sheet && !sheet.open) sheet.showModal(); return; }
+  if (quietRetryCount < 1 && widget !== null) { quietRetryCount += 1; setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, QUIET_RETRY_DELAY_MS); return; }
+  isAsking = false;
+  settle();
 };
-const interactive = (isNow) => { isInteractive = isNow; showBox(); };
-const settle = () => { waiting.splice(0).forEach((waiter) => waiter.finish()); showBox(); };
-const answered = (t) => { isInteractive = false; answer = t || null; answeredAt = Date.now(); failureCount = 0; isAsking = false; settle(); };
+const answered = (t) => { isInteractive = false; answer = t || null; answeredAt = Date.now(); failureCount = 0; quietRetryCount = 0; isAsking = false; if (sheet && sheet.open) sheet.close(); settle(); };
 // A failed check (Cloudflare's 600010 and the like) is often a passing hiccup: Cloudflare says to try again, so the page does,
 // twice, a second apart, before it tells whoever waits that there's no answer. Handled here, so Cloudflare logs no error.
 const failed = () => {
-  interactive(false);
+  isInteractive = false;
   if (widget !== null && ++failureCount <= ${PLAY_CHECK_RETRY_COUNT}) setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, 1000);
   else { failureCount = 0; isAsking = false; settle(); }
   return true;
 };
-if (SITE_KEY) {
+if (SITE_KEY && place) {
   const go = () => {
     try {
-      widget = turnstile.render(place, { sitekey: SITE_KEY, action: "play", appearance: "interaction-only", "refresh-expired": "auto", retry: "never", callback: answered, "expired-callback": () => { answer = null; isAsking = true; }, "error-callback": failed, "timeout-callback": () => { isInteractive = false; isAsking = false; settle(); }, "before-interactive-callback": () => interactive(true), "after-interactive-callback": () => interactive(false) });
+      widget = turnstile.render(place, { sitekey: SITE_KEY, action: "play", appearance: "interaction-only", size: window.innerWidth < 400 ? "compact" : "normal", "refresh-expired": "auto", retry: "never", callback: answered, "expired-callback": () => { answer = null; isAsking = true; }, "error-callback": failed, "timeout-callback": () => { isInteractive = false; isAsking = false; settle(); }, "before-interactive-callback": () => interactive(true), "after-interactive-callback": () => { isInteractive = false; } });
     } catch { broken = true; settle(); }
   };
   if (window.turnstile) go();
@@ -88100,18 +88104,34 @@ if (SITE_KEY) {
     s.onerror = () => { broken = true; settle(); };
     document.head.appendChild(s);
   }
-}
+} else broken = true;
+// Closed without the tick (Close, Esc): Play goes on, and that play isn't counted.
+if (sheet) sheet.addEventListener("close", () => { if (beforeGameWaiter) beforeGameWaiter(); });
+// Play's wait before the game shows: at once with an answer in hand or none coming; while the check still runs, a few seconds for it;
+// and while Cloudflare wants its box pressed, until the sheet's box is ticked or closed. From then on the game shows, and the box never does.
+const beforeGame = () => {
+  const isReady = () => broken || (answer && Date.now() - answeredAt < 240000) || (!isAsking && !isInteractive);
+  if (beforeGameWait) return beforeGameWait;
+  if (isGameShown || isReady()) { isGameShown = true; return null; }
+  return (beforeGameWait = new Promise((done) => {
+    let timer = null;
+    const finish = () => { clearTimeout(timer); beforeGameWaiter = null; beforeGameWait = null; isGameShown = true; if (sheet && sheet.open) sheet.close(); done(); };
+    beforeGameWaiter = () => { if (isReady() || !sheet || !sheet.open) finish(); };
+    timer = setTimeout(() => { if (!isInteractive) return finish(); timer = setTimeout(finish, WAIT_DURATION_MS); }, RUNNING_WAIT_DURATION_MS);
+    if (isInteractive && sheet) sheet.showModal();
+  }));
+};
+window.zaismaPlayCheckFirst = beforeGame;
 // The check's answer for this play, or null if it can't give one (the play still runs, it just isn't counted).
 const check = () => new Promise((done) => {
   const take = () => { const t = answer; answer = null; done(t); };
   if (answer && Date.now() - answeredAt < 240000) return take();
   if (broken) return done(null);
   // An answer about to run out, or none on its way (each answer works once, so a second key needs a new one): ask Cloudflare again.
-  if ((answer || !isAsking) && widget !== null) { answer = null; isAsking = true; try { turnstile.reset(widget); } catch {} }
+  if ((answer || !isAsking) && widget !== null) { answer = null; isAsking = true; quietRetryCount = 0; try { turnstile.reset(widget); } catch {} }
   const waiter = { finish: () => { clearTimeout(timer); answer ? take() : done(null); } };
-  const timer = setTimeout(() => { const index = waiting.indexOf(waiter); if (index >= 0) waiting.splice(index, 1); showBox(); done(null); }, WAIT_DURATION_MS);
+  const timer = setTimeout(() => { const index = waiting.indexOf(waiter); if (index >= 0) waiting.splice(index, 1); done(null); }, WAIT_DURATION_MS);
   waiting.push(waiter);
-  showBox();
 });
 `;
 
@@ -93578,6 +93598,21 @@ var GAME_GUIDE_SCRIPT = pageScript(
   $("leave-confirm").addEventListener("click", () => leaveNow(leaveSheet.getAttribute("data-leave-to") || location.pathname));
   // Keep playing goes back to the game; closing the sheet any other way only closes the sheet.
   $("leave-stay").addEventListener("click", () => { if (guide.open) guide.close(); });
+  // The game's own pointer over the Z: Zaisma draws it again over its button, the same soft arrow, so it never slides under the Z.
+  let cornerPointer = null;
+  const drawCornerPointer = (xPx, yPx) => {
+    const f = frame(), isShown = typeof xPx === "number" && typeof yPx === "number" && Boolean(f);
+    if (!isShown) { if (cornerPointer) cornerPointer.hidden = true; return; }
+    if (!cornerPointer) {
+      cornerPointer = document.createElement("div");
+      cornerPointer.className = "zaisma-corner-pointer";
+      cornerPointer.innerHTML = ${JSON.stringify(CORNER_POINTER_SVG)};
+      corner.appendChild(cornerPointer);
+    }
+    const frameBox = f.getBoundingClientRect(), cornerBox = corner.getBoundingClientRect();
+    cornerPointer.style.transform = "translate(" + (frameBox.left + xPx - cornerBox.left) + "px," + (frameBox.top + yPx - cornerBox.top) + "px)";
+    cornerPointer.hidden = false;
+  };
   // A game's two calls (Zaisma.page.openPlayerCard, Zaisma.page.leave): only its own frame, only while it plays.
   addEventListener("message", (event) => {
     const f = frame(), d = event.data;
@@ -93595,6 +93630,7 @@ var GAME_GUIDE_SCRIPT = pageScript(
       clearTimeout(arrival);
       if (d.isOver) corner.classList.add("is-shown", "has-arrived");
       else { corner.classList.remove("is-shown"); arrival = setTimeout(() => corner.classList.remove("has-arrived"), 800); }
+      drawCornerPointer(d.isOver ? d.xPx : null, d.yPx);
     } else if (d.type === "zaisma:corner-press" && (!navigator.userActivation || navigator.userActivation.isActive)) openGuide();
     if (d.type === "zaisma:open-player-card" && typeof d.playerId === "string" && d.playerId.length <= 60) {
       // Only right after the player's own press in the game, as Invite is: a game never opens the guide by itself.
@@ -95109,7 +95145,7 @@ ${zaismaButton()}
   sandbox="allow-scripts allow-same-origin allow-pointer-lock"
   allow="fullscreen; gamepad; autoplay; web-share; clipboard-write; cross-origin-isolated; compute-pressure${isMicrophoneAllowed ? "; microphone" : ""}" allowfullscreen referrerpolicy="no-referrer"></iframe></template>
 ${partsAnswer === "inline" ? closedParts : followingParts(partsUrl)}
-${hasPlayCheck ? playingCheck("play-check") : ""}
+${hasPlayCheck ? linkOut ? playingCheck("play-check") : botCheckSheet({ id: PLAY_CHECK_SHEET_ID }) : ""}
 ${pageData("game-page-data", {
       rented_share_text: RENTED_SHARE_VPN_TEXT,
       invite_waiting_text: WAITING_WORDS,
@@ -95323,6 +95359,9 @@ function play() {
   // A game whose online play runs on its developer's own servers asks first, once a session (ownServerSheet).
   if (gamePage.has_own_servers && !ownServersSeen()) { document.getElementById("own-server-ask").showModal(); document.getElementById("own-server-play").focus(); return; }
   if (isMicrophoneAskNeeded()) { document.getElementById("microphone-ask").showModal(); document.getElementById("microphone-allow").focus(); return; }
+  // Cloudflare's check, never over a game: a press it wants is asked for here, in the One more step sheet, before the game shows (play-check.ts).
+  const checkFirst = typeof window.zaismaPlayCheckFirst === "function" ? zaismaPlayCheckFirst() : null;
+  if (checkFirst) { if (window.zaismaWait) zaismaWait(startPlay, checkFirst); checkFirst.then(play); return; }
   // A tester link's game stays off Continue playing and out of the play stats; its play is checked only for multiplayer.
   if (!gamePage.tester_token && !gamePage.is_preview) remember();
   if ((!gamePage.is_preview || gamePage.is_own_preview) && (!gamePage.tester_token || gamePage.is_multiplayer)) countPlay();

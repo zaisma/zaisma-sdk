@@ -360,15 +360,66 @@ async function reachedFiles(entryPath, readFileAt) {
   return files;
 }
 
+/** The module names a text imports from a library besides the library itself: "three/webgpu", "three/addons/lights/SunLight.js". */
+function subEntryNamesIn(text, libraryName) {
+  const names = new Set();
+  for (const match of text.matchAll(/(?:from|import)\s*\(?\s*["']([^"'.][^"']*)["']/g)) if (match[1].startsWith(`${libraryName}/`)) names.add(match[1]);
+  return names;
+}
+
+/** The sub-entries of each library a piece's own files import, by the library's name: { three: Set of module names }. */
+function subEntryNamesOf(unit) {
+  const wanted = {};
+  if (unit.kind === "library" || !unit.files) return wanted;
+  for (const need of unit.needs.filter((entry) => entry.kind === "library")) {
+    const names = new Set();
+    for (const filePath of unit.statement.file_paths) if (/\.m?js$/.test(filePath) && unit.files[filePath]) for (const name of subEntryNamesIn(unit.files[filePath].toString("utf8"), need.name)) names.add(name);
+    if (names.size) wanted[need.name] = names;
+  }
+  return wanted;
+}
+
+/** The file a package's exports give a sub-entry ("./webgpu", "./addons/lights/SunLight.js"), or null. Without exports, the path itself. */
+function subEntryPathOf(packageJson, subPath) {
+  const fileOf = (target) => [typeof target === "string" ? target : (target?.browser ?? target?.import?.default ?? target?.import ?? target?.default)].find((path) => typeof path === "string") ?? null;
+  const exported = packageJson.exports;
+  if (!isPlainObject(exported) || !Object.keys(exported).some((key) => key.startsWith("."))) return subPath.replace(/^\.\//, "");
+  if (Object.hasOwn(exported, subPath)) return fileOf(exported[subPath])?.replace(/^\.\//, "") ?? null;
+  // A pattern, "./addons/*": the longest that fits wins, and its star is what the name has in its place.
+  let best = null;
+  for (const [key, target] of Object.entries(exported)) {
+    const starIndex = key.indexOf("*");
+    if (starIndex === -1 || !subPath.startsWith(key.slice(0, starIndex)) || !subPath.endsWith(key.slice(starIndex + 1)) || subPath.length < key.length - 1) continue;
+    if (best === null || key.length > best.key.length) best = { key, target, held: subPath.slice(starIndex, subPath.length - (key.length - starIndex - 1)) };
+  }
+  return best ? (fileOf(best.target)?.replace("*", best.held).replace(/^\.\//, "") ?? null) : null;
+}
+
 /**
  * A library that isn't a piece (three.js), from its package's files: the file a browser imports and the files
- * that one reaches, with its licence file. Answers a unit of kind "library".
+ * that one reaches, with its licence file, and each sub-entry the game's pieces import from it ("three/webgpu")
+ * with the files those reach, the library's own sub-entries they import in turn included. Answers a unit of kind
+ * "library".
  */
-async function libraryFrom(readFileAt, name, sourceKind) {
+async function libraryFrom(readFileAt, name, sourceKind, subEntryNames = []) {
   const packageJson = await Promise.resolve(readFileAt("package.json")).then((bytes) => JSON.parse(bytes.toString("utf8"))).catch(() => ({}));
   const entryPath = parseVersion(packageJson.version) ? browserEntryOf(packageJson) : null;
   const files = entryPath ? await reachedFiles(entryPath, readFileAt) : {};
   if (!entryPath || !files[entryPath]) refuse("piece_need_unmet", { message: `${name} ${packageJson.version} has no file a browser can import.`, field: name, fix: `Add ${name} to the game yourself, with a bundler or an import map, then run this again.` });
+  const subEntries = new Map();
+  const waiting = [...subEntryNames];
+  while (waiting.length) {
+    const importName = waiting.pop();
+    if (subEntries.has(importName)) continue;
+    const filePath = subEntryPathOf(packageJson, `.${importName.slice(name.length)}`);
+    const reached = filePath && isSafePath(filePath) ? await reachedFiles(filePath, readFileAt) : {};
+    if (!filePath || !reached[filePath]) refuse("piece_need_unmet", { message: `${name} ${packageJson.version} has no ${importName}, which a piece imports.`, field: name, fix: `Nothing was changed. Use a version of ${name} that has ${importName}, or tell the piece's maker.` });
+    subEntries.set(importName, filePath);
+    for (const [path, bytes] of Object.entries(reached)) {
+      if (!files[path] && /\.m?js$/.test(path)) for (const inner of subEntryNamesIn(bytes.toString("utf8"), name)) waiting.push(inner);
+      files[path] = bytes;
+    }
+  }
   // A game holds no file without an extension, so a licence travels as LICENSE.txt. Only the first found: a disk
   // that ignores case (a Mac's) answers "license" with LICENSE too, and a second copy would differ from npm's.
   for (const path of ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "license", "license.md", "license.txt"]) {
@@ -378,16 +429,24 @@ async function libraryFrom(readFileAt, name, sourceKind) {
     break;
   }
   const license = typeof packageJson.license === "string" && packageJson.license.length <= 100 ? packageJson.license : null;
-  const library = { name, library_version: packageJson.version, summary: String(packageJson.description ?? "").slice(0, PIECE_LIMITS.maximumSummaryCharacterCount), license, entry_path: entryPath, file_paths: Object.keys(files).sort() };
+  const library = {
+    name,
+    library_version: packageJson.version,
+    summary: String(packageJson.description ?? "").slice(0, PIECE_LIMITS.maximumSummaryCharacterCount),
+    license,
+    entry_path: entryPath,
+    sub_entries: [...subEntries].sort(([first], [second]) => (first < second ? -1 : 1)).map(([importName, filePath]) => ({ import_name: importName, file_path: filePath })),
+    file_paths: Object.keys(files).sort(),
+  };
   return unitOf({ library, files, sourceKind, source: `${name}@${packageJson.version}` });
 }
 
 /** A library already installed beside a piece's folder (a node_modules above it), when every range accepts its version. */
-async function readInstalledLibrary(name, ranges, fromFolder) {
+async function readInstalledLibrary(name, ranges, fromFolder, subEntryNames = []) {
   for (let folder = fromFolder; ; folder = dirname(folder)) {
     const libraryFolder = join(folder, "node_modules", ...name.split("/"));
     const packageJson = await readFile(join(libraryFolder, "package.json"), "utf8").then(JSON.parse).catch(() => null);
-    if (packageJson && ranges.every((rangeText) => satisfies(packageJson.version, rangeText))) return libraryFrom((path) => readFile(join(libraryFolder, ...path.split("/"))).catch(() => null), name, "folder");
+    if (packageJson && ranges.every((rangeText) => satisfies(packageJson.version, rangeText))) return libraryFrom((path) => readFile(join(libraryFolder, ...path.split("/"))).catch(() => null), name, "folder", subEntryNames);
     if (dirname(folder) === folder) return null;
   }
 }
@@ -409,13 +468,13 @@ export async function readSource(source, { baseFolder = process.cwd(), sources =
 /** Looks a piece's needs up where the piece itself came from: beside its folder, else on Zaisma's marketplace and npm. */
 function needFinder(piece, sources) {
   const { npm } = sources;
-  return async (name, needKind, ranges) => {
+  return async (name, needKind, ranges, subEntryNames = []) => {
     const isFolder = piece.sourceKind === "folder";
     if (needKind === "library") {
-      const installed = isFolder ? await readInstalledLibrary(name, ranges, dirname(piece.source)) : null;
+      const installed = isFolder ? await readInstalledLibrary(name, ranges, dirname(piece.source), subEntryNames) : null;
       if (installed) return installed;
       const archive = await npm.archiveOf(name, ranges);
-      return archive ? libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm") : null;
+      return archive ? libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm", subEntryNames) : null;
     }
     if (isFolder) {
       // A piece's neighbours: its own folder's siblings, and theirs when it sits in a scope's folder.
@@ -469,6 +528,10 @@ export async function readRecord(gameFolder) {
   for (const entry of record.libraries) {
     const isRight = isPlainObject(entry) && LIBRARY_FIELDS.every((field) => field in entry) && typeof entry.name === "string" && NAME_PATTERN.test(entry.name) && parseVersion(entry.library_version) && isSafePath(entry.entry_path) && Array.isArray(entry.file_paths) && entry.file_paths.every(isSafePath) && SOURCE_KINDS.includes(entry.source_kind) && /^[0-9a-f]{64}$/.test(entry.files_sha256);
     if (!isRight) bad();
+    // Sub-entries came later: a record written before them has none.
+    entry.sub_entries ??= [];
+    const areSubEntriesRight = Array.isArray(entry.sub_entries) && entry.sub_entries.every((subEntry) => isPlainObject(subEntry) && typeof subEntry.import_name === "string" && subEntry.import_name.startsWith(`${entry.name}/`) && entry.file_paths.includes(subEntry.file_path));
+    if (!areSubEntriesRight) bad();
   }
   const names = [...record.pieces.map((entry) => entry.statement.name), ...record.libraries.map((entry) => entry.name)];
   if (new Set(names).size !== names.length) bad();
@@ -582,7 +645,7 @@ function gameLibrariesReader(gameFolder) {
 
 /** What a game's page needs to import its pieces without a bundler: the import map entries for libraries brought into pieces/. */
 export function importMapOf(record) {
-  return { imports: Object.fromEntries(record.libraries.map((entry) => [entry.name, `./${PIECES_FOLDER}/${entry.name}/${entry.entry_path}`])) };
+  return { imports: Object.fromEntries(record.libraries.flatMap((entry) => [[entry.name, `./${PIECES_FOLDER}/${entry.name}/${entry.entry_path}`], ...entry.sub_entries.map((subEntry) => [subEntry.import_name, `./${PIECES_FOLDER}/${entry.name}/${subEntry.file_path}`])])) };
 }
 
 /** The standards a game's pieces are built on. */
@@ -630,6 +693,30 @@ export async function listPieces(gameFolder) {
   return { pieces, libraries, standards: standardsOf(record), import_map: importMapOf(record) };
 }
 
+/**
+ * A plan's units with every library holding the sub-entries the plan's pieces import from it ("three/webgpu"): a
+ * library the plan brings, or one the game's pieces brought before, is read again at its own version with all of
+ * them, and written whole. A library the game brings itself (its package.json) is left to the game's bundler.
+ */
+async function withSubEntries(gameFolder, added, had, find) {
+  const wanted = new Map();
+  for (const unit of added) for (const [libraryName, names] of Object.entries(subEntryNamesOf(unit))) wanted.set(libraryName, new Set([...(wanted.get(libraryName) ?? []), ...names]));
+  const units = [...added];
+  for (const [libraryName, names] of wanted) {
+    const comingIndex = units.findIndex((unit) => unit.kind === "library" && unit.name === libraryName);
+    const holder = comingIndex !== -1 ? units[comingIndex] : had[libraryName]?.kind === "library" ? had[libraryName] : null;
+    if (!holder) continue;
+    const heldNames = holder.library.sub_entries.map((subEntry) => subEntry.import_name);
+    if ([...names].every((name) => heldNames.includes(name))) continue;
+    if (comingIndex === -1 && (await isEdited(gameFolder, holder))) refuseEdited(libraryName, "update");
+    const whole = await find(libraryName, "library", [holder.version], [...new Set([...heldNames, ...names])]);
+    if (!whole || whole.version !== holder.version) refuse("piece_need_unmet", { message: `${named(holder)} is needed with ${[...names].join(", ")}, and it wasn't found again to bring them.`, field: libraryName, fix: `Nothing was changed. Check the connection to npm, or add ${libraryName} to the game's own package.json and bundle it.` });
+    if (comingIndex !== -1) units[comingIndex] = whole;
+    else units.unshift(whole);
+  }
+  return units;
+}
+
 /** Writes a plan's units into the game and its record, after checking a template writes over nothing. */
 async function carryOut(gameFolder, record, added, isDryRun) {
   for (const unit of added.filter((entry) => entry.kind === "template")) {
@@ -668,6 +755,8 @@ export async function addPiece(gameFolder, source, { isDryRun = false, marketpla
       return found;
     },
   });
+  plan.added = await withSubEntries(gameFolder, plan.added, hadOf(record), find);
+  plan.keptNames = plan.keptNames.filter((keptName) => !plan.added.some((unit) => unit.name === keptName));
   const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
   const shown = shownUnits(plan.added);
   return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds, standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record) };
@@ -737,7 +826,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   if (source !== null) next = await readSource(source, { sources });
   else if (current.kind === "library") {
     const archive = await npm.archiveOf(name, [versionRange]);
-    next = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm") : null;
+    next = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, name, "npm", current.library.sub_entries.map((subEntry) => subEntry.import_name)) : null;
   } else if (current.sourceKind === "npm" || current.sourceKind === "marketplace") next = await readSource(`${name}@${versionRange}`, { sources });
   else refuse("piece_source_needed", { message: `${name} was added from a ${current.sourceKind}, so there's nowhere to look for another version.`, field: "from", fix: `Say where the new version is: zaisma pieces update ${name} --from <folder or .tgz>. If it's published on Zaisma's marketplace or npm, --from ${name} moves it there at the version it has, and updates come from there after.` });
   if (!next) refuse("piece_not_found", { message: `npm has no ${name} at ${versionRange}.`, field: "version", fix: "Check the version." });
@@ -789,6 +878,8 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       return found;
     },
   });
+  plan.added = await withSubEntries(gameFolder, plan.added, others, find);
+  plan.keptNames = plan.keptNames.filter((keptName) => !plan.added.some((unit) => unit.name === keptName));
   const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
   const moves = await moveBroughtSources(gameFolder, record, next, had, sources);
   if (!isDryRun && moves.moved_sources.length) await writeRecord(gameFolder, record);
@@ -825,7 +916,7 @@ async function moveBroughtSources(gameFolder, record, piece, had, sources) {
     let published = null;
     if (unit.kind === "library") {
       const archive = await sources.npm.archiveOf(needName, [unit.version]);
-      published = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, needName, "npm") : null;
+      published = archive ? await libraryFrom(async (path) => archive.allFiles[path] ?? null, needName, "npm", unit.library.sub_entries.map((subEntry) => subEntry.import_name)) : null;
     } else {
       const archive = await sources.archiveOf(needName, [unit.version]);
       published = archive ? pieceFrom(archive.allFiles, archive.sourceKind, `${needName}@${archive.version}`, archive.whereFrom) : null;

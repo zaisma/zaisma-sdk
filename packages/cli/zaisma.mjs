@@ -478,7 +478,10 @@ const COMMANDS = {
   "pieces publish": {
     about: "Publish a new version of a piece to Zaisma's marketplace (zaisma.com/marketplace): its own check first, then its piece.json and exactly the files it lists, then Zaisma's fixed checks. The first version makes the piece, private until you list it. A published version never changes: raise piece_version for the next",
     arguments: [{ name: "folder" }],
-    flags: { visibility: { hasValue: true, placeholder: PIECE_VISIBILITIES.join("|"), choices: PIECE_VISIBILITIES, about: "Who can find and fetch it: private (only you; a new piece's default), unlisted (anyone who has its name) or listed (on the marketplace)" } },
+    flags: {
+      visibility: { hasValue: true, placeholder: PIECE_VISIBILITIES.join("|"), choices: PIECE_VISIBILITIES, about: "Who can find and fetch it: private (only you; a new piece's default), unlisted (anyone who has its name) or listed (on the marketplace)" },
+      "important-update": { hasValue: false, about: "Mark it a fix every game on an older version should take: each developer whose live game uses an older version gets an inbox notice when it goes live. Once in 7 days for a piece; left out, only a major version sends a notice" },
+    },
   },
   "pieces search": {
     about: "Search Zaisma's marketplace for pieces: foundations, extensions, game systems, templates, packs, presets, skills and tools, the best rated first",
@@ -1525,6 +1528,7 @@ async function sendVersion(slug, fixedFiles, flags) {
     if (isJson) return EXIT_CODES.done;
     if (isRunning(answer)) console.log(`Still checking how it starts in Chrome; zaisma versions ${slug} --json shows it.`);
     else printPerformance(version);
+    printNewerPieces(answer.newer_pieces);
     if (version.is_live) console.log(`Passed and live: ${API}/g/${slug}`);
     else {
       console.log(`Passed. Your private preview: ${version.preview_url}`);
@@ -1537,6 +1541,14 @@ async function sendVersion(slug, fixedFiles, flags) {
     printReasons(version);
   }
   return version.scan_status === "held" ? EXIT_CODES.held : EXIT_CODES.rejected;
+}
+
+/** One line for each piece the version carries that has a newer version on Zaisma's marketplace; nothing when there's none. */
+function printNewerPieces(newerPieces = []) {
+  for (const piece of newerPieces) {
+    const marks = [piece.is_major_update ? "a major update" : null, piece.is_important_update ? "marked important by its author" : null].filter(Boolean);
+    console.log(`${piece.name} ${piece.newest_piece_version} is out${marks.length ? ` (${marks.join(", ")})` : ""}; this version carries ${piece.piece_version}. Move to it with: zaisma pieces update ${piece.name}`);
+  }
 }
 
 /** How a version started in Chrome, and what would make it smaller: nothing when it wasn't measured (a zip, or over the day's runs). */
@@ -2545,6 +2557,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
       console.log(`Version ${versionId} is live at ${game.page_url}${matchUpdateMode === "now" ? "; running matches switch to it within seconds" : matchUpdateMode === "at_once" ? "; running matches switch to it right away" : ""}`);
       if (game.visibility === "draft") console.log(`The game is still a draft, so only you can see it. Show it to everyone with: zaisma visibility ${slug} listed`);
     }
+    printNewerPieces(answer.newer_pieces);
     return EXIT_CODES.done;
   }
   if (command === "unschedule") {
@@ -2755,7 +2768,7 @@ async function publishPiece(folder, flags) {
   const { name, piece_version: pieceVersion } = piece.statement;
   let answer;
   try {
-    answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}) });
+    answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}), ...(flags["important-update"] === true ? { is_important_update: true } : {}) });
   } catch (error) {
     // A version never changes, but its listing's pictures may: they're brought up to date before the refusal is answered.
     if (error instanceof CommandError && error.error.code === "piece_version_exists") await sendListingPictures(folder, name);

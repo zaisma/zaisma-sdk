@@ -477,6 +477,13 @@ export interface GameServer<S = any> {
    */
   maximumRoomCountPerPlayer?: number;
   /**
+   * How many of your game's rooms share one copy of your game server on Zaisma: 1 to 4, 4 by default. A copy
+   * has GAME_SERVER_LIMITS.maximumMemorySizeBytes for everything its rooms hold, so a game whose room needs
+   * more than a quarter of that takes fewer rooms to a copy. Each copy loaded on a day counts on the hosting
+   * meter. On your own server every room runs in the one process, and this changes nothing.
+   */
+  maximumRoomCountPerCopy?: number;
+  /**
    * Send each player the state, then only what changes: a full copy when they join (and after their
    * connection was backed up), then the changes after each tick, or after each handler in a turn-based
    * game. Their game reads it as room.state, or room.smoothedState() to move evenly between updates.
@@ -919,6 +926,7 @@ export const GAME_SERVER_OPTIONS = [
   "adultChatFilterEnabled",
   "reconnectTimeoutSec",
   "maximumRoomCountPerPlayer",
+  "maximumRoomCountPerCopy",
   "stateSaveIntervalSec",
   "setup",
   "prepareCopy",
@@ -1028,6 +1036,9 @@ export const ROOM_LIMITS = {
   /** Rooms of one game a player sits in at once by default, and at most (maximumRoomCountPerPlayer); a newer seat past it closes the oldest. */
   defaultMaximumRoomCountPerPlayer: 1,
   maximumRoomCountPerPlayer: 10,
+  /** Rooms that share one copy of the game server on Zaisma by default, and at most (maximumRoomCountPerCopy). */
+  defaultMaximumRoomCountPerCopy: 4,
+  maximumRoomCountPerCopy: 4,
   /** How often a real-time room saves its state by default, and the range (stateSaveIntervalSec). */
   defaultStateSaveIntervalSec: 5,
   minimumStateSaveIntervalSec: 1,
@@ -1169,7 +1180,7 @@ export function defineGameServer<S>(server: GameServer<S>): GameServer<S> {
     }
   }
   checkSchedules(server.schedules, typeof server.onSchedule === "function");
-  const { maximumPlayerCount, maximumSpectatorCount, ticksPerSec, hostControlsEnabled, idleCheck, idleTimeoutSec, awayMode, seatHoldDurationSec, reconnectTimeoutSec, maximumRoomCountPerPlayer, stateSaveIntervalSec } = server;
+  const { maximumPlayerCount, maximumSpectatorCount, ticksPerSec, hostControlsEnabled, idleCheck, idleTimeoutSec, awayMode, seatHoldDurationSec, reconnectTimeoutSec, maximumRoomCountPerPlayer, maximumRoomCountPerCopy, stateSaveIntervalSec } = server;
   if (maximumPlayerCount !== undefined && !(Number.isInteger(maximumPlayerCount) && maximumPlayerCount >= 1 && maximumPlayerCount <= ROOM_LIMITS.maximumPlayerCount)) {
     throw bad("maximumPlayerCount", `maximumPlayerCount is ${JSON.stringify(maximumPlayerCount)}.`, `Give a whole number from 1 to ${ROOM_LIMITS.maximumPlayerCount}, like 8.`);
   }
@@ -1198,6 +1209,9 @@ export function defineGameServer<S>(server: GameServer<S>): GameServer<S> {
   }
   if (maximumRoomCountPerPlayer !== undefined && !(Number.isInteger(maximumRoomCountPerPlayer) && (maximumRoomCountPerPlayer as number) >= 1 && (maximumRoomCountPerPlayer as number) <= ROOM_LIMITS.maximumRoomCountPerPlayer)) {
     throw bad("maximumRoomCountPerPlayer", `maximumRoomCountPerPlayer is ${JSON.stringify(maximumRoomCountPerPlayer)}.`, `Give an integer from 1 to ${ROOM_LIMITS.maximumRoomCountPerPlayer}; leave it out for ${ROOM_LIMITS.defaultMaximumRoomCountPerPlayer}.`);
+  }
+  if (maximumRoomCountPerCopy !== undefined && !(Number.isInteger(maximumRoomCountPerCopy) && (maximumRoomCountPerCopy as number) >= 1 && (maximumRoomCountPerCopy as number) <= ROOM_LIMITS.maximumRoomCountPerCopy)) {
+    throw bad("maximumRoomCountPerCopy", `maximumRoomCountPerCopy is ${JSON.stringify(maximumRoomCountPerCopy)}.`, `Give an integer from 1 to ${ROOM_LIMITS.maximumRoomCountPerCopy}; leave it out for ${ROOM_LIMITS.defaultMaximumRoomCountPerCopy}.`);
   }
   if (stateSaveIntervalSec !== undefined && !(typeof stateSaveIntervalSec === "number" && stateSaveIntervalSec >= ROOM_LIMITS.minimumStateSaveIntervalSec && stateSaveIntervalSec <= ROOM_LIMITS.maximumStateSaveIntervalSec)) {
     throw bad("stateSaveIntervalSec", `stateSaveIntervalSec is ${JSON.stringify(stateSaveIntervalSec)}.`, `Give a number of seconds from ${ROOM_LIMITS.minimumStateSaveIntervalSec} to ${ROOM_LIMITS.maximumStateSaveIntervalSec}, like ${ROOM_LIMITS.defaultStateSaveIntervalSec}, or leave it out for ${ROOM_LIMITS.defaultStateSaveIntervalSec}.`);
@@ -2912,6 +2926,11 @@ export class RoomCore<S = any> {
   /** How many of the game's rooms a player may sit in at once (the option, or one). */
   get maximumRoomCountPerPlayer(): number {
     return this.server.maximumRoomCountPerPlayer ?? ROOM_LIMITS.defaultMaximumRoomCountPerPlayer;
+  }
+
+  /** How many of the game's rooms share one copy of its game server on Zaisma (the option, or four). */
+  get maximumRoomCountPerCopy(): number {
+    return this.server.maximumRoomCountPerCopy ?? ROOM_LIMITS.defaultMaximumRoomCountPerCopy;
   }
 
   /** Whether a player comes here because the game sent them (room.moveTo) or reserved this room for them: their seat elsewhere stays. */

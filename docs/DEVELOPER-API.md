@@ -107,6 +107,10 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_friend_joins_enabled` | 400 | friend_joins_enabled isn't true or false. |
 | `bad_performance_measuring_enabled` | 400 | performance_measuring_enabled isn't true or false. |
 | `bad_microphone_enabled` | 400 | microphone_enabled isn't true or false. |
+| `bad_full_game_link` | 400 | full_game_link_name doesn't name one of the game's registered links, or the game can't be a demo: it sells itself, it's another game's demo already, or it's a link-out listing. |
+| `full_game_link_in_use` | 409 | The links leave out the one named as the demo's full game (full_game_link_name). |
+| `bad_full_game_release_status` | 400 | full_game_release_status isn't coming_soon or released. |
+| `bad_steam_link_tag_enabled` | 400 | steam_link_tag_enabled isn't true or false. |
 | `bad_room_browsing` | 400 | room_browsing isn't page, game or off. |
 | `bad_multiplayer_mode` | 400 | multiplayer_mode isn't none, relay or own. |
 | `bad_account_requirement` | 400 | account_requirement isn't none, multiplayer or whole_game. |
@@ -406,10 +410,6 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_full_game_item` | 400 | full_game_item_name doesn't name one of the game's items that's permanent and content, or the game is another game's demo. |
 | `full_game_item_in_use` | 409 | The item is the game's full game (full_game_item_name), so it can't be removed or stop being permanent and content. |
 | `bad_demo_game` | 400 | demo_game_slug isn't another of the developer's games that's free to play, or the game itself is free to play. |
-| `bad_full_game_link` | 400 | full_game_link_name doesn't name one of the game's registered links, or the game can't be a demo: it sells itself, it's another game's demo already, or it's a link-out listing. |
-| `full_game_link_in_use` | 409 | The links leave out the one named as the demo's full game (full_game_link_name). |
-| `bad_full_game_release_status` | 400 | full_game_release_status isn't coming_soon or released. |
-| `bad_steam_link_tag_enabled` | 400 | steam_link_tag_enabled isn't true or false. |
 | `account_requirement_locked` | 400 | A game that sells itself (full_game_item_name) needs account_requirement whole_game, since only accounts own it. |
 | `full_game_not_owned` | 403 | The game sells itself, and the player's account doesn't own it: buy it on its game page. |
 

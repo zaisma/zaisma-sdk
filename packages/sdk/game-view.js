@@ -15,7 +15,8 @@
  * Its pulse (zaisma:pulse) tells the page the game's page still runs, so a game that hangs never holds the player's keys.
  * While one of Zaisma's sheets covers the game (zaisma:covered), a pointer the game holds is let go, so the sheet can be pressed.
  * A game that holds the mouse and draws its own pointer (@zaisma/input) says when that pointer is in Zaisma's corner and when it's
- * pressed there (zaisma:pointer-corner, zaisma:corner-press): the Z comes down, and a press opens the guide, as the system's pointer would.
+ * pressed there (zaisma:pointer-corner, with where it is, and zaisma:corner-press): the Z comes down with the pointer drawn over it, and a press opens
+ * the guide, as the system's pointer would.
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -212,7 +213,10 @@
   window.addEventListener("pointerup", tellPressed, true);
 
   // The game's own pointer in Zaisma's corner, while the game holds the mouse: the page brings the Z down, and a press there opens the guide.
-  window.addEventListener("zaisma:pointer-corner", function (event) { window.parent.postMessage({ type: "zaisma:pointer-corner", isOver: Boolean(event.detail && event.detail.isOver) }, site); });
+  window.addEventListener("zaisma:pointer-corner", function (event) {
+    var detail = event.detail || {}, isPlace = function (number) { return typeof number === "number" && isFinite(number) ? Math.round(number) : null; };
+    window.parent.postMessage({ type: "zaisma:pointer-corner", isOver: Boolean(detail.isOver), xPx: isPlace(detail.xPx), yPx: isPlace(detail.yPx) }, site);
+  });
   window.addEventListener("zaisma:corner-press", function () { window.parent.postMessage({ type: "zaisma:corner-press" }, site); });
   // What a phone or a controller can't press in a game on @zaisma/input: the page tells the game's developer in its preview.
   window.addEventListener("zaisma:input-reach", function (event) {

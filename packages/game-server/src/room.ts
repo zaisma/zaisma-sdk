@@ -15,7 +15,7 @@ import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type P
 import type { Server } from "./requests.ts";
 import { readSchedules, type Schedule, type ScheduledRun } from "./schedules.ts";
 import { roomCallChecks, type CheckedDelivery } from "./room-calls.ts";
-import { JOIN_REPORT_SHAPE } from "./room-reliability.ts";
+import { JOIN_REPORT_SHAPE, UNUSED_LINK_JOIN_SOURCE_SHAPE } from "./room-reliability.ts";
 import { newStateTracker, type StateChange, type StateFrame, type StateTracker } from "./state-sync.ts";
 import type { WebhookEvent } from "./webhooks.ts";
 
@@ -1403,7 +1403,7 @@ export const ERROR_TEXT: Record<RoomErrorCode, string> = {
   busy: "Rooms are busy. Try again soon.",
   kept_out: "You were removed from this room.",
   refused: "The game didn't let you into this room.",
-  room_not_running: "That room isn't running.",
+  room_not_running: "That room isn't running: it ended, or it was never opened.",
   hosting_paused: "This game's hosting is paused. It starts again when the month resets or its developer adds credit.",
   rented_share_used: "This network looks like a server. Turn off your VPN or sign in with an account that has played before.",
   account_needed: "Playing online needs a Zaisma account. Sign in on the game's page to play.",
@@ -1881,6 +1881,8 @@ export const ROOM_MESSAGE_DOORS = {
           joinData: gameData(ROOM_LIMITS.maximumJoinDataSizeBytes * 2),
           room: ASKED_ROOM,
           isSpectator: yesOrNo,
+          // A join to a code Zaisma gave the player (a link, a friend's Join, an invite, a list): it never opens a room (room_not_running).
+          isStrictJoin: yesOrNo,
           isQuickJoin: yesOrNo,
           avoidBlockedPlayers: yesOrNo,
           versionId: textUpTo(80),
@@ -1888,6 +1890,8 @@ export const ROOM_MESSAGE_DOORS = {
           hasGraphicsChip: yesOrNo,
           isInputSeen: yesOrNo,
           joinReport: JOIN_REPORT_SHAPE,
+          // The page's link named a room the game never tried before this join to a code of its own: how that link came (room-reliability.ts).
+          unusedLinkJoinSource: UNUSED_LINK_JOIN_SOURCE_SHAPE,
           ...IDLE_FIELDS,
         },
         required: ["type"],

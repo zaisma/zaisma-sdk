@@ -41,7 +41,19 @@ export interface JoinReport {
   /** Coming back: how long the player was out, from their side; null on a first join. */
   dropDurationMs: number | null;
   dropCause: DropCause | null;
+  /**
+   * The page's link named a room the game never tried, and the game joined this one, a code of its own, instead: how that link
+   * came (the hello's unusedLinkJoinSource). null otherwise.
+   */
+  unusedLinkJoinSource: JoinSource | null;
 }
+
+/** The ways a link brings a player to a room: what an unused link can have been. */
+const LINK_JOIN_SOURCES: readonly JoinSource[] = ["friend_status", "invite", "room_link", "room_list"];
+/** A hello's unusedLinkJoinSource. Beside the join report, not in it: a room that doesn't know a hello's field leaves it alone. */
+export const UNUSED_LINK_JOIN_SOURCE_SHAPE = orNothing(oneOfWords(...LINK_JOIN_SOURCES));
+/** Counted with the joins that didn't land: the game joined a room of its own in place of the one the player's link named. */
+export const LINK_NOT_USED_CODE = "link_not_used";
 
 /** The join report's shape in a hello: closed, every field its own. */
 export const JOIN_REPORT_SHAPE: DoorShape = fieldsOf({
@@ -53,15 +65,17 @@ export const JOIN_REPORT_SHAPE: DoorShape = fieldsOf({
   dropCause: orNothing(oneOfWords(...DROP_CAUSES)),
 });
 
-const NO_JOIN_REPORT: JoinReport = { joinSource: "unknown", pageKind: "unknown", joinDurationMs: null, tryCount: 1, dropDurationMs: null, dropCause: null };
+const NO_JOIN_REPORT: JoinReport = { joinSource: "unknown", pageKind: "unknown", joinDurationMs: null, tryCount: 1, dropDurationMs: null, dropCause: null, unusedLinkJoinSource: null };
 
 const durationOf = (sent: unknown): number | null => (typeof sent === "number" && Number.isFinite(sent) && sent >= 0 ? Math.min(MAXIMUM_REPORTED_DURATION_MS, Math.round(sent)) : null);
 
 /** The join report a hello carried, tidied: a game that sent none (an older SDK) counts as unknown, never as a failure. */
-export function readJoinReport(sent: unknown): JoinReport {
-  if (!sent || typeof sent !== "object") return NO_JOIN_REPORT;
+export function readJoinReport(sent: unknown, sentUnusedLinkJoinSource: unknown = null): JoinReport {
+  const unusedLinkJoinSource = LINK_JOIN_SOURCES.includes(sentUnusedLinkJoinSource as JoinSource) ? (sentUnusedLinkJoinSource as JoinSource) : null;
+  if (!sent || typeof sent !== "object") return { ...NO_JOIN_REPORT, unusedLinkJoinSource };
   const said = sent as Record<string, unknown>;
   return {
+    unusedLinkJoinSource,
     joinSource: JOIN_SOURCES.includes(said.joinSource as JoinSource) ? (said.joinSource as JoinSource) : "unknown",
     pageKind: PAGE_KINDS.includes(said.pageKind as PageKind) ? (said.pageKind as PageKind) : "unknown",
     joinDurationMs: durationOf(said.joinDurationMs),
@@ -159,6 +173,8 @@ export function noteJoin(counts: ReliabilityCounts, playerId: string, report: Jo
     } else stayCounts.quickComebackCount++;
     return;
   }
+  // The player's link named another room, which the game never tried: that join didn't land, under the way the link came.
+  if (report.unusedLinkJoinSource) noteJoinFailure(counts, { joinSource: report.unusedLinkJoinSource, pageKind: report.pageKind }, LINK_NOT_USED_CODE);
   const key = keyOf(report);
   counts.playerStays[playerId] = { key, isTroubled: false, droppedAtMs: null };
   const stayCounts = stayCountsAt(counts, key);

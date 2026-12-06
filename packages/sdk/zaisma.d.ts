@@ -148,8 +148,14 @@ declare namespace Zaisma {
    * it also tells Zaisma which room a signed-in player is in, and that they left it, so their friends'
    * Join works there too ({@link Friends.setRoom}).
    *
+   * A room Zaisma named (the page's link, a room from {@link Rooms.list}, a friend's from {@link Friends.list})
+   * is joined or refused, never opened anew: one that ended or was never opened fails with room_not_running,
+   * and on its Zaisma page the player is told why and offered where to go. A code the game makes up itself
+   * (roomCode) still opens its room. From a Watch link ({@link Rooms.isLinkedAsSpectator}) the join is a
+   * spectator's unless isSpectator says which.
+   *
    * Fails with an error whose code says why and whose message says it in words. The room won't take
-   * the player: full, closed (to new players), ended, kept_out (removed for the rest of the match),
+   * the player: full, closed (to new players), ended, room_not_running (a room Zaisma named that isn't there), kept_out (removed for the rest of the match),
    * refused (the game server's canJoin said no; the message is its refusalMessage), hosting_paused (the
    * game's hosting is paused this month: its free allowance or its developer's budget or credit is used). No player pass: unchecked, or account_needed for a
    * guest when the game needs accounts (see Zaisma.player.getPass()). The
@@ -1117,7 +1123,8 @@ declare namespace Zaisma {
      * A closed or full room can still be watched; a room with nobody playing can't (error.code "room_not_running"),
      * and nor can one whose spectators are all there (error.code "spectators_full"), and a player already
      * playing in it can't watch it too (error.code "already_playing"). Zaisma's Watch opens
-     * the game with {@link Rooms.isLinkedAsSpectator} true.
+     * the game with {@link Rooms.isLinkedAsSpectator} true, and a join into that linked room is a spectator's
+     * unless this says false.
      *
      * @example
      * const room = await Zaisma.joinRoom({ isSpectator: Zaisma.rooms.isLinkedAsSpectator });
@@ -1198,7 +1205,8 @@ declare namespace Zaisma {
     readonly linkedServerUrl: string | null;
     /**
      * true when the player's link is a Watch (?watch=1 beside ?room=), from Zaisma's Watch beside Join: they
-     * came to watch the linked room, not to play. Join it with joinRoom({ isSpectator: true }).
+     * came to watch the linked room, not to play. joinRoom() into the linked room then joins as a spectator by
+     * itself; pass isSpectator to say which yourself.
      */
     readonly isLinkedAsSpectator: boolean;
     /**
@@ -1213,7 +1221,8 @@ declare namespace Zaisma {
     list(listOptions?: ListOptions): Promise<RoomList>;
     /**
      * Drop the player into a match: the room their link points to if it has space, otherwise a listed
-     * room with space (nearby and busy first), otherwise a new room. Rooms with someone the player
+     * room with space (nearby and busy first), otherwise a new room. When the linked room can't take them,
+     * its Zaisma page says why while they land in another. Rooms with someone the player
      * blocked come after the others, and before a new room; the linked room is the player's own choice.
      *
      * @example
@@ -2076,7 +2085,8 @@ declare namespace Zaisma {
    * - too_fast: more messages than the room takes (about 30 a second).
    * - bad_message, no_hello, not_allowed: a message the room couldn't read or use, didn't expect, or doesn't allow from this player.
    * - busy: the room couldn't take the player right now; try again soon.
-   * - room_not_running: the room isn't running, like one with nobody playing to watch, or one a move named that isn't there.
+   * - room_not_running: the room isn't running, like one with nobody playing to watch, one a move named that isn't there, or one
+   *   Zaisma named (a link, a room list, a friend's room) that ended or was never opened.
    * - blocked_player_here: quickJoin's first try at a room with someone the player blocked; quickJoin tries the others first, and you won't see it.
    * - other_version: the room runs another version of the game. On its Zaisma page the game reloads at the room's version and joins it, and you won't see it; you see it outside Zaisma, through a tester link, or when that version is no longer kept.
    * - spectators_full: the room takes no more spectators (its game server's maximumSpectatorCount, 0 when it takes none).

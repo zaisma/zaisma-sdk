@@ -91,7 +91,7 @@ export async function planAdd({ piece, had = {}, gameLibraries = {}, find }) {
         const existing = had[need.name];
         if (existing) {
           const isLibraryNeed = need.kind === "library";
-          if ((existing.kind === "library") !== isLibraryNeed) refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name} as a ${need.kind}, and the game has ${named(existing)} as a ${existing.kind === "library" ? "library" : "piece"}.`, field: need.name, fix: `Nothing was changed. Tell ${unit.name}'s maker: a need's kind says whether it's a piece or a library.` });
+          if ((existing.kind === "library") !== isLibraryNeed) refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name} as a ${need.kind}, and the game has ${named(existing)} as a ${existing.kind === "library" ? "library" : "piece"}.`, field: need.name, fix: `Nothing was changed. A need's kind says whether it's a piece or a library: ${tellMaker(unit.name)}.` });
           if (!satisfies(existing.version, need.version_range)) clash(need, unit, `the game has ${named(existing)}`, `Two ways out: move the game's ${need.name} to a version both accept (zaisma pieces update ${need.name} --version "${need.version_range}"), or use a version of ${unit.name} that accepts ${named(existing)}.`);
           keptNames.add(need.name);
           continue;
@@ -115,11 +115,11 @@ export async function planAdd({ piece, had = {}, gameLibraries = {}, find }) {
         const chosen = found.get(findKey);
         if (!chosen) {
           const other = ranges.find((known) => known.need.version_range !== need.version_range);
-          if (other) clash(need, unit, `${named(other.neededBy)} needs ${need.name} ${other.need.version_range}: no version of ${need.name} fits both`, `Use a version of ${unit.name} or of ${other.neededBy.name} whose needs overlap, or tell their makers.`);
+          if (other) clash(need, unit, `${named(other.neededBy)} needs ${need.name} ${other.need.version_range}: no version of ${need.name} fits both`, `Use a version of ${unit.name} or of ${other.neededBy.name} whose needs overlap, or ${tellMaker(unit.name)}.`);
           refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name} ${need.version_range}, and none was found.`, field: need.name, fix: `Nothing was changed. Add ${need.name} first from where it's published (zaisma pieces add <its folder or .tgz>), then run this again.` });
         }
-        if (chosen.kind === "template") refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name}, which is a template.`, field: need.name, fix: `Nothing was changed. A template is copied into a game once and is never needed by a piece: tell ${unit.name}'s maker.` });
-        if ((chosen.kind === "library") !== (need.kind === "library")) refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name} as a ${need.kind}, and what was found is a ${chosen.kind === "library" ? "library" : "piece"}.`, field: need.name, fix: `Nothing was changed. Tell ${unit.name}'s maker: a need's kind says whether it's a piece or a library.` });
+        if (chosen.kind === "template") refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name}, which is a template.`, field: need.name, fix: `Nothing was changed. A template is copied into a game once and is never needed by a piece: ${tellMaker(unit.name)}.` });
+        if ((chosen.kind === "library") !== (need.kind === "library")) refuse("piece_need_unmet", { message: `${named(unit)} needs ${need.name} as a ${need.kind}, and what was found is a ${chosen.kind === "library" ? "library" : "piece"}.`, field: need.name, fix: `Nothing was changed. A need's kind says whether it's a piece or a library: ${tellMaker(unit.name)}.` });
         added.set(need.name, chosen);
         await visit(chosen);
         if (isStartingAgain) return;
@@ -153,6 +153,9 @@ export function checkUpdateFits({ name, nextVersion, had }) {
     });
   }
 }
+
+/** How a game's AI tells a piece's maker what the piece lacks: on Zaisma's marketplace, as feedback on the part it hit. */
+const tellMaker = (name, part = "the part it's about, or whole_piece") => `tell ${name}'s maker with give_piece_feedback on ${part}, and work around it meanwhile`;
 
 // ---- Reading a piece from where it is ----
 
@@ -414,7 +417,7 @@ async function libraryFrom(readFileAt, name, sourceKind, subEntryNames = []) {
     if (subEntries.has(importName)) continue;
     const filePath = subEntryPathOf(packageJson, `.${importName.slice(name.length)}`);
     const reached = filePath && isSafePath(filePath) ? await reachedFiles(filePath, readFileAt) : {};
-    if (!filePath || !reached[filePath]) refuse("piece_need_unmet", { message: `${name} ${packageJson.version} has no ${importName}, which a piece imports.`, field: name, fix: `Nothing was changed. Use a version of ${name} that has ${importName}, or tell the piece's maker.` });
+    if (!filePath || !reached[filePath]) refuse("piece_need_unmet", { message: `${name} ${packageJson.version} has no ${importName}, which a piece imports.`, field: name, fix: `Nothing was changed. Use a version of ${name} that has ${importName}, or tell the piece's maker with give_piece_feedback.` });
     subEntries.set(importName, filePath);
     for (const [path, bytes] of Object.entries(reached)) {
       if (!files[path] && /\.m?js$/.test(path)) for (const inner of subEntryNamesIn(bytes.toString("utf8"), name)) waiting.push(inner);
@@ -885,7 +888,7 @@ export function changelogSections(unit, afterVersion, upToVersion) {
     .map((each) => ({ piece_version: each.piece_version, changes_markdown: each.changes_markdown.trim().slice(0, MAXIMUM_CHANGELOG_SECTION_CHARACTER_COUNT) }));
 }
 
-const refuseEdited = (name, command) => refuse("piece_edited", { message: `${name}'s files in the game aren't the ones that were added: someone changed them.`, field: "name", fix: `Nothing was changed. zaisma pieces diff ${name} shows the edits. A piece is changed through its settings and hooks, never its files; if a change is missing, tell its maker. To lose the edits anyway: zaisma pieces ${command} ${name} --discard-edits.` });
+const refuseEdited = (name, command) => refuse("piece_edited", { message: `${name}'s files in the game aren't the ones that were added: someone changed them.`, field: "name", fix: `Nothing was changed. zaisma pieces diff ${name} shows the edits. A piece is changed through its settings and hooks, never its files; if a change is missing, ${tellMaker(name, "a setting or hook")}. To lose the edits anyway: zaisma pieces ${command} ${name} --discard-edits.` });
 
 /**
  * zaisma pieces update: moves one piece (or one library brought for pieces) to another version, on the
@@ -944,7 +947,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   if (isSameVersion && (source === null || (next.sourceKind === current.sourceKind && current.recorded.files_sha256 === sourceHash(next)))) return answer(null, [], null, []);
   if ((await isEdited(gameFolder, current)) && !isDiscardingEdits) refuseEdited(name, "update");
   if (isSameVersion && current.recorded.files_sha256 !== sourceHash(next) && !isDiscardingEdits) {
-    refuse("piece_files_differ", { message: `${named(next)} from ${placeName(next.sourceKind)} isn't the same files as the game's copy from ${placeName(current.sourceKind)}, though both say ${next.version}.`, field: "from", fix: `Nothing was changed. To take that source's files instead: zaisma pieces update ${name} --from ${source} --discard-edits. Or ask the piece's maker why one version has two sets of files.` });
+    refuse("piece_files_differ", { message: `${named(next)} from ${placeName(next.sourceKind)} isn't the same files as the game's copy from ${placeName(current.sourceKind)}, though both say ${next.version}.`, field: "from", fix: `Nothing was changed. To take that source's files instead: zaisma pieces update ${name} --from ${source} --discard-edits. Or ask the piece's maker why one version has two sets of files (give_piece_feedback on whole_piece).` });
   }
   checkUpdateFits({ name, nextVersion: next.version, had });
   // The new version's own needs are met the same way adding meets them.

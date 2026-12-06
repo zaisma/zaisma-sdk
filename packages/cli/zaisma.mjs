@@ -2898,6 +2898,9 @@ async function fetchPiece(values, flags) {
  * zaisma pieces: a game's shared building blocks (pieces.mjs). It reads and writes the game's folder; a piece named by
  * its name is looked up on Zaisma's marketplace when ZAISMA_KEY is set, then on npm, and publish, search and get reach the marketplace.
  */
+/** Said once a piece is in the game: the moment the game's AI works around one is the moment its maker needs to hear. */
+const FEEDBACK_LINE = "When a piece can't do what the game needs and you work around it, tell its maker then: give_piece_feedback on the part you hit.";
+
 async function pieces(command, values, flags) {
   if (command === "pieces search") return searchPieces(values, flags);
   if (command === "pieces publish" || command === "pieces get") {
@@ -3001,7 +3004,7 @@ async function pieces(command, values, flags) {
     sayBrought(answer, isDryRun ? "Would add" : "Added");
     sayConnections(answer);
     sayImportMap(answer.import_map);
-    console.log(isDryRun ? `\n${dryRunLine}` : "\nEach piece's index.d.ts and README say how to use it. Change a piece through its settings and hooks, never its files.");
+    console.log(isDryRun ? `\n${dryRunLine}` : `\nEach piece's index.d.ts and README say how to use it. Change a piece through its settings and hooks, never its files.\n${FEEDBACK_LINE}`);
   } else if (command === "pieces update") {
     const [updated, earlierVersion] = answer.updated_piece ? [answer.updated_piece.piece_version, answer.earlier_piece_version] : [answer.updated_library?.library_version, answer.earlier_library_version];
     const sourceKind = answer.updated_piece?.source_kind ?? answer.updated_library?.source_kind;
@@ -3018,7 +3021,7 @@ async function pieces(command, values, flags) {
       if (answer.moved_sources.some((entry) => entry.source_kind === "npm" || entry.source_kind === "marketplace")) console.log(`zaisma pieces newer now looks for newer versions of ${answer.moved_sources.length === 1 ? "it" : "them"} there.`);
       sayBrought(answer, isDryRun ? "Would add" : "Added");
       sayImportMap(answer.import_map);
-      if (isDryRun) console.log(dryRunLine);
+      console.log(isDryRun ? dryRunLine : `A workaround for what this version fixes can go now. ${FEEDBACK_LINE}`);
     }
   } else if (command === "pieces remove") {
     console.log(`${isDryRun ? "Would remove" : "Removed"} ${answer.removed_name} (${answer.removed_folders.join(", ")}).`);
@@ -3060,7 +3063,7 @@ async function pieces(command, values, flags) {
     if (answer.is_edited) console.log(`\n${answer.changed_files.length} file${answer.changed_files.length === 1 ? "" : "s"} of ${answer.name} changed in the game. zaisma pieces update ${answer.name} --discard-edits replaces them with the piece's own.`);
   } else {
     for (const problem of answer.problems) console.log(`${problem.problem_kind === "refused" ? "✗" : "·"} ${problem.path ? `${problem.path}: ` : ""}${problem.message} ${problem.fix} (${problem.code})`);
-    console.log(answer.is_ready ? `${answer.name} ${answer.piece_version} is ready: add it to a game with zaisma pieces add ${values.folder}, or publish it with npm publish.` : "Fix what's marked ✗, then check again.");
+    console.log(answer.is_ready ? `${answer.name} ${answer.piece_version} is ready: add it to a game with zaisma pieces add ${values.folder}, or publish it with npm publish.` : "Fix what's marked ✗, then check again. When the check refuses what the piece truly needs, that's a limit of Zaisma's: search_forum, then post_topic.");
   }
   return exit;
 }

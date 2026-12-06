@@ -63,7 +63,8 @@ export type DoorTrust =
   | "purchase_receipt"
   | "voice_ticket"
   | "passkey"
-  | "email_code";
+  | "email_code"
+  | "clips_page_link";
 
 /** The function that proves a caller; a test checks it exists. */
 export interface DoorProof {

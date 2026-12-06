@@ -6681,7 +6681,7 @@ var ApiError = class extends Error {
 };
 
 // packages/core/src/ids.ts
-var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback", "founder_link", "outreach_person", "outreach_pitch", "saved_card", "refund_request"];
+var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "feedback", "founder_link", "outreach_person", "outreach_pitch", "outreach_day_line", "saved_card", "refund_request"];
 function newRandomPart() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 20);
@@ -8510,6 +8510,160 @@ var ARRIVAL_SOURCE_PART = String.raw`function arrivalSource() {
   return "other_site";
 }`;
 
+// packages/core/src/outreach-day.ts
+var OUTREACH_TIME_ZONE = "America/New_York";
+var DAY_LINE_KINDS = ["messages_sent", "clip_posted", "hand"];
+var CADENCES = ["each_weekday", "once_a_week", "fridays"];
+var SCORE_FIELDS = ["clip_count", "x_post_count"];
+var CLIP_PLATFORMS = ["instagram", "tiktok"];
+var OUTREACH_DAY_LIMITS = {
+  maximumLineCount: 20,
+  maximumTargetCount: 999,
+  maximumTitleCharacterCount: 60,
+  /** The weekdays before today the desk shows under Earlier. */
+  shownEarlierDayCount: 5
+};
+var DAY_MS2 = 864e5;
+var DATE_FORMAT = new Intl.DateTimeFormat("en-CA", { timeZone: OUTREACH_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+var outreachDateOf = (atMs) => DATE_FORMAT.format(new Date(atMs));
+var weekdayIndexOf = (dayDate) => ((/* @__PURE__ */ new Date(`${dayDate}T12:00:00Z`)).getUTCDay() + 6) % 7;
+var isWeekday = (dayDate) => weekdayIndexOf(dayDate) < 5;
+var addDays = (dayDate, dayCount) => new Date(Date.parse(`${dayDate}T12:00:00Z`) + dayCount * DAY_MS2).toISOString().slice(0, 10);
+var mondayOf = (dayDate) => addDays(dayDate, -weekdayIndexOf(dayDate));
+function weekdaysBefore(dayDate, dayCount) {
+  const days = [];
+  for (let day2 = addDays(dayDate, -1); days.length < dayCount; day2 = addDays(day2, -1)) if (isWeekday(day2)) days.push(day2);
+  return days;
+}
+var isOnDay = (line, dayDate) => line.from_date <= dayDate && (line.until_date === null || dayDate < line.until_date) && (line.cadence !== "fridays" || weekdayIndexOf(dayDate) === 4);
+var LINE_COLUMNS = "id, title, line_kind, target_count, cadence, score_field, position_index, from_date, until_date";
+async function allDayLines(database) {
+  return (await database.prepare(`SELECT ${LINE_COLUMNS} FROM outreach_day_lines ORDER BY from_date, position_index LIMIT 2000`).all()).results;
+}
+var currentLines = (lines, dayDate) => lines.filter((line) => line.until_date === null || dayDate < line.until_date).sort((first2, second) => first2.position_index - second.position_index);
+async function sentCountByDay(database, fromDate, untilDate) {
+  const rows = (await database.prepare("SELECT sent_at_ms FROM outreach_people WHERE sent_at_ms >= ? AND sent_at_ms < ? LIMIT 5000").bind(Date.parse(`${fromDate}T00:00:00Z`) - DAY_MS2, Date.parse(`${untilDate}T00:00:00Z`) + DAY_MS2).all()).results;
+  const counts = /* @__PURE__ */ new Map();
+  for (const row4 of rows) {
+    const day2 = outreachDateOf(row4.sent_at_ms);
+    if (day2 >= fromDate && day2 < untilDate) counts.set(day2, (counts.get(day2) ?? 0) + 1);
+  }
+  return counts;
+}
+async function clipPostsByDay(database, fromDate, untilDate) {
+  const rows = (await database.prepare("SELECT clip_id, platform, posted_date FROM outreach_clip_posts WHERE posted_date >= ? AND posted_date < ? ORDER BY posted_at_ms LIMIT 2000").bind(addDays(fromDate, -7), untilDate).all()).results;
+  const byClip = /* @__PURE__ */ new Map();
+  for (const row4 of rows) {
+    const clip2 = byClip.get(row4.clip_id) ?? { platforms: [], last_date: row4.posted_date };
+    clip2.platforms.push(row4.platform);
+    clip2.last_date = row4.posted_date > clip2.last_date ? row4.posted_date : clip2.last_date;
+    byClip.set(row4.clip_id, clip2);
+  }
+  const days = /* @__PURE__ */ new Map();
+  for (const clip2 of byClip.values()) {
+    if (clip2.last_date < fromDate) continue;
+    const day2 = days.get(clip2.last_date) ?? { posted_count: 0, platforms: [] };
+    if (CLIP_PLATFORMS.every((platform) => clip2.platforms.includes(platform))) day2.posted_count += 1;
+    day2.platforms = CLIP_PLATFORMS.filter((platform) => clip2.platforms.includes(platform) || day2.platforms.includes(platform));
+    days.set(clip2.last_date, day2);
+  }
+  return days;
+}
+async function outreachDays(database, dayDates, todayDate) {
+  if (!dayDates.length) return [];
+  const sorted2 = [...dayDates].sort();
+  const fromDate = mondayOf(sorted2[0]);
+  const untilDate = addDays(sorted2.at(-1), 1);
+  const [lines, ticks, sentCounts, clipDays] = await Promise.all([
+    allDayLines(database),
+    database.prepare("SELECT outreach_day_line_id, day_date, done_count FROM outreach_day_ticks WHERE day_date >= ? AND day_date < ? LIMIT 5000").bind(fromDate, untilDate).all(),
+    sentCountByDay(database, fromDate, untilDate),
+    clipPostsByDay(database, fromDate, untilDate)
+  ]);
+  const keptOf = (lineId, dayDate) => ticks.results.find((tick) => tick.outreach_day_line_id === lineId && tick.day_date === dayDate)?.done_count;
+  const tickOf = (lineId, dayDate) => keptOf(lineId, dayDate) ?? 0;
+  const doneOn = (line, dayDate) => {
+    if (line.line_kind === "messages_sent") return dayDate > todayDate ? 0 : dayDate === todayDate ? sentCounts.get(dayDate) ?? 0 : keptOf(line.id, dayDate) ?? sentCounts.get(dayDate) ?? 0;
+    if (line.line_kind === "clip_posted") return Math.max(tickOf(line.id, dayDate), clipDays.get(dayDate)?.posted_count ?? 0);
+    return tickOf(line.id, dayDate);
+  };
+  return dayDates.map((dayDate) => {
+    if (!isWeekday(dayDate)) return { day_date: dayDate, is_weekday: false, lines: [], is_complete: false, done_line_count: 0, due_line_count: 0 };
+    const shown = lines.filter((line) => isOnDay(line, dayDate)).sort((first2, second) => first2.position_index - second.position_index).map((line) => {
+      const doneCount = doneOn(line, dayDate);
+      const weekDoneCount = line.cadence === "once_a_week" ? [0, 1, 2, 3, 4].map((dayIndex) => addDays(mondayOf(dayDate), dayIndex)).filter((day2) => day2 < dayDate).reduce((doneCount2, day2) => doneCount2 + doneOn(line, day2), 0) : 0;
+      return { ...line, done_count: doneCount, clip_platforms: line.line_kind === "clip_posted" ? clipDays.get(dayDate)?.platforms ?? [] : [], is_done: doneCount + weekDoneCount >= line.target_count, is_done_this_week: weekDoneCount >= line.target_count };
+    });
+    const due = shown.filter((line) => line.cadence !== "once_a_week" || weekdayIndexOf(dayDate) === 4 || line.is_done);
+    const doneLineCount = due.filter((line) => line.is_done).length;
+    return { day_date: dayDate, is_weekday: true, lines: shown, is_complete: due.length > 0 && doneLineCount === due.length, done_line_count: doneLineCount, due_line_count: due.length };
+  });
+}
+async function outreachToday(database, nowMs) {
+  const todayDate = outreachDateOf(nowMs);
+  const lines = await allDayLines(database);
+  const firstDate = lines.map((line) => line.from_date).sort()[0] ?? todayDate;
+  const earlierDates = weekdaysBefore(todayDate, OUTREACH_DAY_LIMITS.shownEarlierDayCount).filter((day2) => day2 >= firstDate);
+  const [today, ...earlier] = await outreachDays(database, [todayDate, ...earlierDates], todayDate);
+  return { today, earlier };
+}
+async function setDayTick(database, lineId, dayDate, doneCount, nowMs = Date.now()) {
+  await database.prepare("INSERT INTO outreach_day_ticks (outreach_day_line_id, day_date, done_count, updated_at_ms) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (outreach_day_line_id, day_date) DO UPDATE SET done_count = ?3, updated_at_ms = ?4").bind(lineId, dayDate, doneCount, nowMs).run();
+}
+async function keepTodaySends(database, nowMs = Date.now()) {
+  const todayDate = outreachDateOf(nowMs);
+  const lines = (await allDayLines(database)).filter((line) => line.line_kind === "messages_sent" && isOnDay(line, todayDate));
+  if (!lines.length) return;
+  const sentCount = (await sentCountByDay(database, todayDate, addDays(todayDate, 1))).get(todayDate) ?? 0;
+  await Promise.all(lines.map((line) => setDayTick(database, line.id, todayDate, sentCount, nowMs)));
+}
+function dayLineProblems(fields2) {
+  return Object.fromEntries(Object.entries({
+    title: fields2.title ? null : "The line needs a few words.",
+    target_count: fields2.target_count !== null && Number.isInteger(fields2.target_count) && fields2.target_count >= 1 && fields2.target_count <= OUTREACH_DAY_LIMITS.maximumTargetCount ? null : `A whole number from 1 to ${OUTREACH_DAY_LIMITS.maximumTargetCount}.`,
+    line_kind: DAY_LINE_KINDS.includes(fields2.line_kind) ? null : "Pick one from the list.",
+    cadence: CADENCES.includes(fields2.cadence) ? null : "Pick one from the list.",
+    score_field: fields2.score_field === "" || SCORE_FIELDS.includes(fields2.score_field) ? null : "Pick one from the list."
+  }).filter(([, problem]) => problem !== null));
+}
+async function addDayLine(database, fields2, nowMs = Date.now()) {
+  const todayDate = outreachDateOf(nowMs);
+  const running = currentLines(await allDayLines(database), todayDate);
+  if (running.length >= OUTREACH_DAY_LIMITS.maximumLineCount) return false;
+  const positionIndex = running.reduce((nextIndex2, line) => Math.max(nextIndex2, line.position_index + 1), 0);
+  await database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`).bind(newId("outreach_day_line"), fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, positionIndex, todayDate).run();
+  return true;
+}
+async function changeDayLine(database, lineId, fields2, nowMs = Date.now()) {
+  const todayDate = outreachDateOf(nowMs);
+  const line = currentLines(await allDayLines(database), todayDate).find((each) => each.id === lineId);
+  if (!line) return false;
+  if (line.from_date >= todayDate) {
+    await database.prepare("UPDATE outreach_day_lines SET title = ?, line_kind = ?, target_count = ?, cadence = ?, score_field = ? WHERE id = ?").bind(fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, lineId).run();
+    return true;
+  }
+  const newLineId = newId("outreach_day_line");
+  await database.batch([
+    database.prepare("UPDATE outreach_day_lines SET until_date = ? WHERE id = ?").bind(todayDate, lineId),
+    database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`).bind(newLineId, fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, line.position_index, todayDate),
+    database.prepare("INSERT OR IGNORE INTO outreach_day_ticks (outreach_day_line_id, day_date, done_count, updated_at_ms) SELECT ?, day_date, done_count, ? FROM outreach_day_ticks WHERE outreach_day_line_id = ? AND day_date = ?").bind(newLineId, nowMs, lineId, todayDate)
+  ]);
+  return true;
+}
+async function removeDayLine(database, lineId, nowMs = Date.now()) {
+  const todayDate = outreachDateOf(nowMs);
+  const line = currentLines(await allDayLines(database), todayDate).find((each) => each.id === lineId);
+  if (!line) return false;
+  await database.prepare("UPDATE outreach_day_lines SET until_date = ? WHERE id = ?").bind(line.from_date > todayDate ? line.from_date : todayDate, lineId).run();
+  return true;
+}
+async function weekTickCounts(database, weekStartDate, todayDate) {
+  const days = await outreachDays(database, [0, 1, 2, 3, 4].map((dayIndex) => addDays(weekStartDate, dayIndex)), todayDate);
+  const counts = { clip_count: 0, x_post_count: 0 };
+  for (const day2 of days) for (const line of day2.lines) if (line.score_field) counts[line.score_field] += line.done_count;
+  return counts;
+}
+
 // packages/core/src/outreach.ts
 var MAKER_KINDS = ["first_time_ai_maker", "experienced_developer", "demo_maker"];
 var WATCHED_MAKER_TARGETS = { first_time_ai_maker: 10, experienced_developer: 10, demo_maker: 5 };
@@ -8626,12 +8780,12 @@ async function setCircle(database, usernames, nowMs = Date.now()) {
   return [];
 }
 async function setOutreachWeek(database, week, nowMs = Date.now()) {
-  await database.prepare("INSERT INTO outreach_weeks (week_start_date, clip_count, x_post_count, unasked_work_hours, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (week_start_date) DO UPDATE SET clip_count = ?2, x_post_count = ?3, unasked_work_hours = ?4, updated_at_ms = ?5").bind(week.week_start_date, week.clip_count, week.x_post_count, week.unasked_work_hours, nowMs).run();
+  await database.prepare("INSERT INTO outreach_weeks (week_start_date, unasked_work_hours, updated_at_ms) VALUES (?1, ?2, ?3) ON CONFLICT (week_start_date) DO UPDATE SET unasked_work_hours = ?2, updated_at_ms = ?3").bind(week.week_start_date, week.unasked_work_hours, nowMs).run();
 }
-async function outreachScore(database, weekStartDate) {
+async function outreachScore(database, weekStartDate, nowMs = Date.now()) {
   const startMs = Date.parse(`${weekStartDate}T00:00:00Z`);
-  const endMs = startMs + 7 * DAY_MS2;
-  const [counts, typed] = await Promise.all([
+  const endMs = startMs + 7 * DAY_MS3;
+  const [counts, typed, ticked] = await Promise.all([
     database.prepare(
       `SELECT (SELECT COUNT(*) FROM outreach_people WHERE sent_at_ms >= ?1 AND sent_at_ms < ?2) AS sent_count,
            (SELECT COUNT(*) FROM outreach_people WHERE answered_at_ms >= ?1 AND answered_at_ms < ?2) AS reply_count,
@@ -8639,9 +8793,10 @@ async function outreachScore(database, weekStartDate) {
               WHERE games.first_published_at_ms IS NOT NULL AND owners.account_id IS NOT NULL AND owners.account_id NOT IN (SELECT account_id FROM outreach_circle_accounts)
               GROUP BY owners.account_id) WHERE first_live_at_ms >= ?1 AND first_live_at_ms < ?2) AS live_developer_count`
     ).bind(startMs, endMs).first(),
-    database.prepare("SELECT clip_count, x_post_count, unasked_work_hours FROM outreach_weeks WHERE week_start_date = ?").bind(weekStartDate).first()
+    database.prepare("SELECT unasked_work_hours FROM outreach_weeks WHERE week_start_date = ?").bind(weekStartDate).first(),
+    weekTickCounts(database, weekStartDate, outreachDateOf(nowMs))
   ]);
-  return { week_start_date: weekStartDate, ...counts, clip_count: typed?.clip_count ?? 0, x_post_count: typed?.x_post_count ?? 0, unasked_work_hours: typed?.unasked_work_hours ?? 0 };
+  return { week_start_date: weekStartDate, ...counts, ...ticked, unasked_work_hours: typed?.unasked_work_hours ?? 0 };
 }
 async function replyRate(database) {
   const row4 = await database.prepare("SELECT COUNT(sent_at_ms) AS sent_count, COUNT(answered_at_ms) AS reply_count FROM outreach_people").first();
@@ -8713,15 +8868,15 @@ async function setPersonWords(database, id, given, nowMs = Date.now()) {
 async function deleteOutreachPerson(database, id) {
   return (await database.prepare("DELETE FROM outreach_people WHERE id = ?").bind(id).run()).meta.changes > 0;
 }
-var DAY_MS2 = 864e5;
+var DAY_MS3 = 864e5;
 var dateOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 function weekStartDateOf(nowMs) {
   const dayIndex = (new Date(nowMs).getUTCDay() + 6) % 7;
-  return dateOf(nowMs - dayIndex * DAY_MS2);
+  return dateOf(nowMs - dayIndex * DAY_MS3);
 }
 async function outreachReading(database, weekStartDate, nowMs = Date.now()) {
   const startMs = Date.parse(`${weekStartDate}T00:00:00Z`);
-  const endMs = startMs + 7 * DAY_MS2;
+  const endMs = startMs + 7 * DAY_MS3;
   const endDate = dateOf(endMs);
   const monthStartDate = `${dateOf(nowMs).slice(0, 7)}-01`;
   const one = (sql, ...values) => database.prepare(sql).bind(...values).first();
@@ -8891,12 +9046,12 @@ function readCron(cron) {
   return { cronTimes };
 }
 var SEARCH_DAY_COUNT = 8 * 366;
-var DAY_MS3 = 864e5;
+var DAY_MS4 = 864e5;
 function nextAtMs(cronTimes, afterMs) {
   const firstMs = Math.floor(afterMs / 6e4) * 6e4 + 6e4;
-  const firstDayMs = Math.floor(firstMs / DAY_MS3) * DAY_MS3;
+  const firstDayMs = Math.floor(firstMs / DAY_MS4) * DAY_MS4;
   for (let dayIndex = 0; dayIndex < SEARCH_DAY_COUNT; dayIndex++) {
-    const dayMs = firstDayMs + dayIndex * DAY_MS3;
+    const dayMs = firstDayMs + dayIndex * DAY_MS4;
     const date2 = new Date(dayMs);
     if (!cronTimes.months[date2.getUTCMonth() + 1]) continue;
     const isMonthDay = cronTimes.monthDays[date2.getUTCDate()];
@@ -10838,7 +10993,7 @@ var KEPT_ROOM_RESTORE_LIMITS = {
 
 // packages/core/src/hosting.ts
 var monthStartDateOf = (nowMs = Date.now()) => `${new Date(nowMs).toISOString().slice(0, 7)}-01`;
-var DAY_MS4 = 24 * 36e5;
+var DAY_MS5 = 24 * 36e5;
 var USAGE_FIELDS = {
   room_play_duration_sec: "roomPlayDurationSec",
   room_awake_duration_sec: "roomAwakeDurationSec",
@@ -17494,6 +17649,8 @@ var LIST = {
   copy: { words: "Copy", icon: "copy" },
   share: { words: "Share", icon: "share" },
   add: { words: "Add", icon: "plus" },
+  addOne: { words: "One more", icon: "plus" },
+  takeOne: { words: "One fewer", icon: "minus" },
   make: { words: "Make", icon: "plus" },
   addCredit: { words: "Add credit", icon: "coin" },
   startPlan: { words: "Start a monthly plan", icon: "repeat" },
@@ -19674,8 +19831,8 @@ function listMarkup(options, cap) {
     const isNewTab = row4.isNewTab || leavesZaisma(row4.href);
     const opens2 = row4.href || row4.press && (row4.meter || row4.action || row4.press.hasChevron) ? html`<span class="list-row-go${isNewTab ? " is-new-tab" : ""}" aria-hidden="true">${icon(isNewTab ? "out-of-page" : "chevron-right")}</span>` : "";
     const side = (row4.href || row4.press) && row4.action ? html`<span class="list-row-action list-row-side">${Array.isArray(row4.action) ? rowOf(row4.action) : row4.action}</span>` : "";
-    const inside = html`${row4.isUnread !== void 0 ? html`<span class="list-row-gutter" aria-hidden="true">${row4.isWaitingOnYou ?? row4.isUnread ? html`<span class="list-row-light"></span>` : ""}</span>` : ""}${row4.lead ? html`<span class="list-row-lead${row4.leadTone ? ` is-${row4.leadTone}` : ""}">${row4.lead}</span>` : ""}<span class="list-row-body"><span class="list-row-words">${row4.titleIcon ? html`<span class="list-row-title-line"><span class="list-row-title">${row4.title}</span><span class="list-row-title-icon" role="img" aria-label="${row4.titleIcon.label}" title="${row4.titleIcon.label}"${row4.titleIcon.isHidden ? raw(" hidden") : ""}>${icon(row4.titleIcon.icon)}</span></span>` : html`<span class="list-row-title">${row4.title}${row4.isUnread ? html`<span class="list-row-unread-words">, unread</span>` : ""}${row4.isWaitingOnYou ? html`<span class="list-row-unread-words">, waiting for you</span>` : ""}</span>`}${row4.activity ? html`<span class="list-row-activity">${row4.activity}</span>` : ""}${details3.map((line) => html`<span class="list-row-detail">${factLine(line, "list-row-fact")}</span>`)}${row4.meter ? html`<span class="list-row-meter">${usageMeter({ ...row4.meter, isTrackOnly: true })}</span>` : ""}</span>${row4.end !== void 0 ? html`<span class="list-row-end${typeof row4.end === "string" ? "" : " is-piece"}${row4.isEndAnAmount ? " is-amount" : ""}">${row4.end}</span>` : ""}${row4.meter ? opens2 : ""}</span>`;
-    return html`<li${row4.isHidden ? raw(" hidden") : ""}>${row4.href ? html`<a class="list-row flush-row is-link${row4.isAway ? " is-away" : ""}${row4.isUnread ? " is-unread" : ""}${row4.state ? ` ${row4.state}` : ""}" data-lights${row4.id ? html` id="${row4.id}"` : ""} href="${row4.href}"${row4.isCurrent ? raw(' aria-current="true"') : ""}${isNewTab ? raw(' target="_blank" rel="noopener noreferrer"') : ""} data-cut-line="8">${CUT_LINE}${inside}${row4.meter ? "" : opens2}</a>${side}` : row4.press ? html`<button type="button" class="list-row flush-row is-press${row4.isUnread ? " is-unread" : ""}${row4.state ? ` ${row4.state}` : ""}" data-lights${row4.id ? html` id="${row4.id}"` : ""}${row4.press.controls ? html` aria-controls="${row4.press.controls}"` : ""}${Object.entries(row4.press.dataAttributes ?? {}).map(([name, text4]) => html` data-${name}="${text4}"`)} data-cut-line="8">${CUT_LINE}${inside}${row4.action || row4.press.hasChevron ? opens2 : ""}</button>${side}` : row4.switch ? switchRowMarkup(row4, row4.switch, inside) : row4.fold ? foldRowMarkup(row4, row4.fold, inside) : html`<div class="list-row flush-row quiet${row4.isUnread ? " is-unread" : ""}${row4.isAway ? " is-away" : ""}${hasWordButton(row4.action) ? " has-word-button" : ""}"${row4.id ? html` id="${row4.id}"` : ""}>${inside}${row4.action ? html`<span class="list-row-action">${Array.isArray(row4.action) ? rowOf(row4.action) : row4.action}</span>` : ""}</div>`}</li>`;
+    const inside = html`${row4.isUnread !== void 0 ? html`<span class="list-row-gutter" aria-hidden="true">${row4.isWaitingOnYou ?? row4.isUnread ? html`<span class="list-row-light"></span>` : ""}</span>` : ""}${row4.tick ? html`<span class="list-row-lead list-row-tick carving slot${row4.tick.isDone ? " is-done" : ""}" aria-hidden="true" data-cut-line="6">${CUT_LINE}${row4.tick.isDone ? icon("check") : ""}</span>` : ""}${row4.lead ? html`<span class="list-row-lead${row4.leadTone ? ` is-${row4.leadTone}` : ""}">${row4.lead}</span>` : ""}<span class="list-row-body"><span class="list-row-words">${row4.titleIcon ? html`<span class="list-row-title-line"><span class="list-row-title">${row4.title}</span><span class="list-row-title-icon" role="img" aria-label="${row4.titleIcon.label}" title="${row4.titleIcon.label}"${row4.titleIcon.isHidden ? raw(" hidden") : ""}>${icon(row4.titleIcon.icon)}</span></span>` : html`<span class="list-row-title">${row4.title}${row4.isUnread ? html`<span class="list-row-unread-words">, unread</span>` : ""}${row4.tick?.isDone ? html`<span class="list-row-unread-words">, done</span>` : ""}${row4.isWaitingOnYou ? html`<span class="list-row-unread-words">, waiting for you</span>` : ""}</span>`}${row4.activity ? html`<span class="list-row-activity">${row4.activity}</span>` : ""}${details3.map((line) => html`<span class="list-row-detail">${factLine(line, "list-row-fact")}</span>`)}${row4.meter ? html`<span class="list-row-meter">${usageMeter({ ...row4.meter, isTrackOnly: true })}</span>` : ""}</span>${row4.end !== void 0 ? html`<span class="list-row-end${typeof row4.end === "string" ? "" : " is-piece"}${row4.isEndAnAmount ? " is-amount" : ""}">${row4.end}</span>` : ""}${row4.meter ? opens2 : ""}</span>`;
+    return html`<li${row4.isHidden ? raw(" hidden") : ""}>${row4.href ? html`<a class="list-row flush-row is-link${row4.isAway ? " is-away" : ""}${row4.isUnread ? " is-unread" : ""}${row4.state ? ` ${row4.state}` : ""}" data-lights${row4.id ? html` id="${row4.id}"` : ""} href="${row4.href}"${row4.isCurrent ? raw(' aria-current="true"') : ""}${isNewTab ? raw(' target="_blank" rel="noopener noreferrer"') : ""} data-cut-line="8">${CUT_LINE}${inside}${row4.meter ? "" : opens2}</a>${side}` : row4.press ? html`<button type="${row4.press.formAction ? "submit" : "button"}"${row4.press.formAction ? html` formaction="${row4.press.formAction}"` : ""}${row4.press.formId ? html` form="${row4.press.formId}"` : ""} class="list-row flush-row is-press${row4.isUnread ? " is-unread" : ""}${row4.state ? ` ${row4.state}` : ""}" data-lights${row4.id ? html` id="${row4.id}"` : ""}${row4.press.controls ? html` aria-controls="${row4.press.controls}"` : ""}${Object.entries(row4.press.dataAttributes ?? {}).map(([name, text4]) => html` data-${name}="${text4}"`)} data-cut-line="8">${CUT_LINE}${inside}${row4.action || row4.press.hasChevron ? opens2 : ""}</button>${side}` : row4.switch ? switchRowMarkup(row4, row4.switch, inside) : row4.fold ? foldRowMarkup(row4, row4.fold, inside) : html`<div class="list-row flush-row quiet${row4.isUnread ? " is-unread" : ""}${row4.isAway ? " is-away" : ""}${hasWordButton(row4.action) ? " has-word-button" : ""}"${row4.id ? html` id="${row4.id}"` : ""}>${inside}${row4.action ? html`<span class="list-row-action">${Array.isArray(row4.action) ? rowOf(row4.action) : row4.action}</span>` : ""}</div>`}</li>`;
   })}</ul>`;
 }
 function switchRowMarkup(row4, rowSwitch, inside) {
@@ -19870,6 +20027,11 @@ component({
 }
 .list-row-lead > .ico { width: 20px; height: 20px; }
 .list-row-lead.is-problem { color: var(--tag-problem-ink); }
+/* A checklist's box: carved like a Toggle's slot, filling orange with a check once it's done, as a toggle's slot does when it's on. */
+.list-row-lead.list-row-tick { position: relative; flex: none; width: 24px; min-width: 24px; max-width: 24px; height: 24px; align-items: center; justify-content: center; margin-inline-end: var(--gap-words-control); }
+.list-row-tick.is-done { --face-color: var(--run); color: var(--on-run); }
+.list-row-tick.is-done > .cut-line polygon { stroke: transparent; }
+.list-row-tick > .ico { position: relative; z-index: 2; width: 16px; height: 16px; }
 .list-row-lead.is-warning { color: var(--tag-warning-ink); }
 /* The words keep a card's width at least: where the buttons don't fit beside that, they go under the words, at the row's end. */
 .list-row-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-words-words); min-width: 0; flex: 1 1 0; }
@@ -19997,6 +20159,16 @@ component({
   examples: [
     { label: "Read a page at a time: try it. The first page's way back can't be pressed; the last page has fewer rows, the same height, and its arrows where they were", isWide: true, markup: pagedList(new URL("/design/data/lists", "https://zaisma.com")), markupAt: pagedList },
     { label: "Rows that go somewhere", isWide: true, markup: listPane(VERSION_LIST_ROWS) },
+    {
+      label: "A checklist: a row ticks as it's pressed, a count goes up one at a time, and what counts itself is only read",
+      isWide: true,
+      markup: fullListPane([
+        { title: "Messages to developers", tick: { isDone: false }, end: "14 of 20", isEndAnAmount: true },
+        { title: "Clip posted", detail: "Instagram, TikTok", tick: { isDone: true }, press: {} },
+        { title: "Post on your X", tick: { isDone: false }, press: {} },
+        { title: "Replies to game-dev posts", tick: { isDone: false }, end: "6 of 10", isEndAnAmount: true, action: [secondaryButton(action("takeOne"), { ...ROW_BUTTON, isLabelHidden: true }), secondaryButton(action("addOne"), { ...ROW_BUTTON, isLabelHidden: true })] }
+      ])
+    },
     {
       label: "Pressed as a whole, with a button of its own: a player's Mute",
       markup: html`<div style="width:min(320px,100%)">${glassPane({ paneWidth: "full", body: stackOfOne(listRows({ whenEmpty: NO_EMPTY_NOTE, isCompact: true, label: "Players", rows: [{ lead: pictureFrame("Leo_Marsh", "sm"), title: "Leo_Marsh", press: {}, action: toggleButton(action("mute"), { type: "button", isSmall: true, isLabelHidden: true, isPressed: false, isQuietWhenOff: true }) }, { lead: pictureFrame("Noah_Berg", "sm"), title: "Noah_Berg", detail: "Muted", press: {}, action: toggleButton(action("mute", "Unmute"), { type: "button", isSmall: true, isLabelHidden: true, isPressed: true, isQuietWhenOff: true }) }] })) })}</div>`
@@ -36656,6 +36828,7 @@ var CHECKED_PAGE_LIST = [
   { name: "Admin, NCMEC reports", area: "Admin", path: "/admin/ncmec", mainActionShows: "nowhere" },
   { name: "Admin, approvals", area: "Admin", path: "/admin/approvals", mainActionShows: "nowhere" },
   { name: "Admin, outreach", area: "Admin", path: "/admin/outreach", mainActionShows: "nowhere" },
+  { name: "Admin, outreach routine", area: "Admin", path: "/admin/outreach/routine", mainActionShows: "nowhere" },
   { name: "Admin, the pitch", area: "Admin", path: "/admin/outreach/pitch", mainActionShows: "nowhere" },
   { name: "Admin, an invite", area: "Admin", path: "/admin/outreach/outreach_person_preview0", mainActionShows: "nowhere" },
   { name: "Admin, reports", area: "Admin", path: "/admin/reports", mainActionShows: "nowhere" },
@@ -37383,9 +37556,9 @@ function encodeHeader(text4) {
 }
 
 // apps/site/src/device-marks.ts
-var DAY_MS5 = 864e5;
+var DAY_MS6 = 864e5;
 var MARK_DURATION_DAYS = 365;
-var MARK_DURATION_MS = MARK_DURATION_DAYS * DAY_MS5;
+var MARK_DURATION_MS = MARK_DURATION_DAYS * DAY_MS6;
 
 // node_modules/acorn/dist/acorn.mjs
 var astralIdentifierCodes = [509, 0, 227, 0, 150, 4, 294, 9, 1368, 2, 2, 1, 6, 3, 41, 2, 5, 0, 166, 1, 574, 3, 9, 9, 7, 9, 32, 4, 318, 1, 31, 4, 33, 15, 71, 10, 50, 3, 123, 2, 54, 14, 32, 10, 3, 1, 11, 3, 46, 10, 8, 0, 46, 9, 7, 2, 37, 13, 2, 9, 6, 1, 45, 0, 13, 2, 49, 13, 9, 3, 2, 11, 83, 11, 7, 0, 3, 0, 158, 11, 6, 9, 7, 3, 56, 1, 2, 6, 3, 1, 3, 2, 10, 0, 11, 1, 3, 6, 4, 4, 68, 8, 2, 0, 3, 0, 2, 3, 2, 4, 2, 0, 15, 1, 83, 17, 10, 9, 5, 0, 82, 19, 13, 9, 214, 6, 3, 8, 28, 1, 83, 16, 16, 9, 82, 12, 9, 9, 7, 19, 58, 14, 5, 9, 243, 14, 166, 9, 71, 5, 2, 1, 3, 3, 2, 0, 2, 1, 13, 9, 120, 6, 3, 6, 4, 0, 29, 9, 41, 6, 2, 3, 9, 0, 10, 10, 47, 15, 199, 7, 137, 9, 54, 7, 2, 7, 17, 9, 57, 21, 2, 13, 123, 5, 4, 0, 2, 1, 2, 6, 2, 0, 9, 9, 49, 4, 2, 1, 2, 4, 9, 9, 55, 9, 7, 0, 259, 3, 10, 1, 2, 0, 49, 6, 4, 4, 14, 10, 5350, 0, 7, 14, 11465, 27, 2343, 9, 87, 9, 39, 4, 60, 6, 26, 9, 535, 9, 470, 0, 2, 54, 8, 3, 82, 0, 12, 1, 19628, 1, 4178, 9, 519, 45, 3, 22, 481, 1, 61, 4, 4, 5, 9, 7, 3, 6, 31, 3, 149, 2, 12, 2, 9, 1, 3, 0, 33, 1, 1357, 49, 513, 54, 5, 49, 9, 0, 15, 0, 23, 4, 2, 14, 1361, 6, 2, 16, 3, 6, 2, 1, 2, 4, 101, 0, 161, 6, 10, 9, 357, 0, 62, 13, 499, 13, 245, 1, 2, 9, 233, 0, 3, 0, 8, 1, 6, 0, 475, 6, 110, 6, 6, 9, 4759, 9, 787719, 239];
@@ -43123,7 +43296,7 @@ var NCMEC_LIMITS = {
   maximumSendAttemptCount: 6,
   keptDurationDays: 365
 };
-var DAY_MS6 = 864e5;
+var DAY_MS7 = 864e5;
 var MATCH_DECISIONS = ["false_match", "real_match"];
 var INCIDENT_TYPES = {
   image_match: "Child Pornography (possession, manufacture, and distribution)",
@@ -43325,7 +43498,7 @@ async function sendReport(env2, id, deps = defaultDeps(), nowMs = Date.now()) {
       await client.xml("/fileinfo", fileDetailsXml(reportNumber, fileId, file, details3));
     }
     await client.form("/finish", reportNumber);
-    await env2.DB.prepare("UPDATE ncmec_reports SET ncmec_report_status = 'sent', sent_at_ms = ?, erase_at_ms = ?, last_error = NULL WHERE id = ?").bind(nowMs, nowMs + NCMEC_LIMITS.keptDurationDays * DAY_MS6, id).run();
+    await env2.DB.prepare("UPDATE ncmec_reports SET ncmec_report_status = 'sent', sent_at_ms = ?, erase_at_ms = ?, last_error = NULL WHERE id = ?").bind(nowMs, nowMs + NCMEC_LIMITS.keptDurationDays * DAY_MS7, id).run();
     if (report.chat_review_id) await env2.DB.prepare("UPDATE chat_reviews SET reported_at_ms = COALESCE(reported_at_ms, ?) WHERE id = ?").bind(nowMs, report.chat_review_id).run();
     await audit(env2.DB, report.game_id, "ncmec-report-sent", `${id}: NCMEC report ${reportNumber}`);
   } catch (error) {
@@ -62274,9 +62447,9 @@ var puppeteer = new PuppeteerWorkers();
 var { connect, history, launch, limits, sessions, acquire } = puppeteer;
 
 // apps/site/src/performance-check.ts
-var DAY_MS7 = 24 * 3600 * 1e3;
+var DAY_MS8 = 24 * 3600 * 1e3;
 async function dailyCheckCount(env2, ownerId, nowMs = Date.now()) {
-  const counted = await env2.DB.prepare("SELECT COUNT(*) AS check_count FROM performance_checks WHERE owner_id = ? AND queued_at_ms >= ? AND check_status != 'over_daily_limit'").bind(ownerId, nowMs - nowMs % DAY_MS7).first();
+  const counted = await env2.DB.prepare("SELECT COUNT(*) AS check_count FROM performance_checks WHERE owner_id = ? AND queued_at_ms >= ? AND check_status != 'over_daily_limit'").bind(ownerId, nowMs - nowMs % DAY_MS8).first();
   return counted?.check_count ?? 0;
 }
 async function queuePerformanceCheck(env2, version2) {
@@ -63238,7 +63411,7 @@ var LISTS_WAIT_LIMITS = {
   /** Days before now with no report against the game that a person or triage upheld. A report nobody upheld never holds a game back. */
   quietDurationDays: 3
 };
-var DAY_MS8 = 864e5;
+var DAY_MS9 = 864e5;
 async function opensAtOnce(env2, game, nowMs) {
   return !game.owner_id || (await standingOf(env2.DB, game.owner_id, nowMs)).isEstablishedDeveloper;
 }
@@ -63267,13 +63440,13 @@ async function listsWaitProgress(env2, game, nowMs = Date.now()) {
     env2.DB.prepare("SELECT MAX(COALESCE(closed_at_ms, reported_at_ms)) AS upheld_at_ms FROM reports WHERE game_id = ? AND report_status = 'actioned' AND watcher_kind IS NULL").bind(game.id).first()
   ]);
   const upheldAtMs = upheld?.upheld_at_ms ?? null;
-  const hasRecentUpheldReport = upheldAtMs !== null && upheldAtMs > nowMs - LISTS_WAIT_LIMITS.quietDurationDays * DAY_MS8;
+  const hasRecentUpheldReport = upheldAtMs !== null && upheldAtMs > nowMs - LISTS_WAIT_LIMITS.quietDurationDays * DAY_MS9;
   const quietSinceMs = Math.max(outSinceMs, upheldAtMs ?? outSinceMs);
   return {
-    liveDurationDays: Math.floor((nowMs - outSinceMs) / DAY_MS8),
+    liveDurationDays: Math.floor((nowMs - outSinceMs) / DAY_MS9),
     countedPlayerCount: players?.player_count ?? 0,
     // A report upheld before it went live still counts from when it went live; a recent one restarts the count and holds it below the limit.
-    quietDurationDays: hasRecentUpheldReport ? Math.min(LISTS_WAIT_LIMITS.quietDurationDays - 1, Math.max(0, Math.floor((nowMs - quietSinceMs) / DAY_MS8))) : Math.min(LISTS_WAIT_LIMITS.quietDurationDays, Math.floor((nowMs - quietSinceMs) / DAY_MS8)),
+    quietDurationDays: hasRecentUpheldReport ? Math.min(LISTS_WAIT_LIMITS.quietDurationDays - 1, Math.max(0, Math.floor((nowMs - quietSinceMs) / DAY_MS9))) : Math.min(LISTS_WAIT_LIMITS.quietDurationDays, Math.floor((nowMs - quietSinceMs) / DAY_MS9)),
     hasRecentUpheldReport
   };
 }
@@ -63491,8 +63664,8 @@ async function clearMoneyPause(env2, ownerId, nowMs = Date.now()) {
 }
 
 // apps/site/src/new-payer.ts
-var DAY_MS9 = 864e5;
-var PERIOD_MS = NEW_PAYER_LIMITS.periodDurationDays * DAY_MS9;
+var DAY_MS10 = 864e5;
+var PERIOD_MS = NEW_PAYER_LIMITS.periodDurationDays * DAY_MS10;
 var limitWords = `USD ${(NEW_PAYER_LIMITS.maximumSpendUsdMinorUnits / 100).toFixed(2)}`;
 
 // apps/site/src/credit-plan-api.ts
@@ -66293,6 +66466,22 @@ var OUTREACH_SCORE = object({
 });
 var OUTREACH_PITCH = object({ id: idOf("outreach_pitch"), pitch_text: text2("Shared by every message not sent yet, with {name}, {game}, {personal} and {link} filled in for each developer."), created_at: isoTime2(), created_by: text2() });
 var OUTREACH_PITCH_CHANGED = object({ pitch: OUTREACH_PITCH, next_steps: NEXT });
+var OUTREACH_DAY = object({
+  day_date: date("Today in the admin's own time zone (America/New_York), YYYY-MM-DD."),
+  is_weekday: yes("False on Saturday and Sunday: weekends are off, with no list and nothing missed."),
+  is_complete: yes("Every line due today is done. False on a weekend."),
+  done_line_count: countOf("Lines due today that are done."),
+  due_line_count: countOf("Lines due today: every weekday's, Friday's on Fridays, and a once-a-week line only on Friday or once it's done."),
+  lines: list2(object({
+    outreach_day_line_id: idOf("outreach_day_line"),
+    title: text2(),
+    line_kind: choice({ messages_sent: "counts the messages marked sent on the desk", clip_posted: "ticks itself from Gleb's clips page, or by hand", hand: "ticked by hand" }),
+    cadence: choice({ each_weekday: "every weekday", once_a_week: "once in the week, any day", fridays: "on Fridays" }),
+    target_count: countOf(),
+    done_count: countOf("Today's, toward target_count."),
+    is_done: yes("Done today, or for a once-a-week line, done this week.")
+  }), "Today's lines, in order.")
+});
 var OUTREACH_DESK = object({
   pitch: describe({ ...OUTREACH_PITCH, type: ["object", "null"] }, "The pitch in use; null before one is written."),
   pitch_results: list2(object({ outreach_pitch_id: idOf("outreach_pitch"), pitch_text: text2(), created_at: isoTime2(), sent_count: countOf(), answered_count: countOf() }), "Each wording sent, newest first, and what came of it."),
@@ -66300,7 +66489,7 @@ var OUTREACH_DESK = object({
   this_week: OUTREACH_READING,
   last_week: OUTREACH_READING,
   developer_page_visits: list2(object({ arrival_source: text2(), visit_count: countOf() }), "Visits to the developer pages in the last 7 days."),
-  marks: list2(object({ by_date: text2("Empty for the direction, which has no day."), mark: text2(), now: text2(), is_met: yes() })),
+  marks: list2(object({ by_date: nullable(date("null for the direction, which has no day.")), mark: text2(), now: text2(), is_met: yes() })),
   taken_founder_place_count: countOf("Founder places accounts have taken, of 20; a waiting link holds none."),
   score_this_week: OUTREACH_SCORE,
   score_last_week: OUTREACH_SCORE,
@@ -66351,8 +66540,8 @@ var PAGE_PREVIEW = object({
 });
 
 // apps/site/src/inbox-api.ts
-var DAY_MS10 = 864e5;
-var REPLY_WINDOW_MS = 90 * DAY_MS10;
+var DAY_MS11 = 864e5;
+var REPLY_WINDOW_MS = 90 * DAY_MS11;
 
 // apps/site/src/account-protection.ts
 var PROTECT_WORDS = "Add a passkey or an email so only you can sign in, even if someone learns your password.";
@@ -66438,8 +66627,8 @@ var SHOWCASE_WIN_BADGE = { words: `Winner of ${SHOWCASE.title}`, href: BRING_YOU
 var showcaseEntryJson = (entry) => entry ? { showcase_slug: entry.showcase_slug, title: SHOWCASE.title, entered_at: iso(entry.entered_at_ms), closes_at: iso(SHOWCASE.closesAtMs) } : null;
 
 // apps/site/src/jams.ts
-var DAY_MS11 = 864e5;
-var WEEK_MS = 7 * DAY_MS11;
+var DAY_MS12 = 864e5;
+var WEEK_MS = 7 * DAY_MS12;
 var FIRST_JAM_MAKE_STARTS_AT_MS = Date.UTC(2026, 10, 30);
 var FIRST_JAM_MAKE_ENDS_AT_MS = Date.UTC(2026, 11, 14);
 var JAM_NAMES = {
@@ -68016,9 +68205,9 @@ function friendsHere(here) {
 }
 
 // apps/site/src/whats-on.ts
-var DAY_MS12 = 864e5;
-var WEEK_MS2 = 7 * DAY_MS12;
-var NEWS_DURATION_MS = 14 * DAY_MS12;
+var DAY_MS13 = 864e5;
+var WEEK_MS2 = 7 * DAY_MS13;
+var NEWS_DURATION_MS = 14 * DAY_MS13;
 var MAXIMUM_EVENT_TITLE_CHARACTER_COUNT = 60;
 var MAXIMUM_EVENT_LINK_LABEL_CHARACTER_COUNT = 20;
 var MAXIMUM_EVENT_SUMMARY_CHARACTER_COUNT = 240;
@@ -68038,9 +68227,9 @@ function readTime(given, field) {
 }
 function readDates(startsAt, endsAt, nowMs) {
   const startsAtMs = startsAt === void 0 ? nowMs : readTime(startsAt, "starts_at");
-  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS12) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
+  if (startsAtMs < nowMs - START_GRACE_DURATION_MS || startsAtMs > nowMs + MAXIMUM_ENTRY_START_DELAY_DAYS * DAY_MS13) throw new ApiError("bad_time", { message: `starts_at ${iso(startsAtMs)} isn't from an hour ago to ${MAXIMUM_ENTRY_START_DELAY_DAYS} days ahead.`, field: "starts_at", fix: "Leave starts_at out to show it now, or give a time in that range." });
   const endsAtMs = readTime(endsAt, "ends_at");
-  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS12;
+  const latestEndAtMs = startsAtMs + MAXIMUM_ENTRY_DURATION_DAYS * DAY_MS13;
   if (endsAtMs <= startsAtMs || endsAtMs <= nowMs || endsAtMs > latestEndAtMs) throw new ApiError("bad_time", { message: `ends_at ${iso(endsAtMs)} isn't after starts_at and now, within ${MAXIMUM_ENTRY_DURATION_DAYS} days of starts_at.`, field: "ends_at", fix: `Give a time after starts_at and now, by ${iso(latestEndAtMs)}.` });
   return { startsAtMs, endsAtMs };
 }
@@ -68123,7 +68312,7 @@ async function entryById(env2, id) {
   return entry;
 }
 async function listEntries(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS12).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM whats_on_entries WHERE ends_at_ms > ? ORDER BY starts_at_ms DESC, created_at_ms DESC LIMIT 100").bind(nowMs - ENDED_LISTED_DURATION_DAYS * DAY_MS13).all();
   return results;
 }
 async function endEntry(env2, id, actor) {
@@ -68884,7 +69073,7 @@ var BACKUP_LIMITS = {
   /** Failed keys a night's alert names; the rest are counted. */
   toldFailedKeyCount: 10
 };
-var DAY_MS13 = 24 * 60 * 60 * 1e3;
+var DAY_MS14 = 24 * 60 * 60 * 1e3;
 
 // apps/site/src/stripe-account-api.ts
 var CONNECT_STATE_DURATION_MS = 10 * 6e4;
@@ -69693,7 +69882,7 @@ async function eraseDuePlayers(env2) {
     );
   }
 }
-var DAY_MS14 = 24 * 3600 * 1e3;
+var DAY_MS15 = 24 * 3600 * 1e3;
 async function sendAll(env2, webhooks, deliveries) {
   const sendToGameServer = gameServerSender(env2);
   const tries = await Promise.allSettled(deliveries.map((delivery, i2) => attemptDelivery(env2.DB, env2, webhooks[i2], delivery, { sendToGameServer })));
@@ -69712,7 +69901,7 @@ function gameServerSender(env2) {
 
 // apps/site/src/security-alerts.ts
 var HOUR_MS5 = 36e5;
-var DAY_MS15 = 24 * HOUR_MS5;
+var DAY_MS16 = 24 * HOUR_MS5;
 async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Date.now()) {
   try {
     const hourNumber = Math.floor(nowMs / HOUR_MS5);
@@ -69736,8 +69925,8 @@ async function noteSpike(env2, spikeKind, networkNumber, networkName, nowMs = Da
   }
 }
 async function securitySpikesAnswer(env2, nowMs = Date.now()) {
-  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS15).all();
-  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS15).all();
+  const { results } = await env2.DB.prepare("SELECT * FROM security_spikes WHERE alerted_at_ms IS NOT NULL AND last_happened_at_ms > ? ORDER BY hour_number DESC, occurrence_count DESC LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS16).all();
+  const { results: answerCuts } = await env2.DB.prepare("SELECT door_id AS door_name, date, field_paths, occurrence_count FROM door_answer_cuts WHERE first_cut_at_ms > ? ORDER BY date DESC, door_id LIMIT 100").bind(nowMs - SECURITY_SIGNAL_KEPT_DURATION_DAYS * DAY_MS16).all();
   return {
     answer_cuts: answerCuts,
     security_spikes: results.map((row4) => ({
@@ -69754,7 +69943,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
   const { results } = await env2.DB.prepare(
     `SELECT violated_directive, blocked_source, page_path, SUM(occurrence_count) AS occurrence_count, MIN(first_reported_at_ms) AS first_reported_at_ms, MAX(last_reported_at_ms) AS last_reported_at_ms
      FROM blocked_scripts WHERE last_reported_at_ms > ? GROUP BY violated_directive, blocked_source, page_path ORDER BY occurrence_count DESC LIMIT 100`
-  ).bind(nowMs - 7 * DAY_MS15).all();
+  ).bind(nowMs - 7 * DAY_MS16).all();
   return {
     blocked_scripts: results.map((row4) => ({
       violated_directive: row4.violated_directive,
@@ -69771,7 +69960,7 @@ async function blockedScriptsAnswer(env2, nowMs = Date.now()) {
 var CODE_DURATION_MIN = 10;
 var CODE_DURATION_MS = CODE_DURATION_MIN * 6e4;
 var HOUR_MS6 = 36e5;
-var DAY_MS16 = 24 * HOUR_MS6;
+var DAY_MS17 = 24 * HOUR_MS6;
 async function deliverEmail(env2, email, message2) {
   const isSent = await sendEmail(env2, email, message2);
   if (!isSent) await noteSpike(env2, "emails_not_sent", ACROSS_ZAISMA_NETWORK_NUMBER, null);
@@ -69957,10 +70146,10 @@ var INBOX_NOTICE_KINDS = [...FOR_YOU_NOTICE_KINDS, ...YOUR_GAMES_NOTICE_KINDS];
 
 // apps/site/src/inbox.ts
 var ALWAYS_ON_NOTICE_KINDS = ["account_security", "legal"];
-var DAY_MS17 = 864e5;
+var DAY_MS18 = 864e5;
 var utcDay = (nowMs = Date.now()) => new Date(nowMs).toISOString().slice(0, 10);
 var MAXIMUM_WEEKLY_GAME_NOTICE_COUNT = 3;
-var WEEK_MS3 = 7 * DAY_MS17;
+var WEEK_MS3 = 7 * DAY_MS18;
 var NOTICE_LIMITS = { titleCharacterCount: 120, summaryCharacterCount: 240, bodyTextCharacterCount: 2e4 };
 function fittedWords(summary, bodyText = "") {
   const whole = summary.trim();
@@ -72039,7 +72228,7 @@ ${pageData("friend-request-data", { gameOrigin: options.gameOrigin, slug: option
 ${scriptTags(FRIEND_REQUEST_SCRIPT)}`;
 }
 var CARD_SHOWN_MS = 8e3;
-var DAY_MS18 = 864e5;
+var DAY_MS19 = 864e5;
 var NEWS_SHOWN_MS = 5e3;
 var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   const sheet = document.getElementById("friend-request");
@@ -72127,7 +72316,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
   // When a card from each sender last showed on this device: { player_id: ms }.
   const CARDED_KEY = "zaisma:friend-request-cards";
   const cardedAt = () => { try { const kept = JSON.parse(localStorage.getItem(CARDED_KEY) || "{}"); return kept && typeof kept === "object" ? kept : {}; } catch { return {}; } };
-  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS18}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
+  const keepCarded = (carded) => { try { const fresh = Object.entries(carded).filter(([, at]) => Date.now() - at < ${DAY_MS19}).slice(-200); localStorage.setItem(CARDED_KEY, JSON.stringify(Object.fromEntries(fresh))); } catch {} };
   let waiting = [];
   let showing = null;
   let cardTimer = null;
@@ -72173,7 +72362,7 @@ var FRIEND_REQUEST_SCRIPT = pageScript("friend-requests", String.raw`(() => {
     const seen = shown();
     // One card a day from the same sender, by when Zaisma let it come and when one last showed here: the rest wait quietly in Players and on /friends.
     const carded = cardedAt();
-    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS18}) && !seen.has(each.player_id + ":" + each.created_at_ms));
+    const next = waiting.find((each) => each.can_show_card !== false && !(Date.now() - (carded[each.player_id] || 0) < ${DAY_MS19}) && !seen.has(each.player_id + ":" + each.created_at_ms));
     if (!next) return;
     carded[next.player_id] = Date.now();
     keepCarded(carded);
@@ -74611,7 +74800,7 @@ async function adminNcmecAction(env2, path, actor) {
 var isPersonAdmin = (actor) => !actor.startsWith("service token") && actor !== "access-user";
 
 // apps/site/src/admin-outreach.ts
-var DAY_MS19 = 864e5;
+var DAY_MS20 = 864e5;
 var dateOf2 = (ms) => new Date(ms).toISOString().slice(0, 10);
 var countWords = (thingCount, one, many) => `${thingCount.toLocaleString("en-US")} ${thingCount === 1 ? one : many}`;
 var STATUS_WORDS2 = { drafted: "Not sent", sent: "Sent", answered: "Answered", stuck: "Stuck", declined: "Declined" };
@@ -74633,9 +74822,14 @@ var DONE_WORDS = {
   gone: "Nothing saved: they're not on the desk anymore.",
   pitch_saved: "Saved: every message not sent yet says this now.",
   score_saved: "Saved the week's score.",
-  circle_saved: "Saved: they're left out of every count."
+  circle_saved: "Saved: they're left out of every count.",
+  day_over: "Not ticked: that day is over.",
+  line_saved: "Saved, from today on.",
+  line_removed: "Taken off from today on.",
+  routine_full: `Not added: the routine holds ${OUTREACH_DAY_LIMITS.maximumLineCount} lines.`,
+  line_gone: "Nothing saved: that line isn't on the routine anymore."
 };
-var DONE_WARNINGS = /* @__PURE__ */ new Set(["gone"]);
+var DONE_WARNINGS = /* @__PURE__ */ new Set(["gone", "day_over", "routine_full", "line_gone"]);
 var FIELD_LABELS = {
   game_title: "Game, as the message says it",
   personal_text: "Personal part",
@@ -74648,7 +74842,12 @@ var FIELD_LABELS = {
   clip_count: "Clips posted",
   x_post_count: "Posts on your X",
   unasked_work_hours: "Hours of product work nobody asked for",
-  circle_usernames: "Your circle, by username"
+  circle_usernames: "Your circle, by username",
+  title: "The line",
+  target_count: "How many",
+  line_kind: "Ticked by",
+  cadence: "When",
+  score_field: "Adds to the score's"
 };
 function refusedSave(formName, form, problems) {
   const wrong = Object.keys(problems).filter((name) => problems[name]);
@@ -74658,22 +74857,23 @@ var typedIn = (form) => Object.fromEntries([...form].flatMap(([name, typed]) => 
 async function outreachDesk(env2, nowMs = Date.now()) {
   const weekStartDate = weekStartDateOf(nowMs);
   const weekStartMs = Date.parse(`${weekStartDate}T00:00:00Z`);
-  const lastWeekStartDate = dateOf2(weekStartMs - 7 * DAY_MS19);
-  const [people, pitch, thisWeek, lastWeek, developerArrivals, links, scoreThisWeek, scoreLastWeek, replyReading, circle] = await Promise.all([
+  const lastWeekStartDate = dateOf2(weekStartMs - 7 * DAY_MS20);
+  const [people, pitch, thisWeek, lastWeek, developerArrivals, links, scoreThisWeek, scoreLastWeek, replyReading, circle, day2] = await Promise.all([
     outreachPeople(env2.DB),
     currentPitch(env2.DB),
     outreachReading(env2.DB, weekStartDate, nowMs),
     outreachReading(env2.DB, lastWeekStartDate, nowMs),
     arrivalCounts(env2, { dayCount: 7, pageNames: DEVELOPER_PAGE_NAMES }),
     listFounderLinks(env2.DB),
-    outreachScore(env2.DB, weekStartDate),
-    outreachScore(env2.DB, lastWeekStartDate),
+    outreachScore(env2.DB, weekStartDate, nowMs),
+    outreachScore(env2.DB, lastWeekStartDate, nowMs),
     replyRate(env2.DB),
-    circleUsernames(env2.DB)
+    circleUsernames(env2.DB),
+    outreachToday(env2.DB, nowMs)
   ]);
-  return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length, scoreThisWeek, scoreLastWeek, replyRate: replyReading, circle };
+  return { people, pitch, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length, scoreThisWeek, scoreLastWeek, replyRate: replyReading, circle, day: day2 };
 }
-var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS19;
+var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS20;
 function standingFacts(person2, nowMs) {
   return [
     isStuck(person2, nowMs) ? "Stuck" : person2.founder_link_used_at_ms !== null ? "Joined" : person2.invite_status === "sent" && person2.sent_at_ms ? `Sent ${dateOf2(person2.sent_at_ms)}` : STATUS_WORDS2[person2.invite_status],
@@ -74685,7 +74885,7 @@ function standingFacts(person2, nowMs) {
 var draftFacts = (person2) => [OFFER_WORDS[person2.offer_kind], ...playedWords(person2)];
 var isPitchByAi = (pitch) => pitch !== null && !isPersonAdmin(pitch.created_by);
 var PITCH_PATH = "/admin/outreach/pitch";
-var shownAddress2 = (url2) => url2.startsWith("mailto:") ? url2.slice("mailto:".length) : new URL(url2).host;
+var shownAddress2 = (url2) => url2.startsWith("mailto:") ? url2.slice("mailto:".length) : URL.canParse(url2) ? new URL(url2).host : url2;
 var reachWords = (person2) => person2.x_handle ? `@${person2.x_handle}` : person2.contact_url ? shownAddress2(person2.contact_url) : "No way to reach them yet";
 var personPath = (person2) => `/admin/outreach/${person2.id}`;
 function personRow2(person2, pitch, nowMs) {
@@ -74793,6 +74993,40 @@ async function adminOutreachPitchPage(env2, done, refused = null) {
     ]
   });
 }
+var DAY_PATH = "/admin/outreach/day";
+var ROUTINE_PATH = "/admin/outreach/routine";
+var DAY_FORM_ID = "outreach-day";
+var dayWords = (dayDate, weekday = "long") => (/* @__PURE__ */ new Date(`${dayDate}T12:00:00Z`)).toLocaleDateString("en-US", { weekday, month: "short", day: "numeric", timeZone: "UTC" });
+var PLATFORM_WORDS = { instagram: "Instagram", tiktok: "TikTok" };
+var countOf2 = (line) => `${Math.min(line.done_count, 9999).toLocaleString("en-US")} of ${line.target_count.toLocaleString("en-US")}`;
+function dayLineRow(line) {
+  const tickPath = (verb) => `${DAY_PATH}/${line.id}/${verb}`;
+  const clipDetail = line.clip_platforms.length ? { detail: line.clip_platforms.map((platform) => PLATFORM_WORDS[platform]).join(", ") } : {};
+  const weekDetail = line.is_done_this_week && line.done_count === 0 ? { detail: "Done this week" } : {};
+  const base = { title: line.title, tick: { isDone: line.is_done }, ...clipDetail, ...weekDetail, id: `day-line-${line.id}` };
+  if (line.line_kind === "messages_sent") return { ...base, end: countOf2(line), isEndAnAmount: true };
+  if (line.target_count === 1) return { ...base, press: { formId: DAY_FORM_ID, formAction: tickPath(line.done_count >= 1 ? "untick" : "tick") } };
+  const button = (verb) => secondaryButton(action(verb === "add" ? "addOne" : "takeOne"), { type: "submit", isSmall: true, isLabelHidden: true, formAction: tickPath(verb), formId: DAY_FORM_ID });
+  return { ...base, end: countOf2(line), isEndAnAmount: true, action: [button("take"), button("add")] };
+}
+var missedWords = (day2) => day2.lines.filter((line) => !line.is_done && (line.cadence !== "once_a_week" || weekdayIndexOf(day2.day_date) === 4)).map((line) => `${line.title} ${countOf2(line)}`).join(" \xB7 ");
+function dayPane(desk) {
+  const { today, earlier } = desk.day;
+  const daily = today.lines.filter((line) => line.cadence !== "once_a_week");
+  const weekly = today.lines.filter((line) => line.cadence === "once_a_week");
+  const lineRows = (lines) => block2(listRows({ whenEmpty: NO_EMPTY_NOTE, label: "Today", rows: lines.map(dayLineRow) }));
+  const standing = !today.is_weekday ? "Off" : today.is_complete ? "Complete" : `${today.done_line_count} of ${today.due_line_count}`;
+  return pane(
+    dayWords(today.day_date),
+    [
+      block2(html`<form method="post" id="${DAY_FORM_ID}" action="${DAY_PATH}" hidden><input type="hidden" name="day_date" value="${today.day_date}"></form>`),
+      ...daily.length ? [lineRows(daily)] : [],
+      ...weekly.length ? [partHeading("This week"), lineRows(weekly)] : [],
+      ...earlier.length ? [partHeading("Earlier"), block2(listRows({ whenEmpty: NO_EMPTY_NOTE, label: "Earlier", rows: earlier.map((day2) => ({ title: dayWords(day2.day_date, "short"), ...day2.is_complete ? {} : { detail: missedWords(day2) }, end: day2.is_complete ? "Complete" : `${day2.done_line_count} of ${day2.due_line_count}` })) }))] : []
+    ],
+    { isPageTitle: true, headWords: html`<p class="quiet-words" id="day-standing">${standing}</p>`, foot: secondaryButton("The routine", { href: ROUTINE_PATH, isSmall: true }) }
+  );
+}
 function invitesPane(desk, nowMs) {
   const today = dateOf2(nowMs);
   const due = desk.people.filter((person2) => isFollowUpDue(person2, today));
@@ -74820,8 +75054,7 @@ function invitesPane(desk, nowMs) {
       ...group2(`Today's ${OUTREACH_LIMITS.dayMessageCount}, in order`, todays),
       ...group2(`After today (${later.length})`, later),
       ...group2(sent.length > shownSent.length ? `Sent, the newest ${shownSent.length} of ${sent.length}` : "Sent", shownSent)
-    ],
-    { isPageTitle: true }
+    ]
   );
 }
 function makersPane(desk) {
@@ -74890,10 +75123,9 @@ function scorePane(desk) {
   ]);
 }
 function scoreFormPane(desk, refused) {
-  const typed = refused?.formName === "score" ? refused.typed : { clip_count: String(desk.scoreThisWeek.clip_count), x_post_count: String(desk.scoreThisWeek.x_post_count), unasked_work_hours: String(desk.scoreThisWeek.unasked_work_hours) };
-  const errorOf = (name) => refused?.formName === "score" && refused.fieldErrors[name] ? { error: refused.fieldErrors[name] } : {};
-  const field = (name) => control2(cutField({ name, label: FIELD_LABELS[name], type: "text", inputMode: "numeric", text: typed[name] ?? "", ...errorOf(name), maximumCharacterCount: 6 }));
-  return formPane(`This week's, from ${desk.scoreThisWeek.week_start_date}`, SCORE_PATH, [field("clip_count"), field("x_post_count"), field("unasked_work_hours"), buttons([primaryButton("Save the week", { type: "submit" })])]);
+  const typed = refused?.formName === "score" ? refused.typed.unasked_work_hours ?? "" : String(desk.scoreThisWeek.unasked_work_hours);
+  const error = refused?.formName === "score" && refused.fieldErrors.unasked_work_hours ? { error: refused.fieldErrors.unasked_work_hours } : {};
+  return formPane(`This week's, from ${desk.scoreThisWeek.week_start_date}`, SCORE_PATH, [control2(cutField({ name: "unasked_work_hours", label: FIELD_LABELS.unasked_work_hours, type: "text", inputMode: "numeric", text: typed, ...error, maximumCharacterCount: 6 })), buttons([primaryButton("Save the week", { type: "submit" })])]);
 }
 function circleFormPane(desk, refused) {
   const typed = refused?.formName === "circle" ? refused.typed.circle_usernames ?? "" : desk.circle.join(", ");
@@ -74916,7 +75148,7 @@ function outreachMarks(desk) {
     { by_date: "2027-04-30", mark: "200 USD in the month", now: money, is_met: salesCents >= 2e4 },
     { by_date: "2027-05-31", mark: "1,000 USD in the month", now: money, is_met: salesCents >= 1e5 },
     { by_date: "2027-06-30", mark: "3,000 USD in the month", now: money, is_met: salesCents >= 3e5 },
-    { by_date: "", mark: "10,000 monthly players", now: countWords(playerCount, "player this month", "players this month"), is_met: playerCount >= 1e4 }
+    { by_date: null, mark: "10,000 monthly players", now: countWords(playerCount, "player this month", "players this month"), is_met: playerCount >= 1e4 }
   ];
 }
 async function adminOutreachPage(env2, done, nowMs = Date.now(), refused = null) {
@@ -74928,19 +75160,86 @@ async function adminOutreachPage(env2, done, nowMs = Date.now(), refused = null)
     items: [
       ...refused ? [notice3(refused.noticeText, true)] : [],
       ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
+      dayPane(desk),
       invitesPane(desk, nowMs),
       scorePane(desk),
       scoreFormPane(desk, refused),
       circleFormPane(desk, refused),
       readingPane(desk),
-      pane("The marks", [adminTable("Marks", [{ label: "By" }, { label: "What's true" }, { label: "Now" }], outreachMarks(desk).map((each) => [each.by_date || "Direction", each.mark, each.is_met ? `${each.now}, met` : each.now]), "")]),
+      pane("The marks", [adminTable("Marks", [{ label: "By" }, { label: "What's true" }, { label: "Now" }], outreachMarks(desk).map((each) => [each.by_date ?? "Direction", each.mark, each.is_met ? `${each.now}, met` : each.now]), "")]),
       makersPane(desk)
     ]
   });
 }
+var KIND_WORDS = { hand: "You", messages_sent: "The desk, as you send", clip_posted: "Gleb's clips page, or you" };
+var CADENCE_WORDS = { each_weekday: "Every weekday", once_a_week: "Once a week", fridays: "Fridays" };
+var SCORE_FIELD_WORDS = { "": "Nothing", clip_count: "Clips posted", x_post_count: "Posts on your X" };
+function routineFields(line, refused, formKey) {
+  const isRefused = refused?.formName === "routine" && refused.typed.form_key === formKey;
+  const typedOf = (name, saved) => isRefused ? refused.typed[name] ?? "" : saved;
+  const errorOf = (name) => isRefused && refused.fieldErrors[name] ? { error: refused.fieldErrors[name] } : {};
+  return [
+    control2(cutField({ name: "title", label: FIELD_LABELS.title, type: "text", text: typedOf("title", line?.title ?? ""), ...errorOf("title"), maximumCharacterCount: OUTREACH_DAY_LIMITS.maximumTitleCharacterCount })),
+    control2(cutField({ name: "target_count", label: FIELD_LABELS.target_count, type: "text", inputMode: "numeric", text: typedOf("target_count", String(line?.target_count ?? 1)), ...errorOf("target_count"), maximumCharacterCount: 3 })),
+    control2(selectField({ name: "line_kind", label: FIELD_LABELS.line_kind, ...errorOf("line_kind"), choices: DAY_LINE_KINDS.map((kind) => ({ label: KIND_WORDS[kind], choiceValue: kind })), pickedValue: typedOf("line_kind", line?.line_kind ?? "hand"), id: `field-line-kind-${formKey}` })),
+    control2(selectField({ name: "cadence", label: FIELD_LABELS.cadence, ...errorOf("cadence"), choices: CADENCES.map((cadence) => ({ label: CADENCE_WORDS[cadence], choiceValue: cadence })), pickedValue: typedOf("cadence", line?.cadence ?? "each_weekday"), id: `field-cadence-${formKey}` })),
+    control2(selectField({ name: "score_field", label: FIELD_LABELS.score_field, ...errorOf("score_field"), choices: ["", ...SCORE_FIELDS].map((field) => ({ label: SCORE_FIELD_WORDS[field], choiceValue: field })), pickedValue: typedOf("score_field", line?.score_field ?? ""), id: `field-score-field-${formKey}` }))
+  ];
+}
+async function adminOutreachRoutinePage(env2, done, refused = null, nowMs = Date.now()) {
+  const lines = currentLines(await allDayLines(env2.DB), outreachDateOf(nowMs));
+  return adminLayout(env2, {
+    checkedPage: "Admin, outreach routine",
+    title: "The routine",
+    ...refused ? { httpStatus: 422 } : {},
+    items: [
+      ...refused ? [notice3(refused.noticeText, true)] : [],
+      ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
+      pane("The routine", [buttons([secondaryButton("The desk", { href: "/admin/outreach" })])], { isPageTitle: true }),
+      ...lines.map((line) => formPane(line.title, `${ROUTINE_PATH}/${line.id}/save`, [...routineFields(line, refused, line.id), buttons([primaryButton("Save", { type: "submit" }), secondaryButton("Remove", { type: "submit", formAction: `${ROUTINE_PATH}/${line.id}/remove` })])])),
+      ...lines.length < OUTREACH_DAY_LIMITS.maximumLineCount ? [formPane("A new line", ROUTINE_PATH, [...routineFields(null, refused, "new"), buttons([primaryButton("Add", { type: "submit" })])])] : []
+    ]
+  });
+}
+async function dayAction(env2, path, form, actor, nowMs) {
+  const tickMatch = path.match(/^\/admin\/outreach\/day\/([a-z0-9_]+)\/(tick|untick|add|take)$/);
+  if (tickMatch && isIdOf("outreach_day_line", tickMatch[1])) {
+    const todayDate = outreachDateOf(nowMs);
+    const dayDate = String(form.get("day_date") ?? "");
+    if (dayDate !== todayDate && !(isLocalPreview(env2) && /^\d{4}-\d{2}-\d{2}$/.test(dayDate))) return "/admin/outreach?done=day_over";
+    const { today } = await outreachToday(env2.DB, dayDate === todayDate ? nowMs : Date.parse(`${dayDate}T17:00:00Z`));
+    const line = today.lines.find((each) => each.id === tickMatch[1]);
+    if (!line || line.line_kind === "messages_sent") return "/admin/outreach?done=line_gone";
+    const handCount = line.line_kind === "clip_posted" ? line.is_done ? line.target_count : 0 : line.done_count;
+    const verb2 = tickMatch[2];
+    const doneCount = verb2 === "tick" ? line.target_count : verb2 === "untick" ? 0 : Math.max(0, Math.min(OUTREACH_DAY_LIMITS.maximumTargetCount, handCount + (verb2 === "add" ? 1 : -1)));
+    await setDayTick(env2.DB, line.id, dayDate, doneCount, nowMs);
+    await audit(env2.DB, null, "outreach-day-ticked", `${line.id} ${dayDate} ${doneCount}`, actor);
+    return `/admin/outreach${dayDate === todayDate ? "" : `?preview_day=${dayDate}`}#day-line-${line.id}`;
+  }
+  const routineMatch = path === ROUTINE_PATH ? ["", "new", "add"] : path.match(/^\/admin\/outreach\/routine\/([a-z0-9_]+)\/(save|remove)$/);
+  if (!routineMatch) return null;
+  const [, lineId, verb] = routineMatch;
+  if (lineId !== "new" && !isIdOf("outreach_day_line", lineId)) return null;
+  if (verb === "remove") {
+    const isRemoved = await removeDayLine(env2.DB, lineId, nowMs);
+    if (isRemoved) await audit(env2.DB, null, "outreach-line-removed", lineId, actor);
+    return `${ROUTINE_PATH}?done=${isRemoved ? "line_removed" : "line_gone"}`;
+  }
+  const fields2 = { title: String(form.get("title") ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, OUTREACH_DAY_LIMITS.maximumTitleCharacterCount), target_count: /^\d{1,3}$/.test(String(form.get("target_count") ?? "").trim()) ? Number(String(form.get("target_count")).trim()) : null, line_kind: String(form.get("line_kind") ?? ""), cadence: String(form.get("cadence") ?? ""), score_field: String(form.get("score_field") ?? "") };
+  const problems = dayLineProblems(fields2);
+  const refused = refusedSave("routine", form, problems);
+  if (refused) return adminOutreachRoutinePage(env2, null, { ...refused, typed: { ...refused.typed, form_key: lineId } }, nowMs);
+  const saved = { title: fields2.title, target_count: fields2.target_count, line_kind: fields2.line_kind, cadence: fields2.cadence, score_field: fields2.score_field || null };
+  const isSaved = lineId === "new" ? await addDayLine(env2.DB, saved, nowMs) : await changeDayLine(env2.DB, lineId, saved, nowMs);
+  if (isSaved) await audit(env2.DB, null, lineId === "new" ? "outreach-line-added" : "outreach-line-saved", lineId, actor);
+  return `${ROUTINE_PATH}?done=${isSaved ? "line_saved" : lineId === "new" ? "routine_full" : "line_gone"}`;
+}
 async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) {
   const line = (name, maximumCharacterCount) => String(form.get(name) ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maximumCharacterCount);
   const paragraphs2 = (name, maximumCharacterCount) => String(form.get(name) ?? "").replace(/\r\n/g, "\n").trim().slice(0, maximumCharacterCount);
+  const dayDone = await dayAction(env2, path, form, actor, nowMs);
+  if (dayDone) return dayDone;
   if (path === PITCH_PATH) {
     const pitchText = paragraphs2("pitch_text", OUTREACH_LIMITS.maximumMessageCharacterCount);
     const refused = refusedSave("pitch", form, { pitch_text: pitchProblem(pitchText) });
@@ -74954,17 +75253,10 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
       const typed = String(form.get(name) ?? "").trim();
       return /^\d{1,6}(\.\d{1,2})?$/.test(typed) && Number(typed) <= maximumCount ? Number(typed) : null;
     };
-    const clipCount = typedNumberOf("clip_count", 999);
-    const xPostCount = typedNumberOf("x_post_count", 999);
     const workHours = typedNumberOf("unasked_work_hours", OUTREACH_LIMITS.maximumWorkHours);
-    const isWhole = (typedNumber) => typedNumber !== null && Number.isInteger(typedNumber);
-    const refused = refusedSave("score", form, {
-      clip_count: isWhole(clipCount) ? null : "A whole number, 0 or more.",
-      x_post_count: isWhole(xPostCount) ? null : "A whole number, 0 or more.",
-      unasked_work_hours: workHours === null ? `A number of hours from 0 to ${OUTREACH_LIMITS.maximumWorkHours}, like 1.5.` : null
-    });
+    const refused = refusedSave("score", form, { unasked_work_hours: workHours === null ? `A number of hours from 0 to ${OUTREACH_LIMITS.maximumWorkHours}, like 1.5.` : null });
     if (refused) return adminOutreachPage(env2, null, nowMs, refused);
-    await setOutreachWeek(env2.DB, { week_start_date: weekStartDateOf(nowMs), clip_count: clipCount, x_post_count: xPostCount, unasked_work_hours: workHours }, nowMs);
+    await setOutreachWeek(env2.DB, { week_start_date: weekStartDateOf(nowMs), unasked_work_hours: workHours }, nowMs);
     await audit(env2.DB, null, "outreach-week-saved", weekStartDateOf(nowMs), actor);
     return "/admin/outreach?done=score_saved";
   }
@@ -75022,7 +75314,7 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
   });
   if (refusedMarks) return adminOutreachPersonPage(env2, person2.id, null, actor, refusedMarks, nowMs);
   const isNewlySent = inviteStatus === "sent" && person2.invite_status === "drafted";
-  const followUpDate = followUp === "none" ? null : /^(3|5|14)$/.test(followUp) ? dateOf2(nowMs + Number(followUp) * DAY_MS19) : isNewlySent ? dateOf2(nowMs + OUTREACH_LIMITS.followUpDelayDays * DAY_MS19) : inviteStatus === "declined" ? null : person2.follow_up_date;
+  const followUpDate = followUp === "none" ? null : /^(3|5|14)$/.test(followUp) ? dateOf2(nowMs + Number(followUp) * DAY_MS20) : isNewlySent ? dateOf2(nowMs + OUTREACH_LIMITS.followUpDelayDays * DAY_MS20) : inviteStatus === "declined" ? null : person2.follow_up_date;
   await markOutreachPerson(env2.DB, person2.id, {
     inviteStatus,
     followUpDate,
@@ -75034,6 +75326,7 @@ async function adminOutreachAction(env2, path, form, actor, nowMs = Date.now()) 
     sentPitchId: person2.own_message_text === null ? pitch?.id ?? null : null
   }, nowMs);
   await audit(env2.DB, null, isNewlySent ? "outreach-sent" : "outreach-saved", person2.id, actor);
+  await keepTodaySends(env2.DB, nowMs);
   return isSentPress ? "/admin/outreach?done=sent" : `${personPath(person2)}?done=saved`;
 }
 var outreachPersonAnswer = (person2, pitch) => ({
@@ -78050,7 +78343,7 @@ async function pieceReports(env2) {
     held_piece_versions: held.map((version2) => ({ piece_version_id: version2.id, name: version2.name, piece_version: version2.piece_version, maker_username: version2.maker_username, findings: version2.scan_report ? JSON.parse(version2.scan_report).findings : [] }))
   };
 }
-var DAY_MS20 = 864e5;
+var DAY_MS21 = 864e5;
 var read2 = { readOnlyHint: true, openWorldHint: false };
 var change = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 var draft = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -78167,12 +78460,12 @@ async function reviewCounts(database, periodDurationDays, nowMs = Date.now()) {
          COUNT(*) AS version_count
        FROM versions WHERE json_valid(scan_report) AND json_extract(scan_report, '$.finished_at_ms') >= ?1 GROUP BY 1`
   ).bind(nowMs - periodDurationDays * 24 * 60 * 60 * 1e3).all();
-  const countOf2 = (test) => results.filter(test).reduce((runningCount, row4) => runningCount + row4.version_count, 0);
+  const countOf3 = (test) => results.filter(test).reduce((runningCount, row4) => runningCount + row4.version_count, 0);
   return {
     period_duration_days: periodDurationDays,
-    passed_count: countOf2((row4) => row4.decision === "approved"),
-    rejected_count: countOf2((row4) => row4.decision === "rejected"),
-    held_for_person_count: countOf2((row4) => row4.decision === "held")
+    passed_count: countOf3((row4) => row4.decision === "approved"),
+    rejected_count: countOf3((row4) => row4.decision === "rejected"),
+    held_for_person_count: countOf3((row4) => row4.decision === "held")
   };
 }
 var READ_GAME_FILE_PIECE_CHARACTER_COUNT = 6e4;
@@ -78241,7 +78534,7 @@ var ADMIN_TOOLS = [
     run: async (_, { env: env2 }) => {
       const { results } = await env2.DB.prepare(
         `${QUEUE_SELECT} WHERE reports.report_status != 'open' AND reports.closed_at_ms = reports.triaged_at_ms AND reports.closed_at_ms > ? AND reports.severity_index > 0 ORDER BY reports.closed_at_ms DESC LIMIT 100`
-      ).bind(Date.now() - 7 * DAY_MS20).all();
+      ).bind(Date.now() - 7 * DAY_MS21).all();
       return {
         period_duration_days: 7,
         reports: results.map((report) => {
@@ -79047,7 +79340,7 @@ Not: { "username": "@sam", "ban_scope": "whole_account" } (why is needed: the de
     annotations: read2,
     run: async (_, { env: env2 }) => {
       const nowMs = Date.now();
-      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS20).toISOString().slice(0, 10)).first();
+      const played = await env2.DB.prepare("SELECT COALESCE(SUM(room_play_duration_sec), 0) AS total_sec, COALESCE(SUM(rented_network_room_play_duration_sec), 0) AS rented_sec FROM room_usage WHERE date >= ?").bind(new Date(nowMs - 30 * DAY_MS21).toISOString().slice(0, 10)).first();
       const stopped = await env2.DB.prepare("SELECT COUNT(*) AS stopped_game_count FROM game_hosting_months WHERE month_start_date = ? AND rented_share_stopped_at_ms IS NOT NULL").bind(monthStartDateOf(nowMs)).first();
       const totalSec = played?.total_sec ?? 0;
       const rentedSec = played?.rented_sec ?? 0;
@@ -79341,6 +79634,26 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         developer_page_visits: [...desk.developerArrivals ?? []].map(([arrivalSource, visitCount]) => ({ arrival_source: arrivalSource, visit_count: visitCount })),
         marks: outreachMarks(desk),
         taken_founder_place_count: desk.takenPlaceCount
+      };
+    }
+  },
+  {
+    name: "get_outreach_day",
+    reaches: "zaisma_settings",
+    title: "Today's outreach checklist",
+    description: "The admin's outreach checklist for today, as the top of /admin/outreach shows it: each line with what's done, and is_complete once every line due today is done. Weekends are off (is_weekday false). Days are the admin's own, in America/New_York.",
+    inputSchema: object3({}),
+    outputSchema: OUTREACH_DAY,
+    annotations: read2,
+    run: async (_, { env: env2 }) => {
+      const { today } = await outreachToday(env2.DB, Date.now());
+      return {
+        day_date: today.day_date,
+        is_weekday: today.is_weekday,
+        is_complete: today.is_complete,
+        done_line_count: today.done_line_count,
+        due_line_count: today.due_line_count,
+        lines: today.lines.map((line) => ({ outreach_day_line_id: line.id, title: line.title, line_kind: line.line_kind, cadence: line.cadence, target_count: line.target_count, done_count: line.done_count, is_done: line.is_done }))
       };
     }
   },

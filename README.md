@@ -423,6 +423,8 @@ Your game opens in the browser on a test bench. Each player plays on Zaisma's ow
 | `--post-quantum` | Sign the bench's passes and receipts with ML-DSA-65, to try a server of your own against them; needs Node 24.7 or newer |
 | `--no-open` | Don't open the bench in the browser |
 | `--json` | Print `{ bench_url, game_site_url, rooms_url, network_url, game_slug, is_game_slug_from_folder, bench_folder }` once it's listening |
+| `--bot-player-count <count>` | `npx @zaisma/cli play-locally` only: a bot match in place of the bench in a browser. The game is opened as this many players (1 to 16) in the Chrome on this computer with nobody at the keys, each a real player to the room, played by a bot where the game gives its player to one ([`@zaisma/bots`](https://www.npmjs.com/package/@zaisma/bots), "Bot matches"); it then stops and says what each saw, ending `PASS` or `FAIL` |
+| `--match-duration-sec <seconds>` | With `--bot-player-count`: how long they play, 5 to 600; 60 unless given |
 
 ### The bench's API, for your AI
 

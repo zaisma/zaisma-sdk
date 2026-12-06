@@ -169,6 +169,8 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `founder_link` (a personal founder link Zaisma's admin made for one invited developer) | `founder_link_…` |
 | `outreach_person` (only in the admin MCP) | `outreach_person_…` |
 | `outreach_pitch` (only in the admin MCP) | `outreach_pitch_…` |
+| `outreach_post` (only in the admin MCP) | `outreach_post_…` |
+| `outreach_answer` (only in the admin MCP) | `outreach_answer_…` |
 | `saved_card` (a card in a player's Wallet) | `saved_card_…` |
 | `refund_request` (a player asking a developer for a refund) | `refund_request_…` |
 

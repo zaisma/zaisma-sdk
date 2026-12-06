@@ -522,7 +522,10 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `piece_approval_needed` | 403 | The API key asks the developer before fetching another developer's piece, and they haven't said yes to this one: confirm_url is its listing, where they do. |
 | `piece_fetch_declined` | 403 | The developer said no to fetching this piece. |
 | `bad_piece_kind` | 400 | kind isn't a kind of piece. |
-| `bad_sort` | 400 | sort isn't quality or newest. |
+| `bad_sort` | 400 | sort isn't quality, most_used, newest or updated. |
+| `bad_engine` | 400 | engine isn't an engine the marketplace sorts pieces by. |
+| `bad_license_kind` | 400 | license_kind isn't open_source, source_available or closed_source. |
+| `bad_contents_kind` | 400 | contents_kind isn't files_only. |
 | `bad_piece_name` | 400 | A piece's or a standard's name isn't a name as npm takes them. |
 | `bad_version_range` | 400 | version_range isn't a version or a semver range. |
 | `bad_piece_visibility` | 400 | A piece's visibility isn't private, unlisted or listed. |
@@ -2262,12 +2265,12 @@ Where developers publish, share and rate **pieces**: what games are made from an
 
 | Call | What it does |
 | --- | --- |
-| `GET /marketplace` | The listed pieces that fit a search: `search_text` (names, titles and summaries), `kind`, `standard` (a standard's name), `sort` (`quality`, the default, or `newest`) and `cursor`. Answers `pieces`, 24 a page, and `next_cursor`. Any key (MCP `search_pieces`) |
+| `GET /marketplace` | The listed pieces that fit a search, as zaisma.com/marketplace finds them: `search_text` (every word in a name, title, summary or maker's username), `kind`, `standard` (a standard's name), `engine` (`three_js`, `babylon_js`, `phaser`, `pixi_js`, `playcanvas`, `godot`, `unity`, or `no_engine` for pieces that need none; read from what a piece needs), `license_kind` (`open_source`, `source_available` or `closed_source`), `contents_kind` (`files_only`: packs and presets with no code), `sort` (`quality`, the default; `most_used`, the most games using it; `newest`, the latest listed; `updated`, the latest new version) and `cursor`. Answers `pieces`, 24 a page, each with `game_count` (the games anyone can find that use it), `piece_count` (every match) and `next_cursor`. Any key (MCP `search_pieces`) |
 | `GET /pieces` | Your own pieces, private ones too (MCP `list_pieces`) |
 | `POST /pieces/uploads` | Which of a piece's files still need sending: `{ "files": [{ "path", "sha256", "size_bytes" }] }` answers `missing_file_hashes`. Send each to `PUT /files/<sha256>`, as for a game (see Uploading versions) |
 | `POST /pieces` | Publish a version from stored files: `{ "files", "visibility", "is_important_update" }`, `files` being `piece.json` and exactly the files it lists. Makes the piece on its first version. `"is_important_update": true` marks a fix every game on an older version should take, once in 7 days for a piece (`too_many_important_updates`; see [When a piece has a newer version](#when-a-piece-has-a-newer-version)). Answers `piece`, `version` and `next_steps`. The MCP's `publish_piece` takes file contents and does all three steps; `zaisma pieces publish <folder>` does them for a piece of any size |
 | `GET /pieces/:piece_name` | One piece in full: what every list answers, its `images`, its `statement`, `needs`, `standard_listing_url`, `built_on_piece_count` (how many listed pieces name it as their standard), `your_rating`, `your_fetch_status`, `is_yours` and `versions`. Yours, or anyone's that's live and not private (MCP `get_piece`) |
-| `PATCH /pieces/:piece_name` | What the marketplace keeps beside the statement: `visibility`, `test_game_slug` (one of your games that uses the piece, linked from its listing; `null` for none) and `source_url` (its repository on github.com, gitlab.com, codeberg.org, bitbucket.org or sr.ht; `null` for none) (MCP `update_piece`) |
+| `PATCH /pieces/:piece_name` | What the marketplace keeps beside the statement: `visibility`, `short_description` (the one line its card shows in the marketplace's lists, up to 140 characters; `null` shows its summary's first sentence, and `is_short_description_written` says which), `test_game_slug` (one of your games that uses the piece, linked from its listing; `null` for none) and `source_url` (its repository on github.com, gitlab.com, codeberg.org, bitbucket.org or sr.ht; `null` for none) (MCP `update_piece`) |
 | `DELETE /pieces/:piece_name` | Delete your piece with every version: `{ "confirm_piece_name" }`. Games that added it keep their copy (MCP `delete_piece`) |
 | `POST /pieces/:piece_name/images` | A cover or a gallery picture for your piece's listing, the image itself as the body: `?kind=cover` (a new one replaces the old) or `?kind=gallery_picture` (up to 8). Answers `image`; the same picture sent again answers the one already there (MCP `add_piece_image`, which takes `image_base64`) |
 | `DELETE /pieces/:piece_name/images/:image_id` | Take one of the listing's pictures away (MCP `remove_piece_image`) |

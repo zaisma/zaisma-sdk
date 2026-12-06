@@ -627,6 +627,7 @@ Every event the game's room object has, and what its listener gets. Within v1, e
 | `endingCancelled` | `()`: the end `ending` announced is off, since the game's hosting started again; `room.endsAt` is `null` |
 | `kicked` | `{ message, isKeptOut }` |
 | `chat` | `{ fromPlayerId, text, hasSwearing, hasSlur, sentAt }`: another player's chat line (see Chat) |
+| `typing` | `{ playerId, isTyping }`: another player started or stopped typing a chat message; `room.typingPlayerIds` says who is now (see Chat) |
 | `move` | `{ roomCode, follow(), join(joinOptions) }` |
 | `moved` | `{ roomCode, fromRoomCode }` |
 | `idle` | `{ idleStatus, answerTimeoutSec }` |

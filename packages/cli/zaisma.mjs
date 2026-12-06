@@ -15,6 +15,7 @@ import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, checkPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
+import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
 import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
 
@@ -130,7 +131,7 @@ const EXIT_CODES = {
   held: { exitCode: 3, meaning: "upload: the version is held for a person at Zaisma to look at, usually within a day." },
   rejected: { exitCode: 4, meaning: "upload: the version was rejected. Its review_reason and findings say why and how to fix it." },
   still_scanning: { exitCode: 5, meaning: "upload: the version was still being scanned after 10 minutes. Check it later with zaisma versions <slug>." },
-  problems_found: { exitCode: 6, meaning: "check: something in the game won't work on Zaisma as it is, and the upload command doesn't fix it; or the shader doesn't compile, is too slow or flashes; or pieces check: the piece wouldn't add or would break in a game. The problems say what and how to fix it." },
+  problems_found: { exitCode: 6, meaning: "check: something in the game won't work on Zaisma as it is, and the upload command doesn't fix it; or the shader doesn't compile, is too slow or flashes; or pieces check: the piece wouldn't add or would break in a game; or play-locally --bot-player-count: the bot match failed. The problems say what and how to fix it." },
 };
 
 /** The errors only the command itself answers with; every other code is the API's (ERROR_CODES in packages/core/src/errors.ts). */
@@ -156,9 +157,14 @@ const COMMAND_ERROR_CODES = {
   unknown_shader_file: "A file in a shader's folder isn't one the command reads, or no channel in channels.json names it.",
   bad_channels_file: "A shader's channels.json isn't JSON, or isn't an object of the folder's passes, each a list of channels.",
   shader_texture_not_approved: "shader, check: a texture sent for the shader was rejected, or still waits for a person, so the shader wasn't sent.",
-  no_chrome: "check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still.",
+  no_chrome: "check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count: none to open the players in.",
   local_chrome_failed: "check: the Chrome on this computer couldn't draw the shader; clip: it couldn't take the clip's first frame.",
   game_server_not_run: "play-locally: npx couldn't run @zaisma/game-server, which runs the game on this computer.",
+  bad_bot_player_count: "play-locally: --bot-player-count isn't a whole number from 1 to 16.",
+  bad_match_duration_sec: "play-locally: --match-duration-sec isn't a whole number from 5 to 600, or came without --bot-player-count.",
+  flag_not_for_bot_match: "play-locally: --on-network or --no-open came with --bot-player-count; nothing but the match's own Chrome opens the bench.",
+  bench_not_started: "play-locally --bot-player-count: the bench stopped before it was listening.",
+  bot_match_not_run: "play-locally --bot-player-count: the match couldn't run, in the Chrome on this computer or on the bench.",
   server_unreachable: "Zaisma couldn't be reached: no connection, or a wrong ZAISMA_API.",
   unexpected_answer: "Zaisma answered without JSON, like a page from a network in between.",
   skill_not_ours: "skill: a zaisma skill this command didn't install is already in that folder, so nothing was written; field names the folder.",
@@ -222,6 +228,14 @@ const COMMANDS = {
       "on-network": { hasValue: false, about: "Let a phone on the same Wi-Fi open the bench too; it prints the address and a QR code" },
       "post-quantum": { hasValue: false, about: "Sign the bench's passes and receipts with ML-DSA-65, to try a server of your own against them; needs Node 24.7 or newer" },
       "no-open": { hasValue: false, about: "Don't open the bench in the browser" },
+      "bot-player-count": {
+        hasValue: true,
+        placeholder: "<count>",
+        about:
+          `A bot match, to test online play with nobody else: open the game as this many players (1 to ${BOT_MATCH_LIMITS.maximumBotPlayerCount}) in the Chrome on this computer with nobody at the keys, let them play, say what each saw and stop. ` +
+          "The game plays its own player as a bot where @zaisma/bots' botMatch() answers a match. The last line is PASS or FAIL",
+      },
+      "match-duration-sec": { hasValue: true, placeholder: "<seconds>", about: `With --bot-player-count: how long they play, ${BOT_MATCH_LIMITS.minimumMatchDurationSec} to ${BOT_MATCH_LIMITS.maximumMatchDurationSec} seconds; ${BOT_MATCH_LIMITS.defaultMatchDurationSec} by default` },
     },
   },
   upload: {
@@ -3013,10 +3027,28 @@ async function installSkill(flags) {
  * play-locally: the game server package's command, run through npx so this command stays free of dependencies
  * (ZAISMA_GAME_SERVER_BIN, a path to its bin/node.js, is for tests and the repository). Its output and exit code
  * come through as they are; with --json it prints { bench_url, game_site_url, rooms_url, network_url, game_slug, is_game_slug_from_folder, bench_folder } once listening.
+ *
+ * With --bot-player-count it's a bot match (bot-match.mjs): the bench is started without a browser, the game is opened
+ * as that many players in the Chrome on this computer, and after --match-duration-sec the bench is stopped and the
+ * match printed, PASS or FAIL on its last line; with --json, the match as one object.
  */
 async function playLocally(values, flags) {
   const { spawn } = await import("node:child_process");
-  const given = [values.folder ?? ".", ...(flags.port !== undefined ? ["--port", flags.port] : []), ...(flags.game !== undefined ? ["--game", flags.game] : []), ...(flags["on-network"] ? ["--on-network"] : []), ...(flags["post-quantum"] ? ["--post-quantum"] : []), ...(flags["no-open"] ? ["--no-open"] : []), ...(isJson ? ["--json"] : [])];
+  let botMatch = null;
+  if (flags["match-duration-sec"] !== undefined && flags["bot-player-count"] === undefined) refuse("bad_match_duration_sec", { message: "--match-duration-sec is for a bot match.", field: "match-duration-sec", fix: "Give --bot-player-count <count> with it, or leave it out." });
+  if (flags["bot-player-count"] !== undefined) {
+    const botPlayerCount = Number(flags["bot-player-count"]);
+    if (!Number.isInteger(botPlayerCount) || botPlayerCount < 1 || botPlayerCount > BOT_MATCH_LIMITS.maximumBotPlayerCount)
+      refuse("bad_bot_player_count", { message: `--bot-player-count isn't a whole number from 1 to ${BOT_MATCH_LIMITS.maximumBotPlayerCount}.`, field: "bot-player-count", fix: "Give how many players the match has, like --bot-player-count 4." });
+    const matchDurationSec = flags["match-duration-sec"] === undefined ? BOT_MATCH_LIMITS.defaultMatchDurationSec : Number(flags["match-duration-sec"]);
+    if (!Number.isInteger(matchDurationSec) || matchDurationSec < BOT_MATCH_LIMITS.minimumMatchDurationSec || matchDurationSec > BOT_MATCH_LIMITS.maximumMatchDurationSec)
+      refuse("bad_match_duration_sec", { message: `--match-duration-sec isn't a whole number from ${BOT_MATCH_LIMITS.minimumMatchDurationSec} to ${BOT_MATCH_LIMITS.maximumMatchDurationSec}.`, field: "match-duration-sec", fix: "Give how many seconds they play, like --match-duration-sec 60." });
+    for (const flagName of ["on-network", "no-open"]) if (flags[flagName]) refuse("flag_not_for_bot_match", { message: `--${flagName} isn't for a bot match: nothing but its own Chrome opens the bench.`, field: flagName, fix: `Leave --${flagName} out.` });
+    const chromePath = findChrome([join(process.cwd(), ".wrangler/chrome"), join(process.cwd(), "chrome")]);
+    if (!chromePath) refuse("no_chrome", { message: "There's no Chrome on this computer to open the players in.", field: "bot-player-count", fix: "Install Chrome, or set CHROME_PATH to one." }, EXIT_CODES.failed);
+    botMatch = { botPlayerCount, matchDurationSec, chromePath };
+  }
+  const given = [values.folder ?? ".", ...(flags.port !== undefined ? ["--port", flags.port] : []), ...(flags.game !== undefined ? ["--game", flags.game] : []), ...(flags["on-network"] ? ["--on-network"] : []), ...(flags["post-quantum"] ? ["--post-quantum"] : []), ...(flags["no-open"] || botMatch ? ["--no-open"] : []), ...(isJson || botMatch ? ["--json"] : [])];
   const { existsSync: isThere } = await import("node:fs");
   const { dirname: folderOf, join: joinPath } = await import("node:path");
   const local = process.env.ZAISMA_GAME_SERVER_BIN;
@@ -3025,6 +3057,7 @@ async function playLocally(values, flags) {
   // The package asks for the Node a developer's own server needs; the bench runs on an older one (22.18), so npm neither warns nor refuses.
   const npxArguments = ["--yes", "--loglevel=error", "--no-engine-strict", "@zaisma/game-server@2", "play-locally", ...given];
   const [file, list] = local ? [process.execPath, [local, "play-locally", ...given]] : npxScript ? [process.execPath, [npxScript, ...npxArguments]] : ["npx", npxArguments];
+  if (botMatch) return playBotMatch(spawn, file, list, botMatch);
   let child;
   try {
     // The game server's play-locally checks npm for a newer CLI too, and says so with its own (ZAISMA_CLI_VERSION, ZAISMA_CLI_INSTALL_KIND).
@@ -3054,6 +3087,55 @@ async function playLocally(values, flags) {
   });
   if (exitCode === null) refuse("game_server_not_run", { message: "npx couldn't run @zaisma/game-server.", fix: "Check that Node 22.18 or newer and npm are installed, and that npm can reach its registry once to download the package." }, EXIT_CODES.failed);
   return exitCode === 0 ? EXIT_CODES.done : { exitCode, meaning: "play-locally stopped" };
+}
+
+/** A bot match: the bench started with no browser, the match played on it (bot-match.mjs), the bench stopped, the match printed. */
+async function playBotMatch(spawn, file, list, { botPlayerCount, matchDurationSec, chromePath }) {
+  const notRun = () => refuse("game_server_not_run", { message: "npx couldn't run @zaisma/game-server.", fix: "Check that Node 22.18 or newer and npm are installed, and that npm can reach its registry once to download the package." }, EXIT_CODES.failed);
+  let child;
+  try {
+    // The bench's own lines go to stderr, so stdout holds the match alone.
+    child = spawn(file, list, { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ZAISMA_CLI_VERSION: CLI_VERSION, ZAISMA_CLI_INSTALL_KIND: cliInstallKind() } });
+  } catch {
+    notRun();
+  }
+  const exited = new Promise((done) => {
+    child.on("error", () => done(null));
+    child.on("exit", (code, signal) => done(code ?? (signal ? 0 : 1)));
+  });
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await exited;
+  };
+  process.on("SIGINT", () => {});
+  process.on("SIGTERM", () => child.kill("SIGTERM"));
+  const { createInterface } = await import("node:readline");
+  const listening = new Promise((resolve) => {
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      let answer = null;
+      try {
+        answer = JSON.parse(line);
+      } catch {}
+      if (answer && typeof answer === "object" && typeof answer.bench_url === "string") resolve(answer);
+    });
+  });
+  const started = await Promise.race([listening, exited.then(() => null)]);
+  if (started === null) {
+    if ((await exited) === null) notRun();
+    refuse("bench_not_started", { message: "The bench stopped before it was listening.", fix: "Run zaisma play-locally by itself to see why, then run the match again." }, EXIT_CODES.failed);
+  }
+  let match;
+  try {
+    match = await runBotMatch({ benchUrl: started.bench_url.replace(/\/$/, ""), botPlayerCount, matchDurationSec, chromePath, say: (line) => console.error(line) });
+  } catch (error) {
+    await stop();
+    if (error instanceof CommandError) throw error;
+    refuse("bot_match_not_run", { message: `The bot match couldn't run: ${error.message}`, field: process.env.CHROME_PATH ? "CHROME_PATH" : null, fix: "Run it again; if Chrome is the trouble, set CHROME_PATH to a Chrome that starts." }, EXIT_CODES.failed);
+  }
+  await stop();
+  if (isJson) console.log(JSON.stringify(skillHint !== null ? { ...match, skill_hint: skillHint } : match));
+  else for (const line of botMatchLines(match)) console.log(line);
+  return match.is_ok ? EXIT_CODES.done : EXIT_CODES.problems_found;
 }
 
 /** A failure, in the API's shape: with --json the { error } on stdout, otherwise one line on stderr. */

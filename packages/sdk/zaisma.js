@@ -62,7 +62,7 @@
   // How a page the browser keeps as the player leaves it (its back-forward cache) closes: the room counts the connection lost, not left.
   var PAGE_KEPT_CLOSE_CODE = 4005;
   var ROOM_INFO_FIELDS = ["name", "labels"];
-  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
+  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "versionUpdated", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
   /** Voice (room.voice): what the SDK sends (Opus mono, packets this long), when a voice counts as speaking, and the report clip. Zaisma's VOICE_LIMITS has the same. */
   var VOICE_JOIN_OPTIONS = ["isMuted", "isListeningOnly", "ticket"];
   var VOICE_BITRATE_BITS_PER_SEC = 24000;
@@ -267,6 +267,15 @@
   function requestFailed() {
     throw codedError("request_failed", "Zaisma didn't answer, so check the connection and try again.");
   }
+  // A join's own calls (the player's pass, a new room's code) are made once more when no answer came: a line that
+  // blinked for a moment refuses nobody. Either call is safe to make twice.
+  var ASK_AGAIN_DELAY_MS = 300;
+  function postOnceMore(path, body) {
+    return post(path, body).catch(function (error) {
+      if (!error || error.code !== "request_failed") throw error;
+      return new Promise(function (resolve) { setTimeout(resolve, ASK_AGAIN_DELAY_MS); }).then(function () { return post(path, body); });
+    });
+  }
 
   var passKey = "zaisma:pass:" + config.game;
   var passPromise = null;
@@ -310,7 +319,7 @@
 
   /** A pass from the page's key; a key Zaisma no longer takes (its passes spent, or run out) is swapped for a fresh one, once. */
   function passFromKey(given, isRetry) {
-    return post("/v1/pass", { gameSlug: config.game, roomKey: given.key }).catch(function (error) {
+    return postOnceMore("/v1/pass", { gameSlug: config.game, roomKey: given.key }).catch(function (error) {
       if (isRetry || !error || error.code !== "unchecked") throw error;
       keyPromise = null;
       isKeySpent = true;
@@ -638,6 +647,7 @@
     // The socket only: away is awayReason, not a connection status.
     this.connectionStatus = "connecting";
     this.isSwitchingVersion = false;
+    this._switchingVersionId = null;
     this.isReloadingForVersion = false;
     this.awayReason = null;
     this.inviteUrl = inviteUrlFor(this.roomCode, setup.serverUrl);
@@ -1054,7 +1064,7 @@
       room.transport = isFastLane ? "webtransport" : "websocket";
       room._pingAtMs = room._pongAtMs = room._heardAtMs = Date.now();
       room._probeIntervalSec = null;
-      var hello = { type: "hello", protocolVersionNumber: PROTOCOL_VERSION_NUMBER, room: room._made, joinData: room._joinData, idleTimeoutSec: room._clientIdle.idleTimeoutSec, idleCheckEnabled: room._clientIdle.idleCheckEnabled };
+      var hello = { type: "hello", protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canStayConnectedOnVersionSwitch: true, room: room._made, joinData: room._joinData, idleTimeoutSec: room._clientIdle.idleTimeoutSec, idleCheckEnabled: room._clientIdle.idleCheckEnabled };
       if (room._isOffZaisma) hello.playerToken = offZaisma.playerToken;
       else {
         hello.pass = room._pass;
@@ -1145,7 +1155,11 @@
         room._takeResume(message.resume, message.beatIntervalMs);
         // A new connection: the first latest-only send of each kind goes, whatever went before.
         room._lastLatest = new Map();
+        // Back in a match that switched versions while this game stayed loaded: it's on the new one now.
+        var switchedVersionId = room.isSwitchingVersion && !room.isReloadingForVersion ? room._switchingVersionId : null;
         room._away = room._gone = room._idleSent = room._coming = room._offered = room._isReloadingForVersion = room.isSwitchingVersion = room.isReloadingForVersion = false;
+        room._switchingVersionId = null;
+        if (switchedVersionId) versionUpdated(switchedVersionId);
         room.awayReason = null;
         room._isQueueFullSaid = false;
         if (!room.isSpectator) notePageRoom(room.roomCode, true, room.labels);
@@ -1237,6 +1251,7 @@
       } else if (message.type === "version_update") {
         var versionUpdate = { versionId: message.versionId, appliesAt: message.appliesAt, isReloading: message.isReloading === true };
         if (message.step === "now") {
+          room._switchingVersionId = versionUpdate.versionId;
           room._isReloadingForVersion = versionUpdate.isReloading;
           // Only Zaisma's page reloads a game for a version: elsewhere it reconnects, and what it ran on would be corrected.
           room.isReloadingForVersion = versionUpdate.isReloading && Boolean(config.site) && window.parent !== window;
@@ -1244,6 +1259,11 @@
         }
         else room._emit("versionUpdate", versionUpdate);
         if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:version-update", code: room.roomCode, step: message.step === "now" ? "now" : "coming", appliesAt: versionUpdate.appliesAt, isReloading: versionUpdate.isReloading, isHandled: (room._on.versionUpdate || []).length > 0 }, config.site);
+      } else if (message.type === "version_updated") {
+        // The match moved to the version with this connection open: nothing stopped, and nothing to reload or rejoin.
+        room._isReloadingForVersion = room.isSwitchingVersion = room.isReloadingForVersion = false;
+        room._switchingVersionId = null;
+        versionUpdated(message.versionId);
       } else if (message.type === "ended") {
         room._done = true;
         room._queue = [];
@@ -1264,6 +1284,11 @@
           room._ready = null;
         }
       }
+    }
+    /** The match runs the version now and this game stayed loaded: the game hears it, and Zaisma's page takes its notice down. */
+    function versionUpdated(versionId) {
+      room._emit("versionUpdated", { versionId: versionId });
+      if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:version-updated", code: room.roomCode }, config.site);
     }
     function closed(event) {
       if (room._isReloadingForOtherVersion) return;
@@ -2913,7 +2938,7 @@
       ? Promise.resolve(roomCode)
       : serverUrl
         ? Promise.resolve(randomRoomCode())
-        : post("/v1/rooms", { gameSlug: config.game }).then(function (answer) { return answer.roomCode; });
+        : postOnceMore("/v1/rooms", { gameSlug: config.game }).then(function (answer) { return answer.roomCode; });
     // Off Zaisma there's no pass: the hello carries the playerToken instead.
     return Promise.all([roomCodeReady, isOffZaisma ? null : getPass()]).then(function (ready) {
       var base = (serverUrl || config.rooms).replace(/^http/, "ws");

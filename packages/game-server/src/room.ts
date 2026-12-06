@@ -262,8 +262,8 @@ export interface Room {
   awayReason(playerId: string): AwayReason | null;
   /**
    * Switch to the new version now, with onVersionUpdate: at a good moment, like the end of a round. The
-   * room saves, every player's game reconnects (reloading at the new version when its files changed) and
-   * the new version's onRestored carries on from the state. After onVersionAvailable, it switches to the
+   * new version's onRestored carries on from the state: with every player still connected when only the game
+   * server changed, or after each player's game reloaded at the new version when its files changed. After onVersionAvailable, it switches to the
    * version available the same way. Does nothing when no update is coming or available, and on your own server.
    */
   applyVersionUpdate(): void;
@@ -1351,6 +1351,8 @@ export type ServerMessage =
   | { type: "ending_cancelled" }
   // A version published "now": coming at appliesAt (an ISO time), then now, just before the room closes its connections (VERSION_UPDATE_CLOSE_CODE). isReloading: the game's files changed, so it reloads.
   | { type: "version_update"; step: "coming" | "now"; versionId: string; appliesAt: string; isReloading: boolean }
+  // The match runs that version now, and this player's connection stayed open through the switch: nothing to reload or rejoin.
+  | { type: "version_updated"; versionId: string }
   | { type: "players"; players: ListedPlayer[]; hostPlayerId: string | null }
   | { type: "away"; awayReason: Exclude<AwayReason, "lost">; seatHoldDurationSec: number }
   | { type: "kicked"; message: string; isKeptOut: boolean }
@@ -1389,6 +1391,7 @@ export type ClientMessage =
       isSpectator?: boolean;
       isQuickJoin?: boolean;
       avoidBlockedPlayers?: boolean;
+      canStayConnectedOnVersionSwitch?: boolean;
       resume?: ResumeAsk | null;
     }
   | { type: "message"; data: unknown }
@@ -1897,6 +1900,7 @@ export const ROOM_FRAME: Readonly<Record<string, unknown>> = {
     frameOf("ending", { endsAt: wireText }),
     frameOf("ending_cancelled"),
     frameOf("version_update", { step: wireText, versionId: wireText, appliesAt: wireText, isReloading: wireYesOrNo }),
+    frameOf("version_updated", { versionId: wireText }),
     frameOf("players", { players: wirePlayers, hostPlayerId: wireNullable("string") }),
     frameOf("away", { awayReason: wireText, seatHoldDurationSec: wireNumber }),
     frameOf("kicked", { message: wireText, isKeptOut: wireYesOrNo }),
@@ -1969,6 +1973,8 @@ export const ROOM_MESSAGE_DOORS = {
           isStrictJoin: yesOrNo,
           isQuickJoin: yesOrNo,
           avoidBlockedPlayers: yesOrNo,
+          // The player's game understands version_updated: a match may move to a version with its connection open.
+          canStayConnectedOnVersionSwitch: yesOrNo,
           versionId: textUpTo(80),
           playShare: textUpTo(400),
           hasGraphicsChip: yesOrNo,
@@ -2222,7 +2228,7 @@ export class RoomCore<S = any> {
   /** Probes this room has sent, to every player: each probe's number. */
   private probeCount = 0;
   /** What each player was last sent of the state (stateSyncEnabled), unless the game server runs state sync itself (SYNCS_STATE). */
-  private readonly stateTracker: StateTracker | null;
+  private stateTracker: StateTracker | null;
   /** For a game server that runs state sync itself: players with a new connection, who need a full copy. */
   private readonly fullCopyPlayerIds = new Set<string>();
   /** A turn-based room's players state sync skipped as backed up, who get a full copy once they catch up. */
@@ -2237,15 +2243,16 @@ export class RoomCore<S = any> {
     else if (typeof error === "string") console.error(`Game server error: ${error}`);
     else console.error("Game server error:", error);
   }
-  readonly maximumPlayerCount: number;
-  readonly maximumSpectatorCount: number;
+  maximumPlayerCount: number;
+  maximumSpectatorCount: number;
   private readonly api: Room;
   /** The room as canJoin and stateView see it: reading works, and any call that changes or sends throws room_call_unavailable. */
   private readonly canJoinRoom: Room;
   /** The room as onChat sees it: reading only, like canJoin. */
   private readonly chatRoom: Room;
   private readonly stateViewRoom: Room;
-  readonly server: GameServer<S>;
+  /** The game server the match runs on: another version's takes its place in switchServer. */
+  server: GameServer<S>;
   private readonly transport: Transport;
   /**
    * Set once a handler returns a promise (a game server in a sandbox): from then on handlers run
@@ -4119,6 +4126,49 @@ export class RoomCore<S = any> {
   tellVersionUpdateNow(): void {
     if (!this.versionUpdate) return;
     this.sendEach(this.everyone(), JSON.stringify({ type: "version_update", step: "now", ...this.versionUpdate } satisfies ServerMessage));
+  }
+
+  /**
+   * The match moves to another version's game server with every player still connected: a version that changes no
+   * file a player loads. open runs after the handlers already queued and hands over the new game server, started
+   * from the match's state; a real-time room's input that waited in the old one goes on to the new one
+   * (carryInput), so nothing a player sent is lost. Then onRestored runs (restoreInfo.restartReason
+   * "version_switch", nothing lost), and every player hears the match is on the new version. Answers false, with
+   * nothing changed, when open handed over none.
+   */
+  switchServer(versionId: string, open: () => Promise<{ server: GameServer<S>; state: S; carryInput?: () => void } | null>, restoreInfo: () => RestoreInfo): Promise<boolean> {
+    if (this.ended) return Promise.resolve(false);
+    this.queue ??= Promise.resolve();
+    return new Promise((answer) => {
+      this.chain(async () => {
+        let opened: Awaited<ReturnType<typeof open>> = null;
+        try {
+          opened = this.ended ? null : await open();
+        } catch (error) {
+          console.error("Couldn't move the match to the new version's game server:", error);
+        }
+        if (!opened || this.ended) return answer(false);
+        const { server, state, carryInput } = opened;
+        this.server = server;
+        this.state = state;
+        this.maximumPlayerCount = server.maximumPlayerCount ?? ROOM_LIMITS.defaultMaximumPlayerCount;
+        this.maximumSpectatorCount = server.maximumSpectatorCount ?? 0;
+        this.stateTracker = server.stateSyncEnabled && !(server as { [SYNCS_STATE]?: unknown })[SYNCS_STATE] ? newStateTracker(ROOM_LIMITS.maximumStateViewSizeBytes) : null;
+        prepareCopyOnce(server, this.transport.findDataFile ?? NO_DATA_FILES);
+        // The new game server has sent nobody anything yet: its state sync starts everyone from a full copy.
+        for (const id of this.everyone()) this.fullCopyPlayerIds.add(id);
+        this.versionUpdate = null;
+        this.versionAvailable = null;
+        // onRestored first, on the state as the older version left it; what players sent meanwhile follows it.
+        this.run(() => {
+          const restored = server.onRestored?.(this.state, restoreInfo(), this.api);
+          carryInput?.();
+          return restored;
+        }, "onRestored");
+        this.sendEach(this.everyone(), JSON.stringify({ type: "version_updated", versionId } satisfies ServerMessage));
+        answer(true);
+      });
+    });
   }
 
   /**

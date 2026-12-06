@@ -158,8 +158,45 @@ export declare function jumpPose(given?: { pushPct?: number; measures?: GaitMeas
 /** How far a landing has sunk (0 to 100), landingPct of the way through it (0 to 100): quickly down, then slowly back up. */
 export declare function landingDipPct(landingPct: number): number;
 
+export interface SwimPoseGiven {
+  /** How much it swims, 0 to 100: at 0 it treads water upright, at 100 it lies along its way. Default 0. */
+  swimPct?: number;
+  /** Where it is in its stroke, 0 to 100, round and round. Default 0. */
+  strokePct?: number;
+  /** How steeply its way rises, in degrees: 0 level, 90 straight up, -90 diving straight down. Default 0. */
+  pitchDeg?: number;
+  measures?: GaitMeasures;
+}
+/** The pose of a character in water: treading upright, or lying along its way, arms sweeping and legs kicking. */
+export declare function swimPose(given?: SwimPoseGiven): GaitPose;
+/** How far up a ladder one whole cycle of climbing takes a body of the standard's size, in metres. */
+export declare const CLIMB_CYCLE_M: number;
+/** The pose of a character on a ladder, facing it. climbedPct (0 to 100, round and round; counting down as it goes down) is where it is in its climbing. */
+export declare function climbPose(given?: { climbedPct?: number; measures?: GaitMeasures }): GaitPose;
+/** The pose of a character sitting: the body's own place is the top of what it sits on. idlePct (0 to 100) is where it is in its breathing. */
+export declare function sitPose(given?: { idlePct?: number; measures?: GaitMeasures }): GaitPose;
+/** The pose of a character that has gone down: on its back on the ground. */
+export declare function downPose(given?: { measures?: GaitMeasures }): GaitPose;
+/** A pose with a hand that holds something: that side's arm carried by the hip, the forearm up and a little ahead. Answers a new pose. */
+export declare function holdingPose(pose: GaitPose, hands?: { isLeftHandHolding?: boolean; isRightHandHolding?: boolean }): GaitPose;
+
+/** A way a mover moves a body: on its feet and in the air ("walk"), on a ladder, in water, on a seat, down on the ground. */
+export type MovementMode = "walk" | "climb" | "swim" | "sit" | "down";
+/** Every MovementMode. */
+export declare const MOVEMENT_MODES: readonly MovementMode[];
+
 /** How the character is moving, as a game knows it. */
 export interface Movement {
+  /**
+   * The way it moves. Default "walk": on its feet, and in the air while isOnGround is false. "climb" climbs a ladder
+   * as fast as riseSpeedMPerSec says (below zero, down); "swim" treads water and swims along speedMPerSec and
+   * riseSpeedMPerSec together; "sit" sits; "down" lies on the ground.
+   */
+  movementMode?: MovementMode;
+  /** Whether its left hand holds something: that arm is carried, on its feet and sitting. Default false. */
+  isLeftHandHolding?: boolean;
+  /** Whether its right hand holds something. Default false. */
+  isRightHandHolding?: boolean;
   /** How fast it moves along the ground, in metres a second. Default 0. */
   speedMPerSec?: number;
   /** Whether it stands on something. Default true. */
@@ -172,8 +209,8 @@ export interface Movement {
   isBackward?: boolean;
 }
 
-/** What the body is doing: standing, walking, jogging, running, or in the air. */
-export type MovementName = "stand" | "walk" | "jog" | "run" | "air";
+/** What the body is doing: standing, walking, jogging, running or in the air, or off its feet on a ladder, in water, on a seat or down. */
+export type MovementName = "stand" | "walk" | "jog" | "run" | "air" | "climb" | "swim" | "sit" | "down";
 
 export interface Mover {
   /** The gait it plays. Set it to change the gait. */
@@ -185,11 +222,17 @@ export interface Mover {
   /** The speed the stride is playing at, following the speed given. */
   speedMPerSec: number;
   readonly movementName: MovementName;
+  /** Whether it stands on something: false in the air and off its feet. */
   readonly isOnGround: boolean;
+  /** The ways of moving this mover plays: what a movement's movementMode takes. */
+  readonly movementModes: readonly MovementMode[];
+  /** Starts over, standing: nothing of how it was moving is kept, so its next pose is blended from nothing. */
+  reset(): void;
   /**
    * Call every frame with the seconds since the last one and how the character is moving. Answers the pose:
    * standing, walking, jogging or running at the speed, in the air when it leaves the ground, and sinking into
-   * the landing when it comes back down, harder the faster it fell.
+   * the landing when it comes back down, harder the faster it fell; and by its movementMode, climbing, swimming,
+   * sitting or down, turning smoothly from one into the next. Throws "bad_movement".
    */
   update(deltaSec: number, movement?: Movement): GaitPose;
 }

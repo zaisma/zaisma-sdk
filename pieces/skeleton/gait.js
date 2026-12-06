@@ -261,7 +261,8 @@ const SIDES = [
  *
  * arms: down (degrees below straight out), forward (degrees swung forward), bend (the elbow, degrees), inward
  * (degrees the arm is turned about its own length, so a bent forearm points across the body instead of out to the side).
- * feet: positionM of the foot's joint, pitchDeg (toes down is positive), outDeg (toes turned out).
+ * feet: positionM of the foot's joint, pitchDeg (toes down is positive), outDeg (toes turned out); or, for a body
+ * that isn't upright, rotation (how the foot is turned in the world) and kneeForward (the way its knee points).
  */
 function solvePose({ hipsPositionM, hipsRotation = NO_ROTATION, spineRotation = NO_ROTATION, chestRotation = NO_ROTATION, neckRotation = NO_ROTATION, headRotation = NO_ROTATION, arms, feet }, measures) {
   const rotations = Object.fromEntries(BONE_NAMES.map((name) => [name, NO_ROTATION]));
@@ -281,8 +282,9 @@ function solvePose({ hipsPositionM, hipsRotation = NO_ROTATION, spineRotation = 
     const toFoot = subtract(foot.positionM, hipJoint);
     const reachM = Math.min(lengthOf(toFoot), (upperLegLengthM + lowerLegLengthM) * 0.9995);
     const direction = normalized(toFoot);
-    // The knee points the way the foot does, a touch outward: it follows the foot, never the turning hips.
-    const kneeForward = rotatePoint(aboutY(degrees(sideX * ((foot.outDeg ?? 0) + 7))), [0, 0, 1]);
+    // The knee points the way the foot does, a touch outward: it follows the foot, never the turning hips. A body
+    // that isn't upright (swimming, lying down) says which way its knees point itself.
+    const kneeForward = foot.kneeForward ?? rotatePoint(aboutY(degrees(sideX * ((foot.outDeg ?? 0) + 7))), [0, 0, 1]);
     const alongM = (upperLegLengthM ** 2 - lowerLegLengthM ** 2 + reachM ** 2) / (2 * reachM);
     const outM = Math.sqrt(Math.max(upperLegLengthM ** 2 - alongM ** 2, 0));
     const sideways = normalized(subtract(kneeForward, scale(direction, dot(kneeForward, direction))));
@@ -292,7 +294,7 @@ function solvePose({ hipsPositionM, hipsRotation = NO_ROTATION, spineRotation = 
     const upperWorld = legBoneRotation(normalized(measures.offsetsM[`${side}_lower_leg`]), normalized(subtract(knee, hipJoint)), hingeAxis);
     const lowerWorld = legBoneRotation(normalized(measures.offsetsM[`${side}_foot`]), normalized(subtract(ankle, knee)), hingeAxis);
     // A foot points where it's told whatever the hips are doing: planted, it never twists on the ground as the hips turn.
-    const footWorld = turned(aboutY(degrees(sideX * (foot.outDeg ?? 0))), aboutX(degrees(foot.pitchDeg)));
+    const footWorld = foot.rotation ?? turned(aboutY(degrees(sideX * (foot.outDeg ?? 0))), aboutX(degrees(foot.pitchDeg)));
     rotations[`${side}_upper_leg`] = multiplyRotations(invertRotation(hipsRotation), upperWorld);
     rotations[`${side}_lower_leg`] = multiplyRotations(invertRotation(upperWorld), lowerWorld);
     rotations[`${side}_foot`] = multiplyRotations(invertRotation(lowerWorld), footWorld);
@@ -317,17 +319,19 @@ export function poseJoints(pose, measures = STANDARD_MEASURES) {
   return world;
 }
 
+/** A rotation part of the way from one to another, the short way round: blendNumber 0 is first, 1 is second. */
+function mixRotations(first, second, blendNumber) {
+  const flipNumber = first[0] * second[0] + first[1] * second[1] + first[2] * second[2] + first[3] * second[3] < 0 ? -1 : 1;
+  const mixed = [mix(first[0], flipNumber * second[0], blendNumber), mix(first[1], flipNumber * second[1], blendNumber), mix(first[2], flipNumber * second[2], blendNumber), mix(first[3], flipNumber * second[3], blendNumber)];
+  const lengthNumber = Math.hypot(mixed[0], mixed[1], mixed[2], mixed[3]);
+  return [mixed[0] / lengthNumber, mixed[1] / lengthNumber, mixed[2] / lengthNumber, mixed[3] / lengthNumber];
+}
+
 /** A pose part of the way from one to another: blendPct 0 is from, 100 is to. */
 export function blendPoses(from, to, blendPct) {
   const blendNumber = blendPct / 100;
   const rotations = {};
-  for (const boneName of BONE_NAMES) {
-    const [first, second] = [from.rotations[boneName] ?? NO_ROTATION, to.rotations[boneName] ?? NO_ROTATION];
-    const flipNumber = first[0] * second[0] + first[1] * second[1] + first[2] * second[2] + first[3] * second[3] < 0 ? -1 : 1;
-    const mixed = [mix(first[0], flipNumber * second[0], blendNumber), mix(first[1], flipNumber * second[1], blendNumber), mix(first[2], flipNumber * second[2], blendNumber), mix(first[3], flipNumber * second[3], blendNumber)];
-    const lengthNumber = Math.hypot(mixed[0], mixed[1], mixed[2], mixed[3]);
-    rotations[boneName] = [mixed[0] / lengthNumber, mixed[1] / lengthNumber, mixed[2] / lengthNumber, mixed[3] / lengthNumber];
-  }
+  for (const boneName of BONE_NAMES) rotations[boneName] = mixRotations(from.rotations[boneName] ?? NO_ROTATION, to.rotations[boneName] ?? NO_ROTATION, blendNumber);
   return { hipsPositionM: mixPoints(from.hipsPositionM, to.hipsPositionM, blendNumber), rotations };
 }
 
@@ -679,6 +683,189 @@ export function landingDipPct(landingPct) {
   return 100 * (landingPct < 30 ? smooth(landingPct / 30) : 1 - smooth((landingPct - 30) / 70));
 }
 
+// ---- Off its feet: swimming, climbing, sitting, lying down, and a hand that holds ----
+
+/** How an arm's three bones turn for its angles: what solvePose gives an arm. */
+function armRotations(sideX, arm) {
+  const liftDeg = arm.liftDeg ?? 0;
+  return {
+    shoulder: aboutZ(degrees(sideX * liftDeg)),
+    upper: turned(aboutX(degrees(-arm.forward)), aboutZ(degrees(-sideX * (arm.down + liftDeg))), aboutX(degrees(arm.inward ?? 0))),
+    lower: aboutY(degrees(-sideX * arm.bend)),
+  };
+}
+
+/** Between a list of [place, value] keys round a cycle (places 0 to 1, in order), eased from each to the next. */
+function alongKeys(keys, placeNumber) {
+  const wrappedNumber = ((placeNumber % 1) + 1) % 1;
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
+    const [fromPlace, fromValue] = keys[keyIndex];
+    const [toPlace, toValue] = keys[keyIndex + 1] ?? [keys[0][0] + 1, keys[0][1]];
+    if (wrappedNumber >= fromPlace && wrappedNumber < toPlace) return mix(fromValue, toValue, smooth((wrappedNumber - fromPlace) / (toPlace - fromPlace)));
+  }
+  return keys[0][1];
+}
+
+/** How far an upright body tips forward to swim along a way that rises pitchDeg: almost flat swimming level, upright swimming straight up, head down diving. */
+const swimTipDeg = (pitchDeg) => 90 - pitchDeg - 12 * Math.cos(degrees(pitchDeg));
+
+/**
+ * The pose of a character in water. swimPct (0 to 100) is how much it swims: at 0 it treads water upright, its arms
+ * sculling and its legs turning under it; at 100 it lies along its way, arms reaching ahead, sweeping out and back
+ * and tucking in, legs kicking. pitchDeg is how steeply its way rises (below zero, dives): level it lies almost
+ * flat, straight up it stretches upright, straight down it goes head first. strokePct (0 to 100, round and round)
+ * is where it is in its stroke.
+ */
+export function swimPose({ swimPct = 0, strokePct = 0, pitchDeg = 0, measures = STANDARD_MEASURES } = {}) {
+  const legSizeNumber = measures.legSizePct / 100;
+  const swimNumber = smooth(swimPct / 100);
+  const strokeNumber = strokePct / 100;
+  const tipDeg = mix(8, swimTipDeg(clamp(pitchDeg, -90, 90)), swimNumber);
+  const flatNumber = swimNumber * smooth(tipDeg / 80);
+  const hipsRotation = aboutX(degrees(tipDeg));
+  // Lying along its way, the body's middle sits where the capsule's is: the hips come up and back.
+  const hipsPositionM = [0, mix(measures.standingHipsHeightM, measures.standingHipsHeightM + 0.4 * legSizeNumber, flatNumber) + 0.012 * legSizeNumber * wave(strokeNumber) * (1 - swimNumber), measures.hipsForwardM - 0.2 * legSizeNumber * flatNumber];
+  const kneeForward = rotatePoint(hipsRotation, [0, 0, 1]);
+  const foot = (side, sideX) => {
+    // Treading, the legs turn slowly under the body, one ahead as the other goes back; swimming, they kick quickly, two kicks a stroke.
+    const kickDeg = mix(16 * wave(strokeNumber + (sideX > 0 ? 0 : 0.5)), 20 * wave(2 * strokeNumber + (sideX > 0 ? 0 : 0.5)), swimNumber);
+    const reachM = measures.legLengthM * mix(0.84, 0.95, swimNumber);
+    const hipJoint = add(hipsPositionM, rotatePoint(hipsRotation, measures.offsetsM[`${side}_upper_leg`]));
+    const alongLeg = rotatePoint(aboutX(degrees(-kickDeg - mix(14, 4, swimNumber))), [sideX * mix(0.14, 0.05, swimNumber), -1, 0]);
+    return { positionM: add(hipJoint, rotatePoint(hipsRotation, scale(normalized(alongLeg), reachM))), rotation: multiplyRotations(hipsRotation, aboutX(degrees(mix(22, 48, swimNumber)))), kneeForward };
+  };
+  // The stroke: reaching ahead, sweeping out and back, tucking in by the chest, reaching again.
+  const stroke = {
+    forward: alongKeys([[0, 168], [0.18, 160], [0.5, 62], [0.72, 70]], strokeNumber),
+    down: alongKeys([[0, 86], [0.18, 70], [0.5, 30], [0.72, 82]], strokeNumber),
+    bend: alongKeys([[0, 6], [0.18, 10], [0.5, 38], [0.72, 112]], strokeNumber),
+    inward: alongKeys([[0, 0], [0.5, 0], [0.72, 34]], strokeNumber),
+  };
+  const arm = (sideX) => {
+    const scullNumber = wave(strokeNumber + (sideX > 0 ? 0 : 0.5));
+    return { down: mix(34 + 6 * scullNumber, stroke.down, swimNumber), forward: mix(38 + 14 * scullNumber, stroke.forward, swimNumber), bend: mix(34 - 8 * scullNumber, stroke.bend, swimNumber), inward: mix(10, stroke.inward, swimNumber) };
+  };
+  // Lying flat it lifts its head to look where it goes.
+  const lookUpDeg = -46 * flatNumber;
+  return solvePose(
+    {
+      hipsPositionM,
+      hipsRotation,
+      spineRotation: aboutX(degrees(-6 * flatNumber + 2 * wave(strokeNumber) * swimNumber)),
+      chestRotation: aboutX(degrees(-8 * flatNumber)),
+      neckRotation: aboutX(degrees(0.4 * lookUpDeg)),
+      headRotation: aboutX(degrees(0.6 * lookUpDeg)),
+      arms: { left: arm(1), right: arm(-1) },
+      feet: { left: foot("left", 1), right: foot("right", -1) },
+    },
+    measures,
+  );
+}
+
+/** How far up a ladder one whole cycle of climbing takes a body of the standard's size, in metres: a hand and a foot each side. */
+export const CLIMB_CYCLE_M = 0.56;
+
+/**
+ * The pose of a character on a ladder, facing it: hands on the rungs ahead of its chest, feet on the rungs under
+ * it. climbedPct (0 to 100, round and round; counting down as it goes down) is where it is in its climbing: the
+ * left hand and the right foot reach up together, then the right hand and the left foot.
+ */
+export function climbPose({ climbedPct = 0, measures = STANDARD_MEASURES } = {}) {
+  const legSizeNumber = measures.legSizePct / 100;
+  const climbNumber = climbedPct / 100;
+  const reachNumber = (sideX) => 0.5 + 0.5 * wave(climbNumber + (sideX > 0 ? 0 : 0.5));
+  const hipsPositionM = [0.012 * legSizeNumber * wave(climbNumber), measures.standingHipsHeightM - 0.035 * legSizeNumber + 0.012 * legSizeNumber * cycle(2 * climbNumber), measures.hipsForwardM];
+  // The foot opposite the reaching hand is the one stepping up.
+  const foot = (sideX) => ({ positionM: [sideX * measures.hipWidthM * 1.15, measures.ankleHeightM + (0.03 + 0.15 * (1 - reachNumber(sideX))) * legSizeNumber, measures.stanceForwardM + 0.17 * legSizeNumber], pitchDeg: 14, outDeg: 6 });
+  const arm = (sideX) => ({ down: 86, forward: mix(96, 146, reachNumber(sideX)), bend: mix(74, 26, reachNumber(sideX)), inward: 6 });
+  return solvePose(
+    {
+      hipsPositionM,
+      hipsRotation: turned(aboutY(degrees(4 * wave(climbNumber))), aboutX(degrees(4))),
+      spineRotation: aboutX(degrees(3)),
+      chestRotation: aboutY(degrees(-6 * wave(climbNumber))),
+      headRotation: aboutX(degrees(-12)),
+      arms: { left: arm(1), right: arm(-1) },
+      feet: { left: foot(1), right: foot(-1) },
+    },
+    measures,
+  );
+}
+
+/**
+ * The pose of a character sitting: the body's own place is the seat under it (the top of what it sits on), its
+ * thighs along the seat, its shins hanging over the front, its hands on its thighs. idlePct (0 to 100) is where it
+ * is in its breathing.
+ */
+export function sitPose({ idlePct = 0, measures = STANDARD_MEASURES } = {}) {
+  const legSizeNumber = measures.legSizePct / 100;
+  const breathDeg = 1.2 * wave(idlePct / 100);
+  const hipsPositionM = [0, 0.075 * legSizeNumber - measures.hipJointM[1], measures.hipsForwardM - 0.06 * legSizeNumber];
+  const foot = (sideX) => ({ positionM: [sideX * measures.hipWidthM * 1.25, hipsPositionM[1] + measures.hipJointM[1] - measures.lowerLegLengthM * 0.97, hipsPositionM[2] + measures.hipJointM[2] + measures.upperLegLengthM * 0.99], pitchDeg: 6, outDeg: 5 });
+  const arm = { down: 80, forward: 34, bend: 46, inward: 14 };
+  return solvePose(
+    {
+      hipsPositionM,
+      hipsRotation: aboutX(degrees(-7)),
+      spineRotation: aboutX(degrees(5 + 0.67 * breathDeg)),
+      chestRotation: aboutX(degrees(3 + breathDeg)),
+      headRotation: aboutX(degrees(-1 - 1.3 * breathDeg)),
+      arms: { left: arm, right: arm },
+      feet: { left: foot(1), right: foot(-1) },
+    },
+    measures,
+  );
+}
+
+/** The pose of a character that has gone down: on its back on the ground, its arms out, its legs a little apart. */
+export function downPose({ measures = STANDARD_MEASURES } = {}) {
+  const legSizeNumber = measures.legSizePct / 100;
+  const hipsRotation = aboutX(degrees(-86));
+  const hipsPositionM = [0, 0.1 * legSizeNumber, measures.hipsForwardM + 0.1 * legSizeNumber];
+  const kneeForward = rotatePoint(hipsRotation, [0, 0, 1]);
+  const foot = (side, sideX) => {
+    const hipJoint = add(hipsPositionM, rotatePoint(hipsRotation, measures.offsetsM[`${side}_upper_leg`]));
+    const alongLeg = normalized([sideX * 0.22, -1, sideX > 0 ? 0.1 : 0.02]);
+    return { positionM: add(hipJoint, rotatePoint(hipsRotation, scale(alongLeg, measures.legLengthM * (sideX > 0 ? 0.93 : 0.985)))), rotation: multiplyRotations(hipsRotation, turned(aboutY(degrees(sideX * 24)), aboutX(degrees(22)))), kneeForward };
+  };
+  return solvePose(
+    {
+      hipsPositionM,
+      hipsRotation,
+      spineRotation: aboutX(degrees(3)),
+      chestRotation: aboutX(degrees(2)),
+      neckRotation: aboutY(degrees(8)),
+      headRotation: turned(aboutY(degrees(18)), aboutX(degrees(-4))),
+      arms: { left: { down: 38, forward: -4, bend: 22 }, right: { down: 58, forward: -4, bend: 48, inward: -20 } },
+      feet: { left: foot("left", 1), right: foot("right", -1) },
+    },
+    measures,
+  );
+}
+
+/** How a hand that holds something carries its arm: by the hip, the forearm up and a little ahead. */
+const HELD_ARM = { down: 84, forward: 20, bend: 62, inward: 8 };
+/** How much of the carrying arm lies over the pose's own: the rest of its swing still shows. */
+const HELD_ARM_SHARE_NUMBER = 0.82;
+
+/**
+ * A pose with a hand that holds something: that side's arm is carried by the hip, the forearm up and a little
+ * ahead, with a little of the pose's own swing left in it. Answers a new pose; the one given is left as it was.
+ */
+export function holdingPose(pose, { isLeftHandHolding = false, isRightHandHolding = false } = {}) {
+  if (!isLeftHandHolding && !isRightHandHolding) return pose;
+  const rotations = { ...pose.rotations };
+  const mixed = (boneName, held) => mixRotations(pose.rotations[boneName] ?? NO_ROTATION, held, HELD_ARM_SHARE_NUMBER);
+  for (const { side, sideX } of SIDES) {
+    if (!(side === "left" ? isLeftHandHolding : isRightHandHolding)) continue;
+    const held = armRotations(sideX, HELD_ARM);
+    rotations[`${side}_shoulder`] = mixed(`${side}_shoulder`, held.shoulder);
+    rotations[`${side}_upper_arm`] = mixed(`${side}_upper_arm`, held.upper);
+    rotations[`${side}_lower_arm`] = mixed(`${side}_lower_arm`, held.lower);
+  }
+  return { hipsPositionM: pose.hipsPositionM, rotations };
+}
+
 // ---- A mover: the gait played frame by frame ----
 
 /** How long a landing takes, how hard a fall sinks it fully, and how long the body takes to turn between the ground's poses and the air's. */
@@ -697,12 +884,26 @@ const TURN_LEAN_FOLLOW_PER_SEC = 10;
 /** How quickly the body in the air follows from its rising pose into its falling one, however short the top of the jump: about a third of a second. */
 const FALLING_FOLLOW_PER_SEC = 7;
 
+/** The ways a mover moves a body: on its feet and in the air ("walk"), on a ladder, in water, on a seat, and down on the ground. */
+export const MOVEMENT_MODES = Object.freeze(["walk", "climb", "swim", "sit", "down"]);
+/** How long the body takes to turn from one way of moving into another, and how long it takes to go down. */
+const MODE_CHANGE_DURATION_SEC = 0.22;
+const GOING_DOWN_DURATION_SEC = 0.42;
+/** How long a stroke takes treading water and swimming, how fast counts as swimming, and how quickly the stroke and its tilt follow. */
+const TREAD_STROKE_DURATION_SEC = 1.7;
+const SWIM_STROKE_DURATION_SEC = 1.15;
+const FULL_SWIM_SPEED_M_PER_SEC = 1.4;
+const SWIM_FOLLOW_PER_SEC = 6;
+
 /**
  * Plays the gait frame by frame. Each frame, give update the time since the last and how the character is
  * moving, and it answers the pose: standing, walking, jogging or running at the speed, in the air when it
  * leaves the ground, and sinking into the landing when it comes back down, harder the faster it fell. Give
  * turnSpeedDegPerSec (to its left; below zero, to its right) and it leans into its turns; isBackward plays the stride
- * backwards, for a character backing up.
+ * backwards, for a character backing up. movementMode (MOVEMENT_MODES; "walk" when left out) takes it off its
+ * feet: "climb" climbs as fast as riseSpeedMPerSec says, "swim" treads water and swims along speedMPerSec and
+ * riseSpeedMPerSec together, "sit" sits, "down" lies on the ground. isLeftHandHolding and isRightHandHolding carry
+ * that arm as a hand holding something does, on its feet and sitting.
  *
  * given.settings: a gait, from readGait; the standard's when left out. given.measures: the rig's, from
  * gaitMeasures. Both can be set again later (mover.settings, mover.measures).
@@ -718,13 +919,60 @@ export function createMover(given = {}) {
     /** "stand", "walk", "jog", "run" or "air": what the body is doing. */
     movementName: "stand",
     isOnGround: true,
-    update(deltaSec, { speedMPerSec = 0, isOnGround = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0, isBackward = false } = {}) {
+    /** The ways of moving this mover plays: what update's movementMode takes. */
+    movementModes: MOVEMENT_MODES,
+    /** Starts over, standing: nothing of how it was moving is kept, so its next pose is blended from nothing (a character that respawns). */
+    reset() {
+      [idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber] = [0, 0, LANDING_DURATION_SEC, 0, 0, true, 0, 0];
+      [lastMovementMode, climbedPct, swimPct, strokePct, swimPitchDeg] = ["walk", 0, 0, 0, 0];
+      [turn, lastPose] = [null, null];
+      Object.assign(mover, { stridePct: 0, speedMPerSec: 0, movementName: "stand", isOnGround: true });
+    },
+    update(deltaSec, { speedMPerSec = 0, isOnGround: isOnGroundGiven = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0, isBackward = false, movementMode = "walk", isLeftHandHolding = false, isRightHandHolding = false } = {}) {
       const stepSec = Math.max(0, deltaSec);
+      if (movementMode !== lastMovementMode) {
+        turn = { fromPose: lastPose, elapsedSec: 0, durationSec: movementMode === "down" ? GOING_DOWN_DURATION_SEC : MODE_CHANGE_DURATION_SEC };
+        lastMovementMode = movementMode;
+      }
+      idleSec = (idleSec + stepSec) % IDLE_DURATION_SEC;
+      if (movementMode !== "walk") {
+        // Off its feet: nothing of the stride plays, and it comes back to its feet as from a small drop.
+        let pose;
+        if (movementMode === "climb") {
+          climbedPct = (((climbedPct + (100 * (Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0) * stepSec) / (CLIMB_CYCLE_M * (mover.measures.legSizePct / 100))) % 100) + 100) % 100;
+          pose = climbPose({ climbedPct, measures: mover.measures });
+        } else if (movementMode === "swim") {
+          const [alongMPerSec, upMPerSec] = [Math.max(0, Number.isFinite(speedMPerSec) ? speedMPerSec : 0), Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0];
+          const swimSpeedMPerSec = Math.hypot(alongMPerSec, upMPerSec);
+          const followNumber = 1 - Math.exp(-stepSec * SWIM_FOLLOW_PER_SEC);
+          swimPct += (100 * smooth(swimSpeedMPerSec / FULL_SWIM_SPEED_M_PER_SEC) - swimPct) * followNumber;
+          // Its tilt follows its way while it has one, and stays as it was while it drifts to a stop.
+          if (swimSpeedMPerSec > 0.25) swimPitchDeg += ((Math.atan2(upMPerSec, alongMPerSec) * 180) / Math.PI - swimPitchDeg) * followNumber;
+          strokePct = (strokePct + (100 * stepSec) / mix(TREAD_STROKE_DURATION_SEC, SWIM_STROKE_DURATION_SEC, swimPct / 100)) % 100;
+          pose = swimPose({ swimPct, strokePct, pitchDeg: swimPitchDeg, measures: mover.measures });
+        } else if (movementMode === "sit") {
+          pose = holdingPose(sitPose({ idlePct: (100 * idleSec) / IDLE_DURATION_SEC, measures: mover.measures }), { isLeftHandHolding, isRightHandHolding });
+        } else if (movementMode === "down") {
+          pose = downPose({ measures: mover.measures });
+        } else throw new SkeletonError("bad_movement", `The mover has no way of moving "${movementMode}".`, "movementMode", `Use one of: ${MOVEMENT_MODES.join(", ")}.`);
+        mover.movementName = movementMode;
+        mover.isOnGround = false;
+        mover.speedMPerSec = 0;
+        fallSpeedMPerSec = 0;
+        airSec = 0;
+        if (turn) {
+          turn.elapsedSec += stepSec;
+          if (turn.elapsedSec >= turn.durationSec || !turn.fromPose) turn = null;
+          else pose = blendPoses(turn.fromPose, pose, 100 * smooth(turn.elapsedSec / turn.durationSec));
+        }
+        lastPose = pose;
+        return pose;
+      }
+      const isOnGround = isOnGroundGiven;
       const wantedSpeedMPerSec = clamp(Number.isFinite(speedMPerSec) ? speedMPerSec : 0, 0, speedOnLegsMPerSec((fastestSpeedMPerSec(mover.settings) * MOST_SPEED_PCT) / 100, mover.measures));
       mover.speedMPerSec += (wantedSpeedMPerSec - mover.speedMPerSec) * (1 - Math.exp(-stepSec * SPEED_FOLLOW_PER_SEC));
       if (Math.abs(wantedSpeedMPerSec - mover.speedMPerSec) < 0.001) mover.speedMPerSec = wantedSpeedMPerSec;
       const timing = gaitTiming(mover.speedMPerSec, mover.settings, mover.measures);
-      idleSec = (idleSec + stepSec) % IDLE_DURATION_SEC;
       // Leaning into a turn as far as the speed and the turn ask, which balances it: never past the most.
       const turnRadPerSec = degrees(Number.isFinite(turnSpeedDegPerSec) ? turnSpeedDegPerSec : 0);
       const wantedLeanDeg = isOnGround ? clamp(((Math.atan((mover.speedMPerSec * turnRadPerSec) / 9.81) * 180) / Math.PI) * (TURN_LEAN_SHARE_PCT / 100), -MOST_TURN_LEAN_DEG, MOST_TURN_LEAN_DEG) : 0;
@@ -734,7 +982,8 @@ export function createMover(given = {}) {
         // Touching down: the faster it fell, the deeper it sinks.
         landingDepthPct = 100 * clamp(-fallSpeedMPerSec / FULL_LANDING_SPEED_M_PER_SEC, 0.15, 1);
         landingSec = 0;
-        turn = { fromPose: lastPose, elapsedSec: 0, durationSec: TOUCH_DOWN_DURATION_SEC };
+        // Back on its feet from a ladder, the water or a seat, it keeps the slower turn that change began.
+        if (!turn) turn = { fromPose: lastPose, elapsedSec: 0, durationSec: TOUCH_DOWN_DURATION_SEC };
       } else if (!isOnGround && mover.isOnGround) {
         airSec = 0;
         fallingNumber = fallingShare(riseSpeedMPerSec);
@@ -761,6 +1010,7 @@ export function createMover(given = {}) {
         pose = airPose({ riseSpeedMPerSec, fallingPct: 100 * fallingNumber, splitPct: timing.movePct * mix(0.5, 1, timing.runPct / 100), isLeftAhead, driftPct: ((100 * airSec) / FALL_DRIFT_DURATION_SEC) % 100, settings: mover.settings, measures: mover.measures });
         mover.movementName = "air";
       }
+      pose = holdingPose(pose, { isLeftHandHolding, isRightHandHolding });
       if (turn) {
         turn.elapsedSec += stepSec;
         if (turn.elapsedSec >= turn.durationSec || !turn.fromPose) turn = null;
@@ -770,9 +1020,10 @@ export function createMover(given = {}) {
       return pose;
     },
   };
-  let [idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber] = [0, 0, LANDING_DURATION_SEC, 0, 0, true, 0, 0];
-  let turn = null;
-  let lastPose = null;
+  let idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber;
+  let lastMovementMode, climbedPct, swimPct, strokePct, swimPitchDeg;
+  let turn, lastPose;
+  mover.reset();
   return mover;
 }
 

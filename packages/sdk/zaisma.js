@@ -4456,7 +4456,8 @@
     gameVolumePct: [0, 100], musicVolumePct: [0, 100], effectsVolumePct: [0, 100], voiceVolumePct: [0, 100],
     talkMode: ["open_microphone", "push_to_talk", "muted"], otherVoicesEnabled: "boolean",
     cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean",
-    keyBindings: "key_bindings", touchButtonSizePct: [50, 200],
+    keyBindings: "key_bindings", toggledActionNames: "action_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
+    touchButtonSizePct: [50, 200], touchSidesSwappedEnabled: "boolean",
     graphicsMode: ["automatic", "low", "medium", "high"], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
   };
   var PLAYER_SETTING_NAMES = Object.keys(PLAYER_SETTING_RULES);
@@ -4476,6 +4477,10 @@
       });
       return isTaken ? null : "keyBindings takes up to " + MAXIMUM_KEY_BINDING_COUNT + " actions in camelCase, each with the key it's on as KeyboardEvent.code names it, like { jump: \"Space\" }.";
     }
+    if (rule === "action_names") {
+      var isNames = Array.isArray(settingValue) && settingValue.length <= MAXIMUM_KEY_BINDING_COUNT && settingValue.every(function (actionName, index) { return typeof actionName === "string" && /^[a-z][a-zA-Z0-9]{0,39}$/.test(actionName) && settingValue.indexOf(actionName) === index; });
+      return isNames ? null : "toggledActionNames takes a list of up to " + MAXIMUM_KEY_BINDING_COUNT + " action names in camelCase, each once: the actions the player toggles instead of holding.";
+    }
     if (name === "hiddenParts") {
       var isList = Array.isArray(settingValue) && settingValue.every(function (part, index) { return rule.indexOf(part) !== -1 && settingValue.indexOf(part) === index; });
       return isList ? null : "hiddenParts takes a list of the parts the player hid, each once: " + rule.join(", ") + ".";
@@ -4485,7 +4490,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, touchButtonSizePct: 100, graphicsMode: "automatic", hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", hiddenParts: [] };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

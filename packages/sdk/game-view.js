@@ -17,6 +17,7 @@
  * A game that holds the mouse and draws its own pointer (@zaisma/input) says when that pointer is in Zaisma's corner and when it's
  * pressed there (zaisma:pointer-corner, with where it is, and zaisma:corner-press): the Z comes down with the pointer drawn over it, and a press opens
  * the guide, as the system's pointer would.
+ * Phones that joined the screen reach the game through window.zaismaPhoneLink, which Zaisma's page holds the link for (phone-link-bridge).
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -224,6 +225,48 @@
     var namesOf = function (names) { return Array.isArray(names) ? names.filter(function (name) { return typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name); }).slice(0, 32) : []; };
     window.parent.postMessage({ type: "zaisma:input-reach", touchActionNames: namesOf(detail.touchActionNames), gamepadActionNames: namesOf(detail.gamepadActionNames) }, site);
   });
+
+  // Phones at the screen (the phone link): the same window.zaismaPhoneLink as on Add a phone's page, which @zaisma/input's couch reads. Zaisma's
+  // page holds the link and opens it only when the game first uses this; the game hears the seats, the code and what each phone says, and asks
+  // back only for what the page lets it (roles, removing a seat, the code shown or hidden, a rumble), never a key or an address.
+  if (site && !window.zaismaPhoneLink) {
+    var phoneSeats = [], phoneRoles = null, phoneCode = null, phoneListeners = [], isPhoneLinkOpened = false;
+    var openPhoneLink = function () { if (isPhoneLinkOpened) return; isPhoneLinkOpened = true; window.parent.postMessage({ type: "zaisma:phone-link-open" }, site); };
+    var askPhoneLink = function (ask, fields) { openPhoneLink(); var message = { type: "zaisma:phone-link-ask", ask: ask }; for (var name in fields) message[name] = fields[name]; window.parent.postMessage(message, site); };
+    window.addEventListener("message", function (event) {
+      var message = event.data;
+      if (event.source !== window.parent || event.origin !== site || !message) return;
+      if (message.type === "zaisma:phone-message" && typeof message.text === "string") {
+        for (var i = 0; i < phoneListeners.length; i++) { try { phoneListeners[i](message.seat_index, message.channel_name, message.text); } catch (error) {} }
+      } else if (message.type === "zaisma:phone-link") {
+        var detail = { kind: message.kind };
+        if (message.kind === "seats" && Array.isArray(message.seats)) { phoneSeats = message.seats; phoneRoles = message.roles || null; detail.seats = phoneSeats; detail.roles = phoneRoles; }
+        else if (message.kind === "code") { phoneCode = message.phone_link_code ? { phone_link_code: message.phone_link_code, join_url: message.join_url, qr_code_svg: message.qr_code_svg, expires_at: message.expires_at } : null; for (var key in phoneCode) detail[key] = phoneCode[key]; }
+        else if (message.kind === "problem") detail.message = String(message.message);
+        else return;
+        try { document.dispatchEvent(new CustomEvent("zaisma:phone-link", { detail: detail })); } catch (error) {}
+      }
+    });
+    window.zaismaPhoneLink = {
+      seats: function () { openPhoneLink(); return phoneSeats.map(function (seat) { return Object.assign({}, seat); }); },
+      roles: function () { openPhoneLink(); return phoneRoles; },
+      code: function () { openPhoneLink(); return phoneCode; },
+      onMessage: function (listener) { openPhoneLink(); if (typeof listener === "function") phoneListeners.push(listener); },
+      // What a game sends a phone is a rumble ({ type: "rumble", duration_ms, strong_pct, weak_pct } on "control"), nothing else yet.
+      send: function (seatIndex, channelName, text) {
+        var sent;
+        try { sent = JSON.parse(text); } catch (error) { return false; }
+        if (channelName !== "control" || !sent || sent.type !== "rumble") return false;
+        askPhoneLink("rumble", { seat_index: seatIndex, duration_ms: sent.duration_ms, strong_pct: sent.strong_pct, weak_pct: sent.weak_pct });
+        return phoneSeats.some(function (seat) { return seat.seat_index === seatIndex && seat.is_connected; });
+      },
+      setRoles: function (roles) { askPhoneLink("set_roles", { role_mode: roles && roles.role_mode, offered_roles: roles && roles.offered_roles, set_role: roles ? roles.set_role : null }); },
+      setSeatRole: function (seatIndex, phoneRole) { askPhoneLink("set_seat_role", { seat_index: seatIndex, phone_role: phoneRole }); },
+      removeSeat: function (seatIndex) { askPhoneLink("remove_seat", { seat_index: seatIndex }); },
+      showCode: function () { askPhoneLink("show_code", {}); },
+      hideCode: function () { askPhoneLink("hide_code", {}); },
+    };
+  }
 
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
   window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);

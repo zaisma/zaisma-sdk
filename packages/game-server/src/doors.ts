@@ -64,7 +64,9 @@ export type DoorTrust =
   | "voice_ticket"
   | "passkey"
   | "email_code"
-  | "clips_page_link";
+  | "clips_page_link"
+  /** A phone link's screen key or seat key: the device that opened the link, or the phone that took the seat. */
+  | "phone_link_key";
 
 /** The function that proves a caller; a test checks it exists. */
 export interface DoorProof {

@@ -2396,10 +2396,12 @@ interface PlayerWithPass extends Player {
    * age; a game could guess which chat group is the younger one from its size. It carries its friends and
    * blocks, never as a list of players anyone can read: player_tag_id, its own opaque tag in this game
    * (player_tag_…), friend_player_tag_ids, its friends' tags (up to 200), and block_player_tag_ids, the
-   * tags of the accounts it has a block with, either way (up to 100). Your own server checks it with
+   * tags of the accounts it has a block with, either way (up to 100). An account in a Zaisma party carries
+   * party_tag_id (party_tag_…, the same for every member, different in every game) and is_party_leader, and
+   * nothing else about the party. Your own server checks it with
    * verifyPass, then two players with passesAreFriends(first, second), canChat(first, second) before
-   * passing chat between them, and passesHaveBlockBetween(first, second) before matching them
-   * together, all from @zaisma/game-server; guests never type, read only players who chose Everyone, and are never anyone's friend.
+   * passing chat between them, passesHaveBlockBetween(first, second) before matching them
+   * together, and passesAreInSameParty(first, second) to seat a party together, all from @zaisma/game-server; guests never type, read only players who chose Everyone, and are never anyone's friend.
    */
   pass: string;
   /** When the pass runs out, as an ISO time in UTC. */

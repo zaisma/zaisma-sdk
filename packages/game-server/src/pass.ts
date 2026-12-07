@@ -76,6 +76,13 @@ export interface PassClaims {
    */
   block_player_tag_ids?: string[];
   /**
+   * The account's party in this game (party_tag_…), when it's in one: Zaisma's parties of friends who play together. The same in every
+   * member's pass and different in every game, so it says only who came together (passesAreInSameParty). Nothing else about the party.
+   */
+  party_tag_id?: string;
+  /** Whether this account leads its party, with party_tag_id: the one whose room the party follows. */
+  is_party_leader?: boolean;
+  /**
    * The permanent items an account owns in this game (bought or granted, not refunded), by item_name, as
    * they were when the pass was made: [] for guests and when the player owns nothing here. Consumables are
    * never listed: they're delivered once and then they're the game's to count.
@@ -153,6 +160,25 @@ export function passesHaveBlockBetween(first: PassClaims, second: PassClaims): b
   const lists = (pass: PassClaims, other: PassClaims) => typeof other.player_tag_id === "string" && Array.isArray(pass.block_player_tag_ids) && pass.block_player_tag_ids.includes(other.player_tag_id);
   return lists(first, second) || lists(second, first);
 }
+
+/**
+ * Whether two players came in the same Zaisma party, by the passes your server checked (verifyPass): both accounts with the same
+ * party_tag_id, as their parties were when the passes were made. Use it to seat a party together or put it on one team.
+ */
+export function passesAreInSameParty(first: PassClaims, second: PassClaims): boolean {
+  mustBePasses(first, second, "passesAreInSameParty");
+  if (first.kind !== "account" || second.kind !== "account" || first.sub === second.sub) return false;
+  return typeof first.party_tag_id === "string" && first.party_tag_id === second.party_tag_id;
+}
+
+/** A player's party as a room knows it (room.partyOf): its tag in this game, and whether they lead it. */
+export interface PlayerParty {
+  partyTagId: string;
+  isLeader: boolean;
+}
+
+/** The party a checked pass says its player came in, or null. */
+export const partyOfPass = (claims: PassClaims): PlayerParty | null => (claims.kind === "account" && typeof claims.party_tag_id === "string" ? { partyTagId: claims.party_tag_id, isLeader: claims.is_party_leader === true } : null);
 
 /**
  * Whether two players are Zaisma friends, by the passes your server checked (verifyPass): both accounts,
@@ -407,6 +433,8 @@ export async function verifyPass(token: string, keys: PublicKey[], expect: PassE
   if (claims.player_tag_id !== undefined && typeof claims.player_tag_id !== "string") throw new PassError("malformed");
   if (claims.friend_player_tag_ids !== undefined && !isStringList(claims.friend_player_tag_ids)) throw new PassError("malformed");
   if (claims.block_player_tag_ids !== undefined && !isStringList(claims.block_player_tag_ids)) throw new PassError("malformed");
+  if (claims.party_tag_id !== undefined && typeof claims.party_tag_id !== "string") throw new PassError("malformed");
+  if (claims.is_party_leader !== undefined && typeof claims.is_party_leader !== "boolean") throw new PassError("malformed");
   if (claims.owned_item_names === undefined) claims.owned_item_names = [];
   if (!isStringList(claims.owned_item_names)) throw new PassError("malformed");
   return claims;

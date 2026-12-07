@@ -29921,7 +29921,6 @@ var OUTREACH_REPLY_LIMITS = {
 };
 var replyDateOf = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 var xPostUrl = (post) => `https://x.com/${post.x_handle}/status/${post.x_post_id}`;
-var xReplyUrl = (post, replyText) => `https://x.com/intent/post?in_reply_to=${post.x_post_id}&text=${encodeURIComponent(replyText)}`;
 function xPostOf(postUrl) {
   const match = postUrl.trim().match(/^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})(?:[/?#].*)?$/);
   return match ? { xHandle: match[1], xPostId: match[2] } : null;
@@ -33853,7 +33852,14 @@ function edgeWords(edge) {
       ...own.flatMap(([component2, words5]) => words5 ? [`${into}${component2}${end} > ${words5}`, `${into}.layout-row${end} > .row-cell > ${component2} > ${words5}`] : [`${into}${component2}${end}`])
     ];
   };
-  return PANE_CONTENT.filter((pane2) => pane2.edges.includes(edge)).flatMap((pane2) => Array.from({ length: pane2.depthCount }, (_, depthCount) => selectorsOf(depthCount).map((selector) => `${pane2.holder}${selector}`).join(",\n")));
+  return holdersByDepth(PANE_CONTENT.filter((pane2) => pane2.edges.includes(edge))).map((holders, depthCount) => selectorsOf(depthCount).map((selector) => `${holders}${selector}`).join(",\n"));
+}
+function holdersByDepth(panes) {
+  const deepestCount = Math.max(...panes.map((pane2) => pane2.depthCount));
+  return Array.from({ length: deepestCount }, (_, depthCount) => {
+    const holders = panes.filter((pane2) => pane2.depthCount > depthCount).map((pane2) => pane2.holder);
+    return holders.length === 1 ? holders[0] : `:is(${holders.join(", ")})`;
+  });
 }
 var rulesOf = (selectorLists, declarations) => selectorLists.map((selectors) => `${selectors} { ${declarations} }`).join("\n");
 var INSET_CELL = ".stack-cell:not(.is-words, .is-edge)";
@@ -33866,7 +33872,7 @@ var PANE_CONTENT = [
 ];
 function edgeRows(edge) {
   const end = edge === "top" ? `:nth-child(1 of ${SHOWN})` : `:nth-last-child(1 of ${SHOWN})`;
-  return PANE_CONTENT.filter((pane2) => pane2.isForRows && pane2.edges.includes(edge)).map((pane2) => Array.from({ length: pane2.depthCount }, (_, depthCount) => `${pane2.holder}${` > *${end}:not(.cover)`.repeat(depthCount)} > .layout-row:not(.is-on-field-boxes)${end}`).join(",\n"));
+  return [holdersByDepth(PANE_CONTENT.filter((pane2) => pane2.isForRows && pane2.edges.includes(edge))).map((holders, depthCount) => `${holders}${` > *${end}:not(.cover)`.repeat(depthCount)} > .layout-row:not(.is-on-field-boxes)${end}`).join(",\n")];
 }
 var STACK_STYLES = `
 /* A stack: one under another, each cell's gap above it picked by what's on each side (stack(), from the spacing table). A hidden cell takes no
@@ -58599,12 +58605,21 @@ var PAGE_NAMES = /* @__PURE__ */ new Set([...CHECKED_PAGES.map((page) => page.na
 var SPEED_SCRIPT = pageScript("speed-reports", `(function () {
   if (!window.PerformanceObserver || !navigator.sendBeacon) return;
   ${ARRIVAL_SOURCE_PART}
-  var paintMs = null, isSent = false;
+  var paintMs = null, isSent = false, isHiddenBeforePaint = document.visibilityState === "hidden";
   try { new PerformanceObserver(function (list) { list.getEntries().forEach(function (entry) { if (entry.name === "first-contentful-paint") paintMs = entry.startTime; }); }).observe({ type: "paint", buffered: true }); } catch (error) { return; }
+  if (performance.getEntriesByName("first-contentful-paint").length) isHiddenBeforePaint = false;
+  // A page opened in a background tab, or hidden while it loaded (a laptop closed), paints only once it's looked at: its wait was
+  // nobody's, so it isn't reported. The browser's own record of when the page was hidden says so where it keeps one (Chrome).
+  function wasHiddenBeforePaint(navigation) {
+    if (isHiddenBeforePaint) return true;
+    var states = performance.getEntriesByType ? performance.getEntriesByType("visibility-state") : [];
+    return states.some(function (state) { return state.name === "hidden" && state.startTime >= (navigation.activationStart || 0) && state.startTime < paintMs; });
+  }
   function send() {
     if (isSent || paintMs === null) return;
     isSent = true;
     var navigation = performance.getEntriesByType("navigation")[0] || {}, named = document.querySelector('meta[name="checked-page"]'), from = "";
+    if (wasHiddenBeforePaint(navigation)) return;
     try { from = new URL(document.referrer).origin; } catch (error) {}
     var connection = navigator.connection && navigator.connection.effectiveType;
     var report = {
@@ -96731,6 +96746,21 @@ function personRow2(person2, pitch, nowMs, isAnswering = false) {
 }
 var formFold = (title, formAction, items, options = {}) => fold(title, html`<form method="post" action="${formAction}">${Object.entries(options.hidden ?? {}).map(([name, fieldValue]) => html`<input type="hidden" name="${name}" value="${fieldValue}">`)}${stack({ items })}</form>`, { isOpen: options.isOpen, ...options.detail ? { detail: options.detail } : {} });
 var shortDate = (ms) => (/* @__PURE__ */ new Date(`${replyDateOf(ms)}T12:00:00Z`)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+var POST_LINK_SCRIPT = pageScript(
+  "outreach-post-link",
+  String.raw`(function () {
+  document.querySelectorAll("a[data-reply-box]").forEach(function (link) {
+    var box = document.getElementById(link.getAttribute("data-reply-box"));
+    var param = link.getAttribute("data-reply-param");
+    if (!box || !param) return;
+    var pattern = new RegExp("([?&]" + param + "=)[^&#]*");
+    box.addEventListener("input", function () {
+      link.setAttribute("href", link.getAttribute("href").replace(pattern, function (_, start) { return start + encodeURIComponent(box.value.trim()); }));
+    });
+  });
+})();`
+);
+var postLink = (label, href, boxId, param) => primaryButton(label, { href, ...param ? { dataAttributes: { "reply-box": boxId, "reply-param": param } } : {} });
 function conversationPane(person2, answers, inviteText, under, refused) {
   const messages = [
     { side: "yours", note: person2.sent_at_ms ? `Your invite \xB7 ${shortDate(person2.sent_at_ms)}` : "Your invite, not sent", text: inviteText },
@@ -96744,13 +96774,14 @@ function conversationPane(person2, answers, inviteText, under, refused) {
   const contactLabel = person2.contact_url?.startsWith("mailto:") ? "Write the email" : "Open their contact page";
   const composer = draft2 ? [
     ...draft2.draft_problem ? [tagRow([tag(draft2.draft_problem, "warning")])] : [],
+    block2(scriptTags(POST_LINK_SCRIPT)),
     formBlock(
-      `${answerPath}post`,
+      `${answerPath}sent`,
       [
-        block2(longField({ name: "answer_text", label: "Your answer", text: draft2.answer_text, rowCount: 4, maximumCharacterCount: OUTREACH_REPLY_LIMITS.maximumAnswerCharacterCount })),
+        block2(longField({ name: "answer_text", id: `answer-text-${draft2.id}`, label: "Your answer", text: draft2.answer_text, rowCount: 4, maximumCharacterCount: OUTREACH_REPLY_LIMITS.maximumAnswerCharacterCount })),
         buttons([
-          ...person2.x_handle ? [primaryButton("Post on X", { type: "submit", formTarget: "_blank" })] : person2.contact_url ? [primaryButton(contactLabel, { type: "submit" })] : [],
-          secondaryButton("I sent it", { type: "submit", formAction: `${answerPath}sent` }),
+          ...person2.x_handle ? [postLink("Post on X", xMessageUrl(person2, draft2.answer_text), `answer-text-${draft2.id}`, person2.x_user_id ? "text" : null)] : person2.contact_url ? [postLink(contactLabel, contactMessageUrl(person2, draft2.answer_text), `answer-text-${draft2.id}`, person2.contact_url.startsWith("mailto:") ? "body" : null)] : [],
+          secondaryButton("I sent it", { type: "submit" }),
           secondaryButton("Draft again", { type: "submit", formAction: `${answerPath}again` }),
           secondaryButton("Skip", { type: "submit", formAction: `${answerPath}skip` })
         ])
@@ -97217,22 +97248,17 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
     await audit(env2.DB, null, "outreach-circle-saved", "", actor);
     return deskPath("week", "done=circle_saved");
   }
-  const replyMatch = path4.match(/^\/admin\/outreach\/replies\/([a-z0-9_]+)\/(post|sent|skip|undo)$/);
+  const replyMatch = path4.match(/^\/admin\/outreach\/replies\/([a-z0-9_]+)\/(sent|skip|undo)$/);
   if (replyMatch) {
     const post = isIdOf("outreach_post", replyMatch[1]) ? await outreachPostById(env2.DB, replyMatch[1]) : null;
     if (!post) return `${REPLIES_PATH}?done=gone`;
     const typedReply = post.reply_status === "drafted" ? paragraphs2("reply_text", OUTREACH_REPLY_LIMITS.maximumReplyCharacterCount) || post.reply_text : post.reply_text;
-    if (replyMatch[2] === "post") {
-      if (post.reply_status !== "drafted") return `${REPLIES_PATH}?done=reply_marked`;
-      if (typedReply !== post.reply_text) await markOutreachPost(env2.DB, post.id, { replyStatus: "drafted", replyText: typedReply }, nowMs);
-      return xReplyUrl(post, typedReply);
-    }
     const replyStatus = replyMatch[2] === "sent" ? "sent" : replyMatch[2] === "skip" ? "skipped" : "drafted";
     await markOutreachPost(env2.DB, post.id, { replyStatus, replyText: typedReply }, nowMs);
     await audit(env2.DB, null, `outreach-reply-${replyStatus}`, post.id, actor);
     return `${REPLIES_PATH}?done=reply_marked`;
   }
-  const match = path4.match(/^\/admin\/outreach\/([a-z0-9_]+)\/(save|sent|words|delete|answer|answer_post|answer_sent|answer_again|answer_skip|answer_undo)$/);
+  const match = path4.match(/^\/admin\/outreach\/([a-z0-9_]+)\/(save|sent|words|delete|answer|answer_sent|answer_again|answer_skip|answer_undo)$/);
   if (!match || !isIdOf("outreach_person", match[1])) return null;
   const person2 = await outreachPersonById(env2.DB, match[1]);
   if (!person2) return "/admin/outreach?done=gone";
@@ -97260,11 +97286,6 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
       return `${personPath(person2)}?done=answer_marked`;
     }
     const typedAnswer = paragraphs2("answer_text", OUTREACH_REPLY_LIMITS.maximumAnswerCharacterCount) || answer.answer_text;
-    if (match[2] === "answer_post") {
-      if (answer.answer_status !== "drafted") return `${personPath(person2)}?done=answer_marked`;
-      if (typedAnswer !== answer.answer_text) await setOutreachAnswerDraft(env2.DB, answer.id, { answerText: typedAnswer, draftProblem: null }, nowMs);
-      return (person2.x_handle ? xMessageUrl(person2, typedAnswer) : contactMessageUrl(person2, typedAnswer)) ?? `${personPath(person2)}?done=saved`;
-    }
     const answerStatus = match[2] === "answer_sent" ? "sent" : match[2] === "answer_skip" ? "skipped" : "drafted";
     await markOutreachAnswer(env2.DB, answer.id, { answerStatus, answerText: answer.answer_status === "drafted" ? typedAnswer : answer.answer_text }, nowMs);
     await audit(env2.DB, null, `outreach-answer-${answerStatus}`, answer.id, actor);

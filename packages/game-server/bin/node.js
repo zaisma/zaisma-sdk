@@ -1208,7 +1208,7 @@ async function playLocally(argumentList) {
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => running.close().then(() => process.exit(0)));
   if (given.isJson) console.log(JSON.stringify({ bench_url: running.benchUrl, game_site_url: running.gameSiteUrl, rooms_url: running.roomsUrl, network_url: running.networkUrl, game_slug: running.gameSlug, is_game_slug_from_folder: running.isGameSlugFromFolder, bench_folder: running.benchFolder }));
   say(`Playing ${running.gameSlug} on this computer${running.isGameSlugFromFolder ? ` (the slug from the folder's name: give --game <slug> to play it as your game's own slug)` : ""}. The test bench is at ${running.benchUrl}`);
-  say("Each player plays on Zaisma's own game page. Add a player in the dev bar to play with yourself in another tab. A change to a game file reloads the game, and a change to the game server starts it again with its rooms kept.");
+  say("Each player plays on Zaisma's own game page. Add a player in the dev bar to play with yourself in another tab. A saved game file reaches the running game (what its makers made changes in place, anything else reloads it), and a change to the game server starts it again with its rooms kept.");
   say(`Nothing here talks to Zaisma. What the bench keeps (its keys, players, saves and the game's database) is in ${running.benchFolder}, outside the game's folder. Press Ctrl-C to stop.`);
   if (running.networkUrl) {
     say(`On a phone on the same Wi-Fi: ${running.networkUrl}`);

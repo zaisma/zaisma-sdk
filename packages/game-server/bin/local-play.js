@@ -30,6 +30,7 @@ import { qrCodeModules, qrCodeSvg } from "../src/qr-code.ts";
 import { ARRIVE_SCRIPT_SOURCE, FRAME_ALLOW, KEPT_SCRIPT_SOURCE, devScriptSource } from "./local-play-bench.js";
 import { CLIP_RECORDING, clipScriptSource } from "./local-play-clip.js";
 import { isCertificateGood, makeCertificate } from "./local-play-certificate.js";
+import { LiveError, MAXIMUM_LIVE_MESSAGE_SIZE_BYTES, createLiveLook, liveScriptSource } from "./local-play-live.js";
 import { BenchInputError, ConditionedLink, apiConditions, checkedConditions, checkedDropDurationSec, deviceScriptSource, noConditions } from "./local-play-conditions.js";
 
 /** The first of the four ports. */
@@ -40,9 +41,9 @@ export const LOCAL_VERSION_ID = "version_local";
 export const LOCAL_FOLDER = ".zaisma-local";
 /** Every _zaisma/ file the games Worker serves, split by whether it works here or only loads and does nothing (test/node/local-play-parity.test.ts holds this to apps/games/src/index.ts). */
 export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
-/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, and its slow device for a player's game. */
-export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js"];
-export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
+/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, its slow device for a player's game, and the live look's link (local-play-live.js). */
+export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js"];
+export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/touch-pad.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "isPostQuantum", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;
@@ -295,6 +296,16 @@ export async function startLocalPlay(givenOptions) {
     log(`Moved what the bench keeps out of the game's folder, to ${localFolder}.`);
   }
   mkdirSync(join(localFolder, "saves"), { recursive: true });
+  // The live look (local-play-live.js): a saved file reaches the running game. A page knows a file by its address on the game's site.
+  const live = createLiveLook({
+    log,
+    picturesFolder: join(localFolder, "live"),
+    pathOf(fileUrl) {
+      if (!URL.canParse(fileUrl)) return null;
+      const urlPath = decodeURIComponent(new URL(fileUrl).pathname).replace(/^\/+/, "");
+      return urlPath.startsWith(`${gameSlug}/`) ? urlPath.slice(gameSlug.length + 1) : urlPath;
+    },
+  });
 
   // --- The keys: one pair for passes, one for receipts, made on the first run ---
   const keysFile = join(localFolder, "keys.json");
@@ -852,6 +863,34 @@ export async function startLocalPlay(givenOptions) {
         clipRequests.set(playerNumber, { requestId: `clip_request_${randomText(10)}`, durationSec, settle: (given) => { clearTimeout(timer); clipRequests.delete(playerNumber); settle(given); } });
       });
       return answer.error ? fail(400, answer.error.code, answer.error.message, answer.error.fix) : reply(201, answer);
+    }
+    // The live look (local-play-live.js): what the last changes did in the running game and what was last pointed at, and
+    // what the running game answers when asked to look at a thing, measure itself or step back.
+    if (path === "/bench/api/live" && method === "GET") return reply(200, live.state());
+    if (path.startsWith("/bench/api/live/")) {
+      try {
+        if (path === "/bench/api/live/pictures" && method === "POST") {
+          const fields = ["maker_name", "side_count", "size_px", "is_alone"];
+          const unknown = Object.keys(body).find((field) => !fields.includes(field));
+          if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of asking for pictures.`, `Give ${fields.join(", ")}.`);
+          if (typeof body.maker_name !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(body.maker_name)) return fail(400, "bad_maker_name", "maker_name isn't a maker's name.", "Give the name a maker was stated with; GET /bench/api/live/measurements lists them.");
+          const sideCount = body.side_count ?? 4;
+          if (!Number.isInteger(sideCount) || sideCount < 0 || sideCount > 8) return fail(400, "bad_side_count", "side_count isn't a whole number from 0 to 8.", "Give 4 for front, right, back and left; 0 for only the game's own view.");
+          const sizePx = body.size_px ?? 512;
+          if (!Number.isInteger(sizePx) || sizePx < 64 || sizePx > 2048) return fail(400, "bad_size_px", "size_px isn't a whole number from 64 to 2048.", "Give 512.");
+          if (body.is_alone !== undefined && typeof body.is_alone !== "boolean") return fail(400, "bad_is_alone", "is_alone isn't true or false.", "Give false to keep the world around the thing in the pictures.");
+          const pictures = await live.takePictures({ makerName: body.maker_name, sideCount, sizePx, isAlone: body.is_alone !== false });
+          return reply(201, { maker_name: body.maker_name, pictures });
+        }
+        if (path === "/bench/api/live/measurements" && method === "GET") return reply(200, (await live.ask("measure")).measured);
+        if (path === "/bench/api/live/steps-back" && method === "POST") {
+          if (Object.keys(body).length) return fail(400, "unknown_field", `${Object.keys(body)[0]} isn't part of stepping back.`, "Send no body.");
+          return reply(201, { step: (await live.ask("step_back")).step ?? null });
+        }
+      } catch (error) {
+        if (error instanceof LiveError) return fail(error.httpStatus, error.code, error.message, error.fix);
+        throw error;
+      }
     }
     const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops|\/moves)?$/.exec(path);
     if (openMatch) {
@@ -1512,7 +1551,7 @@ export async function startLocalPlay(givenOptions) {
   });
 
   // --- The game's site ---
-  const connectOriginsFor = (request) => [originFor(request, ports.rooms), originFor(request, ports.rooms).replace(/^http/, "ws"), originFor(request, ports.bench), originFor(request, ports.game)];
+  const connectOriginsFor = (request) => [originFor(request, ports.rooms), originFor(request, ports.rooms).replace(/^http/, "ws"), originFor(request, ports.bench), originFor(request, ports.game), originFor(request, ports.game).replace(/^http/, "ws")];
   const gameServer = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://game");
@@ -1543,6 +1582,7 @@ export async function startLocalPlay(givenOptions) {
         if (path === "_zaisma/v1.d.ts") return send(200, "text/plain; charset=utf-8", sdkText("zaisma.d.ts"));
         if (path === "_zaisma/clip.js") return send(200, js, clipScriptSource(benchOrigin));
         if (path === "_zaisma/device.js") return send(200, js, deviceScriptSource(benchOrigin));
+        if (path === "_zaisma/live.js") return send(200, js, liveScriptSource());
         if (path === "_zaisma/relay.js") return send(200, js, withSetup("__ZAISMA_RELAY__", { rooms: originFor(request, ports.rooms), game: gameSlug, site: benchOrigin, ownRelayHosts: [], fetchEarly: false }, sdkText("relay.js")));
         if (path === "_zaisma/picture.js") return send(200, js, withSetup("__ZAISMA_PICTURE__", { site: benchOrigin }, sdkText("picture.js")));
         if (path === "_zaisma/sound.js") return send(200, js, withSetup("__ZAISMA_SOUND__", { site: benchOrigin }, sdkText("sound.js")));
@@ -1553,7 +1593,7 @@ export async function startLocalPlay(givenOptions) {
         }
         if (path === "_zaisma/restore") return send(200, "text/html; charset=utf-8", `<!doctype html><meta charset="utf-8"><title>Loading</title><body style="margin:0;background:#000"><script src="saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}"></script>`);
         // Zaisma's measuring of how the game runs, and its warm-up before Play: here they load and do nothing.
-        if (path === "_zaisma/performance.js" || path === "_zaisma/warm.js") return send(200, js, `// ${path} is only on Zaisma: it does nothing here.\n`);
+        if (path === "_zaisma/performance.js" || path === "_zaisma/pressure.js" || path === "_zaisma/touch-pad.js" || path === "_zaisma/warm.js") return send(200, js, `// ${path} is only on Zaisma: it does nothing here.\n`);
         if (path === "_zaisma/warm") return send(200, "text/html; charset=utf-8", "<!doctype html><title>Only on Zaisma</title>");
         if (path === "_zaisma/warm.json") return send(200, "application/json", "[]");
         return send(404, "text/plain; charset=utf-8", "Not found.");
@@ -1571,7 +1611,7 @@ export async function startLocalPlay(givenOptions) {
       const contentType = TYPES[extname(target).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(target);
       if (contentType.startsWith("text/html")) {
-        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`]);
+        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/live.js?v=${SCRIPTS_VERSION_NUMBER}`]);
         return send(200, contentType, injected);
       }
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");
@@ -1592,6 +1632,16 @@ export async function startLocalPlay(givenOptions) {
       if (!response.headersSent) response.writeHead(500);
       response.end();
     }
+  });
+
+  // The live look's link: one WebSocket from each page of the game, opened by _zaisma/live.js from the game's own site.
+  const liveSockets = new WebSocketServer({ noServer: true, maxPayload: MAXIMUM_LIVE_MESSAGE_SIZE_BYTES });
+  gameServer.on("upgrade", (request, socket, head) => {
+    if (new URL(request.url ?? "/", "http://game").pathname !== "/_zaisma/live" || !isGameOrigin(request.headers.origin)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return socket.destroy();
+    }
+    liveSockets.handleUpgrade(request, socket, head, (page) => live.join(page));
   });
 
   // --- The stand-in rooms: Zaisma's rooms origin, answering the calls the SDK makes ---
@@ -1982,27 +2032,34 @@ export async function startLocalPlay(givenOptions) {
     return restartChain;
   };
 
-  // --- Watching the folder: the game server's files start it again, anything else reloads the game ---
+  // --- Watching the folder: the game server's files start it again; anything else goes to the running game, which takes
+  // it in place where it can (local-play-live.js) and reloads where it can't ---
   let watcher = null;
   let timer = null;
   let isServerChanged = false;
-  let isOtherChanged = false;
+  const changedPaths = new Set();
   try {
     watcher = watch(gameFolder, { recursive: true }, (eventType, name) => {
       const relative = String(name ?? "").split(sep).join("/");
       if (!relative || relative === LOCAL_FOLDER || relative.startsWith(`${LOCAL_FOLDER}/`) || relative.startsWith(".git/") || relative.startsWith("node_modules/") || relative.endsWith(".DS_Store")) return;
       if (isServerFile(relative)) isServerChanged = true;
-      else isOtherChanged = true;
+      else changedPaths.add(relative);
       clearTimeout(timer);
       timer = setTimeout(() => {
         const wasServerChanged = isServerChanged;
-        const wasOtherChanged = isOtherChanged;
-        isServerChanged = isOtherChanged = false;
+        // A save often goes through a file of the editor's own beside the real one, gone again by now: only the files
+        // still there are told, unless every one is gone (files were deleted).
+        const named = [...changedPaths].filter((changedPath) => !changedPath.split("/").pop().startsWith(".") && !statSync(join(gameFolder, changedPath), { throwIfNoEntry: false })?.isDirectory());
+        const present = named.filter((changedPath) => existsSync(join(gameFolder, changedPath)));
+        const paths = present.length > 0 ? present : named;
+        isServerChanged = false;
+        changedPaths.clear();
         if (wasServerChanged && (!runner || sourceOf(gameFolder) !== runnerSource)) {
           log("Your game server changed: starting it again.");
           void restartRunner();
         }
-        if (wasOtherChanged) {
+        // An open game hears which files, and says what each did; with none open, the dev pages reload at their next ask.
+        if (paths.length > 0 && !live.tellFiles(paths.map((changedPath) => `/${gameSlug}/${changedPath.split("/").map(encodeURIComponent).join("/")}`))) {
           log("A game file changed: the game reloads.");
           tell("reload");
         }
@@ -2066,6 +2123,7 @@ export async function startLocalPlay(givenOptions) {
       isClosing = true;
       clearTimeout(timer);
       watcher?.close();
+      live.close();
       await restartChain.catch(() => {});
       await stopRunner();
       for (const front of fronts) front.close();

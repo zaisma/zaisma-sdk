@@ -222,7 +222,7 @@ const COMMANDS = {
   "play-locally": {
     about:
       "Play your game on this computer, with its game server and a test bench: Add a player opens another tab as someone else, so you play together, with made-up accounts, friends, blocks and items between them, and Zaisma's buy sheet with a test card that's never charged; " +
-      "needs no key and no internet. A file change reloads the game; a change to the game server starts it again with its rooms kept. It runs @zaisma/game-server's play-locally",
+      "needs no key and no internet. A saved file reaches the running game (the live look: what its makers made changes in place, anything else reloads it); a change to the game server starts it again with its rooms kept. It runs @zaisma/game-server's play-locally",
     arguments: [{ name: "folder", isOptional: true }],
     flags: {
       port: { hasValue: true, placeholder: "<port>", about: "The first of four ports, 4800 unless given: the bench, the game's site, the stand-in rooms and your game server take it and the next three" },

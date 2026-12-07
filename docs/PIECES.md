@@ -129,7 +129,8 @@ npx @zaisma/cli pieces remove @studio/dash-move
 - **`pieces newer` looks where each piece came from:** Zaisma's marketplace for one added from there (it needs `ZAISMA_KEY`), npm for one from npm, and each line says which. One added from a folder or a `.tgz` has nowhere to be looked up, and is named as such.
 - **A piece added from a folder gets updates once it's moved to where it's published.** `pieces update <name> --from <name>`, at the version the game has, looks the name up on the marketplace (then npm) and checks that its files there are exactly the game's copy. If they are, the record says it comes from there now, and what it brought from a folder (the pieces and libraries it needs, and theirs) moves with it, each checked the same way; one that isn't published at that version, or whose files differ, stays and is named with why. Nothing is written but the record. A piece whose published files differ from the game's copy is refused (`piece_files_differ`); `--discard-edits` takes the published files instead. From then on, `pieces newer` and `pieces update` ask there.
 
-- **What changed comes with the version.** A piece that lists a `CHANGELOG.md`, with a `## <version>` heading over each version's changes, has those sections read to the game: `pieces newer` shows the ones between the game's version and the newest it can take, and `pieces update` the ones it just moved across (`changelog_sections`, each `{ piece_version, changes_markdown }`, newest first). On its listing, each of the newest ten versions opens to its section, as plain words. A piece without one says nothing.
+- **What changed comes with the version.** A piece that lists a `CHANGELOG.md`, with a `## <version>` heading over each version's changes, has those sections read to the game: `pieces newer` shows the ones between the game's version and the newest it can take, and `pieces update` the ones it just moved across (`changelog_sections`, each `{ piece_version, changes_markdown }`, newest first). On its listing, each of the newest ten versions shows its section, as plain words. A piece without one says nothing.
+- **A big update says what's new.** Each big update the game moves across (a new first or second number, or one its maker marked big) comes with its release notes' title and its page ([Release notes](#release-notes)): `big_updates`, each `{ piece_version, title, version_url }`, newest first, from `pieces newer` and `pieces update`, and in `newer_pieces` when a game's version is published. Show the developer the page before moving.
 - **A game's own edits are never lost by surprise.** `pieces update` and `pieces remove` refuse a piece whose files were changed by hand (`piece_edited`). `pieces diff <name>` shows those changes against the files that were added, as `changed_files`, each `{ file_path, change_kind, diff_text }` with `change_kind` `changed` or `removed`: what to carry over by hand before `--discard-edits`. A piece that came from a folder or a `.tgz` needs `--from` to read its version again.
 - **A version moves when the game chooses,** one piece at a time: `pieces update` moves the piece named and nothing else. What its new version needs and the game lacks is brought; a piece the game has that it no longer accepts is a clash, with the ways out.
 - **Only when everything else accepts it.** If another piece in the game needs a range the new version is outside, nothing moves, and the error names that piece. `pieces newer` shows this before you try: the newest version, the newest the rest of the game accepts, and which pieces hold it back.
@@ -353,6 +354,7 @@ Zaisma's marketplace (zaisma.com/marketplace) is where developers publish, share
 ```
 npx @zaisma/cli pieces publish ./my-piece                       # its own check, its files, then Zaisma's checks
 npx @zaisma/cli pieces publish ./my-piece --visibility listed   # and put it in the marketplace's lists
+npx @zaisma/cli pieces publish ./my-piece --big-update          # a big update its number doesn't say: its release notes show large in Versions
 npx @zaisma/cli pieces search footsteps --kind pack             # find pieces, the best rated first
 npx @zaisma/cli pieces get @studio/level-notes                  # fetch a skill or a tool
 ```
@@ -361,6 +363,7 @@ Each needs `ZAISMA_KEY`. A developer's AI does the same through the MCP: `publis
 
 - **Private first.** A new piece is `private`: only its maker fetches it, which is all a studio sharing pieces between its own games needs. `unlisted` opens it to anyone who has its name; `listed` puts it in the marketplace's lists.
 - **A version never changes.** Raise `piece_version` for the next one. A game moves to it only when it chooses (`pieces update`).
+- **Release notes.** A version can say what's new in a page of its own ([Release notes](#release-notes)).
 - **Games on an older version hear of a major one.** When a version whose first number is higher goes live, each developer whose live game carries an older version gets one inbox notice. For a fix every game should take (something broke or leaked), `pieces publish --important-update` (`is_important_update` on `publish_piece`) sends the same notice for a patch or a minor version, once in 7 days for a piece. Any other version shows only as a line when those games publish.
 - **Names.** A scope (`@studio`) belongs to the first developer to publish under it on Zaisma; `@zaisma` is Zaisma's own.
 - **What a piece needs** shows on its listing from its own statement: each need with the versions it accepts, a link to its own listing, and the newest version there the range accepts. Zaisma says a piece fits a version only when it ran the two together; everything else says Not tested, never a guessed Fits.
@@ -370,6 +373,25 @@ Each needs `ZAISMA_KEY`. A developer's AI does the same through the MCP: `publis
 - **Looking before getting.** A listing shows every picture, sound and 3D model inside the piece, to look at, hear and turn (see Looking before getting).
 - **Ratings.** A like or a dislike, one per developer, anonymous. Good pieces rise in the marketplace's order and poor ones sink.
 - **Copyright.** As everywhere on Zaisma, a piece stays up until it's reported: Zaisma doesn't guess whether something was copied (zaisma.com/legal/copyright).
+
+### Release notes
+
+A version's release notes are a `RELEASE-NOTES.md` among its files (listed in `file_paths`, like its `CHANGELOG.md`): a `# ` heading that is their title, up to 80 characters, then what's new in markdown, up to 10,000 characters, with pictures from the version's own files by their paths.
+
+```markdown
+# Air dashes and chains
+
+Dash Move 2 takes the dash off the ground: a character can dash in the air, and chain up to three dashes before it lands.
+
+![An air dash over a gap](pictures/air-dash.png)
+```
+
+- **They're about this version,** and the file is written again for the next one; the `CHANGELOG.md` keeps the history.
+- **Read once, when it's published.** They pass the forum's fixed lines: no contact details, and links only to trusted sites (GitHub, MDN, npm, Stack Overflow, Zaisma, the stores). A picture is a PNG, JPEG, WebP, GIF or AVIF among the version's files, up to 20. Notes that can't be shown refuse the version (`bad_release_notes`, `contact_details_in_release_notes`, `link_not_allowed_in_release_notes`), naming what to change.
+- **Pictures come from the game domain,** as the listing's previews do, never zaisma.com.
+- **Big and small.** A big update is a new first or second number over the version just below it, or one its maker marks big (`pieces publish --big-update`, `is_big_update` on `publish_piece`). The listing's Versions tab is one log of updates, each version's number and day beside what its changelog says changed; a big update with release notes is the same entry grown, with their title, first picture and Read the release notes.
+- **A page per version.** Each version has a page of its own, `zaisma.com/marketplace/<name>/versions/<version>` (`version_url`), a link to share: its release notes and what changed in it.
+- **Games hear of them.** A game moving across a big update gets its title and page ([Moving a version](#moving-a-version)), and when a major version goes live, its inbox notice opens the release notes.
 
 ### A listing's pictures
 

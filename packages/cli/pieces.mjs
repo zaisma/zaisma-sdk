@@ -888,6 +888,20 @@ export function changelogSections(unit, afterVersion, upToVersion) {
     .map((each) => ({ piece_version: each.piece_version, changes_markdown: each.changes_markdown.trim().slice(0, MAXIMUM_CHANGELOG_SECTION_CHARACTER_COUNT) }));
 }
 
+/**
+ * The big updates of a piece on Zaisma's marketplace after one version and up to another, newest first: each { piece_version, title,
+ * version_url }, title being its release notes' (null without them). A big update is a new first or second number, or one its maker
+ * marked big; its page says what's new. None for a piece the marketplace doesn't have, or with no way to ask it.
+ */
+async function bigUpdatesOf(sources, name, afterVersion, upToVersion) {
+  if (!sources.hasMarketplace) return [];
+  const versions = await sources.versionsOf(name, "marketplace").catch(() => null);
+  return Object.entries(versions ?? {})
+    .filter(([version, about]) => about?.is_big_update && compareVersions(version, afterVersion) > 0 && compareVersions(version, upToVersion) <= 0)
+    .sort(([first], [second]) => compareVersions(second, first))
+    .map(([version, about]) => ({ piece_version: version, title: about.release_notes_title ?? null, version_url: about.version_url ?? null }));
+}
+
 const refuseEdited = (name, command) => refuse("piece_edited", { message: `${name}'s files in the game aren't the ones that were added: someone changed them.`, field: "name", fix: `Nothing was changed. zaisma pieces diff ${name} shows the edits. A piece is changed through its settings and hooks, never its files; if a change is missing, ${tellMaker(name, "a setting or hook")}. To lose the edits anyway: zaisma pieces ${command} ${name} --discard-edits.` });
 
 /**
@@ -916,6 +930,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   if (!next) refuse("piece_not_found", { message: `npm has no ${name} at ${versionRange}.`, field: "version", fix: "Check the version." });
   if (next.name !== name) refuse("bad_piece_source", { message: `That's ${next.name}, not ${name}.`, field: "from", fix: `Give a source of ${name}.` });
   if (!satisfies(next.version, versionRange)) refuse("piece_not_found", { message: `That source holds ${named(next)}, outside ${versionRange}.`, field: "version", fix: "Give a source of the version you want, or leave --version out." });
+  const bigUpdates = current.kind === "library" || compareVersions(next.version, current.version) <= 0 ? [] : await bigUpdatesOf(sources, name, current.version, next.version);
   const answer = (updated, added, plan, newStandards) => {
     const shown = shownUnits(added);
     const isLibrary = current.kind === "library";
@@ -927,6 +942,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       earlier_piece_version: isLibrary ? null : current.version,
       earlier_library_version: isLibrary ? current.version : null,
       changelog_sections: updated && !isLibrary ? changelogSections(updated, current.version, updated.version) : [],
+      big_updates: updated && !isLibrary ? bigUpdates : [],
       added_pieces: shown.pieces,
       added_libraries: shown.libraries,
       kept_names: plan?.keptNames ?? [],
@@ -1185,7 +1201,7 @@ export async function newerPieces(gameFolder, { marketplace = null } = {}) {
       // What the versions between say they changed, from the newest the game can move to: none when it can't be read.
       const reachedVersion = newestAccepted ?? newest;
       const reached = await readSource(`${unit.name}@${reachedVersion}`, { sources }).catch(() => null);
-      newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind, changelog_sections: reached?.name === unit.name ? changelogSections(reached, unit.version, reachedVersion) : [] });
+      newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind, changelog_sections: reached?.name === unit.name ? changelogSections(reached, unit.version, reachedVersion) : [], big_updates: await bigUpdatesOf(sources, unit.name, unit.version, reachedVersion) });
     }
   }
   return newer;

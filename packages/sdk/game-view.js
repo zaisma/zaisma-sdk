@@ -85,12 +85,45 @@
     isGuideKeyHeld = isHeld;
     if (site) window.parent.postMessage({ type: "zaisma:guide-key-hold", isHeld: isHeld }, site);
   };
+  // Holding Esc: the game never hears Esc go down while it might still be a hold. Let go quickly (a tap), the game hears the whole press then,
+  // down and up, at what had the focus, so its pause menu opens as it always did; held on, Zaisma's page fills the ring and opens the guide
+  // at half a second, and the game hears nothing of it.
+  var ESCAPE_TAP_MS = 450;
+  var escapeDownAtMs = 0, escapeTarget = null, isPassingEscape = false;
+  // A key event the game reads as a real one: its key, code and the old keyCode and which that older engines read.
+  var keyEventOf = function (keyEventType, key, code, keyCodeNumber, init) {
+    var keyEvent = new KeyboardEvent(keyEventType, Object.assign({ key: key, code: code, keyCode: keyCodeNumber, which: keyCodeNumber, bubbles: true, cancelable: true, composed: true }, init || {}));
+    if (keyCodeNumber && keyEvent.keyCode !== keyCodeNumber) {
+      try { Object.defineProperty(keyEvent, "keyCode", { get: function () { return keyCodeNumber; } }); Object.defineProperty(keyEvent, "which", { get: function () { return keyCodeNumber; } }); } catch (error) {}
+    }
+    return keyEvent;
+  };
+  // The old keyCode of a key's code, for the keys games read it for: letters, digits, arrows, F keys and the common ones.
+  var NAMED_KEY_CODES = { Escape: 27, Enter: 13, NumpadEnter: 13, Space: 32, Tab: 9, Backspace: 8, ShiftLeft: 16, ShiftRight: 16, ControlLeft: 17, ControlRight: 17, AltLeft: 18, AltRight: 18, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, Insert: 45, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+  var keyCodeOf = function (code) {
+    if (/^Key[A-Z]$/.test(code)) return code.charCodeAt(3);
+    if (/^Digit[0-9]$/.test(code)) return 48 + Number(code.charAt(5));
+    if (/^F([1-9]|1[0-2])$/.test(code)) return 111 + Number(code.slice(1));
+    return NAMED_KEY_CODES[code] || 0;
+  };
+  var passEscape = function () {
+    var target = escapeTarget && escapeTarget.isConnected ? escapeTarget : document.activeElement || document.body || document;
+    isPassingEscape = true;
+    try {
+      target.dispatchEvent(keyEventOf("keydown", "Escape", "Escape", 27));
+      target.dispatchEvent(keyEventOf("keyup", "Escape", "Escape", 27));
+    } catch (error) {}
+    isPassingEscape = false;
+  };
   window.addEventListener("keydown", function (event) {
+    if (isPassingEscape) return;
     var key = guideKey();
-    // Holding Esc: a tap stays the game's (its pause menu), so the press goes on to the game; only the browser's own repeats while it's held
-    // don't, so a game that pauses on each press isn't flicked on and off. Zaisma's page fills the ring, and opens the guide at half a second.
     if (key === "hold_escape" && event.key === "Escape" && !hasModifier(event)) {
-      if (event.repeat || isGuideKeyHeld) { event.stopImmediatePropagation(); return stop(event); }
+      event.stopImmediatePropagation();
+      stop(event);
+      if (event.repeat || escapeDownAtMs) return;
+      escapeDownAtMs = Date.now();
+      escapeTarget = event.target;
       return tellHold(true);
     }
     // Shift Tab: the game never hears it (Shift alone still reaches it, so a sprint still runs). From wherever the game's focus is, it leaves
@@ -106,8 +139,49 @@
       if (!event.repeat && site) window.parent.postMessage({ type: "zaisma:guide-key-press" }, site);
     }
   }, true);
-  window.addEventListener("keyup", function (event) { if (event.key === "Escape") tellHold(false); }, true);
-  window.addEventListener("blur", function () { tellHold(false); });
+  window.addEventListener("keyup", function (event) {
+    if (isPassingEscape || event.key !== "Escape") return;
+    if (escapeDownAtMs) {
+      var heldMs = Date.now() - escapeDownAtMs;
+      escapeDownAtMs = 0;
+      event.stopImmediatePropagation();
+      stop(event);
+      if (heldMs < ESCAPE_TAP_MS) passEscape();
+      escapeTarget = null;
+    }
+    tellHold(false);
+  }, true);
+  window.addEventListener("blur", function () { escapeDownAtMs = 0; escapeTarget = null; tellHold(false); });
+
+  // A controller's Start (the standard layout's button 9) is the guide's too, held the half second Zaisma's page reads beside the game. The game
+  // reads its controllers through getGamepads, so here Start reads as up while it's down; let go quickly (a tap), it reads as pressed for a
+  // moment after, so the game's pause still opens; held on, the game never sees it.
+  var START_BUTTON_INDEX = 9, START_TAP_MS = 450, START_PASS_MS = 120;
+  var realGetGamepads = navigator.getGamepads && navigator.getGamepads.bind(navigator);
+  if (realGetGamepads) {
+    var startDownAtMs = {}, startPassUntilMs = {};
+    var padWithStart = function (pad, isPressed) {
+      var buttons = Array.prototype.slice.call(pad.buttons);
+      buttons[START_BUTTON_INDEX] = { pressed: isPressed, touched: isPressed, value: isPressed ? 1 : 0 };
+      return { id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping, timestamp: pad.timestamp, axes: pad.axes, buttons: buttons, vibrationActuator: pad.vibrationActuator, hapticActuators: pad.hapticActuators };
+    };
+    var readPads = function () {
+      var pads = realGetGamepads(), nowMs = Date.now();
+      return Array.prototype.map.call(pads, function (pad) {
+        if (!pad || pad.mapping !== "standard" || !pad.buttons[START_BUTTON_INDEX]) return pad;
+        if (pad.buttons[START_BUTTON_INDEX].pressed) {
+          if (!startDownAtMs[pad.index]) startDownAtMs[pad.index] = nowMs;
+          return padWithStart(pad, false);
+        }
+        if (startDownAtMs[pad.index]) {
+          if (nowMs - startDownAtMs[pad.index] < START_TAP_MS) startPassUntilMs[pad.index] = nowMs + START_PASS_MS;
+          startDownAtMs[pad.index] = 0;
+        }
+        return startPassUntilMs[pad.index] > nowMs ? padWithStart(pad, true) : pad;
+      });
+    };
+    try { Object.defineProperty(navigator, "getGamepads", { value: readPads, configurable: true, writable: true }); } catch (error) {}
+  }
   // Keys let go here that were never pressed here: their press came to Zaisma's page first, and is passed on (zaisma:key-pass).
   var pressedCodes = {}, unpressedKeyUpAtMs = {};
   window.addEventListener("keydown", function (event) { if (event.isTrusted) pressedCodes[event.code] = true; }, true);
@@ -126,7 +200,7 @@
     if (message.type === "zaisma:key-pass" && (message.keyEventType === "keydown" || message.keyEventType === "keyup") && typeof message.key === "string" && typeof message.code === "string" && message.key.length <= 30 && message.code.length <= 30) {
       var keyTarget = document.activeElement && document.activeElement !== document.documentElement ? document.activeElement : document.body || document;
       var pressKey = function (keyEventType) {
-        try { keyTarget.dispatchEvent(new KeyboardEvent(keyEventType, { key: message.key, code: message.code, location: Number(message.location) || 0, shiftKey: message.shiftKey === true, bubbles: true, cancelable: true, composed: true })); } catch (error) {}
+        try { keyTarget.dispatchEvent(keyEventOf(keyEventType, message.key, message.code, keyCodeOf(message.code), { location: Number(message.location) || 0, shiftKey: message.shiftKey === true })); } catch (error) {}
       };
       // A quick tap's let go can reach here before its press does: then the press is let go at once, so no key stays held.
       var isLetGo = message.keyEventType === "keydown" && Date.now() - (unpressedKeyUpAtMs[message.code] || 0) < 1000;

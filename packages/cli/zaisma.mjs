@@ -493,6 +493,7 @@ const COMMANDS = {
     flags: {
       visibility: { hasValue: true, placeholder: PIECE_VISIBILITIES.join("|"), choices: PIECE_VISIBILITIES, about: "Who can find and fetch it: private (only you; a new piece's default), unlisted (anyone who has its name) or listed (on the marketplace)" },
       "important-update": { hasValue: false, about: "Mark it a fix every game on an older version should take: each developer whose live game uses an older version gets an inbox notice when it goes live. Once in 7 days for a piece; left out, only a major version sends a notice" },
+      "big-update": { hasValue: false, about: "Mark it a big update when its number doesn't already say so (a new first or second number is one): its listing shows it large with its RELEASE-NOTES.md, and games moving across it hear their title and page" },
     },
   },
   "pieces search": {
@@ -1560,6 +1561,7 @@ function printNewerPieces(newerPieces = []) {
   for (const piece of newerPieces) {
     const marks = [piece.is_major_update ? "a major update" : null, piece.is_important_update ? "marked important by its author" : null].filter(Boolean);
     console.log(`${piece.name} ${piece.newest_piece_version} is out${marks.length ? ` (${marks.join(", ")})` : ""}; this version carries ${piece.piece_version}. Move to it with: zaisma pieces update ${piece.name}`);
+    for (const bigUpdate of piece.big_updates ?? []) console.log(`  Big update ${bigUpdate.piece_version}${bigUpdate.title ? `: ${bigUpdate.title}` : ""}  ${bigUpdate.version_url}`);
   }
 }
 
@@ -2734,11 +2736,13 @@ function marketplaceReader() {
     if (!asked.has(name)) asked.set(name, api("GET", `/pieces/${encodeURIComponent(name)}`).then((answer) => answer.piece, (error) => (error instanceof CommandError && error.error.code === "no_piece" ? null : Promise.reject(error))));
     return asked.get(name);
   };
-  const passedVersionsOf = async (name) => (await pieceOf(name))?.versions.filter((version) => version.scan_status === "approved" && parseVersion(version.piece_version)).map((version) => version.piece_version) ?? null;
+  const passedOf = async (name) => (await pieceOf(name))?.versions.filter((version) => version.scan_status === "approved" && parseVersion(version.piece_version)) ?? null;
+  const passedVersionsOf = async (name) => (await passedOf(name))?.map((version) => version.piece_version) ?? null;
   return {
+    // Each version with what a game moving across it hears: a big update's release notes' title and page.
     versionsOf: async (name) => {
-      const versions = await passedVersionsOf(name);
-      return versions && Object.fromEntries(versions.map((version) => [version, {}]));
+      const versions = await passedOf(name);
+      return versions && Object.fromEntries(versions.map((version) => [version.piece_version, { is_big_update: version.is_big_update === true, release_notes_title: version.release_notes_title ?? null, version_url: version.version_url ?? null }]));
     },
     archiveOf: async (name, ranges) => {
       const versions = await passedVersionsOf(name);
@@ -2780,7 +2784,7 @@ async function publishPiece(folder, flags) {
   const { name, piece_version: pieceVersion } = piece.statement;
   let answer;
   try {
-    answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}), ...(flags["important-update"] === true ? { is_important_update: true } : {}) });
+    answer = await api("POST", "/pieces", { files: list, ...(flags.visibility ? { visibility: flags.visibility } : {}), ...(flags["important-update"] === true ? { is_important_update: true } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}) });
   } catch (error) {
     // A version never changes, but its listing's pictures may: they're brought up to date before the refusal is answered.
     if (error instanceof CommandError && error.error.code === "piece_version_exists") await sendListingPictures(folder, name);
@@ -2970,6 +2974,10 @@ async function pieces(command, values, flags) {
     }
     if (sections.length) console.log("");
   };
+  // A big update it crosses: its release notes' title and its page, where what's new is shown.
+  const sayBigUpdates = (bigUpdates) => {
+    for (const bigUpdate of bigUpdates ?? []) console.log(`  Big update ${bigUpdate.piece_version}${bigUpdate.title ? `: ${bigUpdate.title}` : ""}${bigUpdate.version_url ? `  ${bigUpdate.version_url}` : ""}`);
+  };
   const dryRunLine = "Nothing was changed: this was a dry run.";
   // Where each piece's works_with stands: what's connected, what could be, and what the game would need.
   const sayConnections = (shown) => {
@@ -3014,6 +3022,7 @@ async function pieces(command, values, flags) {
       if (updated !== earlierVersion) console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} from ${earlierVersion} to ${updated}${sourceKind !== answer.earlier_source_kind ? `, now from ${placeName(sourceKind)}` : ""}.`);
       else if (sourceKind === answer.earlier_source_kind) console.log(`${isDryRun ? "Would replace" : "Replaced"} ${answer.name} ${updated}'s files with that source's.`);
       else console.log(`${isDryRun ? "Would move" : "Moved"} ${answer.name} ${updated} from ${placeName(answer.earlier_source_kind)} to ${placeName(sourceKind)}: its files are that source's own.`);
+      sayBigUpdates(answer.big_updates);
       sayChangelog(answer.changelog_sections);
       sayConnections({ ...answer, connections: answer.connections.filter((each) => each.connection_status !== "connected" && each.connection_status !== "not_in_game") });
       for (const moved of answer.moved_sources.filter((entry) => entry.name !== answer.name)) console.log(`${isDryRun ? "Would move" : "Moved"} ${moved.name} with it, from ${placeName(moved.earlier_source_kind)} to ${placeName(moved.source_kind)}.`);
@@ -3035,6 +3044,7 @@ async function pieces(command, values, flags) {
     };
     for (const shown of answer.newer_pieces) {
       console.log(`${newerLine(shown.name, shown.piece_version, shown.newest_piece_version, shown.newest_accepted_piece_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);
+      sayBigUpdates(shown.big_updates);
       sayChangelog(shown.changelog_sections);
     }
     for (const shown of answer.newer_libraries) console.log(`${newerLine(shown.name, shown.library_version, shown.newest_library_version, shown.newest_accepted_library_version, shown.held_back_by_names)}  (on ${placeName(shown.source_kind)})`);

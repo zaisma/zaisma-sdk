@@ -262,3 +262,41 @@ export interface KeptOptions {
  * return { settings, hooks, kept, rebind() { ...; changed(); } };
  */
 export declare function openKept<Values extends Record<string, SettingValue> = Record<string, SettingValue>>(statement: PieceStatement, settings: Settings<Values>, options?: KeptOptions): { kept: Kept; changed(): void };
+
+/**
+ * The frame ledger: what each piece's own work costs a frame, counted in one place for the page. Counts a piece's
+ * calls into it: the named methods of `piece` (what the piece answers a game) are timed from now on. Name the
+ * calls a game makes every frame. Time inside a call of another piece counts to that other piece, so each
+ * millisecond is counted once. Answers `piece`.
+ */
+export declare function countWork<Piece extends object>(pieceName: string, piece: Piece, methodNames: (keyof Piece & string)[]): Piece;
+
+/** A piece's work begins, where it isn't one method: every beginWork is ended by one endWork, in a finally where the work between can throw. */
+export declare function beginWork(pieceName: string): void;
+
+/** The work begun last is over. */
+export declare function endWork(): void;
+
+/** What was counted since the last take. */
+export interface TakenWork {
+  /** When the first of this work began, on performance.now()'s clock; null with no work counted. */
+  started_ms: number | null;
+  pieces: { piece_name: string; work_duration_ms: number }[];
+}
+
+/** Takes what was counted since the last take, for whoever keeps the page's frames: Zaisma's engine does, once a frame, and answers it in engine.measure(). */
+export declare function takeWork(): TakenWork;
+
+/**
+ * Says what a camera sees, at each draw: Zaisma's engine does. viewKey is anything of the drawer's own (its canvas);
+ * planes is the view's sides as numbers four at a time (x, y, z, d), each facing in, (x, y, z) of length 1; eyeM
+ * is where the camera is.
+ */
+export declare function showView(viewKey: unknown, planes: ArrayLike<number>, eyeM: { x: number; y: number; z: number }): void;
+
+/**
+ * How far a ball round a spot of the scene is from the nearest camera that has it in view, in metres: Infinity
+ * when it's in no camera's view, 0 when nothing has said what it sees.
+ */
+export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number): number;
+

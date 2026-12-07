@@ -374,6 +374,21 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `no_feedback_picture` (HTTP 404): That feedback has no picture by that name. Fix: Use a picture_url from get_feedback as it is. https://zaisma.com/developers/errors/no_feedback_picture
 - `feedback_from_guest` (HTTP 409): A guest sent that feedback, or it's older than 90 days, when who sent it is cleared: there's no inbox to answer. Fix: Answer feedback whose is_from_guest is false, from the last 90 days. https://zaisma.com/developers/errors/feedback_from_guest
 
+## Chats
+
+- `no_chat` (HTTP 404): There's no chat with that chat_id that the account is in. Fix: Call list_chats for the account's chats and their chat_id. https://zaisma.com/developers/errors/no_chat
+- `no_chat_person` (HTTP 404): No account has that username or player ID, or it's the account's own. Fix: Check the username, or pick the person from your friends or the people you played with. https://zaisma.com/developers/errors/no_chat_person
+- `bad_chat_text` (HTTP 400): text is empty or longer than 2,000 characters. Fix: Send 1 to 2,000 characters of plain text. https://zaisma.com/developers/errors/bad_chat_text
+- `chats_paused` (HTTP 403): The account's chats are paused until a person at Zaisma looks, usually within a day. It can still read them. Fix: Wait for a person at Zaisma; nothing else clears it. https://zaisma.com/developers/errors/chats_paused
+- `chats_closed` (HTTP 403): The account can't use chats: Zaisma stopped its social side. Fix: Nothing to do: chats stay closed for it. https://zaisma.com/developers/errors/chats_closed
+- `chats_need_trust` (HTTP 403): A first message to someone you haven't played with and who isn't your friend waits until the account has been on Zaisma a while, bought something, connected Stripe, or linked a long-standing Discord account. Fix: Message a friend or someone you played with in the last hour, or the maker of a game you played. https://zaisma.com/developers/errors/chats_need_trust
+- `chat_request_waiting` (HTTP 409): The first message is a request, and it's still waiting for the other person's answer. Fix: Wait for their answer; once they accept, the chat opens both ways. https://zaisma.com/developers/errors/chat_request_waiting
+- `contact_details_wait` (HTTP 400): The message holds contact details or asks to move to another app, which wait until the account has been on Zaisma a while. Fix: Take the contact details out and send it again. https://zaisma.com/developers/errors/contact_details_wait
+- `link_not_allowed_in_chat` (HTTP 400): The message links to a site outside Zaisma and the trusted list (stores, video sites and the like). Fix: Take the link out, or point to the same thing on Zaisma or a store. https://zaisma.com/developers/errors/link_not_allowed_in_chat
+- `bad_chat_answer` (HTTP 400): answer isn't accept or turn_down, or the chat isn't a request waiting for this account. Fix: Give answer as accept or turn_down on a request list_chats shows in requests. https://zaisma.com/developers/errors/bad_chat_answer
+- `bad_chat_report_reason` (HTTP 400): chat_report_reason isn't seems_to_be_a_kid, move_to_another_app or asked_for_pictures. Fix: Give one of those three. https://zaisma.com/developers/errors/bad_chat_report_reason
+- `no_chat_report` (HTTP 404): There's no report of yours with that ID still open to take back. Fix: Only your own report, before a person at Zaisma decides it, can be taken back. https://zaisma.com/developers/errors/no_chat_report
+
 ## The developer forum
 
 - `no_topic` (HTTP 404): There's no topic with that ID you can see. Fix: Call search_forum for the topic's ID, then call again with it. https://zaisma.com/developers/errors/no_topic

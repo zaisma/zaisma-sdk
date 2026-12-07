@@ -310,3 +310,120 @@ export function openKept(statement, settings, options = {}) {
   };
   return { kept, changed };
 }
+
+// The frame ledger: what each piece's own work costs a frame, counted in one place for the page so whatever
+// draws the game (Zaisma's engine) can say what every piece cost and what was the game's own. A piece wraps the
+// calls a game makes every frame (countWork); time inside a call of another piece counts to that other piece, so
+// each millisecond is counted once. One ledger for the page, whatever copies of this file the page holds.
+
+const WORK_LEDGER_KEY = Symbol.for("zaisma.frame_ledger");
+const nowMs = () => globalThis.performance.now();
+
+function workLedger() {
+  return (globalThis[WORK_LEDGER_KEY] ??= { workingPieceNames: [], workDurationsMs: new Map(), markedMs: 0, startedMs: null });
+}
+
+function countUntil(ledger, untilMs) {
+  const pieceName = ledger.workingPieceNames[ledger.workingPieceNames.length - 1];
+  ledger.workDurationsMs.set(pieceName, (ledger.workDurationsMs.get(pieceName) ?? 0) + (untilMs - ledger.markedMs));
+}
+
+/** A piece's work begins: every beginWork is ended by one endWork, in a finally where the work between can throw. */
+export function beginWork(pieceName) {
+  const ledger = workLedger();
+  const startedMs = nowMs();
+  if (ledger.workingPieceNames.length > 0) countUntil(ledger, startedMs);
+  else ledger.startedMs ??= startedMs;
+  ledger.workingPieceNames.push(pieceName);
+  ledger.markedMs = startedMs;
+}
+
+/** The work begun last is over. */
+export function endWork() {
+  const ledger = workLedger();
+  if (ledger.workingPieceNames.length === 0) return;
+  const endedMs = nowMs();
+  countUntil(ledger, endedMs);
+  ledger.workingPieceNames.pop();
+  ledger.markedMs = endedMs;
+}
+
+/**
+ * Counts a piece's calls into the frame ledger: the named methods of `piece` (what the piece answers a game) are
+ * timed from now on. Name the calls a game makes every frame. Answers `piece`.
+ */
+export function countWork(pieceName, piece, methodNames) {
+  for (const methodName of methodNames) {
+    const method = piece[methodName];
+    if (typeof method !== "function") throw new TypeError(`${pieceName} has no method "${methodName}" to count the work of.`);
+    piece[methodName] = function countedWork(...given) {
+      beginWork(pieceName);
+      try {
+        return method.apply(this, given);
+      } finally {
+        endWork();
+      }
+    };
+  }
+  return piece;
+}
+
+/**
+ * Takes what was counted since the last take, for whoever keeps the page's frames (Zaisma's engine, once a frame):
+ * { started_ms, pieces: [{ piece_name, work_duration_ms }] }. started_ms is when the first of that work began, on
+ * performance.now()'s clock, or null with no work counted.
+ */
+export function takeWork() {
+  const ledger = workLedger();
+  const taken = { started_ms: ledger.startedMs, pieces: [...ledger.workDurationsMs].map(([pieceName, workDurationMs]) => ({ piece_name: pieceName, work_duration_ms: workDurationMs })) };
+  ledger.workDurationsMs.clear();
+  ledger.startedMs = null;
+  return taken;
+}
+
+// ---- What the cameras see ----
+//
+// Work that only shows (a body's pose, a place's moving parts) can ease off where no camera looks. Whatever draws
+// the game says what each of its cameras sees, once a draw; a piece asks whether a spot is in any of them. One
+// list for the page, like the frame ledger's: pieces loaded from different folders share it.
+
+const VIEWS_KEY = Symbol.for("zaisma.views");
+/** A view not drawn for this long is forgotten: its camera stopped, or its canvas went. */
+const VIEW_KEPT_DURATION_MS = 500;
+
+function views() {
+  return (globalThis[VIEWS_KEY] ??= new Map());
+}
+
+/**
+ * Says what a camera sees, at each draw. viewKey is anything of the drawer's own (its canvas); planes is the view's
+ * sides as numbers four at a time (x, y, z, d), each facing in: a point is inside a side when x*px + y*py + z*pz + d
+ * is zero or more, with (x, y, z) of length 1. eyeM is where the camera is, { x, y, z }.
+ */
+export function showView(viewKey, planes, eyeM) {
+  views().set(viewKey, { planes, eyeM: { x: eyeM.x, y: eyeM.y, z: eyeM.z }, drawnMs: nowMs() });
+}
+
+/**
+ * How far a ball round a spot of the scene (metres) is from the nearest camera that has it in view, as last drawn:
+ * Infinity when it's in no camera's view, 0 when nothing has said what it sees (a piece never eases off on a
+ * guess). In view isn't seen: a wall may stand between, so what's far in view can ease off too.
+ */
+export function seenDistanceM(centerM, radiusM) {
+  const known = views();
+  const sinceMs = nowMs() - VIEW_KEPT_DURATION_MS;
+  let hasView = false;
+  let nearestM = Infinity;
+  for (const [viewKey, view] of known) {
+    if (view.drawnMs < sinceMs) {
+      known.delete(viewKey);
+      continue;
+    }
+    hasView = true;
+    const { planes, eyeM } = view;
+    let isInside = true;
+    for (let firstIndex = 0; firstIndex < planes.length && isInside; firstIndex += 4) isInside = planes[firstIndex] * centerM.x + planes[firstIndex + 1] * centerM.y + planes[firstIndex + 2] * centerM.z + planes[firstIndex + 3] >= -radiusM;
+    if (isInside) nearestM = Math.min(nearestM, Math.hypot(centerM.x - eyeM.x, centerM.y - eyeM.y, centerM.z - eyeM.z));
+  }
+  return hasView ? nearestM : 0;
+}

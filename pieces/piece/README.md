@@ -58,6 +58,27 @@ return { settings, hooks, kept, setSkin(name) { skinName = name; changed(); } };
 
 A kept setting is kept only once it differs from what it was when the piece was made. Raise `keptFormatVersionNumber` when the shape of the state changes: `restoreState` gets the number it was kept with, and a save keeps a newer version's record as it is.
 
+## What a piece costs
+
+A piece counts the calls a game makes every frame into the page's frame ledger, so a game drawn by Zaisma's engine sees what each piece costs it a frame (`engine.measure().pieces`) and what's its own:
+
+```js
+return countWork("@you/jumper", { settings, hooks, update, dispose }, ["update"]);
+```
+
+Time inside a call of another piece counts to that other piece, so each millisecond is counted once. Work that isn't one method (a listener, a timer) goes between `beginWork("@you/jumper")` and `endWork()`, the second in a `finally`.
+
+## What the cameras see
+
+Work that only shows (a pose, a moving part) can ease off where no camera looks. Zaisma's engine says what each camera sees at every draw, and a piece asks how far a spot is from the nearest camera that has it in view:
+
+```js
+const distanceM = seenDistanceM({ x, y, z }, 2); // a ball 2 m round the spot
+if (distanceM === Infinity) return; // in no camera's view: skip this frame's pose
+```
+
+`Infinity` is in no view; `0` is when nothing has said what it sees, so a piece never eases off on a guess. In view isn't seen (a wall may stand between), so what's far can ease off too. The default body works its pose out every frame up close, every third frame past 60 m and six times less often out of view. Whatever draws a game without the engine says its own with `showView(viewKey, planes, eyeM)`.
+
 ## In a game
 
 Every piece made this way is changed the same way:

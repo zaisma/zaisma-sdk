@@ -161,10 +161,13 @@ export const ENGINE_EXPORTS = {
 
 /**
  * The engine a game's files were exported from, by their paths, with the guide for porting it: { engine_kind, message,
- * guide_url, fix }, or null for a game that isn't a known engine's export. A note, never a problem.
+ * guide_url, fix }, or null for a game that isn't a known engine's export. A note, never a problem. The game's pieces
+ * are left out.
  */
 export function findEngineExport(paths) {
-  const lowercasePaths = new Set(paths.map((path) => path.toLowerCase()));
+  // A piece's files say nothing of the engine: the engine piece's own build is a Rust one inside a three.js game,
+  // and the physics piece's is an Emscripten one. Pieces are in pieces/, the game server's in zaisma-server/pieces/.
+  const lowercasePaths = new Set(paths.map((path) => path.toLowerCase()).filter((path) => !/^(zaisma-server\/)?pieces\//.test(path)));
   for (const [engineKind, engine] of Object.entries(ENGINE_EXPORTS)) {
     if (!engine.isExport(lowercasePaths)) continue;
     return {

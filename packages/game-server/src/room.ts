@@ -11,7 +11,7 @@ import { CHAT_CHECK_LIMITS, CHAT_ROOM_LIMITS, VOICE_ROOM_LIMITS } from "./chat.t
 import { DatabaseError, type GameDatabase } from "./database.ts";
 import { answersJson, checkDoor, fieldsOf, gameData, integer, listOf, orNothing, realNumber, schemaProblems, text as textUpTo, yesOrNo, type DoorBody, type DoorCaller, type DoorContract, type DoorShape } from "./doors.ts";
 import { isRoomCode, roomCode } from "./names.ts";
-import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type PlayerKind, type ReceiptClaims } from "./pass.ts";
+import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type PlayerKind, type PlayerParty, type ReceiptClaims } from "./pass.ts";
 import type { Server } from "./requests.ts";
 import { readSchedules, type Schedule, type ScheduledRun } from "./schedules.ts";
 import { roomCallChecks, type CheckedDelivery } from "./room-calls.ts";
@@ -241,6 +241,12 @@ export interface Room {
    * anyone's friend. It never says who else a player's friends are.
    */
   areFriends(firstPlayerId: string, secondPlayerId: string): boolean;
+  /**
+   * The Zaisma party a player in the room came in, or null: its tag (the same for everyone in that party, different in every game) and
+   * whether they lead it. Seat a party together, put it on one team, or start when its leader does. It never says who else is in it
+   * beyond the players here.
+   */
+  partyOf(playerId: string): PlayerParty | null;
   /**
    * A player's round trip to the room in milliseconds, smoothed, or null for a player who isn't in the
    * room or hasn't been measured yet (the room probes each player right after they join). The player's
@@ -2199,6 +2205,7 @@ export class RoomCore<S = any> {
   private readonly sessionBlocks = new Set<string>();
   /** Friendships between players from their accounts (Zaisma's own record, or passes on your own server): pairKey(first, second). */
   private readonly friendships = new Set<string>();
+  private readonly parties = new Map<string, PlayerParty>();
   /** Who each account player may chat with, from their pass: never in Player, so games never see it. */
   private readonly chatSettings = new Map<string, PlayerChatSettings>();
   /** The game server's voice rules (room.setVoiceGroup, setHeardSpeakers, setHeardSpeakerCount). */
@@ -2482,6 +2489,7 @@ export class RoomCore<S = any> {
       verifyReceipt: transport.verifyReceipt ?? NO_RECEIPT_CHECK,
       hasBlockBetween: (firstPlayerId, secondPlayerId) => this.hasBlockBetween(firstPlayerId, secondPlayerId),
       areFriends: (firstPlayerId, secondPlayerId) => this.areFriends(firstPlayerId, secondPlayerId),
+      partyOf: (playerId) => this.partyOf(playerId),
       pingDurationMs: (playerId) => this.presence.get(playerId)?.pingDurationMs ?? null,
       serverTimeMs: () => this.now(),
       awayReason: (playerId) => (this.players.has(playerId) ? (this.kept.get(playerId) ?? null) : null),
@@ -2602,6 +2610,17 @@ export class RoomCore<S = any> {
     const sessionBlocks = [...this.sessionBlocks].filter(remembered).map((key) => key.split(" ") as [string, string]);
     const friendships = [...this.friendships].filter(remembered).map((key) => key.split(" ") as [string, string]);
     return { ...(accountBlocks.length ? { accountBlocks } : {}), ...(sessionBlocks.length ? { sessionBlocks } : {}), ...(friendships.length ? { friendships } : {}) };
+  }
+
+  /** A player's party, as their account was when they joined; never kept past the room's players. */
+  partyOf(playerId: string): PlayerParty | null {
+    return this.known.has(playerId) ? (this.parties.get(playerId) ?? null) : null;
+  }
+
+  /** The party a player came in (Zaisma's own record, or their pass on your own server), or null. Call before join. */
+  setParty(playerId: string, party: PlayerParty | null): void {
+    if (party) this.parties.set(playerId, { partyTagId: party.partyTagId, isLeader: party.isLeader });
+    else this.parties.delete(playerId);
   }
 
   /** Whether two players are friends, from their accounts as the later of them joined. */

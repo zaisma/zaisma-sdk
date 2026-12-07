@@ -2498,7 +2498,7 @@ export class RoomCore<S = any> {
     this.canJoinRoom = readOnlyRoom(this.api, "canJoin");
     this.chatRoom = readOnlyRoom(this.api, "onChat");
     this.stateViewRoom = readOnlyRoom(this.api, "stateView");
-    if (restoreInfo) this.restored(restoreInfo, lostPlayers, startOptions.plannedRestart ?? null);
+    if (restoreInfo) this.restored(restoreInfo, lostPlayers, startOptions.plannedRestart ?? null, startOptions.room?.reconnecting ?? {});
   }
 
   /**
@@ -2512,9 +2512,11 @@ export class RoomCore<S = any> {
 
   /**
    * A restarted room's players who aren't connected are away as lost, with the whole reconnectTimeoutSec
-   * from now, whatever they had before the restart; then onRestored runs, and onAway for each.
+   * from now; then onRestored runs, and onAway for each. One whose connection had already dropped when the
+   * room slept keeps the time it had left (savedReconnecting), so a room that sleeps and wakes while it waits
+   * never gives them the whole time again and never waits forever; with none left, they leave as lost.
    */
-  private restored(restoreInfo: RestoreInfo, lostPlayers: Player[], plannedRestart: PlannedRestart | null): void {
+  private restored(restoreInfo: RestoreInfo, lostPlayers: Player[], plannedRestart: PlannedRestart | null, savedReconnecting: Record<string, Reconnecting>): void {
     const reconnectTimeoutSec = this.server.reconnectTimeoutSec ?? ROOM_LIMITS.defaultReconnectTimeoutSec;
     // After a restart the room was told of, the players connected as it stopped are on their way back: a drop within the grace,
     // on the stay they had, so nobody hears they were gone and nothing either side sent is lost or sent twice.
@@ -2526,16 +2528,18 @@ export class RoomCore<S = any> {
       if (stay) this.resumes.set(player.id, { ...stay, frames: stay.frames.map((frame) => ({ ...frame, sentAtMs: nowMs })), sizeBytes: stay.frames.reduce((sizeBytes, frame) => sizeBytes + frame.sizeBytes, 0) });
     }
     const awayPlayers = lostPlayers.filter((player) => !droppedPlayers.includes(player));
-    if (reconnectTimeoutSec > 0) {
-      for (const player of awayPlayers) {
-        this.kept.set(player.id, "lost");
-        this.reconnectUntilMs.set(player.id, nowMs + reconnectTimeoutSec * 1000);
-      }
+    const untilMsOf = (playerId: string) => Math.min(nowMs + reconnectTimeoutSec * 1000, savedReconnecting[playerId]?.untilMs ?? Number.POSITIVE_INFINITY);
+    for (const player of awayPlayers) {
+      if (untilMsOf(player.id) <= nowMs) continue;
+      this.kept.set(player.id, "lost");
+      this.reconnectUntilMs.set(player.id, untilMsOf(player.id));
     }
     this.run(() => this.server.onRestored?.(this.state, restoreInfo, this.api), "onRestored");
     for (const player of awayPlayers) {
       // With reconnectTimeoutSec 0, they leave at once, as a dropped connection does.
       if (reconnectTimeoutSec === 0) this.leave(player.id, "lost");
+      // Their time ran out while the room slept: out of the match with their seat held, as when it runs out awake.
+      else if (untilMsOf(player.id) <= nowMs) this.loseNow(player);
       else if (this.server.onAway) this.run(() => this.server.onAway!(this.state, player, this.api, { reason: "lost" }), "onAway");
     }
     this.listingChanged = true;
@@ -3301,7 +3305,12 @@ export class RoomCore<S = any> {
       this.broadcastPlayers();
       return;
     }
-    this.out(playerId);
+    this.loseNow(player);
+  }
+
+  /** A lost player with no time left to come back: out of the match with their seat held (onLeave, reason "lost"). */
+  private loseNow(player: Player): void {
+    this.out(player.id);
     this.hold(player, "lost");
     this.run(() => this.server.onLeave?.(this.state, player, this.api, { reason: "lost" }), "onLeave");
     this.broadcastPlayers();

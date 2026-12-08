@@ -25,3 +25,10 @@
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
   X-Content-Type-Options: nosniff
+
+# The camera's tracker files (the tracking model and its runtime, written here before each deploy by scripts/site-files.mjs) are
+# named for their versions, so they're kept for good. Only Zaisma's own pages and workers load them.
+/tracker/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff

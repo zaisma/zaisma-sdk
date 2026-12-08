@@ -18,6 +18,7 @@
  * pressed there (zaisma:pointer-corner, with where it is, and zaisma:corner-press): the Z comes down with the pointer drawn over it, and a press opens
  * the guide, as the system's pointer would.
  * Phones that joined the screen reach the game through window.zaismaPhoneLink, which Zaisma's page holds the link for (phone-link-bridge).
+ * A camera reaches the game through window.zaismaCamera: Zaisma's page keeps the camera and hands over only movement (camera-keeper).
  * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
@@ -382,6 +383,34 @@
       showCode: function () { askPhoneLink("show_code", {}); },
       hideCode: function () { askPhoneLink("hide_code", {}); },
     };
+  }
+
+  // The camera (motion/camera): a game never holds one. Zaisma's page keeps the camera, asks the player beside the game the first time this
+  // game wants it, and hands the game only movement: each person in view as a body's joints fitted to one standard body, in metres, x to
+  // the player's right, y up from the floor, z from the screen toward the player. Never a picture, a sound or anyone's size.
+  //   window.zaismaCamera.open({ maximum_person_count: 1 });
+  //   window.zaismaCamera.onBodies(function (bodies, moment) { ... });   bodies[i].positions_m, .stance, .confidence_pct; moment.age_ms
+  //   window.zaismaCamera.status()   "off", "asking", "declined", "starting", "on" or "unavailable"; a "zaisma:camera" event says each change
+  if (site && !window.zaismaCamera) {
+    var cameraStatus = "off", cameraListeners = [];
+    window.addEventListener("message", function (event) {
+      var message = event.data;
+      if (event.source !== window.parent || event.origin !== site || !message) return;
+      if (message.type === "zaisma:camera" && typeof message.camera_status === "string") {
+        cameraStatus = message.camera_status;
+        try { document.dispatchEvent(new CustomEvent("zaisma:camera", { detail: { camera_status: cameraStatus } })); } catch (error) {}
+      } else if (message.type === "zaisma:camera-bodies" && Array.isArray(message.bodies)) {
+        for (var i = 0; i < cameraListeners.length; i++) { try { cameraListeners[i](message.bodies, { age_ms: message.age_ms }); } catch (error) {} }
+      }
+    });
+    window.zaismaCamera = {
+      open: function (options) { window.parent.postMessage({ type: "zaisma:camera-open", maximum_person_count: options && options.maximum_person_count ? options.maximum_person_count : 1 }, site); },
+      close: function () { window.parent.postMessage({ type: "zaisma:camera-close" }, site); },
+      status: function () { return cameraStatus; },
+      onBodies: function (listener) { if (typeof listener === "function") cameraListeners.push(listener); },
+    };
+    // A page that just started holds no camera: whatever the page before it in this frame asked for is over.
+    window.parent.postMessage({ type: "zaisma:camera-close" }, site);
   }
 
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.

@@ -1071,6 +1071,11 @@ export const ROOM_TUNING = {
   probeIntervalSec: 2,
   /** A probe left unanswered this long drops the player: their connection stopped or fell too far behind. */
   probeAnswerTimeoutSec: 8,
+  /**
+   * In a room that doesn't tick, how many more times a player who just joined is probed, a probe interval apart, while their
+   * ping still moves: their first measurements are taken while their game starts, and these settle the number their game reads.
+   */
+  settlingPingProbeCount: 3,
   /** A player is also probed each time this much has gone out to them since their last probe. */
   probeSentSizeBytes: 256 * 1024,
   /** Bytes sent to a player since the last probe they answered; past it, they're dropped. */
@@ -3486,14 +3491,16 @@ export class RoomCore<S = any> {
    * When sweep next has something to do, in epoch milliseconds, or null: the earliest idle walk-away, held or
    * expected seat running out, probe answer timing out or reconnect running out. A host that sleeps between
    * sweeps (Zaisma's rooms) wakes for this instead of on a fixed timer. A stale ping waits for the next wake.
+   * With isProbeTimeoutCounted false, probes still out aren't counted: for a host that watches them itself
+   * (nextProbeTimeoutAtMs, checkProbes), so a probe answered in time never wakes it.
    */
-  nextSweepAtMs(): number | null {
+  nextSweepAtMs(isProbeTimeoutCounted = true): number | null {
     if (this.ended) return null;
     const dueAtMs: number[] = [];
     const reconnectAtMs = this.nextReconnectDeadlineMs();
     if (reconnectAtMs !== null) dueAtMs.push(reconnectAtMs);
     for (const [id, presence] of this.presence) {
-      const oldestProbe = presence.unansweredProbes.values().next().value;
+      const oldestProbe = isProbeTimeoutCounted ? presence.unansweredProbes.values().next().value : undefined;
       if (oldestProbe) dueAtMs.push(oldestProbe.sentAtMs + ROOM_TUNING.probeAnswerTimeoutSec * 1000);
       if (this.kept.has(id) || this.spectators.has(id)) continue;
       const idleTimeoutSec = this.idleTimeoutSecFor(id);
@@ -4449,6 +4456,56 @@ export class RoomCore<S = any> {
     for (const id of [...this.presence.keys()]) this.checkAnswers(id);
   }
 
+  /** When the oldest probe still out runs out of time for its answer, in epoch milliseconds, or null when every probe is answered. */
+  nextProbeTimeoutAtMs(): number | null {
+    if (this.ended) return null;
+    let oldestSentAtMs: number | null = null;
+    for (const [id, presence] of this.presence) {
+      const oldestProbe = this.isLost(id) ? undefined : presence.unansweredProbes.values().next().value;
+      if (oldestProbe && (oldestSentAtMs === null || oldestProbe.sentAtMs < oldestSentAtMs)) oldestSentAtMs = oldestProbe.sentAtMs;
+    }
+    return oldestSentAtMs === null ? null : oldestSentAtMs + ROOM_TUNING.probeAnswerTimeoutSec * 1000;
+  }
+
+  /** Drops every player whose oldest probe ran out of time for its answer, and nothing else: what a host that watches probes itself runs when nextProbeTimeoutAtMs comes. */
+  checkProbes(): void {
+    if (this.ended) return;
+    for (const id of [...this.presence.keys()]) this.checkAnswers(id);
+  }
+
+  /**
+   * When a player whose ping is still settling is next due a probe (tellSettlingPings), in epoch milliseconds, or null: for a
+   * host that sleeps between sweeps (Zaisma's rooms). A player who just joined a room that doesn't tick is probed up to
+   * ROOM_TUNING.settlingPingProbeCount more times, a probe interval apart, while each answer still moves their ping; after
+   * that a changed ping waits for the next sweep, so a quiet room sleeps.
+   */
+  nextSettlingPingProbeAtMs(): number | null {
+    if (this.ended || this.ticking) return null;
+    let dueAtMs: number | null = null;
+    for (const [id, presence] of this.presence) {
+      if (!this.isPingSettling(id, presence)) continue;
+      const atMs = presence.pingProbeAtMs + ROOM_TUNING.probeIntervalSec * 1000;
+      if (dueAtMs === null || atMs < dueAtMs) dueAtMs = atMs;
+    }
+    return dueAtMs;
+  }
+
+  /** Probes each player whose ping is still settling and who is due one (nextSettlingPingProbeAtMs), so their game hears the changed ping and the room measures again. */
+  tellSettlingPings(): void {
+    if (this.ended || this.ticking) return;
+    const nowMs = this.now();
+    for (const [id, presence] of [...this.presence]) {
+      if (!this.isPingSettling(id, presence) || nowMs - presence.pingProbeAtMs < ROOM_TUNING.probeIntervalSec * 1000) continue;
+      presence.settlingPingProbeCount++;
+      presence.pingProbeAtMs = nowMs;
+      this.probe(id);
+    }
+  }
+
+  private isPingSettling(playerId: string, presence: Presence): boolean {
+    return presence.isPingStale && presence.settlingPingProbeCount < ROOM_TUNING.settlingPingProbeCount && !this.kept.has(playerId) && !this.isLost(playerId);
+  }
+
   /** A player whose oldest unanswered probe is ROOM_TUNING.probeAnswerTimeoutSec old is dropped. */
   private checkAnswers(playerId: string): void {
     if (this.isLost(playerId)) return;
@@ -4469,7 +4526,8 @@ export class RoomCore<S = any> {
     // The first measurement: probe again at once, so the player's game hears its ping too, even in a room that doesn't tick.
     if (previousMs === null) this.probe(playerId);
     else if (!this.ticking && presence.pingDurationMs !== previousMs) {
-      // A room that doesn't tick has no regular probes, so tell their game the new ping: now, at most once every probe interval, and the sweep sends the rest.
+      // A room that doesn't tick has no regular probes, so tell their game the new ping: now, at most once every probe interval, and the sweep sends the rest
+      // (a host that sleeps between sweeps sends a joining player's first few itself: tellSettlingPings).
       const nowMs = this.now();
       if (nowMs - presence.pingProbeAtMs >= ROOM_TUNING.probeIntervalSec * 1000) {
         presence.pingProbeAtMs = nowMs;
@@ -4742,8 +4800,10 @@ interface Presence {
   pingDurationMs: number | null;
   /** When a probe last went out only to tell their game a changed ping (a room that doesn't tick). */
   pingProbeAtMs: number;
-  /** Their ping changed and their game hasn't heard it yet: the sweep probes them. */
+  /** Their ping changed and their game hasn't heard it yet: the sweep probes them, and tellSettlingPings while their ping settles. */
   isPingStale: boolean;
+  /** How many probes went out to settle their ping since they joined (ROOM_TUNING.settlingPingProbeCount at most). */
+  settlingPingProbeCount: number;
   /** Their hello said resume: their game listens for beats in a running room. */
   hasBeats: boolean;
   /** When the room last sent them anything: a beat goes once that's ROOM_TUNING.beatIntervalMs ago. */
@@ -4787,7 +4847,7 @@ interface Resume {
 
 /** A player's presence as they come in: nothing sent and nothing measured yet. A room waking from sleep starts its probes afresh. */
 function newPresence(seenAtMs: number, clientIdle: ClientIdle, hasBeats = false): Presence {
-  return { seenAtMs, clientIdle, hasBeats, sentAtMs: seenAtMs, sentByteCount: 0, answeredSentByteCount: 0, lastProbeSentByteCount: 0, lastProbeAtMs: 0, unansweredProbes: new Map(), pingDurationMs: null, pingProbeAtMs: Number.NEGATIVE_INFINITY, isPingStale: false };
+  return { seenAtMs, clientIdle, hasBeats, sentAtMs: seenAtMs, sentByteCount: 0, answeredSentByteCount: 0, lastProbeSentByteCount: 0, lastProbeAtMs: 0, unansweredProbes: new Map(), pingDurationMs: null, pingProbeAtMs: Number.NEGATIVE_INFINITY, isPingStale: false, settlingPingProbeCount: 0 };
 }
 
 /** A game's message or bytes on their way out: the text or binary frame, and its type for the traffic counts. */

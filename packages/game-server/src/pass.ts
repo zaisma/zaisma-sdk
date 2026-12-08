@@ -440,6 +440,28 @@ export async function verifyPass(token: string, keys: PublicKey[], expect: PassE
   return claims;
 }
 
+/** How long past its date a room still takes a pass from a player it has a place for: one more of a pass's 24 hours, so a pass someone else got hold of is never good for long. */
+export const RAN_OUT_PASS_DURATION_SEC = 24 * 3600;
+
+/**
+ * Check a pass at a room's door, for a hello. As verifyPass, with one difference: a pass that ran out less than
+ * RAN_OUT_PASS_DURATION_SEC ago is still taken from a player the room has a place for (hasPlaceFor, asked with the pass's
+ * player ID once everything else about it checked out: they're in the match, or their seat is held). A connection that drops
+ * late in a long match is that stay carried on, not a new join, so the clock alone never takes a player out of a match.
+ * Anyone else's run-out pass is refused as always (expired). Not part of the package's public surface: rooms use it, games don't.
+ */
+export async function verifyPassAtRoom(token: string, keys: PublicKey[], expect: PassExpectations, hasPlaceFor: (playerId: string) => boolean | Promise<boolean>): Promise<PassClaims> {
+  try {
+    return await verifyPass(token, keys, expect);
+  } catch (error) {
+    if (!(error instanceof PassError) || error.code !== "expired") throw error;
+    // Everything else about it is checked the same way, against the clock a day back.
+    const claims = await verifyPass(token, keys, { ...expect, nowMs: (expect.nowMs ?? Date.now()) - RAN_OUT_PASS_DURATION_SEC * 1000 });
+    if (!(await hasPlaceFor(claims.sub))) throw error;
+    return claims;
+  }
+}
+
 /**
  * What a receipt proves: that this player bought or was granted this item in this game, and the purchase's
  * status when the receipt was signed. Signed with Zaisma's receipt key, published for good at its own address

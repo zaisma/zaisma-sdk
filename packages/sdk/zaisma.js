@@ -38,21 +38,38 @@
   var FAST_LANE_CONNECT_TIMEOUT_MS = 3000;
   // A connection to a room that hasn't opened this long after it was asked for gets a second try beside it (Room._connect).
   var HEDGE_MS = 1500;
+  // Tries that still haven't opened are let go and started afresh after this long, then after the next, the last from then on:
+  // a try into a network that carried nothing waits longer and longer before it asks again, and a fresh one asks now. Longer
+  // each time, so a network that's only very slow still gets the time one try needs.
+  var FRESH_TRY_AFTER_MS = [3000, 4000, 4000, 6000, 8000];
   /*
    * A connection that drops comes back with nothing lost (the wire: packages/game-server/src/room.ts, "Coming back with nothing lost").
-   * A room that sends beats is taken for gone after QUIET_MS without a word from it, or QUIET_BEAT_COUNT beats where that's longer:
+   * A room that sends beats is taken for gone after QUIET_MS without a word from it, or QUIET_BEAT_COUNT beats or QUIET_PING_COUNT round trips where that's longer:
    * a second connection opens beside the quiet one, and whichever answers first is the connection.
    */
   var QUIET_MS = 600;
   var QUIET_BEAT_COUNT = 2.4;
+  // On a slow line, QUIET_PING_COUNT round trips where that's longer still: there, one lost packet alone holds everything behind it
+  // for two round trips or more, and a line that's only slow isn't a connection that's gone.
+  var QUIET_PING_COUNT = 4;
+  var MAXIMUM_QUIET_MS = 2000;
+  // On a quiet connection sends carry on until this many frames went since the room was last heard, then wait: a connection that
+  // was only slow for a moment never holds the game's sends up, and one that carries nothing never has more on it than a room
+  // takes in one moment when it carries again (half its burst; the rest is for what waited).
+  var QUIET_SEND_FRAME_COUNT = 30;
   var QUIET_CHECK_MS = 200;
   // After something that often means the network changed (back online, the game shown, the device awake), the room has this long to answer a ping.
   var QUICK_ANSWER_MS = 1000;
   // A timer that fires this late was held by a sleeping device or a frozen page.
   var WAKE_GAP_MS = 2000;
   // Connecting again: at once, then after FIRST_RETRY_MS, doubling up to MAXIMUM_RETRY_MS, each up to a quarter longer so a room's players don't all come at the same instant.
+  // For the first QUICK_RETRY_DURATION_MS after a drop, the time in which the room still has everything to carry the stay on, never longer than QUICK_MAXIMUM_RETRY_MS.
   var FIRST_RETRY_MS = 250;
   var MAXIMUM_RETRY_MS = 8000;
+  var QUICK_MAXIMUM_RETRY_MS = 2000;
+  var QUICK_RETRY_DURATION_MS = 30000;
+  // After the browser's word that the network changed, a real-time room's open connection gets a second one opened beside it at once, at most this often.
+  var EAGER_CONNECT_INTERVAL_MS = 10000;
   // A room that says it's busy isn't asked again sooner than this.
   var BUSY_RETRY_MS = 500;
   var BUSY_CLOSE_CODE = 1013;
@@ -754,6 +771,13 @@
     this._sentFrames = [];
     this._sentFramesSizeBytes = 0;
     this._resendCount = 0;
+    // Whether the connection went quiet and another is opening beside it: past QUIET_SEND_FRAME_COUNT, sends wait meanwhile, as
+    // with no connection. And the game frames put on the connection since the room was last heard, which may all reach it in one moment.
+    this._isQuiet = false;
+    this._unheardFrameCount = 0;
+    this._eagerConnectAtMs = 0;
+    // Pings on the connection the room hasn't answered yet: at none, its last pong proves it carries there and back.
+    this._unansweredPingCount = 0;
     // The room's beats: how long it lets this connection go without a word (welcome's beatIntervalMs), or null, and whether it rests.
     this._beatIntervalMs = null;
     this._isResting = false;
@@ -914,7 +938,7 @@
 
   /** Whether a send goes onto the socket now: open, the room's welcome heard (before it, a send would be taken for the hello), and the player not away. */
   Room.prototype._canSend = function () {
-    return Boolean(this._ws && this._ws.readyState === 1 && this._isWelcomed && !this._away);
+    return Boolean(this._ws && this._ws.readyState === 1 && this._isWelcomed && !this._away && (!this._isQuiet || this._unheardFrameCount < QUIET_SEND_FRAME_COUNT));
   };
 
   /** The room's clock now, in epoch milliseconds, estimated from its probes: Date.now() until the first one. */
@@ -970,9 +994,13 @@
     var old = isBeside === true ? this._ws : null;
     // Whether this connect's socket is the room's: at once, or for one beside another, when it opens.
     var isAdopted = !old;
+    // Whether one of this connect's sockets became the room's connection.
+    var hasTakenOver = false;
     clearTimeout(this._retryTimer);
     this._retryTimer = null;
     this._quickCheckAtMs = 0;
+    // A connect still opening gives way to this one: its tries are let go now, so none of them holds this one up.
+    if (this._attempt && !this._attempt.isSettled && this._attempt.stop) this._attempt.stop();
     var letGo = function (socket) {
       socket.onopen = socket.onmessage = socket.onclose = socket.onfail = null;
       try { socket.close(); } catch (error) { /* fine */ }
@@ -980,10 +1008,13 @@
     /** This connect's socket opened: it's the room's from here, and the one it opened beside goes unheard, so nothing it brings is counted twice. */
     var adopt = function (socket) {
       if (old && room._ws === old) letGo(old);
-      isAdopted = true;
+      isAdopted = hasTakenOver = true;
       attempt.isSettled = true;
       room._ws = socket;
       room._isWelcomed = false;
+      room._isQuiet = false;
+      room._unheardFrameCount = 0;
+      room._unansweredPingCount = 0;
     };
     /**
      * This connect's socket opened. Beside a connection that's still open, it first asks the room for a pong: a room that was
@@ -1021,7 +1052,7 @@
     watch();
     // This connect, so a try that opens after the room moved on (left, moved, connected again) knows it's stale.
     // isSettled once it opened or gave up; cancel lets go of one that opens beside a connection that answered after all.
-    var attempt = this._attempt = { isSettled: false, startedAtMs: Date.now(), cancel: null };
+    var attempt = this._attempt = { isSettled: false, startedAtMs: Date.now(), cancel: null, stop: null };
     var ws;
     if (isFastLane) {
       ws = new FastLane(this._fastLaneUrl);
@@ -1039,10 +1070,18 @@
       if (old) attempt.cancel = function () { attempt.isSettled = true; letGo(ws); };
     } else {
       // Hedged: a try that hasn't opened in HEDGE_MS (a packet lost on a phone's network waits seconds to be sent again) gets a second
-      // beside it, and whichever opens first is the connection. The connect failed only once no try is left.
+      // beside it, and whichever opens first is the connection. Tries that still haven't opened are let go and started afresh
+      // (FRESH_TRY_AFTER_MS): one sent into a network that carried nothing asks again later and later, and a fresh one asks now, so
+      // the connection is back soon after the network is. The connect failed only once no try is left.
       var tries = [];
       var isChosen = false;
       var hedgeTimer = null;
+      var freshTimer = null;
+      var freshCount = 0;
+      var stopTimers = function () {
+        clearTimeout(hedgeTimer);
+        clearTimeout(freshTimer);
+      };
       var tryOnce = function () {
         var socket = new WebSocket(address);
         socket.binaryType = "arraybuffer";
@@ -1050,7 +1089,7 @@
         socket.onopen = function () {
           if (isChosen || room._done || room._attempt !== attempt) { letGo(socket); return; }
           isChosen = true;
-          clearTimeout(hedgeTimer);
+          stopTimers();
           tries.forEach(function (other) { if (other !== socket) letGo(other); });
           ws = socket;
           takeOver(socket);
@@ -1059,18 +1098,29 @@
           tries.splice(tries.indexOf(socket), 1);
           if (isChosen || room._attempt !== attempt) return;
           if (tries.length) { if (room._ws === socket) room._ws = tries[0]; return; }
-          clearTimeout(hedgeTimer);
+          stopTimers();
           closed(event);
         };
         return socket;
       };
-      ws = tryOnce();
-      if (!old) this._ws = ws;
-      hedgeTimer = setTimeout(function () { if (!isChosen && !room._done && room._attempt === attempt && tries.length === 1) tryOnce(); }, HEDGE_MS);
+      var isOpening = function () { return !isChosen && !room._done && room._attempt === attempt; };
+      var startTries = function () {
+        var stale = tries.splice(0);
+        ws = tryOnce();
+        if (!old && (!room._ws || stale.indexOf(room._ws) !== -1)) room._ws = ws;
+        stale.forEach(letGo);
+        hedgeTimer = setTimeout(function () { if (isOpening() && tries.length === 1) tryOnce(); }, HEDGE_MS);
+        freshTimer = setTimeout(function () { if (isOpening()) startTries(); }, FRESH_TRY_AFTER_MS[Math.min(freshCount++, FRESH_TRY_AFTER_MS.length - 1)]);
+      };
+      startTries();
+      // Every try is let go, the one that opened and is asking the room for a pong too; not the one that became the connection.
+      attempt.stop = function () {
+        stopTimers();
+        if (!hasTakenOver) tries.splice(0).forEach(letGo);
+      };
       if (old) attempt.cancel = function () {
         attempt.isSettled = true;
-        clearTimeout(hedgeTimer);
-        tries.forEach(letGo);
+        attempt.stop();
       };
     }
     function opened() {
@@ -1110,20 +1160,31 @@
       room._say(hello);
     }
     function heard(event) {
-      if (room._attempt !== attempt) {
-        // Heard while another connection opens beside this one: this one is there after all, so it stays and the other is let go.
-        if (room._ws !== ws || !room._attempt.cancel) return;
-        room._attempt.cancel();
-        room._attempt = attempt;
+      var isBesideOpening = room._attempt !== attempt;
+      if (isBesideOpening && (room._ws !== ws || !room._attempt.cancel)) return;
+      var isPong = event.data === "pong";
+      if (isPong && room._unansweredPingCount > 0) room._unansweredPingCount--;
+      // Its pong is back while another connection opens beside this one, or is about to: this one carries there and back after
+      // all, so it stays and the other is let go. Only the pong says so. Any other word says the room's side arrives, and after
+      // a silence that side can be back seconds before what this side sent gets through; sends put on it meanwhile would all
+      // reach the room in one moment, more than it takes at once.
+      if ((isBesideOpening || (room._isQuiet && room._ws === ws)) && isPong && room._unansweredPingCount === 0) {
+        if (isBesideOpening) {
+          room._attempt.cancel();
+          room._attempt = attempt;
+        }
         clearTimeout(room._retryTimer);
         room._retryTimer = null;
         room._tries = 0;
         room._droppedAtMs = 0;
         room._dropCause = null;
         room._setConnectionStatus("open");
+        if (room._isQuiet) room._heardAgain();
       }
       room._heardAtMs = Date.now();
-      if (event.data === "pong") { room._pongAtMs = Date.now(); return; }
+      // While it's quiet, a word proves nothing about what was put on it: that count stays until its pong.
+      if (!room._isQuiet) room._unheardFrameCount = 0;
+      if (isPong) { room._pongAtMs = Date.now(); return; }
       // The room's beat (it has nothing else to say right now), and its word that it rests or runs again.
       if (event.data === "beat") { room._isResting = false; return; }
       if (event.data === "rest") { room._isResting = true; return; }
@@ -1360,13 +1421,15 @@
   };
 
   /**
-   * Try the connection again: at once the first time, then after FIRST_RETRY_MS, doubling up to MAXIMUM_RETRY_MS, each up to a
-   * quarter longer. Beside the connection that's still open, where there is one. A room that said it's busy isn't asked sooner than BUSY_RETRY_MS.
+   * Try the connection again: at once the first time, then after FIRST_RETRY_MS, doubling up to MAXIMUM_RETRY_MS (QUICK_MAXIMUM_RETRY_MS
+   * for the first QUICK_RETRY_DURATION_MS after a drop), each up to a quarter longer. Beside the connection that's still open, where
+   * there is one. A room that said it's busy isn't asked sooner than BUSY_RETRY_MS.
    */
   Room.prototype._retry = function (isBusy) {
     var room = this;
     var tryIndex = this._tries++;
-    var waitMs = tryIndex === 0 ? 0 : Math.min(MAXIMUM_RETRY_MS, FIRST_RETRY_MS * Math.pow(2, tryIndex - 1));
+    var isSoonAfterDrop = this._droppedAtMs > 0 && Date.now() - this._droppedAtMs < QUICK_RETRY_DURATION_MS;
+    var waitMs = tryIndex === 0 ? 0 : Math.min(isSoonAfterDrop ? QUICK_MAXIMUM_RETRY_MS : MAXIMUM_RETRY_MS, FIRST_RETRY_MS * Math.pow(2, Math.min(tryIndex - 1, 10)));
     if (isBusy) waitMs = Math.max(waitMs, BUSY_RETRY_MS);
     clearTimeout(this._retryTimer);
     this._retryTimer = setTimeout(function () {
@@ -1385,7 +1448,8 @@
 
   /**
    * The connection went quiet, or didn't answer: another opens beside it, and whichever answers first is the connection.
-   * The game sees "reconnecting" at once. With a room that keeps no stay (an older game server), what's sent into a dead
+   * The game sees "reconnecting" at once, and past QUIET_SEND_FRAME_COUNT frames unheard, what it sends waits (reliable sends
+   * in order, latest-only ones in their slots) until one of the two answers. With a room that keeps no stay (an older game server), what's sent into a dead
    * connection would be lost, so that one is closed first and sends wait for the new one.
    */
   Room.prototype._connectBeside = function () {
@@ -1393,10 +1457,18 @@
     if (this._away) return this._lost();
     var ws = this._ws;
     if (!ws || ws.readyState !== 1 || !this._isWelcomed) return;
-    // Already under way, or waiting for its next try.
-    if (this._retryTimer !== null || (this._attempt && !this._attempt.isSettled)) return;
     this._noteDrop("no_answer");
     this._setConnectionStatus("reconnecting");
+    // What the game sends from here goes on for QUIET_SEND_FRAME_COUNT frames since the room was last heard, then waits, as
+    // with no connection: put on a connection that carries nothing, it would all reach the room in one moment once it carries
+    // again, more than the room takes at once, or never.
+    if (this._resumeNumber !== null && !this._isQuiet) {
+      this._isQuiet = true;
+      // Its pong is what says this connection carries again, there and back (heard).
+      this._ping();
+    }
+    // Already under way (one opened at word that the network changed, too), or waiting for its next try.
+    if (this._retryTimer !== null || (this._attempt && !this._attempt.isSettled)) return;
     if (this._resumeNumber === null) {
       ws.onclose = null;
       ws.onmessage = null;
@@ -1408,10 +1480,27 @@
   };
 
   /**
-   * Something that often means the network changed (back online, the game shown again, the device awake, another network):
-   * a room waiting to try again tries now, and an open connection has QUICK_ANSWER_MS to answer a ping before another opens beside it.
+   * The quiet connection spoke again and stays: what waited goes now. What was put on it before it went quiet may reach the
+   * room in the same moment, so that many fewer go at once, and the rest at the room's pace.
    */
-  Room.prototype._checkNow = function () {
+  Room.prototype._heardAgain = function () {
+    this._isQuiet = false;
+    var heldCount = Math.min(FLUSH_NOW_COUNT, this._unheardFrameCount);
+    this._paceTokens();
+    this._paceTokenCount = Math.max(0, Math.min(this._paceTokenCount, PACED_FRAME_BURST_COUNT - heldCount));
+    this._sendQueued(FLUSH_NOW_COUNT - heldCount);
+    this._sendWaiting();
+  };
+
+  /**
+   * Something that often means the network changed (back online, the game shown again, the device awake, another network):
+   * a room waiting to try again tries now, and an open connection has QUICK_ANSWER_MS to answer a ping before it's taken for gone.
+   * With the browser's own word that the network changed (isNetworkChanged: back online, or another kind of network), a
+   * real-time room's open connection gets a second one beside it at once, not after that wait: on the network that went, the
+   * open one will never answer, and where it does answer, the second is let go before it has asked the room for anything.
+   * Only a room that sends beats: it's running anyway, where a room that sleeps would be woken by the second connection.
+   */
+  Room.prototype._checkNow = function (isNetworkChanged) {
     if (this._done || this._paused) return;
     var ws = this._ws;
     var nowMs = Date.now();
@@ -1423,21 +1512,42 @@
     }
     // A connect that has been opening for a while may be stuck on the network that went: it starts over on the one that's there now.
     if (this._attempt && !this._attempt.isSettled) {
-      if (this._away || nowMs - this._attempt.startedAtMs < QUICK_ANSWER_MS) return;
+      if (this._away) return;
+      if (nowMs - this._attempt.startedAtMs < QUICK_ANSWER_MS) {
+        // A young one keeps its chance. Should it fail, the next try goes at once: the waits before were for the network that went.
+        this._tries = 0;
+        return;
+      }
       var isBeside = ws.readyState === 1;
       if (isBeside && this._attempt.cancel) this._attempt.cancel();
       this._connect(isBeside);
       return;
     }
-    if (ws.readyState !== 1 || !this._isWelcomed || this._quickCheckAtMs) return;
+    if (ws.readyState !== 1 || !this._isWelcomed) return;
+    if (this._retryTimer !== null) {
+      // A try beside the open connection was waiting for its turn: it goes now.
+      this._tries = 0;
+      this._retry(false);
+    } else if (isNetworkChanged === true && navigator.onLine !== false && this._resumeNumber !== null && this._beatIntervalMs !== null && !this._away && nowMs - this._eagerConnectAtMs >= EAGER_CONNECT_INTERVAL_MS) {
+      this._eagerConnectAtMs = nowMs;
+      this._connect(true);
+    }
+    if (this._quickCheckAtMs) return;
     this._quickCheckAtMs = this._pingAtMs = nowMs;
-    ws.send("ping");
+    this._ping();
+  };
+
+  /** A ping on the room's connection, counted until its pong is back. */
+  Room.prototype._ping = function () {
+    this._unansweredPingCount++;
+    this._ws.send("ping");
   };
 
   /** How long this room may go without a word before its connection is taken for gone, or null where it promises no beats right now. */
   Room.prototype._quietMs = function () {
     if (this._beatIntervalMs === null || this._isResting || !this._isWelcomed || this._away || this._idleSent || document.hidden) return null;
-    return Math.max(QUIET_MS, QUIET_BEAT_COUNT * this._beatIntervalMs);
+    var slowLineMs = typeof this.pingDurationMs === "number" ? Math.min(MAXIMUM_QUIET_MS, QUIET_PING_COUNT * this.pingDurationMs) : 0;
+    return Math.max(QUIET_MS, QUIET_BEAT_COUNT * this._beatIntervalMs, slowLineMs);
   };
 
   /**
@@ -1473,6 +1583,7 @@
    */
   Room.prototype._put = function (payload, keptPayload) {
     this._ws.send(payload);
+    this._unheardFrameCount++;
     if (this._resumeNumber === null) return;
     var frameNumber = ++this._sentFrameCount;
     if (keptPayload === null) return;
@@ -1779,8 +1890,8 @@
     this._isQueueFullSaid = true;
     this._emit("error", { code: "send_queue_full", message: "Up to " + MAXIMUM_QUEUED_SEND_COUNT + " sends wait while reconnecting; older ones were dropped.", helpUrl: errorHelpUrl("send_queue_full") });
   };
-  /** Reliable sends that waited for the connection, in order and at the room's pace; then the latest-only ones. */
-  Room.prototype._sendQueued = function () {
+  /** Reliable sends that waited for the connection, in order and at the room's pace (nowCount at once, FLUSH_NOW_COUNT unless given); then the latest-only ones. */
+  Room.prototype._sendQueued = function (nowCount) {
     if (!this._queue.length || !this._canSend() || this._flushTimer !== null) return;
     var room = this;
     var ws = this._ws;
@@ -1791,7 +1902,7 @@
       room._spendPace(sent.length);
       room._sentAtMs = Date.now();
     }
-    send(FLUSH_NOW_COUNT);
+    send(nowCount === undefined ? FLUSH_NOW_COUNT : nowCount);
     if (!this._queue.length) return;
     this._flushTimer = setInterval(function () {
       var isGoing = !room._done && room._ws === ws && room._canSend();
@@ -4129,24 +4240,28 @@
     });
   }
   /** The device woke, the game is shown again, the network came back or changed: every room checks its connection now, and a player who was counted away returns to their seat. */
-  function awake() {
+  function awake(isNetworkChanged) {
     var nowMs = Date.now();
     joined.forEach(function (room) {
       // What the room said while nobody could hear starts from now.
       room._heardAtMs = nowMs;
-      room._checkNow();
+      room._checkNow(isNetworkChanged === true);
       if (!document.hidden) room._return();
     });
+  }
+  /** The browser's own word that the network changed: back online, or another kind of network. */
+  function networkChanged() {
+    awake(true);
   }
 
   function watch() {
     if (watching) return;
     watching = setInterval(check, 1000);
     setInterval(checkQuiet, QUIET_CHECK_MS);
-    addEventListener("online", awake);
+    addEventListener("online", networkChanged);
     // A page the browser froze (a tab in the background, a phone locked) runs again.
     document.addEventListener("resume", awake);
-    if (navigator.connection && typeof navigator.connection.addEventListener === "function") navigator.connection.addEventListener("change", awake);
+    if (navigator.connection && typeof navigator.connection.addEventListener === "function") navigator.connection.addEventListener("change", networkChanged);
     ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"].forEach(function (type) {
       addEventListener(type, input, { capture: true, passive: true });
     });
@@ -4188,7 +4303,7 @@
       if (room._probeIntervalSec && !room._away && !room._idleSent && !document.hidden && nowMs - room._heardAtMs > SILENCE_MS) return room._lost();
       if (nowMs - room._pingAtMs >= PING_MS) {
         room._pingAtMs = nowMs;
-        ws.send("ping");
+        room._ping();
       }
       if (room._away || room._idleSent) return;
       var idleTimeoutSec = room._idleTimeoutSec();

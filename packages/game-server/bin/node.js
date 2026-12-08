@@ -26,7 +26,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPass, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
@@ -136,12 +136,13 @@ export function startServer(options) {
   /**
    * Who a pass is: checked against Zaisma's keys (fetched again once when its key is new), with an
    * account's name from its public profile, and the pass's claims, for blocks between players. Null
-   * for an account deleted since; PassError for a bad pass.
+   * for an account deleted since; PassError for a bad pass. A hello gives hasPlaceFor: a pass that ran out
+   * is still taken from a player the room has a place for, as in Zaisma's rooms (verifyPassAtRoom).
    */
-  async function passPlayer(pass) {
-    const claims = await verifyPass(pass, await loadPassKeys(), { gameSlug, issuerUrl }).catch(async (error) => {
+  async function passPlayer(pass, hasPlaceFor = () => false) {
+    const claims = await verifyPassAtRoom(pass, await loadPassKeys(), { gameSlug, issuerUrl }, hasPlaceFor).catch(async (error) => {
       // A new key may have been published since we cached them.
-      if (error instanceof PassError && error.code === "unknown_key") return verifyPass(pass, await loadPassKeys(true), { gameSlug, issuerUrl });
+      if (error instanceof PassError && error.code === "unknown_key") return verifyPassAtRoom(pass, await loadPassKeys(true), { gameSlug, issuerUrl }, hasPlaceFor);
       throw error;
     });
     // An account's pass is proof only: its name comes from its public profile, and a deleted account's pass stops working.
@@ -157,10 +158,10 @@ export function startServer(options) {
    * sent, as identifyPlayer says, or as a guest when there's none and outsideGuestsEnabled. Answers { player, claims }
    * (claims null for a player from outside Zaisma, who has no pass), or { code } when they can't come in.
    */
-  async function playerFrom({ pass, playerToken, origin }) {
+  async function playerFrom({ pass, playerToken, origin, hasPlaceFor }) {
     if (typeof pass === "string") {
       try {
-        return (await passPlayer(pass)) ?? { code: "bad_pass" };
+        return (await passPlayer(pass, hasPlaceFor)) ?? { code: "bad_pass" };
       } catch (error) {
         if (error instanceof PassError) return { code: "bad_pass" };
         // Zaisma couldn't be reached for the account's name: the player tries again, nothing crashes.
@@ -789,6 +790,9 @@ export function startServer(options) {
       if (text === "ping") return ws.send("pong");
       if (playerId) {
         const room = rooms.get(code);
+        // Replaced by the same player's newer connection: what this one still brings, the player's game sends again on that
+        // one (the room told it how much had arrived), so here it would count twice.
+        if (room && room.sockets.get(playerId) !== ws) return;
         // Chat goes through Zaisma's filter (checkChat) on its way, so the room takes it before the game's messages.
         const chat = text === null ? null : readChatMessage(text);
         if (chat && room) return chatIn(room, playerId, chat);
@@ -825,7 +829,7 @@ export function startServer(options) {
       } catch {
         return refuse("no_hello");
       }
-      const checked = await playerFrom({ pass, playerToken, origin });
+      const checked = await playerFrom({ pass, playerToken, origin, hasPlaceFor: (playerId) => rooms.get(code)?.core.hasPlaceFor(playerId) === true });
       if (checked.code) return refuse(checked.code, checked.message);
       const { player, claims } = checked;
       clearTimeout(helloTimer);

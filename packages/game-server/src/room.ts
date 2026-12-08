@@ -3084,6 +3084,11 @@ export class RoomCore<S = any> {
     return null;
   }
 
+  /** Whether a player has a place in the match right now: they're in it (connected or not), or their seat is held. A room takes their pass even past its date (verifyPassAtRoom). */
+  hasPlaceFor(id: string): boolean {
+    return this.players.has(id) || this.holding(id) !== null;
+  }
+
   /** Whether this room is holding a place for a player: they've been in it, another room is sending them, or their seat is held. */
   expects(id: string): boolean {
     return this.known.has(id) || this.seat(id) !== null || this.holding(id) !== null;

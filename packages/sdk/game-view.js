@@ -273,7 +273,9 @@
   // The first press in the game (a tap or a click ends, a key goes down: what browsers count as a press): the page goes full screen on it if Play
   // had no press of its own. The press is the frame's, and a frame's press counts for the page around it.
   if (!site) return;
-  var tellFirstPress = function () {
+  var tellFirstPress = function (event) {
+    // Only a press the browser saw counts: one this script made for a phone's pointer opens nothing.
+    if (event && !event.isTrusted) return;
     window.removeEventListener("pointerup", tellFirstPress, true);
     window.removeEventListener("keydown", tellFirstPress, true);
     window.parent.postMessage({ type: "zaisma:first-press" }, site);
@@ -302,14 +304,48 @@
 
   // Phones at the screen (the phone link): the same window.zaismaPhoneLink as on Add a phone's page, which @zaisma/input's couch reads. Zaisma's
   // page holds the link and opens it only when the game first uses this; the game hears the seats, the code and what each phone says, and asks
-  // back only for what the page lets it (roles, removing a seat, the code shown or hidden, a rumble), never a key or an address.
+  // back only for what the page lets it (roles, removing a seat, the code shown or hidden, the pointer shown or hidden, and what a phone's own
+  // screen shows and plays), never a key or an address.
   if (site && !window.zaismaPhoneLink) {
     var phoneSeats = [], phoneRoles = null, phoneCode = null, phoneListeners = [], isPhoneLinkOpened = false;
     var openPhoneLink = function () { if (isPhoneLinkOpened) return; isPhoneLinkOpened = true; window.parent.postMessage({ type: "zaisma:phone-link-open" }, site); };
     var askPhoneLink = function (ask, fields) { openPhoneLink(); var message = { type: "zaisma:phone-link-ask", ask: ask }; for (var name in fields) message[name] = fields[name]; window.parent.postMessage(message, site); };
+    // A phone's pointer over the game (zaisma:phone-pointer, from the page): where it points gets what a mouse there would give, so a game's
+    // own menus and buttons answer a phone with nothing built for it. The events aren't the browser's own (isTrusted is false) and carry the
+    // seat (zaismaPhoneSeatIndex), so a game can tell whose press it was, and @zaisma/input never takes one for the screen player's mouse.
+    var pointedAt = {}, POINTER_KINDS = ["move", "down", "up", "leave"];
+    var firePointer = function (target, name, seatIndex, x, y, buttons, isBubbling) {
+      var fields = { bubbles: isBubbling, cancelable: isBubbling, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: name === "pointermove" || name === "mousemove" ? -1 : 0, buttons: buttons };
+      var isPointer = name.indexOf("pointer") === 0, sent;
+      if (isPointer && typeof PointerEvent === "function") { fields.pointerId = 9000 + seatIndex; fields.pointerType = "mouse"; fields.isPrimary = true; fields.width = 1; fields.height = 1; fields.pressure = buttons ? 0.5 : 0; sent = new PointerEvent(name, fields); }
+      else { if (fields.button < 0) fields.button = 0; sent = new MouseEvent(name, fields); }
+      try { Object.defineProperty(sent, "zaismaPhoneSeatIndex", { value: seatIndex }); } catch (error) {}
+      try { target.dispatchEvent(sent); } catch (error) {}
+    };
+    var takePhonePointer = function (message) {
+      var seatIndex = message.seat_index, kind = message.pointer_kind, x = message.x_px, y = message.y_px;
+      if (typeof seatIndex !== "number" || seatIndex < 0 || seatIndex > 63 || seatIndex % 1 || POINTER_KINDS.indexOf(kind) < 0) return;
+      var held = pointedAt[seatIndex] || (pointedAt[seatIndex] = { over: null, pressed: null });
+      var leave = function () { if (!held.over) return; firePointer(held.over, "pointerout", seatIndex, x || 0, y || 0, 0, true); firePointer(held.over, "mouseout", seatIndex, x || 0, y || 0, 0, true); held.over = null; };
+      if (kind === "leave") { if (held.pressed) { firePointer(held.pressed, "pointercancel", seatIndex, 0, 0, 0, true); held.pressed = null; } leave(); return; }
+      if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) return;
+      var target = document.elementFromPoint(x, y) || document.documentElement;
+      if (target !== held.over) { leave(); held.over = target; firePointer(target, "pointerover", seatIndex, x, y, held.pressed ? 1 : 0, true); firePointer(target, "mouseover", seatIndex, x, y, held.pressed ? 1 : 0, true); }
+      if (kind === "move") { firePointer(target, "pointermove", seatIndex, x, y, held.pressed ? 1 : 0, true); firePointer(target, "mousemove", seatIndex, x, y, held.pressed ? 1 : 0, true); }
+      else if (kind === "down") { held.pressed = target; firePointer(target, "pointerdown", seatIndex, x, y, 1, true); firePointer(target, "mousedown", seatIndex, x, y, 1, true); }
+      else if (kind === "up") {
+        var pressed = held.pressed;
+        held.pressed = null;
+        firePointer(target, "pointerup", seatIndex, x, y, 0, true);
+        firePointer(target, "mouseup", seatIndex, x, y, 0, true);
+        // A click is a press that ends on what it started on, as a mouse's is.
+        if (pressed && (pressed === target || pressed.contains(target))) firePointer(target, "click", seatIndex, x, y, 0, true);
+      }
+    };
     window.addEventListener("message", function (event) {
       var message = event.data;
       if (event.source !== window.parent || event.origin !== site || !message) return;
+      if (message.type === "zaisma:phone-pointer") { takePhonePointer(message); return; }
       if (message.type === "zaisma:phone-message" && typeof message.text === "string") {
         for (var i = 0; i < phoneListeners.length; i++) { try { phoneListeners[i](message.seat_index, message.channel_name, message.text); } catch (error) {} }
       } else if (message.type === "zaisma:phone-link") {
@@ -321,19 +357,25 @@
         try { document.dispatchEvent(new CustomEvent("zaisma:phone-link", { detail: detail })); } catch (error) {}
       }
     });
+    var TO_PHONE_TYPES = ["rumble", "set_controls", "show_private_screen", "hide_private_screen", "play_sound"];
     window.zaismaPhoneLink = {
       seats: function () { openPhoneLink(); return phoneSeats.map(function (seat) { return Object.assign({}, seat); }); },
       roles: function () { openPhoneLink(); return phoneRoles; },
       code: function () { openPhoneLink(); return phoneCode; },
       onMessage: function (listener) { openPhoneLink(); if (typeof listener === "function") phoneListeners.push(listener); },
-      // What a game sends a phone is a rumble ({ type: "rumble", duration_ms, strong_pct, weak_pct } on "control"), nothing else yet.
+      // What a game sends a phone, on "control": a rumble, its controls, a private screen shown or hidden, a sound (TO_PHONE_TYPES). Zaisma's
+      // page checks each and rebuilds it from its own fields, so anything else is dropped there; this only saves the trip.
       send: function (seatIndex, channelName, text) {
         var sent;
         try { sent = JSON.parse(text); } catch (error) { return false; }
-        if (channelName !== "control" || !sent || sent.type !== "rumble") return false;
-        askPhoneLink("rumble", { seat_index: seatIndex, duration_ms: sent.duration_ms, strong_pct: sent.strong_pct, weak_pct: sent.weak_pct });
+        if (channelName !== "control" || !sent || TO_PHONE_TYPES.indexOf(sent.type) < 0) return false;
+        askPhoneLink("to_phone", { seat_index: seatIndex, message: sent });
         return phoneSeats.some(function (seat) { return seat.seat_index === seatIndex && seat.is_connected; });
       },
+      // Zaisma's pointer for each phone held as a remote, drawn over the game by the page; its main button presses where it points. A game
+      // that draws its own pointers from the phones' readings hides Zaisma's.
+      showPointer: function () { askPhoneLink("show_pointer", {}); },
+      hidePointer: function () { askPhoneLink("hide_pointer", {}); },
       setRoles: function (roles) { askPhoneLink("set_roles", { role_mode: roles && roles.role_mode, offered_roles: roles && roles.offered_roles, set_role: roles ? roles.set_role : null }); },
       setSeatRole: function (seatIndex, phoneRole) { askPhoneLink("set_seat_role", { seat_index: seatIndex, phone_role: phoneRole }); },
       removeSeat: function (seatIndex) { askPhoneLink("remove_seat", { seat_index: seatIndex }); },

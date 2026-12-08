@@ -51,23 +51,26 @@ function playwrightChromes() {
 /**
  * What Chrome starts with besides its profile. It never touches the machine's GPU: WebGL in software (SwiftShader, as on Zaisma's check and
  * on machines without a GPU), or with isDrawingOnCpu --disable-gpu, for the layout check, which measures boxes, not pixels (no WebGL on a Mac, SwiftShader on Linux).
- * test/node/chrome-no-gpu.test.ts holds this, and that nothing else starts a Chrome.
+ * test/node/chrome-no-gpu.test.ts holds this, and that nothing else starts a Chrome. With fakeCameraVideoPath, its only camera is that file.
  */
-export function chromeFlags({ isDrawingOnCpu = false } = {}) {
+export function chromeFlags({ isDrawingOnCpu = false, fakeCameraVideoPath = "" } = {}) {
   // Always muted: a scripted Chrome never plays sound on the Mac it runs on (~/studio/rules/previews.md).
   const drawing = isDrawingOnCpu ? ["--disable-gpu"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
-  return ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...drawing, "--autoplay-policy=no-user-gesture-required", "--mute-audio", "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"];
+  // A test's camera: Chrome plays the file (Motion JPEG) as the only camera there is, over and over, and answers its own camera question
+  // with yes, so no real camera is ever opened and no person is asked.
+  const fakeCamera = fakeCameraVideoPath ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${fakeCameraVideoPath}`] : [];
+  return ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", ...drawing, "--autoplay-policy=no-user-gesture-required", "--mute-audio", "--hide-scrollbars", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", ...fakeCamera];
 }
 
 /**
  * Headless Chrome at path, without the machine's GPU (chromeFlags), and a DevTools connection to it: send(method, parameters, sessionId),
  * listen(sessionId, onEvent) and close(). A Chrome that doesn't answer is started again (startWithinTries), and then fails by name.
  */
-export async function openChrome(path, profilePrefix, { isDrawingOnCpu = false, startLimitMs = CHROME_START_LIMIT_MS, ...others } = {}) {
+export async function openChrome(path, profilePrefix, { isDrawingOnCpu = false, startLimitMs = CHROME_START_LIMIT_MS, fakeCameraVideoPath = "", ...others } = {}) {
   const unknownOptions = Object.keys(others);
-  if (unknownOptions.length) throw new Error(`openChrome has no option ${unknownOptions.join(", ")}: its options are isDrawingOnCpu and startLimitMs, and every Chrome runs without the machine's GPU.`);
+  if (unknownOptions.length) throw new Error(`openChrome has no option ${unknownOptions.join(", ")}: its options are isDrawingOnCpu, startLimitMs and fakeCameraVideoPath, and every Chrome runs without the machine's GPU.`);
   await sweepOrphans();
-  return startWithinTries(() => startChrome(path, profilePrefix, isDrawingOnCpu, startLimitMs));
+  return startWithinTries(() => startChrome(path, profilePrefix, { isDrawingOnCpu, fakeCameraVideoPath }, startLimitMs));
 }
 
 /** How long a Chrome may take to answer on its DevTools connection. It takes seconds; on GitHub's runners one in ten takes 40 or more, and one now and then never answers. */
@@ -89,7 +92,7 @@ export async function startWithinTries(startOnce, say = (line) => process.stderr
   }
 }
 
-async function startChrome(path, profilePrefix, isDrawingOnCpu, startLimitMs) {
+async function startChrome(path, profilePrefix, flagOptions, startLimitMs) {
   // A folder for each Chrome: OWNER_FILE, which says whose it is, and Chrome's profile inside, removed before the folder so a profile
   // that can't be removed yet keeps its owner for the next sweep.
   const folder = mkdtempSync(join(tmpdir(), profilePrefix));
@@ -97,7 +100,7 @@ async function startChrome(path, profilePrefix, isDrawingOnCpu, startLimitMs) {
   mkdirSync(profile);
   let child;
   try {
-    child = spawn(path, [...chromeFlags({ isDrawingOnCpu }), `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    child = spawn(path, [...chromeFlags(flagOptions), `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   } catch (error) {
     rmSync(folder, { recursive: true, force: true });
     throw error;

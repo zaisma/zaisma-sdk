@@ -7,8 +7,8 @@ export interface ChromeConnection {
 }
 
 export function findChrome(downloadFolders?: string[]): string | null;
-export function chromeFlags(options?: { isDrawingOnCpu?: boolean }): string[];
-export function openChrome(path: string, profilePrefix: string, options?: { isDrawingOnCpu?: boolean; startLimitMs?: number }): Promise<ChromeConnection>;
+export function chromeFlags(options?: { isDrawingOnCpu?: boolean; fakeCameraVideoPath?: string }): string[];
+export function openChrome(path: string, profilePrefix: string, options?: { isDrawingOnCpu?: boolean; startLimitMs?: number; fakeCameraVideoPath?: string }): Promise<ChromeConnection>;
 
 export const CHROME_START_LIMIT_MS: number;
 export class ChromeStartStalled extends Error {}

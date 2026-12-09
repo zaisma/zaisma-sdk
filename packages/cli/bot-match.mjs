@@ -10,9 +10,15 @@ export const BOT_MATCH_LIMITS = {
   minimumMatchDurationSec: 5,
   maximumMatchDurationSec: 600,
   defaultMatchDurationSec: 60,
-  /** How long the first player gets to join a room, which the others then join. */
+  /** How long the first player gets to join a room, which the others then join; for a game with no rooms, to load its game. */
   roomWaitSec: 30,
 };
+
+/**
+ * The bench player each bot plays as, by its place in the match: the same name, so the same player, every run (its saves,
+ * items and friends carry over, as a returning player's do). Made on the bench the first time.
+ */
+export const botPlayerName = (botPlayerIndex) => `Bot ${botPlayerIndex + 1}`;
 
 const REPORT_NUMBER_NAMES = ["step_count", "travelled_m", "other_player_count", "correction_count", "snap_count", "late_input_tick_count", "mismatch_count", "frame_count", "average_frame_duration_ms", "worst_frame_duration_ms"];
 const sleep = (durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs));
@@ -30,8 +36,9 @@ function reportOf(left) {
  * Runs one match. given: { benchUrl (the bench's address, as play-locally answers it), botPlayerCount,
  * matchDurationSec, chromePath, say (a line for people) }.
  *
- * Answers { is_ok, bot_player_count, match_duration_sec, room_code (the room they played in, or null), bot_players
- * (one for each, in the order they joined: { player_number, room_code, has_bot_player, step_count, travelled_m,
+ * Answers { is_ok, bot_player_count, match_duration_sec, has_rooms (false for a game whose game server runs no rooms,
+ * only requests, schedules or webhooks), room_code (the room they played in, or null), bot_players (one for each, in the
+ * order they joined: { player_number, player_id (the same bench player every run: Bot 1, Bot 2…), room_code, has_bot_player, step_count, travelled_m,
  * other_player_count, correction_count, snap_count, late_input_tick_count, mismatch_count, mismatch_fix, error_count,
  * first_error_message, console_error_count, frame_count, average_frame_duration_ms, worst_frame_duration_ms }),
  * problems ({ code, message, field, fix } each) }.
@@ -74,8 +81,9 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
     }
 
     async function open(botPlayerIndex, roomCode) {
-      const opened = await benchApi("POST", "/bench/api/open-players", roomCode ? { room_code: roomCode } : {});
-      const player = { botPlayerIndex, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0 };
+      const playerId = botPlayerIds[botPlayerIndex];
+      const opened = await benchApi("POST", "/bench/api/open-players", { player_id: playerId, ...(roomCode ? { room_code: roomCode } : {}) });
+      const player = { botPlayerIndex, playerId, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0 };
       players.push(player);
       // A window of its own: a tab behind another is slowed down, and every player must keep its frame rate.
       const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", newWindow: true });
@@ -87,15 +95,38 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
 
     const roomCodeOf = async (playerNumber) => (await benchApi("GET", "/bench/api/open-players")).open_players.find((openPlayer) => openPlayer.player_number === playerNumber)?.room_code ?? null;
 
+    // The same bench players every run, made the first time; and whether the game runs rooms at all.
+    const bench = await benchApi("GET", "/bench/api");
+    const hasRooms = bench.has_rooms !== false;
+    const botPlayerIds = [];
+    for (let botPlayerIndex = 0; botPlayerIndex < botPlayerCount; botPlayerIndex += 1) {
+      const name = botPlayerName(botPlayerIndex);
+      const kept = bench.players.find((benchPlayer) => benchPlayer.name === name);
+      botPlayerIds.push(kept ? kept.player_id : (await benchApi("POST", "/bench/api/players", { name })).player.player_id);
+    }
     say(`Bot match: ${botPlayerCount} player${botPlayerCount === 1 ? "" : "s"}, ${matchDurationSec} s. Opening the first…`);
     const first = await open(0, null);
     let roomCode = null;
-    for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !roomCode; waitedMs += 500) {
-      await sleep(500);
-      roomCode = await roomCodeOf(first.playerNumber);
+    if (hasRooms) {
+      for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !roomCode; waitedMs += 500) {
+        await sleep(500);
+        roomCode = await roomCodeOf(first.playerNumber);
+      }
+      if (roomCode) say(`It's in room ${roomCode}. Opening the rest…`);
+      else say(`It joined no room within ${BOT_MATCH_LIMITS.roomWaitSec} s. Opening the rest all the same…`);
+    } else {
+      // No room to wait for, so the first player's game loading is: a second window opened while the first's game frame
+      // is still starting stalls both games' pages in Chrome.
+      const isGameLoaded = async (player) => {
+        for (const executionContext of player.executionContexts) {
+          const evaluated = await chrome.send("Runtime.evaluate", { expression: "location.origin + ' ' + document.readyState", contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId).catch(() => null);
+          if (evaluated?.result?.value === `${bench.game_site_url} complete`) return true;
+        }
+        return false;
+      };
+      for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !(await isGameLoaded(first)); waitedMs += 250) await sleep(250);
+      say("The game runs no rooms (its game server answers requests alone). Opening the rest…");
     }
-    if (roomCode) say(`It's in room ${roomCode}. Opening the rest…`);
-    else say(`It joined no room within ${BOT_MATCH_LIMITS.roomWaitSec} s. Opening the rest all the same…`);
     for (let botPlayerIndex = 1; botPlayerIndex < botPlayerCount; botPlayerIndex += 1) {
       await open(botPlayerIndex, roomCode);
       await sleep(300);
@@ -114,6 +145,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       }
       botPlayers.push({
         player_number: player.playerNumber,
+        player_id: player.playerId,
         room_code: openPlayers.find((openPlayer) => openPlayer.player_number === player.playerNumber)?.room_code ?? null,
         has_bot_player: report !== null,
         ...(report ?? reportOf({})),
@@ -122,15 +154,18 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
         console_error_count: player.consoleErrorCount,
       });
     }
-    const problems = problemsOf(botPlayers);
-    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, room_code: botPlayers[0]?.room_code ?? null, bot_players: botPlayers, problems };
+    const problems = problemsOf(botPlayers, { hasRooms });
+    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, has_rooms: hasRooms, room_code: botPlayers[0]?.room_code ?? null, bot_players: botPlayers, problems };
   } finally {
     await chrome.close().catch(() => {});
   }
 }
 
-/** What went wrong in a match, each with what to do about it. Corrections, late inputs and frame times are numbers to read, never a failure. */
-export function problemsOf(botPlayers) {
+/**
+ * What went wrong in a match, each with what to do about it. Corrections, late inputs and frame times are numbers to read, never a failure.
+ * A game with no rooms (hasRooms false) is never asked to join one, and its players never see each other.
+ */
+export function problemsOf(botPlayers, { hasRooms = true } = {}) {
   const problems = [];
   const add = (code, message, fix) => problems.push({ code, message, field: null, fix });
   const named = (wanted) => {
@@ -141,11 +176,11 @@ export function problemsOf(botPlayers) {
   if (notPlayed) add("bot_player_not_played", `${notPlayed} had nobody playing: the game never gave its player to a bot.`, "Where the game reads the player's keys, play with createBotPlayer when botMatch() answers a match (@zaisma/bots' README, Bot matches).");
   const notStepped = named((botPlayer) => botPlayer.has_bot_player && botPlayer.step_count === 0);
   if (notStepped) add("bot_player_not_stepped", `${notStepped} made a bot player and never stepped it.`, "Call botPlayer.step(deltaSec) each fixed step, in place of reading the keys.");
-  const notInRoom = named((botPlayer) => botPlayer.room_code === null);
+  const notInRoom = hasRooms && named((botPlayer) => botPlayer.room_code === null);
   if (notInRoom) add("bot_player_not_in_room", `${notInRoom} joined no room.`, "Join a room as the game opens (Zaisma.joinRoom), without waiting for a press: a bot match has nobody to press Play.");
   const roomCodes = new Set(botPlayers.map((botPlayer) => botPlayer.room_code).filter(Boolean));
   if (roomCodes.size > 1) add("bot_players_apart", `The players ended in ${roomCodes.size} rooms: ${[...roomCodes].join(", ")}.`, "Join the room the game was opened to (Zaisma.joinRoom takes it from the link by itself) before making a new one.");
-  const alone = named((botPlayer) => botPlayer.has_bot_player && botPlayer.step_count > 0 && botPlayers.length > 1 && botPlayer.other_player_count === 0);
+  const alone = hasRooms && named((botPlayer) => botPlayer.has_bot_player && botPlayer.step_count > 0 && botPlayers.length > 1 && botPlayer.other_player_count === 0);
   if (alone) add("bot_player_alone", `${alone} saw no other player.`, "Tell the bots where the other players are: a bind's driver does (driveWorldCharacters, driveCharacters); without one, bots.setThing(playerId, { positionM, isPlayer: true }) each step.");
   for (const botPlayer of botPlayers) {
     if (botPlayer.mismatch_count > 0) add("bot_player_mismatch", `Player ${botPlayer.player_number}'s game and whoever runs the room share different things.`, botPlayer.mismatch_fix ?? "Give the game and its game server the same kinds, fields and ticksPerSec.");
@@ -161,11 +196,11 @@ export function botMatchLines(match) {
   const lines = [`Bot match: ${match.bot_player_count} player${match.bot_player_count === 1 ? "" : "s"}, ${match.match_duration_sec} s${match.room_code ? `, room ${match.room_code}` : ""}.`];
   for (const botPlayer of match.bot_players) {
     if (!botPlayer.has_bot_player) {
-      lines.push(`  Player ${botPlayer.player_number}: nobody played${botPlayer.room_code ? "" : ", in no room"}${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`);
+      lines.push(`  Player ${botPlayer.player_number}: nobody played${botPlayer.room_code || match.has_rooms === false ? "" : ", in no room"}${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`);
       continue;
     }
     lines.push(
-      `  Player ${botPlayer.player_number}: ${botPlayer.room_code ? "in the room" : "in no room"}, saw ${botPlayer.other_player_count} other${botPlayer.other_player_count === 1 ? "" : "s"}, went ${numberText(botPlayer.travelled_m)} m in ${numberText(botPlayer.step_count)} steps; ` +
+      `  Player ${botPlayer.player_number}: ${botPlayer.room_code ? "in the room" : match.has_rooms === false ? "no rooms in this game" : "in no room"}, saw ${botPlayer.other_player_count} other${botPlayer.other_player_count === 1 ? "" : "s"}, went ${numberText(botPlayer.travelled_m)} m in ${numberText(botPlayer.step_count)} steps; ` +
         `corrected ${numberText(botPlayer.correction_count)} time${botPlayer.correction_count === 1 ? "" : "s"} (${numberText(botPlayer.snap_count)} snapped), ${numberText(botPlayer.late_input_tick_count)} late input steps` +
         `${botPlayer.frame_count ? `; frames ${botPlayer.average_frame_duration_ms.toFixed(1)} ms, worst ${botPlayer.worst_frame_duration_ms.toFixed(0)}` : ""}` +
         `${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`,

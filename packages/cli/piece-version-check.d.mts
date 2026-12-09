@@ -20,3 +20,7 @@ export interface VersionOffer {
 }
 /** What a later version takes away or changes that games built on the earlier one use, each a sentence. */
 export declare function breakingChanges(earlier: VersionOffer, later: VersionOffer): string[];
+/** The paths of code a browser or a game server runs: .js, .mjs and .cjs. */
+export declare const PARSED_CODE_PATH: RegExp;
+/** Why a JavaScript file doesn't parse, or null when it does (or isn't JavaScript). Read, never run. */
+export declare function codeParseProblem(path: string, text: string): { path: string; line_number: number | null; column_number: number | null; message: string } | null;

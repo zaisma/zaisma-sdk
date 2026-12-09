@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/cli",
-  "version": "0.170.0",
+  "version": "0.171.0",
   "description": "Upload and publish browser games on Zaisma from the command line.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
@@ -50,9 +50,13 @@
     "shader-check.mjs",
     "chrome.mjs",
     "bot-match.mjs",
+    "bot-match.d.mts",
+    "pictures.mjs",
+    "pictures.d.mts",
     "skill/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "acorn": "^8.19.0"

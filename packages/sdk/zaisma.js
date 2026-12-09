@@ -79,7 +79,7 @@
   // How a page the browser keeps as the player leaves it (its back-forward cache) closes: the room counts the connection lost, not left.
   var PAGE_KEPT_CLOSE_CODE = 4005;
   var ROOM_INFO_FIELDS = ["name", "labels"];
-  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "versionUpdated", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
+  var ROOM_EVENTS = ["message", "bytes", "state", "players", "connectionStatus", "ended", "ending", "endingCancelled", "kicked", "replaced", "settings", "move", "moved", "idle", "away", "back", "muted", "error", "versionUpdate", "versionUpdated", "chat", "roomMessage", "speaking", "voiceSpeakers", "typing"];
   /** Voice (room.voice): what the SDK sends (Opus mono, packets this long), when a voice counts as speaking, and the report clip. Zaisma's VOICE_LIMITS has the same. */
   var VOICE_JOIN_OPTIONS = ["isMuted", "isListeningOnly", "ticket"];
   var VOICE_BITRATE_BITS_PER_SEC = 24000;
@@ -801,6 +801,53 @@
   }
   Room.prototype = Object.create(Emitter.prototype);
 
+  /*
+   * Messages and bytes that come before the game listens (a game server's onJoin often sends at once, while the game still
+   * loads its world) wait here and reach the first "message" or "bytes" listener, in order, right after it's added. The room
+   * holds up to HELD_MESSAGE_COUNT of each, then drops the oldest; a message still waiting after HELD_WARNING_MS says so once.
+   */
+  var HELD_MESSAGE_COUNT = 200;
+  var HELD_WARNING_MS = 10000;
+  Room.prototype.on = function (event, listener) {
+    Emitter.prototype.on.call(this, event, listener);
+    var room = this;
+    var held = this._held && this._held[event];
+    if (held && held.length) {
+      this._held[event] = [];
+      // After the call that added the listener, so a game that adds its listeners together gets each message once in every one.
+      Promise.resolve().then(function () { held.forEach(function (given) { Emitter.prototype._emit.apply(room, [event].concat(given)); }); });
+    }
+    return this;
+  };
+  Room.prototype._emit = function (event) {
+    if ((event === "message" || event === "bytes") && !(this._on[event] || []).length && !this._done) {
+      var room = this;
+      this._held = this._held || { message: [], bytes: [] };
+      var held = this._held[event];
+      held.push(Array.prototype.slice.call(arguments, 1));
+      if (held.length > HELD_MESSAGE_COUNT) {
+        held.shift();
+        if (!this._isHeldDropSaid) {
+          this._isHeldDropSaid = true;
+          console.warn('Zaisma: room ' + this.roomCode + ' held ' + HELD_MESSAGE_COUNT + ' ' + event + 's for a room.on("' + event + '") that never came, and drops the oldest. Add the listener as soon as joinRoom answers.');
+        }
+      }
+      if (!this._heldWarningTimer) {
+        this._heldWarningTimer = setTimeout(function () {
+          room._heldWarningTimer = null;
+          ["message", "bytes"].forEach(function (name) {
+            if (room._held[name].length && !room._isHeldSaid) {
+              room._isHeldSaid = true;
+              console.warn('Zaisma: ' + room._held[name].length + ' ' + name + (room._held[name].length === 1 ? "" : "s") + ' from room ' + room.roomCode + "'s game server wait for room.on(\"" + name + '"): they reach the first listener as it\'s added.');
+            }
+          });
+        }, HELD_WARNING_MS);
+      }
+      return;
+    }
+    return Emitter.prototype._emit.apply(this, arguments);
+  };
+
   /**
    * The fast lane to the game's own server (WebTransport), with what the room uses on a WebSocket: readyState,
    * bufferedAmount, send(text or bytes), close(code, reason), onopen, onmessage and onclose; and sendDatagram
@@ -1383,6 +1430,8 @@
       }
       // 4000: the match ended. 4001: refused or replaced by another tab. Neither comes back.
       if (room._done || event.code === 4000 || event.code === 4001) {
+        // The player joined this room from another tab or device, which took over: this tab's game hears it, to tidy up, and the page that it left.
+        var isReplaced = !room._done && event.code === 4001 && event.reason === "Joined from somewhere else" && room._isWelcomed;
         room._done = true;
         room._queue = [];
         room._failChats();
@@ -1390,6 +1439,10 @@
         if (room._ready) {
           room._ready.reject(codedError("connection_closed", "The connection closed before the room let the player in" + (event.reason ? ": " + event.reason : "") + "."));
           room._ready = null;
+        }
+        if (isReplaced) {
+          room._emit("replaced", { message: "This player joined the room from somewhere else, which took over." });
+          left(room);
         }
         return;
       }

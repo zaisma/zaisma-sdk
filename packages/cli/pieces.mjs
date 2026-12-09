@@ -21,6 +21,7 @@ import {
 } from "./piece-statement.mjs";
 import { CONNECTIONS_PATH, connectCallOf, connectionStatuses, readConnections, refuseUnconnectable, withNewConnections, withoutPiece, connectionsText } from "./piece-connections.mjs";
 import { CONTENT_HEAD_SIZE_BYTES, contentsKindOf, fileContentsOf, isText, neededHeadSizeBytes, refusedFileOf } from "./piece-contents.mjs";
+import { codeParseProblem } from "./piece-version-check.mjs";
 
 export {
   HOOK_FIELDS, HOOK_KINDS, NEED_FIELDS, NEED_KINDS, PIECE_KINDS, PIECE_LIMITS, PIECES_FOLDER, PiecesError, RECORD_PATH, RECORD_VERSION_NUMBER, SERVER_PIECES_FOLDER, SETTING_FIELDS, SETTING_VALUE_KINDS,
@@ -773,8 +774,22 @@ async function withSubEntries(gameFolder, added, had, find) {
   return units;
 }
 
-/** Writes a plan's units into the game and its record, after checking a template writes over nothing. */
+/** The first file of a piece's code that doesn't parse, or null: a version with one fails as the game loads it. */
+export function unparsedCodeOf(unit) {
+  if (!unit.statement || FETCHED_KINDS.includes(unit.kind) || !unit.files) return null;
+  for (const [path, bytes] of Object.entries(unit.files)) {
+    const problem = codeParseProblem(path, Buffer.from(bytes).toString("utf8"));
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/** Writes a plan's units into the game and its record, after checking each piece's code parses and a template writes over nothing. */
 async function carryOut(gameFolder, record, added, isDryRun) {
+  for (const unit of added) {
+    const problem = unparsedCodeOf(unit);
+    if (problem) refuse("piece_code_unparsed", { message: `${named(unit)}: ${problem.message} A game that took it would fail as it loads.`, field: unit.name, fix: `Nothing was changed. Keep the version the game has (or add an earlier one: zaisma pieces add ${unit.name}@<version>), and ${tellMaker(unit.name, "whole_piece")}.` });
+  }
   for (const unit of added.filter((entry) => entry.kind === "template")) {
     for (const place of placesOf(unit)) {
       if (await lstat(join(gameFolder, ...place.path.split("/"))).catch(() => null)) refuse("template_file_exists", { message: `${unit.name} would write ${place.path}, which the game already has.`, field: place.path, fix: "Nothing was changed. A template starts a game: add it to an empty folder, or move that file away first." });
@@ -822,6 +837,64 @@ export async function addPiece(gameFolder, source, { isDryRun = false, marketpla
   if (!isDryRun && writtenConnections.length) await writeGameConnections(gameFolder, nextConnections);
   return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds, standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record), ...connectionsAnswer(record, nextConnections, addedNames, writtenConnections) };
 }
+
+/**
+ * zaisma pieces add with several pieces: each read from its source, then planned as one, so a need two of them share is
+ * found and brought once and a clash between any two stops everything. Nothing is written unless every piece fits.
+ * Answers as addPiece does, for all of them together.
+ */
+export async function addPieces(gameFolder, givenSources, { isDryRun = false, marketplace = null } = {}) {
+  if (!Array.isArray(givenSources) || givenSources.length === 0) refuse("bad_piece_source", { message: "No piece was named.", field: "source", fix: "Name one or more pieces: zaisma pieces add <name> <name>…" });
+  if (givenSources.length > MAXIMUM_ADDED_PIECE_COUNT) refuse("bad_piece_source", { message: `${givenSources.length} pieces were named; one run adds up to ${MAXIMUM_ADDED_PIECE_COUNT}.`, field: "source", fix: `Add them in runs of up to ${MAXIMUM_ADDED_PIECE_COUNT}.` });
+  const sources = sourcesReader(marketplace);
+  const namedPieces = [];
+  for (const source of givenSources) {
+    const piece = await readSource(source, { sources });
+    if (FETCHED_KINDS.includes(piece.kind)) refuse("piece_not_addable", { message: `${piece.name} is a ${piece.kind}: it's for you or your AI, and a game never holds one.`, field: "source", fix: `Nothing was changed. Fetch it instead: zaisma pieces get ${piece.name}, and add the others without it.` });
+    const twin = namedPieces.find((other) => other.name === piece.name);
+    if (twin && twin.version !== piece.version) refuse("piece_version_clash", { message: `${piece.name} was named twice, as ${twin.version} and ${piece.version}.`, field: piece.name, fix: "Nothing was changed. Name each piece once." });
+    if (!twin) namedPieces.push(piece);
+  }
+  const record = await readRecord(gameFolder);
+  const had = hadOf(record);
+  for (const piece of namedPieces) if (had[piece.name] && had[piece.name].version !== piece.version) refuse("piece_already_added", { message: `The game already has ${had[piece.name].name} ${had[piece.name].version}, and this is ${piece.version}.`, field: "source", fix: `Nothing was changed. A piece moves to another version only on your word: zaisma pieces update ${piece.name}; then add the others.` });
+  const connections = await readGameConnections(gameFolder);
+  const libraries = gameLibrariesReader(gameFolder);
+  for (const piece of namedPieces) await libraries.note(piece);
+  // The pieces asked for stand as the needs of one unit that is never written: a need on one of them is met by it, and only by it.
+  const asked = namedPieces.filter((piece) => !had[piece.name]);
+  const root = { name: "(the pieces named)", version: "0.0.0", kind: "foundation", needs: asked.map((piece) => ({ name: piece.name, version_range: piece.version, kind: "piece" })), statement: null, library: null, files: null };
+  const finders = new Map(namedPieces.map((piece) => [piece.name, needFinder(piece, sources)]));
+  const find = async (name, needKind, ranges, subEntryNames = []) => {
+    const namedPiece = namedPieces.find((piece) => piece.name === name);
+    if (namedPiece) {
+      const refusing = ranges.find((range) => !satisfies(namedPiece.version, range));
+      if (refusing) refuse("piece_version_clash", { message: `A piece named here needs ${name} ${refusing}, and ${name} ${namedPiece.version} was named too.`, field: name, fix: `Nothing was changed. Name a version of ${name} within ${refusing}, or leave it out and let it come as a need.` });
+      return namedPiece;
+    }
+    // A need is looked up where the piece that names it came from: any named piece's finder finds by name.
+    for (const finder of finders.values()) {
+      const found = await finder(name, needKind, ranges, subEntryNames);
+      if (found) {
+        await libraries.note(found);
+        return found;
+      }
+    }
+    return null;
+  };
+  const plan = await planAdd({ piece: root, had, gameLibraries: libraries.gameLibraries, find });
+  plan.added = await withSubEntries(gameFolder, plan.added.filter((unit) => unit !== root), had, find);
+  plan.keptNames = [...new Set([...plan.keptNames, ...namedPieces.filter((piece) => had[piece.name]).map((piece) => piece.name)])].filter((keptName) => !plan.added.some((unit) => unit.name === keptName));
+  const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
+  const shown = shownUnits(plan.added);
+  const addedNames = plan.added.map((unit) => unit.name);
+  const { connections: nextConnections, writtenConnections } = withNewConnections(connectablePiecesOf(record), connections, addedNames);
+  if (!isDryRun && writtenConnections.length) await writeGameConnections(gameFolder, nextConnections);
+  return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds.filter((engineNeed) => engineNeed.needed_by_name !== root.name), standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record), ...connectionsAnswer(record, nextConnections, addedNames, writtenConnections) };
+}
+
+/** The most pieces one pieces add names. */
+export const MAXIMUM_ADDED_PIECE_COUNT = 20;
 
 /**
  * zaisma pieces get: a piece's files, written to a folder of their own: how a skill reaches the developer's AI and a
@@ -1260,7 +1333,7 @@ export async function removePiece(gameFolder, name, { isDiscardingEdits = false,
  * npm), and the newest the rest of the game accepts. Each answer names the source it looked in. It changes nothing:
  * a version moves only with pieces update.
  */
-export async function newerPieces(gameFolder, { marketplace = null } = {}) {
+export async function newerPieces(gameFolder, { marketplace = null, isReadingChanges = true } = {}) {
   const record = await readRecord(gameFolder);
   const had = hadOf(record);
   const sources = sourcesReader(marketplace);
@@ -1289,9 +1362,12 @@ export async function newerPieces(gameFolder, { marketplace = null } = {}) {
     if (unit.kind === "library") newer.newer_libraries.push({ name: unit.name, library_version: unit.version, newest_library_version: newest, newest_accepted_library_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind });
     else {
       // What the versions between say they changed, from the newest the game can move to: none when it can't be read.
+      // Without isReadingChanges (zaisma check's note), nothing is fetched past the version list.
       const reachedVersion = newestAccepted ?? newest;
-      const reached = await readSource(`${unit.name}@${reachedVersion}`, { sources }).catch(() => null);
-      newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, held_back_by_names: heldBackByNames, source_kind: sourceKind, changelog_sections: reached?.name === unit.name ? changelogSections(reached, unit.version, reachedVersion) : [], big_updates: await bigUpdatesOf(sources, unit.name, unit.version, reachedVersion) });
+      const reached = isReadingChanges ? await readSource(`${unit.name}@${reachedVersion}`, { sources }).catch(() => null) : null;
+      // Released versions only, as "*" reads them: a pre-release isn't a version the game is behind.
+      const newerVersionCount = Object.keys(versions).filter((version) => isNewer(version) && satisfies(version, "*")).length;
+      newer.newer_pieces.push({ name: unit.name, piece_version: unit.version, newest_piece_version: newest, newest_accepted_piece_version: newestAccepted, newer_version_count: newerVersionCount, held_back_by_names: heldBackByNames, source_kind: sourceKind, changelog_sections: reached?.name === unit.name ? changelogSections(reached, unit.version, reachedVersion) : [], big_updates: isReadingChanges ? await bigUpdatesOf(sources, unit.name, unit.version, reachedVersion) : [] });
     }
   }
   return newer;
@@ -1354,6 +1430,7 @@ export const PIECE_CHECK_CODES = {
   forbidden_file: { problemKind: "refused", meaning: "A file is a program for Windows, macOS or Linux, a shell script, an archive or a PDF, which Zaisma's marketplace takes in no piece, as in no game." },
   file_mislabeled: { problemKind: "refused", meaning: "A pack's or preset's file isn't what its name says: its bytes are another kind of file. Zaisma's marketplace refuses it." },
   skill_file_not_text: { problemKind: "refused", meaning: "A skill's file isn't text: a skill is read in full before anyone gets it." },
+  code_does_not_parse: { problemKind: "refused", meaning: "A JavaScript file of the piece doesn't parse, so every game that took the version would fail as it loads it. Zaisma's marketplace refuses the version." },
   contains_code: { problemKind: "note", meaning: "A pack or preset holds a file that can run, can point at a script, or can't be seen through, so the marketplace marks it Contains code, never No code." },
   file_not_uploadable: { problemKind: "note", meaning: "A file is of a type Zaisma's upload doesn't take, so a game whose folder is uploaded as it is can't hold the piece." },
   no_reference: { problemKind: "note", meaning: "The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code." },
@@ -1458,6 +1535,13 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
   }
   if (statement.kind === "skill") {
     for (const [path, bytes] of Object.entries(files)) if (bytes.length && !isText(bytes.subarray(0, CONTENT_HEAD_SIZE_BYTES))) add("skill_file_not_text", `${path} isn't text.`, path, "Keep a skill to text files, and publish anything else as a pack or a tool the skill names.");
+  }
+  // Code a game or a game server runs must parse: one that doesn't fails as it loads, in every game that takes the version.
+  if (!FETCHED_KINDS.includes(statement.kind)) {
+    for (const [path, bytes] of Object.entries(files)) {
+      const problem = codeParseProblem(path, bytes.toString("utf8"));
+      if (problem) add("code_does_not_parse", problem.message, path, `Fix the code there (an unescaped quote in a string is the usual one) and check again; node --check ${path} says the same.`);
+    }
   }
   // What each file imports: its own files must be listed, and anything outside the piece must be one of its needs.
   const needKinds = Object.fromEntries(statement.needs.map((need) => [need.name, need.kind]));

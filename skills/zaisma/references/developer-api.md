@@ -1358,7 +1358,7 @@ A room answers a refusal with `{ type: "error", code, message }`, then closes th
 | Code | Why | What the SDK does |
 | --- | --- | --- |
 | `4000` | The match ended (`room.end`, or Zaisma ending it) | Stops: `connectionStatus` `"closed"`, after the `ended` event with its `endReason` |
-| `4001` | The room refused the player (an `error` with the code comes first, like `room_full`, `bad_origin` or `game_unavailable`), removed them (`room.kick`), or they joined from another tab | Stops: `connectionStatus` `"closed"` |
+| `4001` | The room refused the player (an `error` with the code comes first, like `room_full`, `bad_origin` or `game_unavailable`), removed them (`room.kick`), or they joined from another tab (reason `Joined from somewhere else`) | Stops: `connectionStatus` `"closed"`; for a join from another tab, after the `replaced` event, `{ message }`, and the player's leaving as `left` tells it, since the other tab plays on in the room |
 | `4002` | The seat held for a player who walked away ran out | `connectionStatus` `"closed"`; waits for the player to come back, then the `back` event with `isSeatHeld: false` |
 | `4003` | The connection stopped answering probes or fell too far behind | Reconnects by itself, as a dropped player |
 | `4004` | The match switched to a version published `"now"` or `"at_once"` that changed the game's files, or couldn't take over with connections open | The page reloads the game at the new version (`isReloading`), or it reconnects by itself |
@@ -1372,6 +1372,8 @@ Any other close (a network drop) reconnects by itself too.
 
 Every event the game's room object has, and what its listener gets. Within v1, events and error codes only grow, so keep a `default` for ones you don't know.
 
+A `message` or `bytes` event that comes before the game listens for it (one the game server sends in `onJoin`, say, before the game's `room.on("message", …)` runs) isn't lost: the room holds it and hands it to the first listener as it's added, in order, up to 200 of each kind (past that the oldest goes, and the console says so once).
+
 | Event | Listener gets |
 | --- | --- |
 | `message` | `(message, fromPlayerId)` |
@@ -1381,6 +1383,7 @@ Every event the game's room object has, and what its listener gets. Within v1, e
 | `connectionStatus` | `(connectionStatus)` |
 | `settings` | `{ isListed, isOpen, friendJoinsEnabled, name, labels, spectatorCount }` |
 | `ended` | `{ message, endReason }`: `game`, `no_players`, `hosting_paused`, `kept_room_deleted`, `game_unavailable` or `game_server_stopped` |
+| `replaced` | `{ message }`: the same player joined this room from somewhere else (another tab or device), which took over; this tab's room closes after it |
 | `ending` | `{ endsAt }` |
 | `endingCancelled` | `()`: the end `ending` announced is off, since the game's hosting started again; `room.endsAt` is `null` |
 | `kicked` | `{ message, isKeptOut }` |
@@ -2004,7 +2007,7 @@ Before a build reaches testers, try its online play on your own computer: `npx @
 
 ## Bot matches
 
-Test a game's online play with nobody else: `npx @zaisma/cli play-locally --bot-player-count 4 --match-duration-sec 60` starts the bench without a browser, opens the game as four players in the Chrome on this computer (`CHROME_PATH`, the system's, or one Playwright or @puppeteer/browsers downloaded), each a page of its own and a real player to the room, lets them play for a minute, stops, and says what each saw. The first player joins a room as the game does by itself; the others are opened to that room.
+Test a game's online play with nobody else: `npx @zaisma/cli play-locally --bot-player-count 4 --match-duration-sec 60` starts the bench without a browser, opens the game as four players in the Chrome on this computer (`CHROME_PATH`, the system's, or one Playwright or @puppeteer/browsers downloaded), each a page of its own and a real player to the room, lets them play for a minute, stops, and says what each saw. The first player joins a room as the game does by itself; the others are opened to that room. Each plays as the same bench player every run, `Bot 1`, `Bot 2` and on, made the first time, so what the game saves for them carries over from one match to the next, as a returning player's does. A game whose game server runs no rooms (it answers requests, schedules or webhooks, with no `setup`) is played the same way without them: nobody waits for a room, and the room problems below aren't asked of it.
 
 Nobody is at the keys, so the game plays its own player as a bot there. With [`@zaisma/bots`](https://www.npmjs.com/package/@zaisma/bots), `botMatch()` answers `{ botPlayerIndex, botPlayerCount, matchDurationSec }` in a page the command opened and `null` everywhere else (a player's game, a tester's, the bench with someone at the keys, any address but this computer's own), and `createBotPlayer({ bots, driver, playerId, net })` plays the player's own character through the game's own controls; the piece's README has the few lines it takes. A game without the piece does the same by hand: before the page's first script runs, the command leaves `zaismaBotMatch = { bot_player_index, bot_player_count, match_duration_sec, report: null }` on it, and reads `zaismaBotMatch.report` when the match is over.
 
@@ -2014,19 +2017,20 @@ The last line is `PASS` or `FAIL` (exit code 6), and `--json` answers the match 
 | --- | --- |
 | `is_ok` | Whether the match passed: no `problems` |
 | `bot_player_count`, `match_duration_sec` | As asked |
+| `has_rooms` | `false` for a game whose game server runs no rooms |
 | `room_code` | The room the first player was in at the end, or `null` |
 | `bot_players` | One for each player, in the order they joined (below) |
 | `problems` | What failed, each `{ code, message, field, fix }` |
 
-Each of `bot_players`: `player_number` (the bench's), `room_code` (`null`: in no room), `has_bot_player` (whether the game gave its player to a bot), `step_count`, `travelled_m` (how far its character really went), `other_player_count` (the most other players it had in the room at once), `correction_count` and `snap_count` (times whoever runs the room saw its character somewhere else; snapped: too far to ease), `late_input_tick_count` (steps its inputs came too late for), `mismatch_count` and `mismatch_fix` (the game and whoever runs the room share different things), `error_count` and `first_error_message` (errors nothing caught, anywhere in its page), `console_error_count`, and `frame_count`, `average_frame_duration_ms`, `worst_frame_duration_ms`. Chrome draws without the computer's GPU here, so frame times say how the players compare, not how the game runs on a player's device.
+Each of `bot_players`: `player_number` (the bench's), `player_id` (the bench player it played as, the same every run), `room_code` (`null`: in no room), `has_bot_player` (whether the game gave its player to a bot), `step_count`, `travelled_m` (how far its character really went), `other_player_count` (the most other players it had in the room at once), `correction_count` and `snap_count` (times whoever runs the room saw its character somewhere else; snapped: too far to ease), `late_input_tick_count` (steps its inputs came too late for), `mismatch_count` and `mismatch_fix` (the game and whoever runs the room share different things), `error_count` and `first_error_message` (errors nothing caught, anywhere in its page), `console_error_count`, and `frame_count`, `average_frame_duration_ms`, `worst_frame_duration_ms`. Chrome draws without the computer's GPU here, so frame times say how the players compare, not how the game runs on a player's device.
 
 | `problems` code | What happened |
 | --- | --- |
 | `bot_player_not_played` | A player's game never gave its player to a bot |
 | `bot_player_not_stepped` | It made a bot player and never stepped it |
-| `bot_player_not_in_room` | A player joined no room: the game waits for a press before it joins |
+| `bot_player_not_in_room` | A player joined no room: the game waits for a press before it joins (never for a game with no rooms) |
 | `bot_players_apart` | The players ended in different rooms |
-| `bot_player_alone` | A player saw no other player, though there were others |
+| `bot_player_alone` | A player saw no other player, though there were others (never for a game with no rooms) |
 | `bot_player_mismatch` | A player's game and whoever runs the room share different kinds, fields or `ticksPerSec` |
 | `bot_player_error` | A player's page had an error nothing caught |
 
@@ -2048,6 +2052,8 @@ Invite a player's Zaisma account to a private or draft game: only the accounts y
 - A player removes an invite from their own games page whenever they like.
 
 ## Covers, gallery pictures and share pictures
+
+A video on the game page is its trailer (Trailers, below), and a looping one that shared links play is its clip (Clips, below). From a terminal, `npx @zaisma/cli picture <file>... --game <slug> --kind <kind>` sends pictures from files, checked on your computer as the API checks them before anything is sent.
 
 | Call | What it does |
 | --- | --- |
@@ -2123,6 +2129,13 @@ Either kind plays first in the gallery's large space as the game page opens, in 
 - **A YouTube video**, played in YouTube's cookie-free player. Its still, which Zaisma copies once and keeps, shows until it plays, and where a player asks for less motion.
 
 A trailer isn't the clip (up to 6 silent seconds that shared links unfold into, above) or the share picture (the still picture shared links show).
+
+**Putting a video on your game page,** step by step:
+
+1. **From YouTube:** ask your AI to `set_trailer` with the video's link, or run `npx @zaisma/cli trailer --youtube <link> --game <slug>`. The video must be public or unlisted.
+2. **From a file of your own:** make it an MP4 with the `ffmpeg` line below if it isn't one, then run `npx @zaisma/cli trailer trailer.mp4 --game <slug>` (the MCP takes no video file: it's too big to send as text). Or drop it on the dashboard's Images page.
+3. **See it:** `get_game` answers its `trailer` with `review_status` `approved`; the game page opens on it at once. `preview_game_page` pictures the page with it.
+4. **Change it:** send another; it replaces the old one once approved. `remove_trailer` (or `npx @zaisma/cli trailer remove --game <slug>`) takes it off.
 
 | Call | What it does |
 | --- | --- |
@@ -2288,11 +2301,11 @@ Where developers publish, share and rate **pieces**: what games are made from an
 
 | Call | What it does |
 | --- | --- |
-| `GET /marketplace` | The listed pieces that fit a search, as zaisma.com/marketplace finds them: `search_text` (every word in a name, title, summary or maker's username), `kind`, `standard` (a standard's name), `engine` (`three_js`, `babylon_js`, `phaser`, `pixi_js`, `playcanvas`, `godot`, `unity`, or `no_engine` for pieces that need none; read from what a piece needs), `license_kind` (`open_source`, `source_available` or `closed_source`), `contents_kind` (`files_only`: packs and presets with no code), `sort` (`quality`, the default; `most_used`, the most games using it; `newest`, the latest listed; `updated`, the latest new version) and `cursor`. Answers `pieces`, 24 a page, each with `game_count` (the games anyone can find that use it), `piece_count` (every match) and `next_cursor`. Any key (MCP `search_pieces`) |
+| `GET /marketplace` | The listed pieces that fit a search, as zaisma.com/marketplace finds them: `search_text` (every word in a name, title, summary or maker's username), `kind`, `standard` (a piece's name: the pieces built on it, naming it as their standard or needing it), `engine` (`three_js`, `babylon_js`, `phaser`, `pixi_js`, `playcanvas`, `godot`, `unity`, or `no_engine` for pieces that need none; read from what a piece needs), `license_kind` (`open_source`, `source_available` or `closed_source`), `contents_kind` (`files_only`: packs and presets with no code), `sort` (`quality`, the default; `most_used`, the most games using it; `newest`, the latest listed; `updated`, the latest new version) and `cursor`. Answers `pieces`, 24 a page, each with `game_count` (the games anyone can find that use it), `piece_count` (every match) and `next_cursor`. Any key (MCP `search_pieces`) |
 | `GET /pieces` | Your own pieces, private ones too (MCP `list_pieces`) |
 | `POST /pieces/uploads` | Which of a piece's files still need sending: `{ "files": [{ "path", "sha256", "size_bytes" }] }` answers `missing_file_hashes`. Send each to `PUT /files/<sha256>`, as for a game (see Uploading versions) |
 | `POST /pieces` | Publish a version from stored files: `{ "files", "visibility", "is_important_update", "is_big_update" }`, `files` being `piece.json` and exactly the files it lists. Makes the piece on its first version. `"is_important_update": true` marks a fix every game on an older version should take, once in 7 days for a piece (`too_many_important_updates`; see [When a piece has a newer version](#when-a-piece-has-a-newer-version)). `"is_big_update": true` marks a big update its number doesn't say (a new first or second number already is one). A `RELEASE-NOTES.md` among the files is the version's release notes, read once here ([`docs/PIECES.md`](PIECES.md#release-notes)): `bad_release_notes`, `contact_details_in_release_notes` or `link_not_allowed_in_release_notes` when they can't be shown. Answers `piece`, `version` and `next_steps`. The MCP's `publish_piece` takes file contents and does all three steps; `zaisma pieces publish <folder>` does them for a piece of any size |
-| `GET /pieces/:piece_name` | One piece in full: what every list answers, its `images`, its `statement`, `needs`, `standard_listing_url`, `built_on_piece_count` (how many listed pieces name it as their standard), `your_rating`, `your_fetch_status`, `is_yours` and `versions`, each with `is_big_update`, `release_notes_title` and `version_url`. Yours, or anyone's that's live and not private (MCP `get_piece`) |
+| `GET /pieces/:piece_name` | One piece in full: what every list answers, its `images`, its `statement`, `needs`, `standard_listing_url`, `built_on_pieces` (the listed pieces built on it, best rated first, at most 48: those whose live version needs it, its styles and extensions, and those naming it as their standard) and `built_on_piece_count` (how many in all), `your_rating`, `your_fetch_status`, `is_yours` and `versions`, each with `is_big_update`, `release_notes_title` and `version_url`. Yours, or anyone's that's live and not private (MCP `get_piece`) |
 | `PATCH /pieces/:piece_name` | What the marketplace keeps beside the statement: `visibility`, `short_description` (the one line its card shows in the marketplace's lists, up to 140 characters; `null` shows its summary's first sentence, and `is_short_description_written` says which), `test_game_slug` (one of your games that uses the piece, linked from its listing; `null` for none) and `source_url` (its repository on github.com, gitlab.com, codeberg.org, bitbucket.org or sr.ht; `null` for none) (MCP `update_piece`) |
 | `DELETE /pieces/:piece_name` | Delete your piece with every version: `{ "confirm_piece_name" }`. Games that added it keep their copy (MCP `delete_piece`) |
 | `POST /pieces/:piece_name/images` | A cover or a gallery picture for your piece's listing, the image itself as the body: `?kind=cover` (a new one replaces the old) or `?kind=gallery_picture` (up to 8). Answers `image`; the same picture sent again answers the one already there (MCP `add_piece_image`, which takes `image_base64`) |
@@ -2412,6 +2425,10 @@ Each problem is `{ code, problem_kind, is_fixed_by_upload_command, message, path
 | `outside_link` | broken | no | A link that opens another site or a new window, which the game's frame doesn't allow. |
 | `outside_frame` | broken | no | A frame of another site, which games can't show. |
 | `blocked_feature` | broken | no | Camera, screen capture, location, payments, USB, serial, Bluetooth or HID, which games on Zaisma can't use. |
+| `piece_code_unparsed` | broken | no | A JavaScript file of one of the game's pieces doesn't parse, so the game fails as it loads it. |
+| `sdk_not_loaded` | broken | no | The code calls Zaisma's SDK (Zaisma.…), and no page of the game loads it (_zaisma/v1.js), so those calls fail or do nothing. |
+
+`zaisma check` on a folder also answers `piece_notes`: each piece the game holds that has newer versions, `{ code, message, name, piece_version, newest_piece_version, newer_version_count, fix }` with `code` `piece_behind` and in `fix` what to run (`zaisma pieces newer` says what changed, `zaisma pieces update` moves it). A note, never a failure: it prints under "Pieces with newer versions" without changing the exit code, and it's empty when the versions can't be read (no network).
 
 `performance_notes` are the asset notes of How it started in Chrome (`images_could_be_ktx2`, `audio_could_be_opus`, `models_could_be_smaller`, `development_build`), each `{ code, message, path, saved_size_bytes, fix }`. They never stop an upload, and `zaisma check` prints them under "Could be smaller" without changing its exit code. Image sizes, sound lengths and models are read from the files' first bytes, so the API, which gets only sizes for them, gives only `development_build`; `zaisma check` gives them all.
 
@@ -2452,6 +2469,8 @@ The files a version needed before its first frame in its run in Chrome are prelo
 | `zaisma clip remove --game <slug>` | Remove the game's clip | `DELETE /games/:slug/clip` |
 | `zaisma trailer [<file>] --game <slug> [--youtube <link>]` | Send a trailer: an MP4, or with `--youtube` a YouTube video | `PUT /games/:slug/trailer/file`, `PUT /games/:slug/trailer` |
 | `zaisma trailer remove --game <slug>` | Remove the game's trailer | `DELETE /games/:slug/trailer` |
+| `zaisma picture <file>... --game <slug> --kind cover\|square\|gallery_picture\|share\|background\|phone_background [--small] [--screenshot] [--show]` | Send pictures from files: a cover or square cover (`--small` for its small size), a share picture, gallery pictures (several at once, `--screenshot` to tag them) or a wide or phone background (`--show` shows it once it passes). Every file is checked here first as the API checks it, and the gallery's room for them all; nothing is sent if one fails | `POST /games/:slug/images`, `PUT /games/:slug/backgrounds/:screen` |
+| `zaisma picture remove <image_id> --game <slug>` | Remove one of the game's pictures | `DELETE /games/:slug/images/:id` |
 | `zaisma versions <slug>` | The game and its versions, with preview links | `GET /games/:slug` |
 | `zaisma publish <slug> <version_id> [--scheduled-publish-at <time>] [--match-update-mode next_match\|now\|at_once] [--big-update] [--patch-notes "…"]` | Publish, roll back, or publish later | `POST /games/:slug/versions/:id/publish` |
 | `zaisma unschedule <slug> <version_id>` | Cancel a publish-later | `DELETE /games/:slug/versions/:id/publish` |
@@ -2598,6 +2617,7 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `connections_file_changed` | pieces: the game's pieces/connections.js was changed by hand in another way than deleting a line, so nothing was changed. |
 | `piece_version_clash` | pieces: two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out. |
 | `piece_need_unmet` | pieces: something a piece needs wasn't found, so nothing was changed. |
+| `piece_code_unparsed` | pieces add, pieces update: a JavaScript file of a piece version doesn't parse, so a game that took it would fail as it loads; nothing was changed. |
 | `piece_edited` | pieces update, pieces remove: the piece's files in the game were changed by hand; --discard-edits loses the edits. |
 | `piece_source_needed` | pieces update, pieces diff: the piece came from a folder or a .tgz, so --from must say where the version is (for update, --from <its name> moves it to where it's published). |
 | `piece_files_differ` | pieces update --from, pieces diff --from: the same version from that source isn't the same files as the game added; for update, --discard-edits takes that source's files. |

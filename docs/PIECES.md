@@ -345,6 +345,7 @@ The check reads the statement and the files it lists, and runs nothing. It ends 
 | `forbidden_file` | refused | A file is a program for Windows, macOS or Linux, a shell script, an archive or a PDF, which Zaisma's marketplace takes in no piece, as in no game. |
 | `file_mislabeled` | refused | A pack's or preset's file isn't what its name says: its bytes are another kind of file. Zaisma's marketplace refuses it. |
 | `skill_file_not_text` | refused | A skill's file isn't text: a skill is read in full before anyone gets it. |
+| `code_does_not_parse` | refused | A JavaScript file of the piece doesn't parse, so every game that took the version would fail as it loads it. Zaisma's marketplace refuses the version. |
 | `contains_code` | note | A pack or preset holds a file that can run, can point at a script, or can't be seen through, so the marketplace marks it Contains code, never No code. |
 | `file_not_uploadable` | note | A file is of a type Zaisma's upload doesn't take, so a game whose folder is uploaded as it is can't hold the piece. |
 | `no_reference` | note | The file a game imports has no .d.ts beside it: it's what an AI reads to use the piece without opening its code. |
@@ -446,9 +447,10 @@ Every version passes Zaisma's fixed checks before anyone can fetch it, the same 
 - **Packs and presets: every file is opened.** An image can only be an image, and a sound only a sound: a file whose bytes aren't what its name says refuses the version (`file_mislabeled`). The version is then marked **No code**, a guarantee that it holds no scripts or code and nothing in it can run, or **Contains code**, when a file can run (a script, a shader, a page, a program), can point at a script already in the game (an engine's own scene or resource), or is one Zaisma can't see through (an archive, a format it doesn't know). `zaisma pieces check` opens the files the same way and says which it would be.
 - **Skills: text, in full.** A skill's files are all text, and its listing shows them whole, so it's read before anyone gets it. The version read is the version fetched, and a new version's listing shows what changed, line by line.
 - **No programs or archives, in any kind.** A piece's files pass the same file rule as a game's: no program for Windows, macOS or Linux, no shell script (a file starting `#!`), no archive and no PDF, whatever it's called. A tool is its source, a web page or a script run with its runtime, never a built program.
+- **Code that parses.** Every `.js`, `.mjs` and `.cjs` file of a piece a game holds (not a skill's or a tool's) is read as JavaScript, never run: one that doesn't parse, like a string with an unescaped quote, refuses the version (`code_does_not_parse`), since every game that took it would fail as it loads. `zaisma pieces check` reads them the same way, and `pieces add` and `pieces update` refuse such a version and change nothing (`piece_code_unparsed`).
 - **Templates and layers** change the game they're added to, and are expected to: they run in the game's own sandbox like the rest of its code.
 
-A finding that refuses a version comes with its fix: `file_mislabeled`, `skill_file_not_text`, or one of the fixed checks' own codes (`crypto_miner`, `disguised_code` and the rest). `needs_review` and `scan_failed` hold a version for a person at Zaisma.
+A finding that refuses a version comes with its fix: `file_mislabeled`, `skill_file_not_text`, `code_does_not_parse`, or one of the fixed checks' own codes (`crypto_miner`, `disguised_code` and the rest). `needs_review` and `scan_failed` hold a version for a person at Zaisma.
 
 ### A version tells the truth
 
@@ -508,6 +510,7 @@ The command's errors, each with a `fix`:
 | `piece_not_added` | `pieces update`, `pieces remove`, `pieces diff`: the game has no such piece. |
 | `piece_version_clash` | Two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out. |
 | `piece_need_unmet` | Something a piece needs wasn't found, so nothing was changed. |
+| `piece_code_unparsed` | `pieces add`, `pieces update`: a JavaScript file of a piece version doesn't parse, so a game that took it would fail as it loads; nothing was changed. |
 | `piece_edited` | `pieces update`, `pieces remove`: the piece's files in the game were changed by hand; `--discard-edits` loses the edits. |
 | `piece_source_needed` | `pieces update`, `pieces diff`: the piece came from a folder or a `.tgz`, so `--from` must say where the version is (for update, `--from <its name>` moves it to where it's published). |
 | `piece_files_differ` | `pieces update --from`, `pieces diff --from`: that source's copy of the same version isn't the files the game added, so nothing was changed; for update, `--discard-edits` takes that source's files. |

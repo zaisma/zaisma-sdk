@@ -132,7 +132,7 @@ export interface RemoveAnswer {
 }
 export interface NewerAnswer {
   /** Each with source_kind: where it came from, and so where it was looked up. */
-  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; held_back_by_names: string[]; source_kind: SourceKind; changelog_sections: ChangelogSection[] }[];
+  newer_pieces: { name: string; piece_version: string; newest_piece_version: string; newest_accepted_piece_version: string | null; newer_version_count: number; held_back_by_names: string[]; source_kind: SourceKind; changelog_sections: ChangelogSection[] }[];
   newer_libraries: { name: string; library_version: string; newest_library_version: string; newest_accepted_library_version: string | null; held_back_by_names: string[]; source_kind: SourceKind }[];
   /** Pieces and libraries looked up where they came from, with nothing newer there. */
   up_to_date_pieces: { name: string; source_kind: SourceKind }[];
@@ -210,6 +210,12 @@ export declare function placesOf(unit: Unit): { path: string; filePath: string; 
 export declare function importMapOf(record: PiecesRecord): ImportMap;
 export declare function listPieces(gameFolder: string): Promise<PiecesList>;
 export declare function addPiece(gameFolder: string, source: string, options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;
+/** zaisma pieces add with several pieces: planned as one, each shared need brought once, nothing written unless every piece fits. */
+export declare function addPieces(gameFolder: string, sources: string[], options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;
+/** The most pieces one pieces add names. */
+export declare const MAXIMUM_ADDED_PIECE_COUNT: number;
+/** The first file of a piece's code that doesn't parse, or null. */
+export declare function unparsedCodeOf(unit: { statement: unknown; kind: string; files: Record<string, Uint8Array> | null }): { path: string; line_number: number | null; column_number: number | null; message: string } | null;
 export declare function updatePiece(gameFolder: string, name: string, options?: { versionRange?: string; source?: string | null; isDiscardingEdits?: boolean; isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<UpdateAnswer>;
 /** Throws PiecesError piece_not_added, piece_not_updatable, piece_source_needed, piece_not_found, piece_files_differ. */
 export declare function diffPiece(gameFolder: string, name: string, options?: { source?: string | null; marketplace?: MarketplaceReader | null }): Promise<DiffAnswer>;
@@ -227,5 +233,5 @@ export declare function differingSidesOf(gameFolder: string, record: PiecesRecor
 export declare function syncPieceSides(gameFolder: string, options?: { name?: string | null; isTakingGameCopy?: boolean; isDryRun?: boolean }): Promise<{ laid_files: { name: string; file_path: string; from_file_path: string; changed_side: ChangedSide }[]; is_dry_run: boolean }>;
 /** Where a source kind is, as a line says it: "a folder", "a .tgz", "npm", "Zaisma's marketplace". */
 export declare const placeName: (sourceKind: SourceKind) => string;
-export declare function newerPieces(gameFolder: string, options?: { marketplace?: MarketplaceReader | null }): Promise<NewerAnswer>;
+export declare function newerPieces(gameFolder: string, options?: { marketplace?: MarketplaceReader | null; isReadingChanges?: boolean }): Promise<NewerAnswer>;
 export declare function checkPiece(pieceFolder: string, options?: { isFixing?: boolean }): Promise<PieceCheckAnswer>;

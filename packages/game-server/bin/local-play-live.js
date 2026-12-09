@@ -24,10 +24,10 @@ const KEPT_CHANGE_COUNT = 50;
 /** The most a page's message may hold: eight pictures of 2048 pixels a side, as PNGs in base64. */
 export const MAXIMUM_LIVE_MESSAGE_SIZE_BYTES = 96 * 1024 * 1024;
 
-export const liveScriptSource = () => `(${liveScript.toString()})();\n`;
+export const liveScriptSource = (benchOrigin) => `(${liveScript.toString()})(${JSON.stringify(benchOrigin)});\n`;
 
 /** Runs in the game's page. Written in the oldest JavaScript a browser that can play takes, as the bench's other page scripts are. */
-function liveScript() {
+function liveScript(benchOrigin) {
   if (window.ZaismaLive) return;
   // A frame inside the game shares the game's link, so one page of a game keeps one connection.
   try {
@@ -41,6 +41,34 @@ function liveScript() {
   var handlers = [];
   var unsent = [];
   var socket = null;
+  // The room this player is in, as the bench's page tells it each second: a reload comes back into it, as a reload of
+  // zaisma.com's game page does (its address keeps ?room=), instead of every player's game opening a room of its own at once.
+  var roomCode = null;
+  var roomHeard = null;
+  addEventListener("message", function (event) {
+    if (event.origin !== benchOrigin || !event.data || event.data.kind !== "zaisma-bench-room") return;
+    roomCode = typeof event.data.roomCode === "string" && /^[A-Z0-9]{6}$/.test(event.data.roomCode) ? event.data.roomCode : null;
+    if (roomHeard) roomHeard();
+  });
+  // Asks the bench's page for the room now (it may have joined within the last second), and reloads into it, or as it is with none.
+  var reload = function () {
+    var isDone = false;
+    var go = function () {
+      if (isDone) return;
+      isDone = true;
+      if (!roomCode) return location.reload();
+      var address = new URL(location.href);
+      address.searchParams.set("room", roomCode);
+      location.replace(address.href);
+    };
+    roomHeard = go;
+    setTimeout(go, 1500);
+    try {
+      window.top.postMessage({ kind: "zaisma-bench-room-ask" }, benchOrigin);
+    } catch (error) {
+      go();
+    }
+  };
   var report = function (body) {
     var text = JSON.stringify(body);
     if (socket && socket.readyState === 1) socket.send(text);
@@ -80,7 +108,7 @@ function liveScript() {
       if (isTaken) return;
       if (swapStylesheet(url)) return report({ kind: "swapped", maker_name: null, reason: "style", url: url });
       report({ kind: "reloading", url: url });
-      location.reload();
+      reload();
     });
   };
   // One at a time, in the order they came: a file's change is taken before the next one is looked at.

@@ -32465,7 +32465,11 @@ var PARTY_LIMITS = {
   burstDurationSec: 10,
   maximumLinesPerMin: 20,
   /** The most lines a report carries from the reporter's own screen. */
-  maximumReportedLineCount: 30
+  maximumReportedLineCount: 30,
+  /** A Looking for group post's line: short, one sentence on what the party plays and wants. */
+  maximumPostLineCharacterCount: 80,
+  /** How long a Looking for group post stays up; the leader posts again to keep looking. */
+  postStayMs: 2 * 60 * 6e4
 };
 var partyMessage = (fields2, required) => ({
   contract: {
@@ -39145,6 +39149,10 @@ var LIST = {
   inviteToParty: { words: "Invite friends", icon: "person-plus" },
   leaveParty: { words: "Leave", icon: "door" },
   makeLeader: { words: "Make leader", icon: "star" },
+  // Looking for group: the leader lists the party on a game's page, and takes it down.
+  lookForPlayers: { words: "Look for players", icon: "search" },
+  listParty: { words: "List your party", icon: "send" },
+  takeDownPost: { words: "Take down", icon: "ban" },
   feedback: { words: "Send feedback", icon: "megaphone" },
   inviteToGame: { words: "Invite to a game", icon: "send" },
   addFriend: { words: "Add friend", icon: "person-plus" },
@@ -51983,6 +51991,13 @@ var AFTER_QUIET = `function isAfterQuiet(key) {
   }`;
 
 // apps/site/src/components/guide-party.ts
+function partyPostWords(post) {
+  return [
+    ...post.friendNames.length ? [`With ${post.friendNames.slice(0, 2).join(" and ")}${post.friendNames.length > 2 ? ` and ${post.friendNames.length - 2} more` : ""}`] : [],
+    `${post.openSpotCount} ${post.openSpotCount === 1 ? "spot" : "spots"}`,
+    ...post.isMicNeeded ? ["Mic needed"] : []
+  ].join(" \xB7 ");
+}
 var PRIVACY_CHOICES = [
   { choiceValue: "open", label: "Open", line: "Friends of anyone here can join" },
   { choiceValue: "invite_only", label: "Invite only", line: "Someone here invites you" },
@@ -51994,8 +52009,12 @@ var REPORT_CHOICES = [
   { reason: "asked_for_pictures", words: "Asked for pictures" }
 ];
 function guideParty(options) {
-  if (options.isGuest) return stack({ items: [{ kind: "words", markup: html`<p>${textLink("Sign in", "/signin")} to start a party with friends.</p>` }] });
-  if (!options.party) return notInParty(options.friendsParties, options.invites);
+  const game = options.game ?? null;
+  if (options.isGuest) return stack({ items: [
+    { kind: "words", markup: html`<p>${textLink("Sign in", "/signin")} to start a party with friends.</p>` },
+    ...game && options.gamePosts?.length ? [postsBlock(game, options.gamePosts, true)] : []
+  ] });
+  if (!options.party) return notInParty(options.friendsParties, options.invites, game, options.gamePosts ?? []);
   const party = options.party;
   const privacy = PRIVACY_CHOICES.find((choice2) => choice2.choiceValue === party.privacyMode);
   const memberRow = (member) => ({
@@ -52029,8 +52048,13 @@ function guideParty(options) {
     })
   }));
   const canInvite = party.privacyMode !== "closed" && party.members.length < party.maximumMemberCount;
+  const ownPost = options.ownPost ?? null;
+  const canList = party.isYouLeader && canInvite && game !== null;
+  const postItems = ownPost ? [{ kind: "words", markup: html`<p class="guide-chat-quiet">Looking for players in ${ownPost.gameTitle} · ${ownPost.openSpotCount} ${ownPost.openSpotCount === 1 ? "spot" : "spots"} left</p>` }] : [];
   const controls = row({ widths: "fit", label: "Your party", items: [
     ...canInvite ? [{ kind: "control", markup: secondaryButton(action("inviteToParty"), { type: "button", isSmall: true, dataAttributes: { "guide-party-invite-open": "" } }) }] : [],
+    ...canList && !ownPost ? [{ kind: "control", markup: secondaryButton(action("lookForPlayers"), { type: "button", isSmall: true, dataAttributes: { "guide-party-post-open": "" } }) }] : [],
+    ...party.isYouLeader && ownPost ? [{ kind: "control", markup: secondaryButton(action("takeDownPost"), { type: "button", isSmall: true, dataAttributes: { "guide-party-unpost": "" } }) }] : [],
     { kind: "control", markup: secondaryButton(action("leaveParty"), { type: "button", isSmall: true, dataAttributes: { "guide-party-leave": "" } }) }
   ] });
   const privacyLine = { kind: "words", markup: html`<p class="guide-chat-quiet">${privacy.line}</p>` };
@@ -52041,10 +52065,23 @@ function guideParty(options) {
     privacyItem,
     ...party.isYouLeader ? [privacyLine] : [],
     { kind: "block", markup: controls },
+    ...postItems,
     { kind: "block", markup: html`<div class="guide-party-lines" data-guide-party-lines data-party-id="${party.partyId}">${chat({ label: "Your party's text", name: "Your party", isBare: true, messages: [] })}${stateNote({ stateKind: "empty", text: "Say hi. Party text isn't kept: it shows while you're here." })}<template data-guide-party-line="theirs">${chat({ label: "", name: "", isBare: true, messages: [{ side: "theirs", text: "", note: "?" }] })}</template><template data-guide-party-line="yours">${chat({ label: "", name: "", isBare: true, messages: [{ side: "yours", text: "" }] })}</template></div>` }
   ] })}<div class="guide-chat-foot" data-guide-party-foot>${chatBox({ id: "guide-party-text", label: "Message the party", placeholder: "Message the party", maximumCharacterCount: 500, dataAttributes: { "guide-party-form": "" } })}<p class="field-error" data-guide-party-error hidden></p></div>`;
 }
-function notInParty(friendsParties, invites) {
+function postsBlock(game, posts, isGuest) {
+  const rows = posts.map((post) => ({
+    name: `${post.leaderName}'s party`,
+    whenWords: "",
+    line: `${post.line} \xB7 ${partyPostWords(post)}`,
+    isUnread: false,
+    isLineWhole: true,
+    dataAttributes: { "guide-player": post.leaderName },
+    answers: [isGuest ? secondaryButton(action("joinParty"), { href: `/signin?next=${encodeURIComponent(`/g/${game.slug}`)}`, isSmall: true }) : secondaryButton(action("joinParty"), { type: "button", isSmall: true, dataAttributes: { "guide-party-join": post.partyId } })]
+  }));
+  return { kind: "block", markup: html`<h3 class="guide-chat-heading">Looking for group in ${game.title}</h3>${chatList({ label: `Groups looking for players in ${game.title}`, rows })}` };
+}
+function notInParty(friendsParties, invites, game, gamePosts) {
   const inviteRows = invites.map((invite) => ({
     name: `${invite.senderName}'s party`,
     whenWords: "",
@@ -52065,7 +52102,8 @@ function notInParty(friendsParties, invites) {
   return stack({ items: [
     ...inviteRows.length ? [{ kind: "block", markup: html`<h3 class="guide-chat-heading">Invites</h3>${chatList({ label: "Party invites", rows: inviteRows })}` }] : [],
     { kind: "control", markup: primaryButton(action("startParty"), { type: "button", isFullWidth: true, dataAttributes: { "guide-party-start": "" } }) },
-    { kind: "block", markup: partyRows.length ? html`<h3 class="guide-chat-heading">Friends' parties</h3>${chatList({ label: "Friends' parties", rows: partyRows })}` : stateNote({ stateKind: "empty", text: "Friends' open parties show here." }) }
+    { kind: "block", markup: partyRows.length ? html`<h3 class="guide-chat-heading">Friends' parties</h3>${chatList({ label: "Friends' parties", rows: partyRows })}` : stateNote({ stateKind: "empty", text: "Friends' open parties show here." }) },
+    ...game && gamePosts.length ? [postsBlock(game, gamePosts, false)] : []
   ] });
 }
 var GUIDE_PARTY_STAND_IN = {
@@ -52244,6 +52282,9 @@ var GUIDE_PARTY_SCRIPT = `/* guide party */(function () {
     }
     if ((button = target.closest("[data-guide-party-leave]"))) { post(button, "party-leave").then(function () { setParty(null); refresh(); }); return; }
     if ((button = target.closest("[data-guide-party-invite-open]"))) { if (window.zaismaGuide) window.zaismaGuide.openPage("party-invite"); return; }
+    if ((button = target.closest("[data-guide-party-post-open]"))) { if (window.zaismaGuide) window.zaismaGuide.openPage("party-post", "party"); return; }
+    if ((button = target.closest("[data-guide-party-post-send]"))) { sendPost(button.closest("[data-guide-party-post-form]")); return; }
+    if ((button = target.closest("[data-guide-party-unpost]"))) { post(button, "party-unpost").then(function () { refresh(); dispatchEvent(new CustomEvent("zaisma:party-posts-changed")); }); return; }
     if ((button = target.closest("[data-guide-party-send-invite]"))) {
       post(button, "party-invite", { player_id: button.getAttribute("data-guide-party-send-invite") }).then(function (result) {
         label(button, result.isOk ? "Invited" : result.answer && result.answer.error ? String(result.answer.error.message) : "Didn't work");
@@ -52286,6 +52327,18 @@ var GUIDE_PARTY_SCRIPT = `/* guide party */(function () {
       area.value = "";
       area.dispatchEvent(new Event("input", { bubbles: true }));
     }
+  });
+  // Look for players: List your party (or Enter in its line) lists the party, then Party shows where it's listed.
+  function sendPost(form) {
+    var error = form.querySelector("[data-guide-party-post-error]"), line = form.querySelector('[name="line"]'), spots = form.querySelector('[name="open_spot_count"]'), mic = form.querySelector('[name="is_mic_needed"]');
+    post(form.querySelector("[data-guide-party-post-send]"), "party-post", { game_slug: form.getAttribute("data-game-slug"), line: line ? line.value : "", open_spot_count: Number(spots ? spots.value : 1), is_mic_needed: Boolean(mic && mic.checked) }).then(function (result) {
+      if (result.isOk) { if (window.zaismaGuide) window.zaismaGuide.open("party"); dispatchEvent(new CustomEvent("zaisma:party-posts-changed")); return; }
+      if (error) { error.textContent = result.answer && result.answer.error ? String(result.answer.error.message) : "That didn't go. Try again."; error.hidden = false; }
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    var form = event.key === "Enter" && event.target && event.target.closest && event.target.closest("[data-guide-party-post-form]");
+    if (form) { event.preventDefault(); sendPost(form); }
   });
   document.addEventListener("change", function (event) {
     var field = event.target && event.target.closest && event.target.closest("[data-guide-party-privacy] select, select[data-guide-party-privacy], #guide-party-privacy");
@@ -52444,8 +52497,8 @@ component({
 
 // apps/site/src/components/guide.ts
 var GUIDE_PLACES = ["home", "people", "party", "chats", "you", "settings"];
-var GUIDE_PAGES = ["inbox", "requests", "chat-requests", "player", "block", "chat", "new-chat", "party-invite"];
-var PLACE_TITLES = { home: "Home", people: "Friends", party: "Party", "party-invite": "Invite friends", chats: "Chats", you: "You", settings: "Settings", inbox: "Inbox", requests: "Friend requests", "chat-requests": "Chat requests", player: "Player", block: "Block this player?", chat: "Chat", "new-chat": "New chat" };
+var GUIDE_PAGES = ["inbox", "requests", "chat-requests", "player", "block", "chat", "new-chat", "party-invite", "party-post"];
+var PLACE_TITLES = { home: "Home", people: "Friends", party: "Party", "party-invite": "Invite friends", "party-post": "Look for players", chats: "Chats", you: "You", settings: "Settings", inbox: "Inbox", requests: "Friend requests", "chat-requests": "Chat requests", player: "Player", block: "Block this player?", chat: "Chat", "new-chat": "New chat" };
 function guideRail(you, current2) {
   const mark = (place) => place === "home" ? html`<span class="logo mark">${MARK}</span>` : place === "you" ? you ? pictureFrame(you.username, "xs") : icon("person") : place === "chats" ? html`${icon("chat")}<span class="guide-place-light list-row-light" data-chat-count="0" hidden></span>` : place === "people" ? html`${icon("people")}<span class="guide-place-light list-row-light" data-friend-request-count="0" hidden></span>` : place === "party" ? partyMark() : icon("gear");
   const label = (place) => place === "you" && you ? `You, ${you.username}` : PLACE_TITLES[place];
@@ -53021,7 +53074,8 @@ var GUIDE_SCRIPT = `/* guide */(function () {
     // Asks a place again where it shows now, quietly (the party: someone joined, left or is here): nothing while it isn't on screen.
     refresh: function (name) { if (guide.open && place === name) ask(name, "", true); },
     // Opens a page over the place you're on (Invite friends, over Party).
-    openPage: function (name) { if (!guide.open) { guide.setAttribute("data-guide-opening", place); guide.showModal(); } openPage(name); },
+    // A page opened while the guide is shut (Look for players on a game's page): the place under it first, then the page over it, so Back goes there.
+    openPage: function (name, under) { if (!guide.open) { isOpenedOnCard = true; guide.showModal(); goTo(under || place); } openPage(name); },
     isOpenOn: function (name) { return guide.open && place === name; },
     element: guide,
   };
@@ -63019,6 +63073,7 @@ var CHECKED_PAGE_LIST = [
   { name: "Game page, long names", area: "Playing", path: "/g/wandering-lighthouse-keeper", account: "Longest_Names_Here", shownStateName: "Game page, no rooms", mainActionShows: "everywhere" },
   // A game with no pictures: its name and Play in a pane that fits them, not the page's width.
   { name: "Game page, no art", area: "Playing", path: "/g/chat-test", shownStateName: "Game page", mainActionShows: "everywhere" },
+  { name: "Game page, looking for group", area: "Playing", path: "/g/arena#rooms", shownStateName: "Game page", mainActionShows: "nowhere" },
   { name: "Tester link", area: "Playing", path: "/t/7e57ed00dcafe0a1b2c3", mainActionShows: "everywhere" },
   // The developer's own preview of a game page, drawn as a preview link opens it: the same page, by the same code.
   { name: "Preview link", area: "Developers", path: "/dashboard/tiny-farm/preview?place=game_page&screen=wide", account: "Preview_Studio", isFramedBySelf: true, mainActionShows: "everywhere" },
@@ -101117,14 +101172,17 @@ function gamePageResponse(env2, view, partsAsked = "inline") {
     ...addOnRows.length ? [{ kind: "block", id: "add-ons", markup: pane2("Add-ons", [{ kind: "block", markup: listRows({ label: "Add-ons", whenEmpty: NO_EMPTY_NOTE, rows: addOnRows }) }]) }] : []
   ];
   const rowGameCount = view.deviceKind === "phone" ? PHONE_ROW_GAME_COUNT : GAME_PAGE_ROW_GAME_COUNT;
+  const partyPostsItems = multiplayer && !isLinked && !isClosed && !preview && !tester ? [{ kind: "block", id: "party-posts", isHidden: true, markup: html`` }] : [];
   const overviewItems = [
     ...learnItems,
+    // Looking for group, where a game has no Rooms tab: after what the game is.
+    ...!rooms ? partyPostsItems : [],
     ...view.developerGames.length && developer ? [{ kind: "block", markup: gameRow({ id: "more", trackId: "more-track", title: `More from ${developer.name}`, items: view.developerGames.slice(0, rowGameCount).map(coverCard) }) }] : [],
     ...view.likeGames.length ? [{ kind: "block", markup: gameRow({ id: "like-this", trackId: "like-this-track", title: "More like this", items: view.likeGames.slice(0, rowGameCount).map(coverCard) }) }] : []
   ];
   const parts2 = [
     { id: "overview", label: "Overview", items: overviewItems },
-    ...rooms ? [{ id: "rooms", label: "Rooms", items: [{ kind: "block", markup: pane2("Rooms", roomsTabItems(game.slug, rooms), false) }] }] : [],
+    ...rooms ? [{ id: "rooms", label: "Rooms", items: [{ kind: "block", markup: pane2("Rooms", roomsTabItems(game.slug, rooms), false) }, ...partyPostsItems] }] : [],
     ...view.updates.length ? [{ id: "updates", label: "Updates", items: [{ kind: "block", markup: pane2("Updates", [{ kind: "block", markup: readingText({ markup: html`${view.updates.map((update) => html`<h3>${day(update.first_published_at_ms)}</h3>${paragraphs(update.patch_notes)}`)}` }) }], false) }] }] : []
   ];
   const sections = [
@@ -101583,6 +101641,19 @@ if (friendsHere && /(^|; )(__Host-)?zaisma_in=1/.test(document.cookie)) {
   askFriendsHere();
   // A friend started or stopped playing, or changed rooms (the bell says so within seconds): asked again.
   addEventListener("zaisma:friend-status", askFriendsHere);
+}
+// Looking for group (party-posts-page.ts): the game's groups, asked for once the page loads and again when parties change or the page comes back.
+const partyPosts = document.getElementById("party-posts");
+if (partyPosts) {
+  const askPartyPosts = () => fetch("/g/" + gamePage.slug + "/groups").then((r) => (r.ok ? r.text() : null)).then((fragment) => {
+    if (fragment === null) return;
+    partyPosts.innerHTML = fragment;
+    partyPosts.hidden = fragment.trim() === "";
+  }).catch(() => {});
+  askPartyPosts();
+  for (const name of ["zaisma:party", "zaisma:party-posts-changed", "zaisma:friend-status"]) addEventListener(name, askPartyPosts);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") askPartyPosts(); });
+  setInterval(() => { if (document.visibilityState === "visible") askPartyPosts(); }, 60000);
 }
 // Rooms come and go: while the list is on screen, it's brought up to date every 20 seconds. The
 // rooms already loaded stay open across updates.

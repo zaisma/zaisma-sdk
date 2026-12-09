@@ -276,6 +276,34 @@ export function makeStandard(standardData, bones) {
     });
   }
 
+  // The spine's chain, hips to head: each bone holds most at its own middle, so a point between two middles is shared by
+  // those two bones by how near it is to each. Carried things (a backpack, a hood, a cape's top) bend down the back as the
+  // spine bends, and twist as it twists, never as one lump on one bone.
+  const SPINE_CHAIN = ["hips", "spine", "chest", "neck", "head"];
+  const spineMiddlesY = SPINE_CHAIN.map((boneName, chainIndex) => {
+    const jointY = standardData.bind_pose.joints_m[boneName][1];
+    const nextY = chainIndex + 1 < SPINE_CHAIN.length ? standardData.bind_pose.joints_m[SPINE_CHAIN[chainIndex + 1]][1] : standardData.body_height_m;
+    return (jointY + nextY) / 2;
+  });
+
+  /**
+   * The bones that move each point of a part carried on the back or round the neck or waist (attach_kind "spine"): the
+   * spine's chain, hips to head, by the point's height, two bones at most, summing to 1.
+   */
+  function spineWeightsFor(pointsM) {
+    return pointsM.map((pointM) => {
+      const heightM = pointM[1];
+      if (heightM <= spineMiddlesY[0]) return { boneNames: [SPINE_CHAIN[0]], weights: [1] };
+      const lastIndex = SPINE_CHAIN.length - 1;
+      if (heightM >= spineMiddlesY[lastIndex]) return { boneNames: [SPINE_CHAIN[lastIndex]], weights: [1] };
+      const upperIndex = spineMiddlesY.findIndex((middleY) => middleY > heightM);
+      const upperShareNumber = (heightM - spineMiddlesY[upperIndex - 1]) / (spineMiddlesY[upperIndex] - spineMiddlesY[upperIndex - 1]);
+      const shared = [{ boneName: SPINE_CHAIN[upperIndex - 1], weight: 1 - upperShareNumber }, { boneName: SPINE_CHAIN[upperIndex], weight: upperShareNumber }].filter((entry) => entry.weight > 0.0005).sort((first, second) => second.weight - first.weight);
+      const total = totalOf(shared.map((entry) => entry.weight));
+      return { boneNames: shared.map((entry) => entry.boneName), weights: shared.map((entry) => entry.weight / total) };
+    });
+  }
+
   const shellNamed = (shellName) => shellByName[shellName] ?? refuse("unknown_shell", `There's no shell "${shellName}".`, "shellName", `Use: ${standardData.shells.map((shell) => shell.name).join(", ")}.`);
 
   /** A shell's points, one for each of the body's, under a mix of shapes: the skin pushed out until it lies the shell's distance from the body. */
@@ -317,5 +345,5 @@ export function makeStandard(standardData, bones) {
     return { name: found.name, kind: found.kind, boneName: found.bone_name, pointsM: pointsOnShape(found.points_m, weights, shapeShares), summary: found.summary };
   }
 
-  return { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
+  return { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, spineWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
 }

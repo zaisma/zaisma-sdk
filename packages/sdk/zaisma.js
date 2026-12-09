@@ -474,7 +474,75 @@
         publishedGames: profile.published_games.map(game),
         playedGames: profile.played_games.map(game),
         playingNow: profile.playing_now ? game(profile.playing_now) : null,
+        avatar: profile.avatar ? avatarOfData(profile.avatar) : guestAvatar(profile.id),
+        headshotUrl: profile.headshot_url || null,
       };
+    });
+  }
+
+  /*
+   * Avatars: the look a player keeps across Zaisma on the shared body, for a game that chooses to dress them in it
+   * (@zaisma/character's dressAvatar). A guest wears one of Zaisma's default looks, picked by their guest ID, so every
+   * tab in the room draws them the same and nothing about them is kept or sent. The default looks and the pick are the
+   * character piece's (pieces/character/avatar.js); test/node/avatar-sdk.test.ts keeps them the same.
+   */
+  var DEFAULT_AVATARS = [
+    ["boy", "#e7aa79", "#231c1a", "#2f86d6", "boy_confident", "side_grin"],
+    ["girl", "#efc3a4", "#7a3b23", "#3a963e", "girl_smiling", "open_smile"],
+    ["boy", "#8d5524", "#231c1a", "#7a4a26", "boy_smiling", "open_smile"],
+    ["girl", "#c68642", "#4a2f1f", "#c28a2e", "girl_confident", "smirk"],
+    ["boy", "#f6d7c3", "#d9a441", "#3a963e", "boy_kind", "smirk"],
+    ["girl", "#6e3f1f", "#231c1a", "#7a4a26", "girl_calm", "side_grin"],
+    ["boy", "#c68642", "#7a3b23", "#2f86d6", "boy_excited", "open_smile"],
+    ["girl", "#e7aa79", "#e8d3a0", "#2f86d6", "girl_kind", "parted"],
+  ];
+  function defaultAvatar(randomNumber) {
+    var look = DEFAULT_AVATARS[Math.min(DEFAULT_AVATARS.length - 1, Math.floor(randomNumber * DEFAULT_AVATARS.length))];
+    return { bodyBaseName: look[0], skinColor: look[1], hairName: "fighter_hair", hairColor: look[2], eyeColor: look[3], eyesName: look[4], mouthName: look[5], wornItemNames: ["fighter_vest", "fighter_trousers", "fighter_shoes"] };
+  }
+  function seededRandom(seedText) {
+    var seedNumber = 2166136261;
+    var text = String(seedText);
+    for (var index = 0; index < text.length; index++) {
+      var code = text.codePointAt(index);
+      if (code > 0xffff) index++;
+      seedNumber = Math.imul(seedNumber ^ code, 16777619) >>> 0;
+    }
+    return function () {
+      seedNumber = (seedNumber + 0x6d2b79f5) >>> 0;
+      var mixedNumber = Math.imul(seedNumber ^ (seedNumber >>> 15), 1 | seedNumber);
+      mixedNumber = (mixedNumber + Math.imul(mixedNumber ^ (mixedNumber >>> 7), 61 | mixedNumber)) ^ mixedNumber;
+      return ((mixedNumber ^ (mixedNumber >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function avatarOfData(avatarData) {
+    return { bodyBaseName: avatarData.body_base_name, skinColor: avatarData.skin_color, hairName: avatarData.hair_name, hairColor: avatarData.hair_color, eyeColor: avatarData.eye_color, eyesName: avatarData.eyes_name, mouthName: avatarData.mouth_name, wornItemNames: avatarData.worn_item_names.slice() };
+  }
+  /** A guest's look: a default one, from their guest ID, the same in every tab and kept nowhere. Outside Zaisma, one picked for the page. */
+  var pageGuestAvatar = null;
+  function guestAvatar(guestId) {
+    if (guestId) return defaultAvatar(seededRandom(guestId)());
+    if (!pageGuestAvatar) pageGuestAvatar = defaultAvatar(crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296);
+    return pageGuestAvatar;
+  }
+
+  /**
+   * A player's avatar look, in the SDK's camelCase: this tab's player with no ID, or anyone's by player ID. An
+   * account's is the look they keep (a random one until they choose); a guest's is random for the time they play.
+   */
+  function getAvatar(playerId) {
+    if (playerId !== undefined && (typeof playerId !== "string" || !/^player_[a-z0-9]+$/.test(playerId))) return Promise.reject(codedError("bad_player_id", "playerId isn't a player ID like \"player_8f3k2m\": take it from room.players or Zaisma.player.getPass(), or leave it out for this tab's player."));
+    var whose = playerId === undefined
+      ? (config.rooms ? getPass().then(function (mine) { return mine; }, function () { return null; }) : Promise.resolve(null))
+      : Promise.resolve({ id: playerId, kind: null });
+    return whose.then(function (mine) {
+      if (!mine) return guestAvatar(null);
+      if (mine.kind === "guest" || !config.rooms) return guestAvatar(mine.id);
+      return getProfile(mine.id).then(function (profile) { return profile.avatar; }, function (error) {
+        // A guest's ID, from a room's players: their look is made from it, as their own tab makes it.
+        if (error && error.code === "no_player") return guestAvatar(mine.id);
+        throw error;
+      });
     });
   }
 
@@ -564,7 +632,7 @@
   }
 
   /** Zaisma.player: this tab's player and their account (zaisma.d.ts: Zaisma.player). */
-  var player = { getPass: getPass, getProfile: getProfile, signIn: signIn, offerAccount: offerAccount };
+  var player = { getPass: getPass, getProfile: getProfile, getAvatar: getAvatar, signIn: signIn, offerAccount: offerAccount };
 
   function roomCodeFromPage() {
     try {

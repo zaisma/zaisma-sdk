@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.41.0
+
+- Brings the SDK's `Zaisma.player.getAvatar`. On the local bench, every player has a random look made from their
+  player ID, as a guest has on Zaisma.
+
 ## 2.39.0
 
 The local bench (`play-locally`):

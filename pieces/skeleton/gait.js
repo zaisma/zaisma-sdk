@@ -263,8 +263,11 @@ const SIDES = [
  * (degrees the arm is turned about its own length, so a bent forearm points across the body instead of out to the side).
  * feet: positionM of the foot's joint, pitchDeg (toes down is positive), outDeg (toes turned out); or, for a body
  * that isn't upright, rotation (how the foot is turned in the world) and kneeForward (the way its knee points).
+ *
+ * Every pose of the gait is made with it, and so is a game's own: a crouch, a roll, a wave. measures are the rig's
+ * (gaitMeasures), the standard skeleton's when left out.
  */
-function solvePose({ hipsPositionM, hipsRotation = NO_ROTATION, spineRotation = NO_ROTATION, chestRotation = NO_ROTATION, neckRotation = NO_ROTATION, headRotation = NO_ROTATION, arms, feet }, measures) {
+export function solvePose({ hipsPositionM, hipsRotation = NO_ROTATION, spineRotation = NO_ROTATION, chestRotation = NO_ROTATION, neckRotation = NO_ROTATION, headRotation = NO_ROTATION, arms, feet }, measures = STANDARD_MEASURES) {
   const rotations = Object.fromEntries(BONE_NAMES.map((name) => [name, NO_ROTATION]));
   Object.assign(rotations, { hips: hipsRotation, spine: spineRotation, chest: chestRotation, neck: neckRotation, head: headRotation });
   for (const { side, sideX } of SIDES) {

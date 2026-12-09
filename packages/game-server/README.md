@@ -31,6 +31,8 @@ const running = startServer({ gameServer, gameSlug: "your-game-slug", port: 8080
 // Later: await running.close(); every room saves first.
 ```
 
+A game server that imports a `.wasm` file (a physics engine, rules compiled from Rust) gets a `WebAssembly.Module` from it in Zaisma's rooms and from the command above. Imported from your own code, Node gives it something else: call `loadWasmModules("zaisma-server")` from `@zaisma/game-server/node` once first, then import the game server with `await import(...)`. A bundler that bundles the game server leaves `.wasm` imports out of the bundle (esbuild: `--external:*.wasm`) and ships each file at the same path beside it.
+
 For the fast lane (WebTransport, where `latest_only` sends go as datagrams), install its two optional packages beside the runner and give it all three of `--webtransport-port`, `--certificate-path` and `--certificate-key-path` (`startServer({ webtransportPort, certificatePath, certificateKeyPath })`):
 
 ```

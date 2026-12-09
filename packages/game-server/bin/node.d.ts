@@ -68,3 +68,16 @@ export interface RunningServer {
  * anything listens: needs_newer_node on an older Node, unknown_option or bad_option for options it doesn't take.
  */
 export function startServer(options: StartServerOptions): RunningServer;
+
+/**
+ * Makes `import engine from "./x.wasm"` in a game server's folder (and the folders inside it) give a
+ * WebAssembly.Module, as Zaisma's rooms do, for code that imports the game server itself: a game's tests, its own
+ * runner, a bundler's dev server. The game server runner calls it already. Call it once, before the game server is
+ * imported.
+ *
+ * @example
+ * import { loadWasmModules } from "@zaisma/game-server/node";
+ * loadWasmModules("zaisma-server");
+ * const { default: gameServer } = await import("./zaisma-server/index.js");
+ */
+export function loadWasmModules(gameServerFolder: string): void;

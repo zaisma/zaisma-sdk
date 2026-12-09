@@ -13,7 +13,7 @@ import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, checkPiece, connectPiece, listPieces, readPiece, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, updatePiece, diffPiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, checkPiece, connectPiece, differingSidesOf, listPieces, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
@@ -189,6 +189,7 @@ const COMMAND_ERROR_CODES = {
   piece_files_differ: "pieces update --from, pieces diff --from: the same version from that source isn't the same files as the game added; for update, --discard-edits takes that source's files.",
   piece_not_updatable: "pieces update, pieces diff: a template is copied once and is the game's own.",
   piece_not_removable: "pieces remove: a template's files are the game's own.",
+  piece_server_copy_edited: "pieces sync: a file a piece's game and game server share was changed in the game server's copy on its own, so nothing was changed; --from-game lays the game's copy over it.",
   piece_still_needed: "pieces remove: another of the game's pieces needs this one, so nothing was changed.",
   template_file_exists: "pieces add: a template would write over a file the game already has, so nothing was changed.",
   bad_pieces_record: "pieces: the game's pieces/pieces.json can't be read.",
@@ -483,6 +484,11 @@ const COMMANDS = {
     about: "What a game changed in one of its pieces, file by file and line by line, against the files that were added: what pieces update --discard-edits would lose. It changes nothing",
     arguments: [{ name: "name" }],
     flags: { folder: GAME_FOLDER, from: { hasValue: true, placeholder: "<source>", about: "Where the version the game has can be read again: a folder or a .tgz. Needed for a piece that came from one" } },
+  },
+  "pieces sync": {
+    about: "Lay the game server's copy of each file a piece's game and game server share (zaisma-server/pieces/<name>/) from the game's (pieces/<name>/), the one copy both sides build from: a game's own change to a piece goes in the game's copy. A file changed in the game server's copy on its own is refused, so nothing is lost. Every upload sends the game server's copy laid this way by itself",
+    arguments: [{ name: "name", isOptional: true }],
+    flags: { folder: GAME_FOLDER, "from-game": { hasValue: false, about: "Lay the game's copy over a game server's copy that was changed on its own, losing that change (pieces diff shows it first)" }, "dry-run": DRY_RUN },
   },
   "pieces check": {
     about: "Check a piece you're making before you publish it: its piece.json, the files it lists, that every import is a listed file or a stated need, its package.json beside it, and for a pack or preset what opening every file finds (No code, or Contains code)",
@@ -1477,6 +1483,7 @@ async function upload({ folder }, flags) {
   printProblems(problems, PROBLEM_GROUPS.slice(1, 2));
   printEngineExport(engineExport);
   if (gameFolder.hiddenPaths.length) say(`Leaving out hidden files: ${gameFolder.hiddenPaths.slice(0, 5).join(", ")}${gameFolder.hiddenPaths.length > 5 ? "…" : ""}`);
+  await layServerCopies(folder, gameFolder.files);
   const pieceRecord = await builtGamePieceRecord(folder, gameFolder.files);
   if (pieceRecord) {
     gameFolder.files.push(pieceRecord);
@@ -1493,6 +1500,35 @@ async function upload({ folder }, flags) {
   } finally {
     await rm(fixed.temporaryFolder, { recursive: true, force: true });
   }
+}
+
+/**
+ * The game server's copy of each file a piece's two sides share, sent as the game's copy (docs/PIECES.md: one copy, the
+ * game's, both build from), in this upload only. A game server's copy changed on its own is sent as it is, and said.
+ */
+async function layServerCopies(folder, files) {
+  let differing;
+  try {
+    differing = await differingSidesOf(resolve(folder), await readRecord(resolve(folder)));
+  } catch (error) {
+    if (error instanceof PiecesError) return;
+    throw error;
+  }
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const laid = [];
+  for (const file of differing) {
+    const gameFile = byPath.get(file.gamePath);
+    if (!gameFile) continue;
+    if (file.changedSide !== "game") {
+      say(`${file.serverPath} was changed on its own, so it's sent as it is and the game server runs other code than the game: move the change into ${file.gamePath}, the one copy both build from (zaisma pieces sync says how).`);
+      continue;
+    }
+    const laidFile = { ...gameFile, path: file.serverPath };
+    if (byPath.has(file.serverPath)) files[files.indexOf(byPath.get(file.serverPath))] = laidFile;
+    else files.push(laidFile);
+    laid.push(file);
+  }
+  if (laid.length) say(`The game server's copy laid from the game's in this upload only (your folder stays as it is; zaisma pieces sync lays it there too): ${laid.map((file) => file.serverPath).join(", ")}`);
 }
 
 /**
@@ -2962,6 +2998,7 @@ async function pieces(command, values, flags) {
     else if (command === "pieces connect") answer = await connectPiece(folder, values.name, values.other_name, { isDryRun });
     else if (command === "pieces newer") answer = await newerPieces(folder, { marketplace });
     else if (command === "pieces diff") answer = await diffPiece(folder, values.name, { source: flags.from ?? null, marketplace });
+    else if (command === "pieces sync") answer = await syncPieceSides(folder, { name: values.name ?? null, isTakingGameCopy: Boolean(flags["from-game"]), isDryRun });
     else answer = await checkPiece(folder, { isFixing: Boolean(flags.fix) });
   } catch (error) {
     if (error instanceof PiecesError) throw new CommandError(error.error, EXIT_CODES.failed.exitCode);
@@ -3093,6 +3130,9 @@ async function pieces(command, values, flags) {
       const names = uncheckedNames("not_found", sourceKind);
       if (names.length) console.log(`Not found on ${placeName(sourceKind)}, where ${names.length === 1 ? "it" : "they"} came from: ${names.join(", ")}.`);
     }
+  } else if (command === "pieces sync") {
+    if (!answer.laid_files.length) console.log("Every piece's game server copy is already the game's: nothing to lay.");
+    for (const file of answer.laid_files) console.log(`${isDryRun ? "would lay" : "laid"} ${file.file_path} from ${file.from_file_path}`);
   } else if (command === "pieces diff") {
     if (!answer.is_edited) console.log(`${answer.name} ${answer.piece_version ?? answer.library_version}'s files in the game are the ones that were added: nothing was changed.`);
     for (const file of answer.changed_files) {

@@ -1,6 +1,6 @@
 {
   "standard": "@zaisma/skeleton",
-  "piece_version": "1.7.0",
+  "piece_version": "1.8.0",
   "about": "At rest the body stands on the ground in a T-pose facing +Z, +Y up, its left arm along +X, its legs straight down and its feet pointing forward, and every bone's own axes line up with the world's. Positions are each joint's place in metres on the default body, about 1.5 m tall with its hair. stance says how the standard animations stand when a body stands still: its hips that high, each foot's joint that far out from the middle and that far forward, its toes turned that far out.",
   "stance": {
     "hips_height_m": 0.5,

@@ -100,6 +100,57 @@ export interface GaitPose {
   rotations: Record<BoneName, Rotation>;
 }
 
+/** An arm, as solvePose takes it: every angle in degrees. */
+export interface PoseArm {
+  /** How far below straight out to the side it hangs: 90 hangs straight down, below zero is raised. */
+  down: number;
+  /** How far it's swung forward: 90 reaches straight ahead, below zero is behind. */
+  forward: number;
+  /** How far the elbow is bent. */
+  bend: number;
+  /** How far the arm is turned about its own length, so a bent forearm points across the body. Default 0. */
+  inward?: number;
+  /** How far the shoulder is raised, carrying the arm up with it. Default 0. */
+  liftDeg?: number;
+}
+
+/** A foot, as solvePose takes it: the leg's rotations are solved from where it is. */
+export interface PoseFoot {
+  /** Where the foot's joint (the ankle) is, in metres from the body's own place on the ground: +y up, +z its front, +x its left. */
+  positionM: Point;
+  /** Upright: how far the toes point down, degrees (below zero, up). */
+  pitchDeg?: number;
+  /** Upright: how far the toes turn out, degrees. Default 0. */
+  outDeg?: number;
+  /** For a body that isn't upright (swimming, lying, rolling): how the foot is turned in the body's space, in place of pitchDeg and outDeg. */
+  rotation?: Rotation;
+  /** For a body that isn't upright: the way the knee points, in the body's space. Default the way the foot does, a touch outward. */
+  kneeForward?: Point;
+}
+
+/** One frame, described the way an animator would: what solvePose takes. */
+export interface PoseDescription {
+  /** Where the hips' joint is, in metres from the body's own place on the ground. */
+  hipsPositionM: Point;
+  /** How the hips, and the bones up the back, are turned: each its own rotation, none when left out. */
+  hipsRotation?: Rotation;
+  spineRotation?: Rotation;
+  chestRotation?: Rotation;
+  neckRotation?: Rotation;
+  headRotation?: Rotation;
+  arms: { left: PoseArm; right: PoseArm };
+  feet: { left: PoseFoot; right: PoseFoot };
+}
+
+/**
+ * A pose from a description of one frame: where the hips are and how they and the spine turn, each arm's angles,
+ * and where each foot is; the legs' rotations are solved from the feet, so a foot is exactly where it's put on legs
+ * of any length. Every pose of the gait is made with it, and so is a game's own (a crouch, a roll, a wave): blend
+ * into it with blendPoses, and lay it on a body with the body piece's writePose. measures are the rig's
+ * (gaitMeasures, or a body's gaitMeasures), the standard skeleton's when left out.
+ */
+export declare function solvePose(description: PoseDescription, measures?: GaitMeasures): GaitPose;
+
 /** Where every bone's joint is in a pose, and how each bone is turned in the world. measures are the rig's, the standard skeleton's when left out. */
 export declare function poseJoints(pose: GaitPose, measures?: GaitMeasures): Record<BoneName, { positionM: Point; rotation: Rotation }>;
 /** A pose part of the way from one to another: blendPct 0 is from, 100 is to. */

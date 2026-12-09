@@ -60,6 +60,10 @@ jobs:
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "is_new=false" >> "$GITHUB_OUTPUT"
             echo "$NAME $VERSION is already on npm: nothing to publish."
+          elif npm view "$NAME" name 2>&1 | grep -q E404; then
+            # npm has never had it, so it has no trusted publisher yet: its first version goes out by hand, once.
+            echo "is_new=false" >> "$GITHUB_OUTPUT"
+            echo "$NAME $VERSION is waiting for its first publish (first-publish-piece.mjs): nothing to publish here."
           else
             echo "is_new=true" >> "$GITHUB_OUTPUT"
             echo "$NAME $VERSION is new: publishing."

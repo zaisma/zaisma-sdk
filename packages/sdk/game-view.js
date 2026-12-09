@@ -413,6 +413,73 @@
     window.parent.postMessage({ type: "zaisma:camera-close" }, site);
   }
 
+  // Motion (motion/blend): the phones held as remotes and the camera, as one reading of each player. Zaisma's page works it out beside
+  // the game from what the game may already have (the camera's fitted bodies after the player's yes, the remotes' readings) and sends the
+  // players; this carries each hand on over the last few milliseconds, so a game draws where the hand is now.
+  //   window.zaismaMotion.open({ maximum_person_count: 2, camera_enabled: true });   camera_enabled false: phones only, the player is never asked
+  //   var players = window.zaismaMotion.players({ lead_ms: 16 });                    each frame; lead_ms is what the picture takes to reach the eye
+  // A player: seat_index (the phone's seat, or null), person_index (the camera's person, or null), source_kind ("phone", "camera", "both"),
+  // calibration_status ("none", "calibrating" until the player has moved the phone, "calibrated"), body (a fitted body, or null), left_hand and
+  // right_hand ({ position_m, velocity_m_per_sec, rotation, turn_rate_rad_per_sec, position_confidence_pct, rotation_confidence_pct,
+  // source_kind }, or null), remote_hand_side ("left", "right" or null), pointer ({ x, y, is_on_screen, confidence_pct, source_kind } or
+  // null) and remote (the phone's swings and impacts, or null). Metres, in the room's frame: x to the player's right, y up, z toward the player.
+  if (site && !window.zaismaMotion) {
+    var motionPlayers = [], motionHeardMs = -Infinity, motionListeners = [], MOTION_STALE_AFTER_MS = 600, MOTION_MAXIMUM_LEAD_MS = 100;
+    window.addEventListener("message", function (event) {
+      var message = event.data;
+      if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:motion-players" || !Array.isArray(message.players)) return;
+      motionPlayers = message.players;
+      motionHeardMs = performance.now() - (typeof message.age_ms === "number" && message.age_ms > 0 ? message.age_ms : 0);
+      for (var i = 0; i < motionListeners.length; i++) { try { motionListeners[i](motionPlayers, { age_ms: performance.now() - motionHeardMs }); } catch (error) {} }
+    });
+    // A hand as it will be leadSec on: moved by its speed, turned by how it's turning.
+    var handAhead = function (hand, leadSec) {
+      if (!hand || leadSec <= 0) return hand;
+      var ahead = {};
+      for (var name in hand) ahead[name] = hand[name];
+      var speed = hand.velocity_m_per_sec, place = hand.position_m, turning = hand.turn_rate_rad_per_sec, held = hand.rotation;
+      ahead.position_m = { x: place.x + speed.x * leadSec, y: place.y + speed.y * leadSec, z: place.z + speed.z * leadSec };
+      var angleRad = Math.sqrt(turning.x * turning.x + turning.y * turning.y + turning.z * turning.z) * leadSec;
+      if (angleRad > 1e-9) {
+        // The turn over leadSec as a rotation, then the hand's own rotation turned by it.
+        var sinePerRad = Math.sin(angleRad / 2) / angleRad;
+        var turn = { x: turning.x * leadSec * sinePerRad, y: turning.y * leadSec * sinePerRad, z: turning.z * leadSec * sinePerRad, w: Math.cos(angleRad / 2) };
+        ahead.rotation = {
+          x: turn.w * held.x + turn.x * held.w + turn.y * held.z - turn.z * held.y,
+          y: turn.w * held.y - turn.x * held.z + turn.y * held.w + turn.z * held.x,
+          z: turn.w * held.z + turn.x * held.y - turn.y * held.x + turn.z * held.w,
+          w: turn.w * held.w - turn.x * held.x - turn.y * held.y - turn.z * held.z,
+        };
+      }
+      return ahead;
+    };
+    window.zaismaMotion = {
+      open: function (options) {
+        window.parent.postMessage({ type: "zaisma:motion-open" }, site);
+        if (window.zaismaPhoneLink) window.zaismaPhoneLink.seats();
+        if (window.zaismaCamera && (!options || options.camera_enabled !== false)) window.zaismaCamera.open({ maximum_person_count: options && options.maximum_person_count ? options.maximum_person_count : 1 });
+      },
+      close: function () { motionPlayers = []; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
+      // Every player as they are now, plus lead_ms. Nobody once the page has been silent a while: the phones and the camera are away.
+      players: function (options) {
+        var sinceMs = performance.now() - motionHeardMs;
+        if (sinceMs > MOTION_STALE_AFTER_MS) return [];
+        var leadSec = Math.max(0, Math.min(MOTION_MAXIMUM_LEAD_MS, sinceMs + (options && options.lead_ms > 0 ? options.lead_ms : 0))) / 1000;
+        return motionPlayers.map(function (player) {
+          var ahead = {};
+          for (var name in player) ahead[name] = player[name];
+          ahead.left_hand = handAhead(player.left_hand, leadSec);
+          ahead.right_hand = handAhead(player.right_hand, leadSec);
+          return ahead;
+        });
+      },
+      // Each time the page sends them, as it sent them: (players, { age_ms }).
+      onPlayers: function (listener) { if (typeof listener === "function") motionListeners.push(listener); },
+    };
+    // A page that just started holds no motion: whatever the page before it in this frame asked for is over.
+    window.parent.postMessage({ type: "zaisma:motion-close" }, site);
+  }
+
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
   window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);
 

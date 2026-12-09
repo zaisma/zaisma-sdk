@@ -13,8 +13,9 @@ import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, checkPiece, connectPiece, differingSidesOf, listPieces, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
+import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
 import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
@@ -184,6 +185,7 @@ const COMMAND_ERROR_CODES = {
   connections_file_changed: "pieces: the game's pieces/connections.js was changed by hand in another way than deleting a line, so nothing was changed.",
   piece_version_clash: "pieces: two pieces need versions of the same thing that don't overlap, so nothing was changed; the error says both versions and the ways out.",
   piece_need_unmet: "pieces: something a piece needs wasn't found, so nothing was changed.",
+  piece_code_unparsed: "pieces add, pieces update: a JavaScript file of a piece version doesn't parse, so a game that took it would fail as it loads; nothing was changed.",
   piece_edited: "pieces update, pieces remove: the piece's files in the game were changed by hand; --discard-edits loses the edits.",
   piece_source_needed: "pieces update, pieces diff: the piece came from a folder or a .tgz, so --from must say where the version is (for update, --from <its name> moves it to where it's published).",
   piece_files_differ: "pieces update --from, pieces diff --from: the same version from that source isn't the same files as the game added; for update, --discard-edits takes that source's files.",
@@ -285,6 +287,20 @@ const COMMANDS = {
     },
   },
   "trailer remove": { about: "Remove a game's trailer: its gallery opens on its cover again", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
+  picture: {
+    about:
+      "Send a game's pictures from files on this computer: its cover (--small for its small size), square cover, share picture, gallery pictures (several at once; --screenshot tags them screenshots), or a wide or phone background. " +
+      "Each file is checked here first as Zaisma checks it (PNG, JPEG or WebP, up to 10 MB, each kind's shape and least size), and nothing is sent if one fails. --show shows a background on the game page once it passes",
+    arguments: [{ name: "file", isList: true }],
+    flags: {
+      game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "cover, square, gallery_picture, share, background (wide screens) or phone_background" },
+      small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
+      screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },
+      show: { hasValue: false, about: "Kind background or phone_background: show it on the game page once it passes" },
+    },
+  },
+  "picture remove": { about: "Remove one of a game's pictures by its id (zaisma versions <slug> --json lists them)", arguments: [{ name: "image_id" }], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "clip remove": { about: "Remove a game's clip: its links go back to the share picture or cover", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   versions: { about: "List a game's versions and preview links", arguments: [{ name: "slug" }], flags: {} },
   publish: {
@@ -450,8 +466,8 @@ const COMMANDS = {
     flags: { folder: GAME_FOLDER },
   },
   "pieces add": {
-    about: "Add a piece to a game, with what it needs: a piece the game already has is left exactly as it is, and a version that doesn't fit stops with both versions named and nothing added. The piece is a folder, the .tgz that npm pack makes, or a name on npm with an optional range. Adding never runs a piece's code",
-    arguments: [{ name: "source" }],
+    about: "Add pieces to a game, one or several at once, with what they need, each shared need brought once: a piece the game already has is left exactly as it is, and a version that doesn't fit, or any piece that can't be added, stops with the reason and nothing added. Each piece is a folder, the .tgz that npm pack makes, or a name on Zaisma's marketplace or npm with an optional range. Adding never runs a piece's code",
+    arguments: [{ name: "source", isList: true }],
     flags: { folder: GAME_FOLDER, "dry-run": DRY_RUN },
   },
   "pieces update": {
@@ -533,7 +549,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -579,7 +595,7 @@ const printAnswer = (answer) => {
 const flagList = (names) => names.map((name) => `--${name}`).join(", ");
 const usage = (command) => {
   const { arguments: commandArguments, flags } = COMMANDS[command];
-  const argumentWords = commandArguments.map((argument) => (argument.choices ? argument.choices.join("|") : argument.isOptional ? `[<${argument.name}>]` : `<${argument.name}>`));
+  const argumentWords = commandArguments.map((argument) => (argument.choices ? argument.choices.join("|") : argument.isOptional ? `[<${argument.name}>]` : argument.isList ? `<${argument.name}>...` : `<${argument.name}>`));
   const flagWords = Object.entries(flags).map(([name, flag]) => {
     const word = `--${name}${flag.hasValue ? ` ${flag.placeholder ?? flag.choices.join("|")}` : ""}`;
     return flag.isRequired ? word : `[${word}]`;
@@ -656,15 +672,16 @@ function parseCommandLine(argv) {
 
   const values = {};
   spec.arguments.forEach((argument, i) => {
-    const argumentValue = argument.isRest ? positionals.slice(i).join(" ") : positionals[i];
+    // A list takes every word from here on, each its own value (one with spaces in quotes).
+    const argumentValue = argument.isList ? (positionals.length > i ? positionals.slice(i) : undefined) : argument.isRest ? positionals.slice(i).join(" ") : positionals[i];
     if (!argumentValue) {
       if (!argument.isOptional) refuse("missing_field", { message: `zaisma ${command} needs the ${argument.choices ? argument.name : `<${argument.name}>`}.`, field: argument.name, fix: `Run it as: ${usage(command)}` });
       return;
     }
-    if (argument.choices && !argument.choices.includes(argumentValue)) refuse(`bad_${argument.name}`, { message: `${argument.name} ${JSON.stringify(argumentValue)} isn't one of the choices.`, field: argument.name, fix: `Give one of: ${argument.choices.join(", ")}.` });
+    if (argument.choices && !argument.isList && !argument.choices.includes(argumentValue)) refuse(`bad_${argument.name}`, { message: `${argument.name} ${JSON.stringify(argumentValue)} isn't one of the choices.`, field: argument.name, fix: `Give one of: ${argument.choices.join(", ")}.` });
     values[argument.name] = argumentValue;
   });
-  const takenArgumentCount = spec.arguments.some((argument) => argument.isRest) ? positionals.length : spec.arguments.length;
+  const takenArgumentCount = spec.arguments.some((argument) => argument.isRest || argument.isList) ? positionals.length : spec.arguments.length;
   if (positionals.length > takenArgumentCount) {
     refuse("unknown_field", { message: `zaisma ${command} takes ${takenArgumentCount || "no"} argument${takenArgumentCount === 1 ? "" : "s"}; "${positionals[takenArgumentCount]}" is one too many.`, fix: `Run it as: ${usage(command)} (put a value with spaces in quotes).` });
   }
@@ -719,7 +736,7 @@ function helpAnswer() {
       command,
       usage: usage(command),
       about: spec.about,
-      arguments: spec.arguments.map((argument) => ({ name: argument.name, is_required: !argument.isOptional, is_rest: Boolean(argument.isRest), choices: argument.choices ?? null })),
+      arguments: spec.arguments.map((argument) => ({ name: argument.name, is_required: !argument.isOptional, is_rest: Boolean(argument.isRest || argument.isList), choices: argument.choices ?? null })),
       flags: Object.entries(spec.flags).map(flagAnswer),
     })),
     global_flags: Object.entries(GLOBAL_FLAGS).map(flagAnswer),
@@ -847,6 +864,40 @@ function printSmallerNotes(notes) {
   for (const note of notes) say(`  · ${note.message} Fix: ${note.fix}`);
 }
 
+/**
+ * The game's pieces that have newer versions where they came from, as notes that never change the exit code: { code
+ * "piece_behind", message, name, piece_version, newest_piece_version, newer_version_count, fix } each. Empty for a game
+ * with no pieces, and when npm or Zaisma can't be reached: the check works with no connection.
+ */
+/** The note zaisma check gives a piece with newer versions: a note, like performance_notes', never an error code. */
+const PIECE_BEHIND_NOTE_CODE = "piece_behind";
+
+async function pieceNotesOf(folder) {
+  if (!(await stat(join(folder, RECORD_PATH)).catch(() => null))?.isFile()) return [];
+  const newer = await newerPieces(folder, { marketplace: marketplaceReader(), isReadingChanges: false }).catch(() => null);
+  return (newer?.newer_pieces ?? []).map((piece) => {
+    const reachable = piece.newest_accepted_piece_version;
+    const behind = `${piece.newer_version_count} version${piece.newer_version_count === 1 ? "" : "s"} behind`;
+    const heldBack = piece.held_back_by_names.length ? ` The newest ${piece.held_back_by_names.join(" and ")} accept${piece.held_back_by_names.length === 1 ? "s" : ""} is ${reachable ?? "none of them"}.` : "";
+    return {
+      code: PIECE_BEHIND_NOTE_CODE,
+      message: `${piece.name} is ${piece.piece_version}, ${behind}: ${piece.newest_piece_version} is out.${heldBack}`,
+      name: piece.name,
+      piece_version: piece.piece_version,
+      newest_piece_version: piece.newest_piece_version,
+      newer_version_count: piece.newer_version_count,
+      fix: reachable ? `zaisma pieces newer says what changed; zaisma pieces update ${piece.name} moves it to ${reachable}.` : `zaisma pieces newer says what holds it back; update ${piece.held_back_by_names.join(" and ")} first.`,
+    };
+  });
+}
+
+/** The pieces with newer versions: notes, so they never change the exit code. */
+function printPieceNotes(notes) {
+  if (!notes.length) return;
+  say("Pieces with newer versions:");
+  for (const note of notes) say(`  · ${note.message} ${note.fix}`);
+}
+
 /** The engine the game was exported from, and what porting it needs: a note, so it never changes the exit code. */
 function printEngineExport(engineExport) {
   if (engineExport) say(`${engineExport.message} ${engineExport.fix}`);
@@ -858,7 +909,8 @@ async function checkFolder({ folder }, flags) {
   for (const name of ["screen", "draw-on-zaisma"]) {
     if (flags[name]) refuse("unknown_field", { message: `--${name} is only for a shader's folder, and ${folder} has no image.glsl.`, field: `--${name}`, fix: `Leave --${name} out to check a game's folder, or give a shader's folder (zaisma help shows one).` });
   }
-  const answer = await checkGame(await readGameFolder(folder), flags.game ?? null);
+  const checked = await checkGame(await readGameFolder(folder), flags.game ?? null);
+  const answer = { ...checked, piece_notes: await pieceNotesOf(folder) };
   const hasProblems = answer.problems.some((problem) => !problem.is_fixed_by_upload_command);
   if (isJson) printJson(answer);
   else {
@@ -866,6 +918,7 @@ async function checkFolder({ folder }, flags) {
     if (answer.omitted_problem_count) console.log(`…and ${answer.omitted_problem_count} more.`);
     printSmallerNotes(answer.performance_notes);
     printEngineExport(answer.engine_export);
+    printPieceNotes(answer.piece_notes);
     console.log(
       hasProblems
         ? "Fix what's above, then check again."
@@ -1092,6 +1145,60 @@ async function drawInChrome(chromePath, manifest, textures, screen) {
     clearTimeout(timer);
     await chrome.close();
   }
+}
+
+/**
+ * zaisma picture <file>... --game <slug> --kind <kind>, and zaisma picture remove <image_id> --game <slug>. Every file is
+ * read and checked first, as the API checks it (pictures.mjs), and a gallery's count against the game's: one that would be
+ * refused stops the run before anything is sent. Then each is sent in order; --show sets a background that passed.
+ */
+async function picture(command, values, flags) {
+  if (command === "picture remove") {
+    const answer = await api("DELETE", `/games/${flags.game}/images/${encodeURIComponent(values.image_id)}`);
+    if (isJson) return printAnswer(answer);
+    console.log(`Removed picture ${answer.removed_image_id} from ${flags.game}.\nPASS`);
+    return EXIT_CODES.done;
+  }
+  const kind = flags.kind;
+  const isSmall = Boolean(flags.small);
+  const isScreenshot = Boolean(flags.screenshot);
+  const isBackground = kind === "background" || kind === "phone_background";
+  if (flags.show && !isBackground) refuse("conflicting_flags", { message: `--show is only for kind background or phone_background, and this is ${kind}.`, field: "show", fix: "Leave --show out: an approved cover, share picture or gallery picture shows by itself." });
+  const paths = values.file ?? [];
+  if (paths.length > 1 && kind !== "gallery_picture") refuse("conflicting_flags", { message: `${paths.length} files were given for kind ${kind}, and a game has one ${kind === "square" ? "square cover" : kind.replace("_", " ")}${isSmall ? " in its small size" : ""}.`, field: "file", fix: "Give one file, or several with --kind gallery_picture." });
+  // Read and check every file before anything is sent.
+  const pictures = [];
+  for (const path of paths) {
+    const bytes = new Uint8Array(await readFile(path).catch(() => refuse("not_a_file", { message: `${path} can't be read.`, field: "file", fix: "Give a PNG, JPEG or WebP file." })));
+    const checked = checkPicture(bytes, kind, { isSmall, isScreenshot });
+    if (checked.problem) refuse(checked.problem.code, { message: `${path}: ${checked.problem.message} Nothing was sent.`, field: checked.problem.field, fix: checked.problem.fix }, EXIT_CODES.failed);
+    pictures.push({ path, bytes, ...checked.picture });
+  }
+  if (kind === "gallery_picture") {
+    const { images } = await api("GET", `/games/${flags.game}`);
+    const keptCount = images.filter((image) => image.kind === "gallery_picture" && image.review_status !== "rejected").length;
+    if (keptCount + pictures.length > PICTURE_LIMITS.maximumGalleryPictureCount) {
+      refuse("too_many_gallery_pictures", { message: `${flags.game}'s gallery has ${keptCount} pictures, and ${pictures.length} more would pass ${PICTURE_LIMITS.maximumGalleryPictureCount}, the most it can have. Nothing was sent.`, field: "file", fix: `Send up to ${Math.max(0, PICTURE_LIMITS.maximumGalleryPictureCount - keptCount)}, or remove one first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
+    }
+  }
+  const query = `kind=${kind}${isSmall ? "&is_small=true" : ""}${isScreenshot ? "&is_screenshot=true" : ""}`;
+  const sent = [];
+  for (const each of pictures) {
+    const answer = await api("POST", `/games/${flags.game}/images?${query}`, each.bytes);
+    sent.push({ path: each.path, image: answer.image, review_message: answer.review_message });
+    say(`${each.path} (${each.widthPx} by ${each.heightPx}): ${answer.review_message}`);
+  }
+  let background = null;
+  const shown = sent.at(-1)?.image;
+  if (flags.show && shown?.review_status === "approved") {
+    background = (await api("PUT", `/games/${flags.game}/backgrounds/${kind === "background" ? "wide" : "phone"}`, { source: "image", image_id: shown.id })).background;
+    say(`It shows on ${flags.game}'s page on ${kind === "background" ? "wide screens" : "phones"} now.`);
+  }
+  if (isJson) return printAnswer({ sent_images: sent.map((each) => ({ path: each.path, image: each.image })), background });
+  const isEveryApproved = sent.every((each) => each.image.review_status === "approved");
+  if (isBackground && !flags.show && isEveryApproved) console.log(`Show it on the game page with --show, set_background, or the dashboard's Background page.`);
+  console.log(isEveryApproved ? "PASS" : "WAITING");
+  return EXIT_CODES.done;
 }
 
 /** zaisma trailer <file.mp4> --game <slug>, zaisma trailer --youtube <link> --game <slug>, and zaisma trailer remove --game <slug>. */
@@ -2582,6 +2689,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
   if (command === "check") return checkFolder(values, flags);
   if (command === "clip" || command === "clip remove") return clip(command, values, flags);
   if (command === "trailer" || command === "trailer remove") return trailer(command, values, flags);
+  if (command === "picture" || command === "picture remove") return picture(command, values, flags);
   if (command === "play-locally") return playLocally(values, flags);
   if (command === "rules new" || command === "rules build") {
     const folder = resolve(flags.folder ?? ".");
@@ -2992,7 +3100,7 @@ async function pieces(command, values, flags) {
   let answer;
   try {
     if (command === "pieces") answer = await listPieces(folder);
-    else if (command === "pieces add") answer = await addPiece(folder, values.source, { isDryRun, marketplace });
+    else if (command === "pieces add") answer = values.source.length === 1 ? await addPiece(folder, values.source[0], { isDryRun, marketplace }) : await addPieces(folder, values.source, { isDryRun, marketplace });
     else if (command === "pieces update") answer = await updatePiece(folder, values.name, { versionRange: flags.version ?? "*", source: flags.from ?? null, isDiscardingEdits, isDryRun, marketplace });
     else if (command === "pieces remove") answer = await removePiece(folder, values.name, { isDiscardingEdits, isDryRun });
     else if (command === "pieces connect") answer = await connectPiece(folder, values.name, values.other_name, { isDryRun });

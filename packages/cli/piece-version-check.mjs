@@ -33,6 +33,34 @@ export function breakingVersionAfter(earlierVersion) {
   return minorNumber > 0 ? `0.${minorNumber + 1}.0` : `0.0.${patchNumber + 1}`;
 }
 
+// ---- Whether code parses ----
+
+/** The paths of code a browser or a game server runs: what codeParseProblem reads. */
+export const PARSED_CODE_PATH = /\.(m?js|cjs)$/i;
+
+/**
+ * Why a JavaScript file doesn't parse, or null when it does: { path, line_number, column_number, message }. A .mjs
+ * is a module and a .cjs a script; a .js parses as either. Only the syntax is read, never run: a file that doesn't
+ * parse fails as it loads, in every browser, so a piece version with one breaks every game that takes it.
+ */
+export function codeParseProblem(path, text) {
+  if (!PARSED_CODE_PATH.test(path)) return null;
+  const sourceTypes = /\.mjs$/i.test(path) ? ["module"] : /\.cjs$/i.test(path) ? ["script"] : ["module", "script"];
+  let firstError = null;
+  for (const sourceType of sourceTypes) {
+    try {
+      parseJavaScript(text, { ecmaVersion: "latest", sourceType, allowHashBang: true });
+      return null;
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  const lineNumber = firstError?.loc?.line ?? null;
+  const columnNumber = firstError?.loc ? firstError.loc.column + 1 : null;
+  const reason = String(firstError?.message ?? "It isn't JavaScript.").replace(/\s*\(\d+:\d+\)$/, "");
+  return { path, line_number: lineNumber, column_number: columnNumber, message: `${path} doesn't parse${lineNumber ? ` at line ${lineNumber}, column ${columnNumber}` : ""}: ${reason}.` };
+}
+
 // ---- What a module exports ----
 
 /** The names a binding pattern declares: const { a, b: [c] } = … declares a and c. */

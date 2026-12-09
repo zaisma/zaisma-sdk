@@ -37,6 +37,8 @@ try {
   let numbersNow = () => null;
   let copyStates = () => {};
   let running = null;
+  // Whether the game server runs rooms: one that only answers requests, schedules or webhooks has no setup (a bot match then waits for no room).
+  let hasRooms = true;
   if (config.entry) {
     countWebAssemblyMemories();
     // What the runner holds that isn't the copy's: what it held before the first copy loaded, and then what each copy that
@@ -51,6 +53,7 @@ try {
         throw new Error(`Zaisma: the game server didn't start: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       });
     let first = await load();
+    hasRooms = !first || typeof first !== "object" || typeof first.setup === "function";
     if (!first || typeof first !== "object") gameServer = first;
     else {
       const isRealTime = first.ticksPerSec !== undefined;
@@ -193,7 +196,19 @@ try {
     copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
     idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
     version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](["next_match", "at_once"].includes(asked.matchUpdateMode) ? asked.matchUpdateMode : "now", asked.isReloading === true),
-    numbers: () => ({ numbers: numbersNow(), roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null }),
+    numbers: () => ({ numbers: numbersNow(), roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null, hasRooms }),
+    // The bench's test hook: a room's state as the game server holds it now, as JSON text (null when it isn't plain JSON), and who's playing.
+    room_state: (asked) => {
+      const room = typeof asked?.roomCode === "string" && isRoomCode(asked.roomCode) ? running?.[LOCAL_BENCH_ROOMS]?.get(asked.roomCode) : null;
+      if (!room) return { isFound: false };
+      let stateText = null;
+      try {
+        stateText = JSON.stringify(room.core.state) ?? null;
+      } catch {
+        stateText = null;
+      }
+      return { isFound: true, stateText, isEnded: room.core.ended, players: [...room.core.players.values()].map((player) => ({ player_id: player.id, name: player.name, player_kind: player.kind })) };
+    },
     // A game's rules in Rust built again (@zaisma/engine): swapped into every room as it runs, where the engine can.
     rules_swap: async (asked) => {
       const swap = globalThis[ENGINE_RULES_SWAP];

@@ -264,6 +264,22 @@ function devScript() {
       .catch(() => (sender.disabled = false));
   });
 
+  // The test hook (GET /bench/api/open-players/<number>/game): this tab asks its game's frame what it holds (_zaisma/test-hook.js) and passes the answer on.
+  let inspectRequestId = null;
+  const passInspection = (body) => fetch(`/bench/inspections?player=${playerNumber}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+  const inspect = (requestId) => {
+    const game = frame.contentDocument?.getElementById("game");
+    inspectRequestId = requestId;
+    if (!game?.contentWindow || !game.getAttribute("src")) return passInspection({ request_id: requestId, error_code: "game_not_playing" });
+    game.contentWindow.postMessage({ kind: "zaisma-bench-inspect", requestId }, new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin);
+  };
+  addEventListener("message", (event) => {
+    const game = frame.contentDocument?.getElementById("game");
+    if (!event.data || event.data.kind !== "zaisma-bench-inspection" || event.data.requestId !== inspectRequestId || event.source !== game?.contentWindow) return;
+    inspectRequestId = null;
+    passInspection({ request_id: event.data.requestId, inspection: event.data.inspection });
+  });
+
   // About once a second: the player is still here, a game file changed (reload the game), and the room they're in (Add a player joins it).
   const check = () =>
     fetch(`/bench/state?player=${playerNumber}`)
@@ -281,9 +297,15 @@ function devScript() {
           lastAskedClipRequestId = answer.clipRequest.requestId;
           recordClip(answer.clipRequest.durationSec, answer.clipRequest.requestId);
         }
+        if (answer.inspectRequestId && answer.inspectRequestId !== inspectRequestId) inspect(answer.inspectRequestId);
         // How fast this player's device runs the game (PUT /bench/api/open-players/<number>/conditions): the game's frame slows itself to it (_zaisma/device.js).
+        // And the room the player is in, so a saved file that reloads the game brings it back into that room (_zaisma/live.js), as a reload of zaisma.com's game page does.
         const game = frame.contentDocument?.getElementById("game");
-        if (game?.contentWindow && game.getAttribute("src")) game.contentWindow.postMessage({ kind: "zaisma-bench-device", deviceSpeedPct: answer.deviceSpeedPct }, new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin);
+        if (game?.contentWindow && game.getAttribute("src")) {
+          const gameOrigin = new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin;
+          game.contentWindow.postMessage({ kind: "zaisma-bench-device", deviceSpeedPct: answer.deviceSpeedPct }, gameOrigin);
+          game.contentWindow.postMessage({ kind: "zaisma-bench-room", roomCode: answer.roomCode }, gameOrigin);
+        }
         if (answer.roomCode !== roomCode) {
           roomCode = answer.roomCode;
           // A new tab is a new player (a link to a new tab starts with nothing of this one's), into this room.
@@ -293,6 +315,12 @@ function devScript() {
       .catch(() => {});
   check();
   setInterval(check, 1000);
+  // The game's frame reloads for a saved file and asks for the player's room first (_zaisma/live.js): checked at once, which tells it.
+  addEventListener("message", (event) => {
+    const game = frame.contentDocument?.getElementById("game");
+    if (!event.data || event.data.kind !== "zaisma-bench-room-ask" || !game?.contentWindow || event.source !== game.contentWindow) return;
+    check();
+  });
   addEventListener("pagehide", () => navigator.sendBeacon(`/bench/leave?player=${playerNumber}`));
   if (new URLSearchParams(location.search).get("panel") === "players") showPanel(true);
 }

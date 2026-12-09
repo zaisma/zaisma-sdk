@@ -25,10 +25,11 @@ import { basename, extname, isAbsolute, join, relative as relativePath, resolve,
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { hasMlDsa } from "./node-parts.js";
-import { BUSY_CLOSE_CODE, CLIP_LIMITS, checkClip, GameServerError, PASS_VERSION_NUMBER, RECEIPT_TOKEN_TYPE, RECEIPT_VERSION_NUMBER, generateSigningKey, guestName, jwks, loadSigningKey, roomCode, signPass, signToken, verifyPass } from "../src/internal.ts";
+import { BUSY_CLOSE_CODE, CLIP_LIMITS, checkClip, GameServerError, PASS_VERSION_NUMBER, RECEIPT_TOKEN_TYPE, RECEIPT_VERSION_NUMBER, generateSigningKey, guestName, isRoomCode, jwks, loadSigningKey, roomCode, signPass, signToken, verifyPass } from "../src/internal.ts";
 import { qrCodeModules, qrCodeSvg } from "../src/qr-code.ts";
 import { ARRIVE_SCRIPT_SOURCE, FRAME_ALLOW, KEPT_SCRIPT_SOURCE, devScriptSource } from "./local-play-bench.js";
 import { CLIP_RECORDING, clipScriptSource } from "./local-play-clip.js";
+import { testHookScriptSource } from "./local-play-test-hook.js";
 import { isCertificateGood, makeCertificate } from "./local-play-certificate.js";
 import { LiveError, MAXIMUM_LIVE_MESSAGE_SIZE_BYTES, createLiveLook, liveScriptSource } from "./local-play-live.js";
 import { BenchInputError, ConditionedLink, apiConditions, checkedConditions, checkedDropDurationSec, deviceScriptSource, noConditions } from "./local-play-conditions.js";
@@ -42,13 +43,15 @@ export const LOCAL_FOLDER = ".zaisma-local";
 /** Every _zaisma/ file the games Worker serves, split by whether it works here or only loads and does nothing (test/node/local-play-parity.test.ts holds this to apps/games/src/index.ts). */
 export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
 /** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, its slow device for a player's game, and the live look's link (local-play-live.js). */
-export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js"];
+export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js", "_zaisma/test-hook.js"];
 export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/touch-pad.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "isPostQuantum", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;
 const SCRIPTS_VERSION_NUMBER = 9;
 const SLOW_RESTART_MS = 150;
+/** How long the test hook waits for a tab's game, or the game server, to answer what it's asked. */
+const TEST_HOOK_ANSWER_TIMEOUT_MS = 10_000;
 const RUNNER_START_TIMEOUT_MS = 15_000;
 /** How many lines of what the bench and the game server said it keeps, for the dev page's Log and GET /bench/api/log. */
 const KEPT_LOG_LINE_COUNT = 5000;
@@ -457,6 +460,7 @@ export async function startLocalPlay(givenOptions) {
   const PLAYER_PATH = /^\/p\/([1-9][0-9]{0,3})(?=\/|$)/;
   const heardAtMs = new Map(); // player number -> when its dev page last asked
   const clipRequests = new Map(); // player number -> the AI's recording it waits for: { requestId, durationSec, settle }
+  const inspectRequests = new Map(); // player number -> the test hook's read of that player's game it waits for: { requestId, settle }
   // Each open player's conditions (a slow or lossy connection, a slow device) and drop, set through the bench's API (local-play-conditions.js).
   const conditionsByPlayer = new Map(); // player number -> conditions
   const dropEndsAtMsByPlayer = new Map(); // player number -> when their drop ends
@@ -743,6 +747,8 @@ export async function startLocalPlay(givenOptions) {
             }
           : null,
         microphone_enabled: microphoneEnabled,
+        // Whether the game runs rooms: false for a game server that only answers requests, schedules or webhooks (no setup); null while it isn't running.
+        has_rooms: entry() ? (runnerAnswer ? runnerAnswer.hasRooms !== false : null) : true,
         items: state.items.map((listedItem) => ({ item_name: listedItem.itemName, title: listedItem.title, item_kind: listedItem.itemKind, price_text: listedItem.priceMinorUnits === null || !listedItem.currencyCode ? null : priceText(listedItem.currencyCode, listedItem.priceMinorUnits) })),
       });
     }
@@ -892,7 +898,28 @@ export async function startLocalPlay(givenOptions) {
         throw error;
       }
     }
-    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops|\/moves)?$/.exec(path);
+    // The test hook reads what a game keeps (a player's storage, a room's state): asked from this computer alone, even with the bench on the network.
+    const isTestHook = /^\/bench\/api\/(rooms\/[^/]+|open-players\/[^/]+\/game)$/.test(path);
+    if (isTestHook && !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? "")) return fail(403, "not_this_computer", "The test hook answers only on the computer the bench runs on.", "Ask it from that computer, at http://localhost and the bench's port.");
+    // The test hook: a room's state as its game server holds it now, and who's in it.
+    const roomMatch = /^\/bench\/api\/rooms\/([A-Z0-9]{6})$/.exec(path);
+    if (roomMatch && method === "GET") {
+      const roomCode = roomMatch[1];
+      const tracked = roomsTracked.get(roomCode);
+      const answered = entry() ? await askRunner({ askKind: "room_state", roomCode }, TEST_HOOK_ANSWER_TIMEOUT_MS) : null;
+      if (!tracked && !answered?.isFound) return fail(404, "no_room", `There's no room ${roomCode} on the bench now.`, "GET /bench/api lists the rooms open now.");
+      const sockets = [...(tracked?.sockets ?? [])];
+      return reply(200, {
+        room_code: roomCode,
+        player_ids: [...new Set(sockets.filter((each) => !each.isSpectator).map((each) => each.playerId))],
+        spectator_count: sockets.filter((each) => each.isSpectator).length,
+        players: answered?.isFound ? answered.players : null,
+        is_ended: answered?.isFound ? answered.isEnded : null,
+        state: answered?.isFound && answered.stateText !== null ? JSON.parse(answered.stateText) : null,
+        is_state_readable: Boolean(answered?.isFound && answered.stateText !== null),
+      });
+    }
+    const openMatch = /^\/bench\/api\/open-players\/([1-9][0-9]{0,3})(\/pass|\/conditions|\/drops|\/moves|\/game)?$/.exec(path);
     if (openMatch) {
       const playerNumber = Number(openMatch[1]);
       const refused = (error) => (error instanceof BenchInputError ? fail(400, error.code, error.message, error.fix) : Promise.reject(error));
@@ -927,11 +954,25 @@ export async function startLocalPlay(givenOptions) {
       if (openMatch[2] === "/moves" && method === "POST") {
         const unknown = Object.keys(body).find((field) => field !== "room_code");
         if (unknown) return fail(400, "unknown_field", `${unknown} isn't part of a move.`, "Give room_code alone.");
-        if (typeof body.room_code !== "string" || !/^[A-Z0-9]{6}$/.test(body.room_code)) return fail(400, "bad_room_code", "room_code isn't a room's 6-character code.", "Give the code of the room to join, as GET /bench/api lists them.");
+        // A room's code as the game page reads one: a code it can't be (with O, 0, I or 1) would be ignored there.
+        if (typeof body.room_code !== "string" || !isRoomCode(body.room_code)) return fail(400, "bad_room_code", "room_code isn't a room's 6-character code (letters and digits, no O, 0, I or 1).", "Give the code of the room to join, as GET /bench/api lists them.");
         if (!openPlayerNumbers().includes(playerNumber)) return fail(409, "no_open_player", `Player ${playerNumber} has no open tab to move.`, "Open the player's url in a browser first (GET /bench/api/open-players), then ask again.");
         movesByPlayer.set(playerNumber, body.room_code);
         log(`${tabNameOf(playerNumber)} (player ${playerNumber}) picks Join on room ${body.room_code}.`);
         return reply(202, { ...apiOpenPlayer(playerNumber), moving_to_room_code: body.room_code });
+      }
+      // The test hook: what this player's game holds in its own frame (its storage, IndexedDB names and console lines), read by its tab.
+      if (openMatch[2] === "/game" && method === "GET") {
+        if (!openPlayerNumbers().includes(playerNumber)) return fail(409, "no_open_player", `Player ${playerNumber} has no open tab.`, "Open the player's url in a browser first (POST /bench/api/open-players), then ask again.");
+        inspectRequests.get(playerNumber)?.settle({ errorCode: "replaced" });
+        const answer = await new Promise((settle) => {
+          const timer = setTimeout(() => settle({ errorCode: "no_answer" }), TEST_HOOK_ANSWER_TIMEOUT_MS);
+          inspectRequests.set(playerNumber, { requestId: `inspect_request_${randomText(10)}`, settle: (given) => { clearTimeout(timer); inspectRequests.delete(playerNumber); settle(given); } });
+        });
+        if (answer.errorCode === "game_not_playing") return fail(409, "game_not_playing", "The player's game isn't playing yet.", "Press Play in the player's tab (or wait for it to load), then ask again.");
+        if (answer.errorCode === "replaced") return fail(409, "asked_again", "The player's game was asked again before it answered.", "Ask once at a time.");
+        if (answer.errorCode) return fail(504, "no_answer", `The player's game didn't answer within ${TEST_HOOK_ANSWER_TIMEOUT_MS / 1000} seconds.`, "Keep the player's tab open, with its game loaded, then ask again.");
+        return reply(200, { player_number: playerNumber, ...answer.inspection });
       }
       // A pass for the player, as the game gets one: for a script that joins the game server's rooms itself, over a WebSocket with the game site's Origin.
       if (openMatch[2] === "/pass" && method === "POST") {
@@ -1439,7 +1480,7 @@ export async function startLocalPlay(givenOptions) {
       const clipRequest = clipRequests.get(playerNumber);
       const moveRoomCode = movesByPlayer.get(playerNumber) ?? null;
       movesByPlayer.delete(playerNumber);
-      return reply(200, { reloadNumber, roomCode, moveRoomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
+      return reply(200, { reloadNumber, roomCode, moveRoomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, inspectRequestId: inspectRequests.get(playerNumber)?.requestId ?? null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
     }
     if (path === "/bench/claim" && request.method === "POST") {
       const given = await readJson(request);
@@ -1457,6 +1498,14 @@ export async function startLocalPlay(givenOptions) {
       const waiting = clipRequests.get(playerNumber);
       if (waiting && waiting.requestId === given.request_id) waiting.settle(answer);
       return reply(answer.error ? 400 : 201, answer);
+    }
+    // What the test hook read in a player's game (local-play-test-hook.js), passed on by the bench's own page alone.
+    if (path === "/bench/inspections" && request.method === "POST") {
+      if (!isBenchPage(request)) return reply(403, { error: { code: "bad_origin", message: "Only the bench's own page passes on what its game holds.", fix: "Ask GET /bench/api/open-players/<player_number>/game." } });
+      const given = await readJson(request).catch(() => null);
+      const waiting = inspectRequests.get(playerNumber);
+      if (waiting && given && waiting.requestId === given.request_id) waiting.settle(given.inspection && typeof given.inspection === "object" ? { inspection: given.inspection } : { errorCode: given.error_code === "game_not_playing" ? "game_not_playing" : "no_answer" });
+      return reply(200, { is_passed: true });
     }
     const clipFileMatch = /^\/bench\/clip-files\/(clip-[0-9TZ-]+\.(mp4|jpg))$/.exec(path);
     if (clipFileMatch && request.method === "GET") {
@@ -1582,7 +1631,8 @@ export async function startLocalPlay(givenOptions) {
         if (path === "_zaisma/v1.d.ts") return send(200, "text/plain; charset=utf-8", sdkText("zaisma.d.ts"));
         if (path === "_zaisma/clip.js") return send(200, js, clipScriptSource(benchOrigin));
         if (path === "_zaisma/device.js") return send(200, js, deviceScriptSource(benchOrigin));
-        if (path === "_zaisma/live.js") return send(200, js, liveScriptSource());
+        if (path === "_zaisma/live.js") return send(200, js, liveScriptSource(benchOrigin));
+        if (path === "_zaisma/test-hook.js") return send(200, js, testHookScriptSource(benchOrigin));
         if (path === "_zaisma/relay.js") return send(200, js, withSetup("__ZAISMA_RELAY__", { rooms: originFor(request, ports.rooms), game: gameSlug, site: benchOrigin, ownRelayHosts: [], fetchEarly: false }, sdkText("relay.js")));
         if (path === "_zaisma/picture.js") return send(200, js, withSetup("__ZAISMA_PICTURE__", { site: benchOrigin }, sdkText("picture.js")));
         if (path === "_zaisma/sound.js") return send(200, js, withSetup("__ZAISMA_SOUND__", { site: benchOrigin }, sdkText("sound.js")));
@@ -1611,7 +1661,7 @@ export async function startLocalPlay(givenOptions) {
       const contentType = TYPES[extname(target).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(target);
       if (contentType.startsWith("text/html")) {
-        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/live.js?v=${SCRIPTS_VERSION_NUMBER}`]);
+        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/live.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/test-hook.js?v=${SCRIPTS_VERSION_NUMBER}`]);
         return send(200, contentType, injected);
       }
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");

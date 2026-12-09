@@ -1924,6 +1924,14 @@ interface RoomEvents {
   endingCancelled?: () => void;
   /** The game server or the host removed the player from the room. The connection closes. */
   kicked: (kicked: Kicked) => void;
+  /**
+   * The same player joined this room from another tab or device, which took over their seat: the match goes on there, and
+   * this room object is done (its connection closed, connectionStatus "closed"). Tidy up here as for a player who left:
+   * stop sending, take the room's things off screen, and say they're playing somewhere else. Optional, as events added after v1 are.
+   * @example
+   * room.on("replaced", () => showNotice("You're playing this room in another tab."));
+   */
+  replaced?: (replaced: { message: string }) => void;
   /** The room's listing, Join switch, name or labels changed, or how many watch: room.isListed, room.isOpen, room.friendJoinsEnabled, room.name, room.labels and room.spectatorCount have the new ones. */
   settings: (settings: RoomSettingsChange) => void;
   /**

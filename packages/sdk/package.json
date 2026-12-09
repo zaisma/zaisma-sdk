@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/sdk",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "description": "The Zaisma SDK: one script tag gives a browser game guest players and multiplayer rooms.",
   "license": "MIT",
   "type": "module",
@@ -15,5 +15,5 @@
     },
     "./zaisma.d.ts": "./zaisma.d.ts"
   },
-  "files": ["zaisma.js", "zaisma.d.ts"]
+  "files": ["zaisma.js", "zaisma.d.ts", "CHANGELOG.md"]
 }

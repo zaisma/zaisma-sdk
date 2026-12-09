@@ -5,6 +5,7 @@
 // Docs: https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md#checking-a-game
 import { findAssetNotes } from "./performance.mjs";
 import { runFixedChecks } from "./fixed-checks.mjs";
+import { codeParseProblem } from "./piece-version-check.mjs";
 
 /** Every file type a game may contain: the extensions in CONTENT_TYPES (packages/core/src/mime.ts), in its order. */
 export const GAME_FILE_EXTENSIONS = [
@@ -49,6 +50,8 @@ export const CHECK_PROBLEM_CODES = {
   outside_link: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A link that opens another site or a new window, which the game's frame doesn't allow." },
   outside_frame: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A frame of another site, which games can't show." },
   blocked_feature: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "Camera, screen capture, location, payments, USB, serial, Bluetooth or HID, which games on Zaisma can't use." },
+  piece_code_unparsed: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A JavaScript file of one of the game's pieces doesn't parse, so the game fails as it loads it." },
+  sdk_not_loaded: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "The code calls Zaisma's SDK (Zaisma.…), and no page of the game loads it (_zaisma/v1.js), so those calls fail or do nothing." },
   // Zaisma's fixed checks (fixed-checks.mjs): the scan refuses a version with any of these, the same answer every time.
   crypto_miner: { problemKind: "refused", isFixedByUploadCommand: false, meaning: "The code mines cryptocurrency." },
   disguised_code: { problemKind: "refused", isFixedByUploadCommand: false, meaning: "The code runs text it decodes (base64, character codes or bytes) as code, which hides what it runs." },
@@ -269,7 +272,10 @@ const CSS_URL_PATTERN = /url\(\s*(["']?)([^"')]+?)\1\s*\)/gi;
  * referenceKind: script (a classic script tag), module, style, file or import_map (importMapKey is set; a
  * key ending in / is a prefix).
  */
-export function findOutsideReferences(text, fileKind, { baseUrl = null } = {}) {
+export function findOutsideReferences(givenText, fileKind, { baseUrl = null } = {}) {
+  // What the code loads, not what its comments say: three.js keeps a debugging import of another site's script commented
+  // out. Comments are blanked at the same indexes, so a reference's start and end still point into the file as it is.
+  const text = fileKind === "css" ? givenText : blankComments(givenText, fileKind);
   const references = [];
   const add = (raw, start, referenceKind, quote, isModuleSpecifier = false, importMapKey = null) => {
     const url = resolveReference(raw, baseUrl, isModuleSpecifier);
@@ -475,6 +481,13 @@ export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}
     const extension = extensionOf(path);
     const fileKind = extension === "css" ? "css" : extension === "js" || extension === "mjs" ? "module" : "html";
 
+    // A piece's code that doesn't parse fails as the game loads it: a version published broken, or a copy cut short.
+    const pieceName = /^(?:zaisma-server\/)?pieces\/((?:@[^/]+\/)?[^/]+)\//.exec(path)?.[1];
+    const parseProblem = pieceName && text.length <= MAXIMUM_PARSED_PIECE_FILE_SIZE_BYTES ? codeParseProblem(path, text) : null;
+    if (parseProblem) {
+      add("piece_code_unparsed", { message: `${parseProblem.message} It's ${pieceName}'s, so the game fails as it loads it.`, path, quote: parseProblem.line_number ? lineAround(text, indexOfLine(text, parseProblem.line_number)) : null, fix: `Move ${pieceName} to a version that parses: zaisma pieces newer lists its versions, and zaisma pieces update ${pieceName} --version <version> moves it (an earlier one too). Tell its maker with give_piece_feedback; never fix a piece's files by hand.` });
+    }
+
     for (const reference of findOutsideReferences(text, fileKind)) {
       add("outside_file", { message: `${path} loads ${reference.url} from another site, which games on Zaisma can't do.`, path, quote: reference.quote, sameAs: reference.url, fix: `zaisma upload downloads it into the game and points ${path} at it. With upload_files or the API, download it into the game's files yourself and load it by its path.` });
     }
@@ -523,5 +536,46 @@ export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}
       if ((match = found(feature.pattern))) add("blocked_feature", { message: `${path} uses ${feature.name}, which games on Zaisma can't use.`, path, quote: lineAround(text, match.index), sameAs: feature.name, fix: "Leave it out, or make the game work without it when the browser says no." });
     }
   }
+  const sdkUse = findSdkUseWithoutSdk(files, lowercasePaths);
+  if (sdkUse) {
+    add("sdk_not_loaded", {
+      message: `${sdkUse.path} calls Zaisma's SDK, and no page of the game loads it, so ${sdkUse.callText} and every other Zaisma call fail or do nothing when it's played.`,
+      path: sdkUse.path,
+      quote: sdkUse.quote,
+      fix: `Load the SDK in index.html, before the game's own scripts: <script src="_zaisma/v1.js"></script>. Zaisma serves it beside every game (and the local bench does too); its reference is _zaisma/v1.d.ts.`,
+    });
+  }
   return { file_count: files.length, size_bytes: sizeBytes, problems, omitted_problem_count: omittedProblemCount, performance_notes: findAssetNotes(files), engine_export: findEngineExport(files.map((file) => file.path)) };
+}
+
+/** The biggest piece file the check reads as JavaScript; a bigger one (a library's whole build) is left to the browser. */
+const MAXIMUM_PARSED_PIECE_FILE_SIZE_BYTES = 4_000_000;
+/** Where a line starts in a text, its first line numbered 1. */
+const indexOfLine = (text, lineNumber) => {
+  let index = 0;
+  for (let lineIndex = 1; lineIndex < lineNumber && index !== -1; lineIndex++) index = text.indexOf("\n", index) + 1 || -1;
+  return Math.max(0, index);
+};
+
+/** Where the SDK is: a page that names it loads it (a script tag, an import, or a script the game adds itself). */
+const SDK_PATH_PATTERN = /_zaisma\/v1\.js\b/;
+/** A call on the SDK: Zaisma.rooms, Zaisma.joinRoom(…) and the like, never the word alone. */
+const SDK_CALL_PATTERN = /(?:(?<![\w$.])|(?<=\b(?:window|globalThis|self)\s*\??\.\s*))Zaisma\s*\??\.\s*[A-Za-z_$][\w$]*/;
+
+/**
+ * The game's own code that calls the SDK when nothing in the game loads it: { path, quote, callText }, or null. A piece's and
+ * the game server's files are left out (a piece may use the SDK only where the game has it), and so is engine and library output.
+ */
+function findSdkUseWithoutSdk(files, lowercasePaths) {
+  if (files.some((file) => typeof file.contentText === "string" && SDK_PATH_PATTERN.test(file.contentText))) return null;
+  for (const file of files) {
+    const { path, contentText: text } = file;
+    if (typeof text !== "string" || /^(zaisma-server\/|pieces\/)/i.test(path) || /\.css$/i.test(path) || isEngineOutput(path, lowercasePaths)) continue;
+    const extension = extensionOf(path);
+    const code = blankComments(text, extension === "js" || extension === "mjs" ? "module" : "html");
+    // In a page, only what's in its scripts and handlers runs: its words in text are the page's, not code.
+    const match = SDK_CALL_PATTERN.exec(extension === "js" || extension === "mjs" ? code : code.replace(/(<script\b[^>]*>[\s\S]*?<\/script\s*>)|[^]/gi, (whole, script) => (script ? script : whole === "\n" ? "\n" : " ")));
+    if (match) return { path, quote: lineAround(text, match.index), callText: match[0].replace(/[\s?]+/g, "") };
+  }
+  return null;
 }

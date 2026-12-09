@@ -1,0 +1,21 @@
+# Changelog: @zaisma/cli
+
+What changed in each version, newest first. Every version keeps what games already call working.
+
+## 0.171.0
+
+- **`zaisma picture`** sends a game's pictures from files on your computer: a cover or square cover (`--small` for the
+  small size), a share picture, gallery pictures (several at once, `--screenshot` to tag them) or a wide or phone
+  background (`--show` shows it once it passes). Every file is checked first with the API's own rules, and nothing is sent
+  if one fails. `zaisma picture remove <image_id> --game <slug>` takes one away.
+- **`zaisma pieces add` takes several pieces** in one run: what they share is brought once, and nothing changes if any
+  one can't be added.
+- **A piece version whose code doesn't parse is refused**: `zaisma pieces check` (`code_does_not_parse`), and `pieces
+  add` and `pieces update` (`piece_code_unparsed`, nothing changed).
+- **`zaisma check`**:
+  - fails a game whose pieces hold code that doesn't parse (`piece_code_unparsed`);
+  - fails code that calls `Zaisma.` when no page of the game loads the SDK (`sdk_not_loaded`);
+  - notes pieces that have newer versions and what to run (`piece_notes`, never a failure);
+  - no longer flags an address inside a comment as an outside file (the pieces' copy of three.js has one).
+- **Bot matches** (`play-locally --bot-player-count`) play as the same bench players every run (Bot 1, Bot 2…), so
+  their saves carry over, and pass a game whose game server runs no rooms, without waiting for one.

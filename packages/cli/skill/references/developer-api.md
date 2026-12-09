@@ -460,6 +460,28 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 
 | Code | HTTP | Meaning |
 | --- | --- | --- |
+| `no_chat` | 404 | There's no chat with that chat_id that the account is in. |
+| `no_chat_person` | 404 | No account has that username or player ID, or it's the account's own. |
+| `bad_chat_text` | 400 | text is empty or longer than 2,000 characters. |
+| `not_taking_messages` | 403 | The player's own setting keeps new private chats to friends, people they play with, or nobody, and this account isn't among them. Chats already open stay open. |
+| `chat_too_fast` | 429 | Too many messages into one chat in a short time: a burst is fine, a flood waits. |
+| `chats_paused` | 403 | The account's chats are paused until a person at Zaisma looks, usually within a day. It can still read them. |
+| `chats_closed` | 403 | The account can't use chats: Zaisma stopped its social side. |
+| `chats_need_trust` | 403 | A first message to someone you haven't played with and who isn't your friend waits until the account has been on Zaisma a while, bought something, connected Stripe, or linked a long-standing Discord account. |
+| `chat_request_waiting` | 409 | The first message is a request, and it's still waiting for the other person's answer. |
+| `group_chat_waiting` | 409 | A message from someone under 18 in a group chat goes only while the group holds two independent others, all of them friends of theirs; it doesn't now. |
+| `group_chat_full` | 409 | A group chat holds at most 16 people, invites counted. |
+| `bad_group_chat_name` | 400 | The group's name is over 40 characters, or holds contact details or a link. |
+| `bad_group_chat_people` | 400 | A new group chat needs 2 to 15 other people, each named once. |
+| `cant_join_group_chat` | 403 | The group chat can't take this account now. |
+| `not_group_chat_starter` | 403 | Only the person who started the group chat can remove someone from it. |
+| `no_group_chat_member` | 404 | That player isn't in this group chat. |
+| `party_too_small_for_group` | 409 | A party is kept as a group chat only with at least three people in it. |
+| `contact_details_wait` | 400 | The message holds contact details or asks to move to another app, which wait until the account has been on Zaisma a while. |
+| `link_not_allowed_in_chat` | 400 | The message links to a site outside Zaisma and the trusted list (stores, video sites and the like). |
+| `bad_chat_answer` | 400 | answer isn't accept or turn_down, or the chat isn't a request waiting for this account. |
+| `bad_chat_report_reason` | 400 | chat_report_reason isn't seems_to_be_a_kid, move_to_another_app or asked_for_pictures. |
+| `no_chat_report` | 404 | There's no report of yours with that ID still open to take back. |
 | `no_topic` | 404 | There's no topic with that ID you can see. |
 | `no_post` | 404 | There's no post with that ID you can see in the topic. |
 | `no_known_issue` | 404 | There's no known issue with that ID. |
@@ -1909,6 +1931,8 @@ Your AI reads the same inbox. A full key for all your games reads all of it; any
 | `PATCH /inbox` | `{ turned_off_notice_kinds }`: the whole list of kinds to keep off; answers `notice_kinds`. |
 | `PATCH /inbox/:inbox_notice_id` | `{ is_read, is_archived }`: answers the notice. |
 | `DELETE /inbox/:inbox_notice_id` | Deletes the notice from your inbox. |
+| `GET /chats` | Full key: the account's private chats, `requests` waiting for its answer and the rest in `chats`, newest first (MCP `list_chats`). Read only. |
+| `GET /chats/:chat_id` | Full key: one chat's newest 200 messages, oldest first, each with `is_yours`, `text` and `sent_at` (MCP `get_chat`). It stays unread for you. |
 | `POST /games/:slug/reports/:report_id/reply` | `{ reply_text }`: answers the player who sent a bug report, in their inbox, once a report; answers `replied_at`. |
 | `POST /games/:slug/events` | `{ title, description, starts_at, ends_at, image_id }`: tells the game's followers about an event; answers `inbox_notice_id`, `page_url` and `remaining_notice_count`. |
 

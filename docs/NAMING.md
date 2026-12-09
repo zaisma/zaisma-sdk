@@ -140,13 +140,9 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `sign_in_app` | `sign_in_app_…` |
 | `chat_group` | `chat_group_…` |
 | `player_tag` | `player_tag_…` |
-| `party_tag` (a party as one game sees it: the same for its members in that game, meaningless anywhere else) | `party_tag_…` |
 | `webhook` | `webhook_…` |
 | `webhook_event` | `webhook_event_…` |
 | `chat_review` | `chat_review_…` |
-| `chat` (a private chat between two accounts) | `chat_…` |
-| `chat_message` | `chat_message_…` |
-| `chat_report` (a one-tap report sent from a private chat) | `chat_report_…` |
 | `mcp_client` (an AI app that connects to the MCP by signing in; one that uses a metadata document is named by its URL instead) | `mcp_client_…` |
 | `database_restore` (a restore of a game's database to a time, or the undo of one) | `database_restore_…` |
 | `kept_room_restore` (a restore of a kept room's world to a time, or the undo of one) | `kept_room_restore_…` |
@@ -174,13 +170,18 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `founder_link` (a personal founder link Zaisma's admin made for one invited developer) | `founder_link_…` |
 | `outreach_person` (a person on the admin's list) | `outreach_person_…` |
 | `outreach_pitch` (a text on the admin's list) | `outreach_pitch_…` |
+| `outreach_day_line` (a line on the admin's outreach day: a checklist item or a routine's line) | `outreach_day_line_…` |
 | `outreach_post` (a post on X worth the admin's reply, with the reply drafted for it) | `outreach_post_…` |
 | `outreach_answer` (what a developer wrote back, with the answer drafted for it) | `outreach_answer_…` |
 | `saved_card` (a card in a player's Wallet) | `saved_card_…` |
 | `refund_request` (a player asking a developer for a refund) | `refund_request_…` |
+| `chat` (a private chat between two accounts) | `chat_…` |
+| `chat_message` | `chat_message_…` |
+| `chat_report` (a one-tap report sent from a private chat) | `chat_report_…` |
 | `phone_link` (a screen and the phones that joined it, for as long as the screen keeps it open; never shown outside Zaisma) | `phone_link_…` |
 | `party` (up to 16 signed-in players together across games, for as long as one is in it; a game sees only its `party_tag_…`) | `party_…` |
 | `party_invite` (an invite into a party from someone inside it) | `party_invite_…` |
+| `party_tag` (a party as one game sees it: the same for its members in that game, meaningless anywhere else) | `party_tag_…` |
 | `group_chat` (a chat of 3 to 16 people in the guide's Chats, on private messages' rules) | `group_chat_…` |
 | `group_chat_message` (a message in a group chat) | `group_chat_message_…` |
 

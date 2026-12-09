@@ -27199,6 +27199,7 @@ var ERROR_CODES = {
   files_missing: { httpStatus: 409, meaning: "Some of the version's files haven't been sent yet.", fix: "Send the files the answer lists, then finish the version again.", messageForPeople: "Some of the version's files haven't arrived yet. Finish the upload." },
   bad_patch_notes: { httpStatus: 400, meaning: "patch_notes isn't text of up to 2,000 characters, or a publish changed them on a version that has been live.", fix: "Give patch_notes as up to 2,000 characters, and only with a version going live for the first time.", messageForPeople: "Patch notes are up to 2,000 characters, and a version that has been live keeps its own." },
   bad_is_big_update: { httpStatus: 400, meaning: "is_big_update isn't true or false, or an upload sent it without publish_when_approved.", fix: "Give is_big_update as true or false, and with an upload only beside publish_when_approved true.", messageForPeople: "Mark a big update when you publish, or together with Publish when it passes." },
+  bad_tell_friends: { httpStatus: 400, meaning: "tell_friends isn't true or false, or it was sent to a version that has been live, which keeps its own.", fix: "Give tell_friends as true or false on a version going live for the first time, or leave it out.", messageForPeople: "Choose Tell your friends when you publish an update." },
   big_update_needs_patch_notes: { httpStatus: 400, meaning: "A big update has no patch_notes, and a big update must say what's new.", fix: "Send patch_notes saying what's new beside is_big_update true.", messageForPeople: "A big update says what's new. Write it in What changed." },
   big_update_already_live: { httpStatus: 400, meaning: "The version has been live already, and only a version going live for the first time can be a big update.", fix: "Publish it as a quiet patch without is_big_update, or upload a new version for the big update.", messageForPeople: "This version has been live already, so it can't be a big update. Roll back to it without the mark." },
   bad_publish_when_approved: { httpStatus: 400, meaning: "publish_when_approved isn't true or false.", fix: "Give publish_when_approved as true or false.", messageForPeople: "Publishing when it passes is on or off." },
@@ -29256,6 +29257,10 @@ async function createAccount(database, newAccount) {
     game_sound_enabled: 1,
     voice_volume_pct: 100,
     notice_sound_enabled: 1,
+    weekly_favorites_email_enabled: 0,
+    weekly_friends_games_email_enabled: 0,
+    weekly_email_checked_at_ms: null,
+    weekly_email_stop_code: null,
     player_settings_json: "{}",
     guide_key: "hold_escape",
     color_theme: "system",
@@ -29388,6 +29393,7 @@ async function deleteAccount(database, id) {
     database.prepare("DELETE FROM inbox_notice_marks WHERE account_id = ? OR inbox_notice_id IN (SELECT id FROM inbox_notices WHERE account_id = ?)").bind(id, id),
     database.prepare("DELETE FROM inbox_notices WHERE account_id = ?").bind(id),
     database.prepare("DELETE FROM inbox_kinds_turned_off WHERE account_id = ?").bind(id),
+    database.prepare("DELETE FROM update_asks WHERE account_id = ?").bind(id),
     database.prepare("DELETE FROM game_returning_players WHERE account_id = ?").bind(id),
     // Its connected apps' tokens and unswapped codes, before the keys that say whose they are.
     database.prepare("DELETE FROM connected_app_tokens WHERE api_key_id IN (SELECT id FROM api_keys WHERE account_id = ?)").bind(id),
@@ -91926,6 +91932,7 @@ var VERSION2 = object({
   published_at: nullable(isoTime2("When it last went live.")),
   first_published_at: nullable(isoTime2("When it first went live; a rollback doesn't move it. The game page's Updates tab shows its notes under this date.")),
   is_big_update: yes("The developer marked it a big update. It counts as news only when it goes live for the first time, on a game already released."),
+  is_told_to_friends: yes("Tell your friends: true unless the developer sent tell_friends false. A big update on a listed game then reaches the developer's friends who switched on their weekly email's friends' games."),
   scheduled_publish_at: nullable(isoTime2("When it goes live by itself, if it's scheduled.")),
   match_update_mode: MATCH_UPDATE_MODE,
   created_at: isoTime2(),
@@ -97215,6 +97222,7 @@ var API_INPUT_SHAPES = {
   inbox_section: nullable2(text(100)),
   is_archived: yesOrNo,
   is_big_update: yesOrNo,
+  tell_friends: yesOrNo,
   is_important_update: yesOrNo,
   is_read: yesOrNo,
   reply_text: WALL_TEXT,
@@ -97382,15 +97390,16 @@ var API_ROUTES = [
         // Going live by itself is publishing, so it needs what publishing needs, not just upload.
         publish_when_approved: needsToo("version_access", "publish", "the version waits as a draft with a preview link, and the developer publishes it"),
         match_update_mode: plain,
-        is_big_update: plain
+        is_big_update: plain,
+        tell_friends: plain
       },
       maximumSizeBytes: 4 * 1024 * 1024
     }
   }),
   call({ method: "GET", path: "/games/:slug/versions/:version_id", answers: fromTool("get_version"), reaches: "game", access: needs("version_access", "read"), pathParts: { slug: "game", version_id: "in_game" } }),
-  call({ method: "PATCH", path: "/games/:slug/versions/:version_id", answers: fromTool("update_version"), reaches: "game", access: needs("version_access", "upload"), pathParts: { slug: "game", version_id: "in_game" }, body: { inputs: plainInputs("patch_notes", "is_big_update") } }),
+  call({ method: "PATCH", path: "/games/:slug/versions/:version_id", answers: fromTool("update_version"), reaches: "game", access: needs("version_access", "upload"), pathParts: { slug: "game", version_id: "in_game" }, body: { inputs: plainInputs("patch_notes", "is_big_update", "tell_friends") } }),
   call({ method: "DELETE", path: "/games/:slug/versions/:version_id", answers: fromTool("delete_version"), reaches: "game", access: needs("version_access", "publish"), pathParts: { slug: "game", version_id: "in_game" } }),
-  call({ method: "POST", path: "/games/:slug/versions/:version_id/publish", answers: fromTool("publish_version"), reaches: "game", access: needs("version_access", "publish"), isPublishing: true, pathParts: { slug: "game", version_id: "in_game" }, body: { inputs: plainInputs("scheduled_publish_at", "match_update_mode", "is_big_update", "patch_notes"), isOptional: true } }),
+  call({ method: "POST", path: "/games/:slug/versions/:version_id/publish", answers: fromTool("publish_version"), reaches: "game", access: needs("version_access", "publish"), isPublishing: true, pathParts: { slug: "game", version_id: "in_game" }, body: { inputs: plainInputs("scheduled_publish_at", "match_update_mode", "is_big_update", "patch_notes", "tell_friends"), isOptional: true } }),
   call({ method: "DELETE", path: "/games/:slug/versions/:version_id/publish", answers: fromTool("cancel_scheduled_publish"), reaches: "game", access: needs("version_access", "publish"), pathParts: { slug: "game", version_id: "in_game" } }),
   call({ method: "DELETE", path: "/games/:slug/versions/:version_id/preview-links", answers: fromTool("end_preview_links"), reaches: "game", access: needs("version_access", "upload"), pathParts: { slug: "game", version_id: "in_game" } }),
   call({ method: "GET", path: "/games/:slug/reports", answers: fromTool("get_reports"), reaches: "game", access: needs("stats_access", "read"), pathParts: atGame, query: plainInputs("cursor") }),
@@ -97642,6 +97651,7 @@ function versionJson(env2, game, version2, performanceCheck) {
     published_at: iso(version2.published_at_ms),
     first_published_at: iso(version2.first_published_at_ms),
     is_big_update: version2.is_big_update === 1,
+    is_told_to_friends: version2.is_told_to_friends === 1,
     scheduled_publish_at: iso(version2.scheduled_publish_at_ms),
     // How running matches get it when it goes live by itself (publish later, or publish when approved).
     match_update_mode: version2.match_update_mode ?? "next_match",
@@ -98681,6 +98691,53 @@ var FEEDBACK_SCRIPT = pageScript("feedback", String.raw`(() => {
   });
 })();`);
 var FEEDBACK_BODY_SIZE_BYTES = 14 * 1024 * 1024;
+
+// apps/site/src/update-asks.ts
+function updateAskBlock(ask, gameTitle) {
+  if (ask.askKind === "follow") {
+    return stack({ items: [{ kind: "block", markup: checkField({ name: "is_following", id: "leave-follow-check", label: `Hear about ${gameTitle}'s big updates`, hint: `${ask.makerName} made it. Its updates come to your inbox.` }) }] });
+  }
+  return stack({ items: [
+    { kind: "words", markup: html`<p>Want its updates? Save this link and come back to it.</p>` },
+    { kind: "control", markup: copyField({ id: "leave-save-link-field", label: "Link", copiedText: ask.link }) }
+  ] });
+}
+var UPDATE_ASK_SCRIPT = pageScript(
+  "update-ask",
+  String.raw`(() => {
+  const $ = (id) => document.getElementById(id);
+  const dataBlock = $("update-ask-data"), ask = $("leave-update-ask");
+  if (!dataBlock || !ask) return;
+  const C = JSON.parse(dataBlock.textContent);
+  const isPlaying = () => document.documentElement.classList.contains("is-playing");
+  let playStartedAtMs = isPlaying() ? performance.now() : null;
+  new MutationObserver(() => { if (isPlaying() && playStartedAtMs === null) playStartedAtMs = performance.now(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  const askedKey = "zaisma_update_asked:" + C.slug;
+  const wasAsked = () => { try { return localStorage.getItem(askedKey) === "1"; } catch { return true; } };
+  const markAsked = () => { try { localStorage.setItem(askedKey, "1"); } catch {} };
+  // A guest is asked only when they came from outside Zaisma: a link a friend sent, most often.
+  const isFromOutside = (() => { try { return !document.referrer || new URL(document.referrer).origin !== location.origin; } catch { return true; } })();
+  let isAsking = false;
+  addEventListener("zaisma:guide-leaving", () => {
+    const isLongEnough = playStartedAtMs !== null && performance.now() - playStartedAtMs >= C.playDurationMs;
+    isAsking = !wasAsked() && isLongEnough && (C.askKind === "follow" || isFromOutside);
+    ask.hidden = !isAsking;
+    if (isAsking) markAsked();
+  });
+  const confirm = $("leave-confirm");
+  if (confirm && C.askKind === "follow") confirm.addEventListener("click", () => {
+    if (!isAsking) return;
+    isAsking = false;
+    const box = $("leave-follow-check");
+    fetch("/g/" + encodeURIComponent(C.slug) + "/update-ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_following: Boolean(box && box.checked) }), keepalive: true }).catch(() => {});
+  }, true);
+})();`
+);
+function updateAskScript(slug2, ask) {
+  if (!ask) return html``;
+  return html`${pageData("update-ask-data", { slug: slug2, askKind: ask.askKind, playDurationMs: FEEDBACK_LIMITS.leaveAskPlayDurationMin * 6e4 })}
+${scriptTags(UPDATE_ASK_SCRIPT)}`;
+}
 
 // apps/site/src/link-out-page.ts
 var NEON_DRIFT_COVER = STAND_IN_COVER_PICTURES["neon-drift"];
@@ -100524,6 +100581,8 @@ var leaveSheet = gallerySheet({
     { stateValue: "save-waiting", label: "A save that hasn't reached Zaisma", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, isSaveWaiting: true } },
     { stateValue: "only-here", label: "A guest's progress only in this browser", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, isProgressOnlyHere: true } },
     { stateValue: "how-was-it", label: "How was it?, once per game after a real session or with moments marked", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, isAskingHowItWent: true } },
+    { stateValue: "friend-game", label: "A friend's game: hear about its updates, once after a real session", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, updateAsk: { askKind: "follow", makerName: "Mia_Plays" }, isAskingUpdate: true } },
+    { stateValue: "save-link", label: "A guest from a friend's link: save the game's link, once", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, isProgressOnlyHere: true, updateAsk: { askKind: "save_link", link: "https://zaisma.com/g/neon-drift" }, isAskingUpdate: true } },
     { stateValue: "how-was-it-answered", label: "How was it?, a face tapped: a line and the marks", options: { title: "Neon Drift", cover: NEON_DRIFT_COVER2, isAskingHowItWent: true }, shownIds: ["leave-ask-more", "leave-ask-marks"], words: { "leave-ask-marks-words": "The 2 moments you marked go with it." } }
   ],
   make: (options, isShown) => sheet({
@@ -100541,7 +100600,9 @@ var leaveSheet = gallerySheet({
         { id: "leave-only-here", isHidden: !options.isProgressOnlyHere, text: "Your progress is only in this browser" }
       ]) },
       // How was it?, which the feedback script shows once per game (feedback.ts).
-      { kind: "block", id: "leave-ask", isHidden: !options.isAskingHowItWent, markup: leaveAsk() }
+      { kind: "block", id: "leave-ask", isHidden: !options.isAskingHowItWent, markup: leaveAsk() },
+      // Hear of a friend's game, or save its link as a guest: once, after a real session (update-asks.ts).
+      ...options.updateAsk ? [{ kind: "block", id: "leave-update-ask", isHidden: !options.isAskingUpdate, markup: updateAskBlock(options.updateAsk, options.title) }] : []
     ] }),
     buttons: [secondaryButton("Keep playing", { id: "leave-stay", type: "submit", formMethod: "dialog" }), primaryButton(action("leave"), { id: "leave-confirm", type: "button", isAutofocused: true })]
   })
@@ -100556,7 +100617,7 @@ function gameGuide(options) {
   })}
 ${GUIDE_TEMPLATES()}
 ${options.you ? walletPane() : ""}
-${leaveSheet({ title: options.title, cover: options.cover, isPlayedAlone: options.isPlayedAlone })}
+${leaveSheet({ title: options.title, cover: options.cover, isPlayedAlone: options.isPlayedAlone, updateAsk: options.updateAsk })}
 ${feedbackSheet({ title: options.title, cover: options.cover })}
 ${pageData("game-guide-data", { gameOrigin: options.gameOrigin, slug: options.slug, sound: options.sound, guideKey: options.guideKey })}`;
 }
@@ -102317,11 +102378,12 @@ function gamePageResponse(env2, view, partsAsked = "inline") {
     ...isClosed ? [] : [{ kind: "control", markup: updateButton() }],
     ...pageLinks.length ? [{ kind: "block", markup: html`${developerLinks(pageLinks)}` }] : []
   ];
-  const overlay = gameGuide({ slug: game.slug, title: game.title, cover, gameOrigin, ...isClosed || linkOut ? {} : { cameraStep: cameraStep({ gameTitle: game.title, phoneAddress: phoneAddress(env2) }) }, you: viewer.account ? { username: viewer.account.username } : null, roomBlock: people.roomBlock, reportStep: reportStep(game, { isMultiplayer: multiplayer, hasScreenshots: shots.some((shot) => shot.isScreenshot) }), reportHref, lines: gameLines2, hasShare: true, isPlayedAlone: !multiplayer, guideKey: viewer.account?.guide_key ?? null, sound: viewer.account ? { gameVolumePct: viewer.account.game_volume_pct, isGameSoundOn: viewer.account.game_sound_enabled === 1, voiceVolumePct: viewer.account.voice_volume_pct, isNoticeSoundOn: viewer.account.notice_sound_enabled === 1 } : null });
+  const overlay = gameGuide({ slug: game.slug, title: game.title, cover, gameOrigin, ...isClosed || linkOut ? {} : { cameraStep: cameraStep({ gameTitle: game.title, phoneAddress: phoneAddress(env2) }) }, you: viewer.account ? { username: viewer.account.username } : null, roomBlock: people.roomBlock, reportStep: reportStep(game, { isMultiplayer: multiplayer, hasScreenshots: shots.some((shot) => shot.isScreenshot) }), reportHref, lines: gameLines2, hasShare: true, isPlayedAlone: !multiplayer, updateAsk: view.updateAsk, guideKey: viewer.account?.guide_key ?? null, sound: viewer.account ? { gameVolumePct: viewer.account.game_volume_pct, isGameSoundOn: viewer.account.game_sound_enabled === 1, voiceVolumePct: viewer.account.voice_volume_pct, isNoticeSoundOn: viewer.account.notice_sound_enabled === 1 } : null });
   const closedParts = html`${overlay}
 ${people.parts}
 ${multiplayer ? html`${reportScript(game, { gameOrigin })}${blockSheetParts({ gameOrigin })}` : reportScript(game, { gameOrigin })}
 ${feedbackScript(game, { gameOrigin, isLeaveAskDone: view.isLeaveAskDone })}
+${updateAskScript(game.slug, view.updateAsk)}
 ${playerSettingsParts({ gameOrigin, account: viewer.account })}
 ${saves ? keepProgressCard({ title: game.title, joinHref: joinHere, signInHref: signinHere }) : ""}
 ${saves ? signedOutCard(signinHere) : ""}
@@ -103841,7 +103903,7 @@ var POST_LINK_SCRIPT = pageScript(
 })();`
 );
 var postLink = (label, href, boxId, queryName) => primaryButton(label, { href, ...queryName ? { dataAttributes: { "reply-box": boxId, "reply-query-name": queryName } } : {} });
-function conversationPane(person2, answers, inviteText, under, refused) {
+function conversationPane(person2, answers, inviteText, under, refused2) {
   const messages = [
     { side: "yours", note: person2.sent_at_ms ? `Your invite \xB7 ${shortDate(person2.sent_at_ms)}` : "Your invite, not sent", text: inviteText },
     ...answers.flatMap((answer) => [
@@ -103876,10 +103938,10 @@ function conversationPane(person2, answers, inviteText, under, refused) {
       "They wrote back",
       `${personPath(person2)}/answer`,
       [
-        block2(longField({ name: "their_text", label: "Paste what they wrote", text: refused?.formName === "answer" ? refused.typed.their_text ?? "" : "", ...refused?.formName === "answer" && refused.fieldErrors.their_text ? { error: refused.fieldErrors.their_text } : {}, rowCount: 4, maximumCharacterCount: OUTREACH_REPLY_LIMITS.maximumTheirCharacterCount, isRequired: true })),
+        block2(longField({ name: "their_text", label: "Paste what they wrote", text: refused2?.formName === "answer" ? refused2.typed.their_text ?? "" : "", ...refused2?.formName === "answer" && refused2.fieldErrors.their_text ? { error: refused2.fieldErrors.their_text } : {}, rowCount: 4, maximumCharacterCount: OUTREACH_REPLY_LIMITS.maximumTheirCharacterCount, isRequired: true })),
         buttons([primaryButton("Draft an answer", { type: "submit" })])
       ],
-      { isOpen: refused?.formName === "answer" }
+      { isOpen: refused2?.formName === "answer" }
     )
   ];
   return pane("The conversation", [
@@ -103890,7 +103952,7 @@ function conversationPane(person2, answers, inviteText, under, refused) {
     ...paste
   ]);
 }
-async function adminOutreachPersonPage(env2, id, done, actor, refused = null, nowMs = Date.now()) {
+async function adminOutreachPersonPage(env2, id, done, actor, refused2 = null, nowMs = Date.now()) {
   const [person2, pitch] = isIdOf("outreach_person", id) ? await Promise.all([outreachPersonById(env2.DB, id), currentPitch(env2.DB)]) : [null, null];
   if (!person2) return null;
   const answers = await outreachAnswersOf(env2.DB, person2.id);
@@ -103899,11 +103961,11 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
   const shownMessage = filledMessage(person2, pitch, env2.SITE_ORIGIN);
   const isUnsent = person2.sent_at_ms === null;
   const isDraft = person2.invite_status === "drafted";
-  const reasons = [...isDraft && refused?.formName === "words" ? ["The words below aren't saved yet"] : [], ...isDraft ? notReadyReasons(person2, pitch) : []];
+  const reasons = [...isDraft && refused2?.formName === "words" ? ["The words below aren't saved yet"] : [], ...isDraft ? notReadyReasons(person2, pitch) : []];
   const rivalNamed = isUnsent ? rivalWarning(shownMessage, person2.maker_kind) : null;
-  const typedWords = refused?.formName === "words" ? refused.typed : { greeting_name: person2.greeting_name, game_title: person2.game_title, personal_text: person2.personal_text, own_message_text: person2.own_message_text ?? "", english_text: person2.english_text ?? "", offer_kind: person2.offer_kind };
-  const typedKnown = refused?.formName === "save" ? refused.typed : { ...person2.is_game_played ? { is_game_played: "yes" } : {}, ...person2.is_watched ? { is_watched: "yes" } : {}, adult_evidence: person2.adult_evidence ?? "", invite_status: person2.invite_status, follow_up: "keep", note: person2.note };
-  const errorOf = (name) => refused?.fieldErrors[name] ? { error: refused.fieldErrors[name] } : {};
+  const typedWords = refused2?.formName === "words" ? refused2.typed : { greeting_name: person2.greeting_name, game_title: person2.game_title, personal_text: person2.personal_text, own_message_text: person2.own_message_text ?? "", english_text: person2.english_text ?? "", offer_kind: person2.offer_kind };
+  const typedKnown = refused2?.formName === "save" ? refused2.typed : { ...person2.is_game_played ? { is_game_played: "yes" } : {}, ...person2.is_watched ? { is_watched: "yes" } : {}, adult_evidence: person2.adult_evidence ?? "", invite_status: person2.invite_status, follow_up: "keep", note: person2.note };
+  const errorOf = (name) => refused2?.fieldErrors[name] ? { error: refused2.fieldErrors[name] } : {};
   const contactUrl = contactMessageUrl(person2, isDraft ? shownMessage : "");
   const contactLabel = person2.contact_url?.startsWith("mailto:") ? "Write the email" : "Open their contact page";
   const isXMain = person2.x_handle !== "";
@@ -103921,7 +103983,7 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
   ] : [];
   const aboutFolds = [
     ...person2.english_text ? [fold("In English", readingText({ markup: html`${person2.english_text.split(/\n{2,}/).map((paragraph) => html`<p>${paragraph}</p>`)}` }))] : [],
-    ...isUnsent || refused?.formName === "words" ? [
+    ...isUnsent || refused2?.formName === "words" ? [
       formFold(
         "Their words",
         `${personPath(person2)}/words`,
@@ -103934,7 +103996,7 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
           block2(longField({ name: "english_text", label: FIELD_LABELS.english_text, text: typedWords.english_text ?? "", ...errorOf("english_text"), rowCount: 3, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount })),
           buttons([primaryButton("Save words", { type: "submit" }), secondaryButton("The pitch", { href: PITCH_PATH })])
         ],
-        { isOpen: refused?.formName === "words", detail: draftFacts(person2).join(" \xB7 ") }
+        { isOpen: refused2?.formName === "words", detail: draftFacts(person2).join(" \xB7 ") }
       )
     ] : [],
     formFold(
@@ -103949,15 +104011,15 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
         control2(cutField({ name: "note", label: "Note", type: "text", text: typedKnown.note ?? "", maximumCharacterCount: OUTREACH_LIMITS.maximumNoteCharacterCount })),
         buttons([primaryButton("Save", { type: "submit" }), secondaryButton("Take off the desk", { type: "submit", formAction: `${personPath(person2)}/delete` })])
       ],
-      { isOpen: refused?.formName === "save", detail: standingFacts(person2, nowMs).join(" \xB7 ") }
+      { isOpen: refused2?.formName === "save", detail: standingFacts(person2, nowMs).join(" \xB7 ") }
     )
   ];
   return adminLayout(env2, {
     checkedPage: "Admin, an invite",
     title: person2.developer_name,
-    ...refused ? { httpStatus: 422 } : {},
+    ...refused2 ? { httpStatus: 422 } : {},
     items: [
-      ...refused ? [notice3(refused.noticeText, true)] : [],
+      ...refused2 ? [notice3(refused2.noticeText, true)] : [],
       ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
       ...isNew ? [notice3("Your AI changed this message since you last opened it.", true)] : [],
       pane(
@@ -103969,27 +104031,27 @@ async function adminOutreachPersonPage(env2, id, done, actor, refused = null, no
         ],
         { isPageTitle: true }
       ),
-      conversationPane(person2, answers, shownMessage, inviteControls, refused),
+      conversationPane(person2, answers, shownMessage, inviteControls, refused2),
       pane("About them", aboutFolds)
     ]
   });
 }
-async function adminOutreachPitchPage(env2, done, refused = null) {
+async function adminOutreachPitchPage(env2, done, refused2 = null) {
   const [pitch, results] = await Promise.all([currentPitch(env2.DB), pitchResults(env2.DB)]);
-  const pitchRival = rivalWarning(refused?.typed.pitch_text ?? pitch?.pitch_text ?? "");
+  const pitchRival = rivalWarning(refused2?.typed.pitch_text ?? pitch?.pitch_text ?? "");
   return adminLayout(env2, {
     checkedPage: "Admin, the pitch",
     title: "The pitch",
-    ...refused ? { httpStatus: 422 } : {},
+    ...refused2 ? { httpStatus: 422 } : {},
     items: [
-      ...refused ? [notice3(refused.noticeText, true)] : [],
+      ...refused2 ? [notice3(refused2.noticeText, true)] : [],
       ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
       formPane(
         "The pitch",
         PITCH_PATH,
         [
           words3(html`${textLink("Outreach", "/admin/outreach")}`),
-          block2(longField({ name: "pitch_text", label: FIELD_LABELS.pitch_text, text: refused?.typed.pitch_text ?? pitch?.pitch_text ?? "", ...refused?.fieldErrors.pitch_text ? { error: refused.fieldErrors.pitch_text } : {}, rowCount: 12, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount, isRequired: true, hint: `${PITCH_PLACES.name}, ${PITCH_PLACES.game}, ${PITCH_PLACES.personal} and ${LINK_PLACE} are filled in for each developer.` })),
+          block2(longField({ name: "pitch_text", label: FIELD_LABELS.pitch_text, text: refused2?.typed.pitch_text ?? pitch?.pitch_text ?? "", ...refused2?.fieldErrors.pitch_text ? { error: refused2.fieldErrors.pitch_text } : {}, rowCount: 12, maximumCharacterCount: OUTREACH_LIMITS.maximumMessageCharacterCount, isRequired: true, hint: `${PITCH_PLACES.name}, ${PITCH_PLACES.game}, ${PITCH_PLACES.personal} and ${LINK_PLACE} are filled in for each developer.` })),
           ...pitchRival ? [tagRow([tag(pitchRival, "warning")])] : [],
           buttons([primaryButton("Save the pitch", { type: "submit" })])
         ],
@@ -104151,7 +104213,7 @@ function readingPane(desk) {
 }
 var SCORE_PATH = "/admin/outreach/score";
 var CIRCLE_PATH = "/admin/outreach/circle";
-function scorePane(desk, refused) {
+function scorePane(desk, refused2) {
   const { scoreThisWeek: now6, scoreLastWeek: last2, replyRate: replyReading } = desk;
   const detail = (label, read3, target) => ({ label, detailValue: read3(now6).toLocaleString("en-US"), under: `${read3(last2).toLocaleString("en-US")} last week \xB7 target ${target}` });
   return pane(`The score, week from ${now6.week_start_date}`, [
@@ -104168,21 +104230,21 @@ function scorePane(desk, refused) {
     words3(replyReading.sent_count ? `${countWords(replyReading.reply_count, "reply", "replies")} to ${countWords(replyReading.sent_count, "message", "messages")} sent so far.` : "Nothing sent yet."),
     ...replyReading.is_under_bar ? [tagRow([tag(`Under ${OUTREACH_LIMITS.minimumReplyCountPer100} replies in 100: change the message or the targets, never the volume`, "warning")])] : [],
     words3(desk.circle.length ? `Left out of every count: ${desk.circle.map((username) => `@${username}`).join(", ")}. Player totals can't tell who played, so they include them.` : "Nobody is left out of the counts yet: add your circle under Your circle."),
-    scoreFold(desk, refused),
-    circleFold(desk, refused)
+    scoreFold(desk, refused2),
+    circleFold(desk, refused2)
   ]);
 }
-function scoreFold(desk, refused) {
-  const typed = refused?.formName === "score" ? refused.typed.unasked_work_hours ?? "" : String(desk.scoreThisWeek.unasked_work_hours);
-  const error = refused?.formName === "score" && refused.fieldErrors.unasked_work_hours ? { error: refused.fieldErrors.unasked_work_hours } : {};
-  return formFold("Hours nobody asked for", SCORE_PATH, [control2(cutField({ name: "unasked_work_hours", label: FIELD_LABELS.unasked_work_hours, type: "text", inputMode: "numeric", text: typed, ...error, maximumCharacterCount: 6 })), buttons([primaryButton("Save the week", { type: "submit" })])], { isOpen: refused?.formName === "score" });
+function scoreFold(desk, refused2) {
+  const typed = refused2?.formName === "score" ? refused2.typed.unasked_work_hours ?? "" : String(desk.scoreThisWeek.unasked_work_hours);
+  const error = refused2?.formName === "score" && refused2.fieldErrors.unasked_work_hours ? { error: refused2.fieldErrors.unasked_work_hours } : {};
+  return formFold("Hours nobody asked for", SCORE_PATH, [control2(cutField({ name: "unasked_work_hours", label: FIELD_LABELS.unasked_work_hours, type: "text", inputMode: "numeric", text: typed, ...error, maximumCharacterCount: 6 })), buttons([primaryButton("Save the week", { type: "submit" })])], { isOpen: refused2?.formName === "score" });
 }
-function circleFold(desk, refused) {
-  const typed = refused?.formName === "circle" ? refused.typed.circle_usernames ?? "" : desk.circle.join(", ");
+function circleFold(desk, refused2) {
+  const typed = refused2?.formName === "circle" ? refused2.typed.circle_usernames ?? "" : desk.circle.join(", ");
   return formFold("Your circle", CIRCLE_PATH, [
-    control2(cutField({ name: "circle_usernames", label: FIELD_LABELS.circle_usernames, type: "text", text: typed, ...refused?.formName === "circle" && refused.fieldErrors.circle_usernames ? { error: refused.fieldErrors.circle_usernames } : {}, maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount * 2 })),
+    control2(cutField({ name: "circle_usernames", label: FIELD_LABELS.circle_usernames, type: "text", text: typed, ...refused2?.formName === "circle" && refused2.fieldErrors.circle_usernames ? { error: refused2.fieldErrors.circle_usernames } : {}, maximumCharacterCount: OUTREACH_LIMITS.maximumLineCharacterCount * 2 })),
     buttons([primaryButton("Save the circle", { type: "submit" })])
-  ], { isOpen: refused?.formName === "circle" });
+  ], { isOpen: refused2?.formName === "circle" });
 }
 function outreachMarks(desk) {
   const sentCount = desk.people.filter((person2) => person2.sent_at_ms !== null).length;
@@ -104207,13 +104269,13 @@ var DESK_TABS = [
   { deskTab: "week", label: "The week" }
 ];
 var deskPath = (deskTab, query = "") => `/admin/outreach${deskTab === "today" ? query ? `?${query}` : "" : `?tab=${deskTab}${query ? `&${query}` : ""}`}`;
-async function adminOutreachPage(env2, done, nowMs = Date.now(), refused = null, deskTab = "today") {
+async function adminOutreachPage(env2, done, nowMs = Date.now(), refused2 = null, deskTab = "today") {
   const desk = await outreachDesk(env2, nowMs);
   const tabItems = {
     today: () => [dayPane(desk), needsYouPane(desk, nowMs)],
     people: () => [peoplePane(desk, nowMs)],
     week: () => [
-      scorePane(desk, refused),
+      scorePane(desk, refused2),
       readingPane(desk),
       pane("The marks", [adminTable("Marks", [{ label: "By" }, { label: "What's true" }, { label: "Now" }], outreachMarks(desk).map((each) => [each.by_date ?? "Direction", each.mark, each.is_met ? `${each.now}, met` : each.now]), "")]),
       makersPane(desk)
@@ -104222,10 +104284,10 @@ async function adminOutreachPage(env2, done, nowMs = Date.now(), refused = null,
   return adminLayout(env2, {
     checkedPage: "Admin, outreach",
     title: "Outreach",
-    ...refused ? { httpStatus: 422 } : {},
+    ...refused2 ? { httpStatus: 422 } : {},
     items: [
       pane("Outreach", [control2(textTabs({ label: "The desk", tabs: DESK_TABS.map((each) => ({ label: each.label, href: deskPath(each.deskTab), isCurrent: each.deskTab === deskTab })) }))], { isPageTitle: true }),
-      ...refused ? [notice3(refused.noticeText, true)] : [],
+      ...refused2 ? [notice3(refused2.noticeText, true)] : [],
       ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
       ...tabItems[deskTab]()
     ]
@@ -104234,10 +104296,10 @@ async function adminOutreachPage(env2, done, nowMs = Date.now(), refused = null,
 var KIND_WORDS = { hand: "You", messages_sent: "The desk, as you send", clip_posted: "Gleb's clips page, or you" };
 var CADENCE_WORDS = { each_weekday: "Every weekday", once_a_week: "Once a week", fridays: "Fridays" };
 var SCORE_FIELD_WORDS = { "": "Nothing", clip_count: "Clips posted", x_post_count: "Posts on your X" };
-function routineFields(line, refused, formKey) {
-  const isRefused = refused?.formName === "routine" && refused.typed.form_key === formKey;
-  const typedOf = (name, saved) => isRefused ? refused.typed[name] ?? "" : saved;
-  const errorOf = (name) => isRefused && refused.fieldErrors[name] ? { error: refused.fieldErrors[name] } : {};
+function routineFields(line, refused2, formKey) {
+  const isRefused = refused2?.formName === "routine" && refused2.typed.form_key === formKey;
+  const typedOf = (name, saved) => isRefused ? refused2.typed[name] ?? "" : saved;
+  const errorOf = (name) => isRefused && refused2.fieldErrors[name] ? { error: refused2.fieldErrors[name] } : {};
   return [
     control2(cutField({ name: "title", label: FIELD_LABELS.title, type: "text", text: typedOf("title", line?.title ?? ""), ...errorOf("title"), maximumCharacterCount: OUTREACH_DAY_LIMITS.maximumTitleCharacterCount })),
     control2(cutField({ name: "target_count", label: FIELD_LABELS.target_count, type: "text", inputMode: "numeric", text: typedOf("target_count", String(line?.target_count ?? 1)), ...errorOf("target_count"), maximumCharacterCount: 3 })),
@@ -104246,18 +104308,18 @@ function routineFields(line, refused, formKey) {
     control2(selectField({ name: "score_field", label: FIELD_LABELS.score_field, ...errorOf("score_field"), choices: ["", ...SCORE_FIELDS].map((field) => ({ label: SCORE_FIELD_WORDS[field], choiceValue: field })), pickedValue: typedOf("score_field", line?.score_field ?? ""), id: `field-score-field-${formKey}` }))
   ];
 }
-async function adminOutreachRoutinePage(env2, done, refused = null, nowMs = Date.now()) {
+async function adminOutreachRoutinePage(env2, done, refused2 = null, nowMs = Date.now()) {
   const lines = currentLines(await allDayLines(env2.DB), outreachDateOf(nowMs));
   return adminLayout(env2, {
     checkedPage: "Admin, outreach routine",
     title: "The routine",
-    ...refused ? { httpStatus: 422 } : {},
+    ...refused2 ? { httpStatus: 422 } : {},
     items: [
-      ...refused ? [notice3(refused.noticeText, true)] : [],
+      ...refused2 ? [notice3(refused2.noticeText, true)] : [],
       ...done && DONE_WORDS[done] ? [notice3(DONE_WORDS[done], DONE_WARNINGS.has(done))] : [],
       pane("The routine", [buttons([secondaryButton("The desk", { href: "/admin/outreach" })])], { isPageTitle: true }),
-      ...lines.map((line) => formPane(line.title, `${ROUTINE_PATH}/${line.id}/save`, [...routineFields(line, refused, line.id), buttons([primaryButton("Save", { type: "submit" }), secondaryButton("Remove", { type: "submit", formAction: `${ROUTINE_PATH}/${line.id}/remove` })])])),
-      ...lines.length < OUTREACH_DAY_LIMITS.maximumLineCount ? [formPane("A new line", ROUTINE_PATH, [...routineFields(null, refused, "new"), buttons([primaryButton("Add", { type: "submit" })])])] : []
+      ...lines.map((line) => formPane(line.title, `${ROUTINE_PATH}/${line.id}/save`, [...routineFields(line, refused2, line.id), buttons([primaryButton("Save", { type: "submit" }), secondaryButton("Remove", { type: "submit", formAction: `${ROUTINE_PATH}/${line.id}/remove` })])])),
+      ...lines.length < OUTREACH_DAY_LIMITS.maximumLineCount ? [formPane("A new line", ROUTINE_PATH, [...routineFields(null, refused2, "new"), buttons([primaryButton("Add", { type: "submit" })])])] : []
     ]
   });
 }
@@ -104288,8 +104350,8 @@ async function dayAction(env2, path4, form, actor, nowMs) {
   }
   const fields2 = { title: String(form.get("title") ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, OUTREACH_DAY_LIMITS.maximumTitleCharacterCount), target_count: /^\d{1,3}$/.test(String(form.get("target_count") ?? "").trim()) ? Number(String(form.get("target_count")).trim()) : null, line_kind: String(form.get("line_kind") ?? ""), cadence: String(form.get("cadence") ?? ""), score_field: String(form.get("score_field") ?? "") };
   const problems = dayLineProblems(fields2);
-  const refused = refusedSave("routine", form, problems);
-  if (refused) return adminOutreachRoutinePage(env2, null, { ...refused, typed: { ...refused.typed, form_key: lineId } }, nowMs);
+  const refused2 = refusedSave("routine", form, problems);
+  if (refused2) return adminOutreachRoutinePage(env2, null, { ...refused2, typed: { ...refused2.typed, form_key: lineId } }, nowMs);
   const saved = { title: fields2.title, target_count: fields2.target_count, line_kind: fields2.line_kind, cadence: fields2.cadence, score_field: fields2.score_field || null };
   const isSaved = lineId === "new" ? await addDayLine(env2.DB, saved, nowMs) : await changeDayLine(env2.DB, lineId, saved, nowMs);
   if (isSaved) await audit(env2.DB, null, lineId === "new" ? "outreach-line-added" : "outreach-line-saved", lineId, actor);
@@ -104302,8 +104364,8 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
   if (dayDone) return dayDone;
   if (path4 === PITCH_PATH) {
     const pitchText = paragraphs2("pitch_text", OUTREACH_LIMITS.maximumMessageCharacterCount);
-    const refused = refusedSave("pitch", form, { pitch_text: pitchProblem(pitchText) });
-    if (refused) return adminOutreachPitchPage(env2, null, refused);
+    const refused2 = refusedSave("pitch", form, { pitch_text: pitchProblem(pitchText) });
+    if (refused2) return adminOutreachPitchPage(env2, null, refused2);
     const pitch2 = await setPitch(env2.DB, pitchText, actor, nowMs);
     await audit(env2.DB, null, "outreach-pitch-set", pitch2.id, actor);
     return `${PITCH_PATH}?done=pitch_saved`;
@@ -104314,8 +104376,8 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
       return /^\d{1,6}(\.\d{1,2})?$/.test(typed) && Number(typed) <= maximumCount ? Number(typed) : null;
     };
     const workHours = typedNumberOf("unasked_work_hours", OUTREACH_LIMITS.maximumWorkHours);
-    const refused = refusedSave("score", form, { unasked_work_hours: workHours === null ? `A number of hours from 0 to ${OUTREACH_LIMITS.maximumWorkHours}, like 1.5.` : null });
-    if (refused) return adminOutreachPage(env2, null, nowMs, refused, "week");
+    const refused2 = refusedSave("score", form, { unasked_work_hours: workHours === null ? `A number of hours from 0 to ${OUTREACH_LIMITS.maximumWorkHours}, like 1.5.` : null });
+    if (refused2) return adminOutreachPage(env2, null, nowMs, refused2, "week");
     await setOutreachWeek(env2.DB, { week_start_date: weekStartDateOf(nowMs), unasked_work_hours: workHours }, nowMs);
     await audit(env2.DB, null, "outreach-week-saved", weekStartDateOf(nowMs), actor);
     return deskPath("week", "done=score_saved");
@@ -104346,8 +104408,8 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
   if (!person2) return "/admin/outreach?done=gone";
   if (match[2] === "answer") {
     const theirText = paragraphs2("their_text", OUTREACH_REPLY_LIMITS.maximumTheirCharacterCount);
-    const refused = refusedSave("answer", form, { their_text: theirText ? person2.sent_at_ms === null ? "Nothing was sent to them yet." : null : "Paste what they wrote." });
-    if (refused) return adminOutreachPersonPage(env2, person2.id, null, actor, refused, nowMs);
+    const refused2 = refusedSave("answer", form, { their_text: theirText ? person2.sent_at_ms === null ? "Nothing was sent to them yet." : null : "Paste what they wrote." });
+    if (refused2) return adminOutreachPersonPage(env2, person2.id, null, actor, refused2, nowMs);
     const earlier = await outreachAnswersOf(env2.DB, person2.id);
     const drafted = await draftAnswer(env2, person2, filledMessage(person2, null, env2.SITE_ORIGIN), earlier, theirText);
     const answerId = await addOutreachAnswer(env2.DB, person2.id, { theirText, ...drafted }, nowMs);
@@ -104385,13 +104447,13 @@ async function adminOutreachAction(env2, path4, form, actor, nowMs = Date.now())
     const englishText = paragraphs2("english_text", OUTREACH_LIMITS.maximumMessageCharacterCount) || null;
     const givenOffer = String(form.get("offer_kind") ?? person2.offer_kind);
     const offerKind = OFFER_KINDS.includes(givenOffer) ? givenOffer : null;
-    const refused = refusedSave("words", form, {
+    const refused2 = refusedSave("words", form, {
       game_title: gameTitle ? null : "The game's name is empty.",
       personal_text: personalProblem(personalText),
       offer_kind: offerKind ? null : "Pick one from the list.",
       own_message_text: ownMessageText === null ? offerKind === "plain_offer" ? "A plain offer needs a message of its own: the pitch carries a founder link." : null : messageProblem(ownMessageText, offerKind ?? person2.offer_kind)
     });
-    if (refused) return adminOutreachPersonPage(env2, person2.id, null, actor, refused, nowMs);
+    if (refused2) return adminOutreachPersonPage(env2, person2.id, null, actor, refused2, nowMs);
     const isSaved = await setPersonWords(env2.DB, person2.id, { greetingName: line("greeting_name", OUTREACH_LIMITS.maximumGreetingNameCharacterCount), gameTitle, personalText, ownMessageText, englishText, offerKind }, nowMs);
     if (!isSaved) return adminOutreachPersonPage(env2, person2.id, null, actor, { formName: "words", noticeText: "Nothing saved: this message is marked as sent already.", typed: typedIn(form), fieldErrors: {} }, nowMs);
     await audit(env2.DB, null, "outreach-words-saved", person2.id, actor);
@@ -105192,6 +105254,7 @@ Not: a build over ${MAXIMUM_MCP_UPLOAD_SIZE_BYTES / 1048576} MB (run npx @zaisma
           patch_notes: { type: "string", maxLength: 2e3, description: "What changed, shown to players" },
           publish_when_approved: { type: "boolean", description: "Go live as soon as it passes the scan; that's publishing, so it needs a key with version_access publish" },
           is_big_update: { type: "boolean", description: "With publish_when_approved true: mark it a big update, with patch_notes saying what's new. Left out, it goes live as a quiet patch." },
+          tell_friends: { type: "boolean", description: "Tell your friends: left out or true, a big update on a listed game reaches the developer's friends who switched on their weekly email's friends' games. false keeps it from them." },
           match_update_mode: { ...{ type: "string", enum: ["next_match", "now", "at_once"], description: `When running matches get it: next_match (they finish on the version they started; the default), ${MATCH_UPDATE_NOW_WORDS}` }, description: "With publish_when_approved: when running matches get it, next_match (the default), now or at_once" }
         },
         ["slug", "files"]
@@ -105270,10 +105333,10 @@ Not: { "files": [{ "path": "index.html", "content": "<!doctype html>\u2026" }] }
     description: `Change what a version that has never been live says about itself: patch_notes (up to 2,000 characters, lines kept) and is_big_update. They show with it when it goes live, now or at its scheduled time. A version that has been live keeps its own.
 
 Not: { "is_big_update": true } with no patch_notes on the version (a big update says what's new)`,
-    inputSchema: object2({ slug, version_id: versionId, patch_notes: { type: "string", maxLength: 2e3, description: "What changed, shown in the game's Updates. Line breaks are kept.", examples: ["Three new worlds.\nOnline co-op for up to 4."] }, is_big_update: { type: "boolean", description: "true shows players who have played the Updated tag when it goes live; false keeps it a quiet patch." } }, ["slug", "version_id"]),
+    inputSchema: object2({ slug, version_id: versionId, patch_notes: { type: "string", maxLength: 2e3, description: "What changed, shown in the game's Updates. Line breaks are kept.", examples: ["Three new worlds.\nOnline co-op for up to 4."] }, is_big_update: { type: "boolean", description: "true shows players who have played the Updated tag when it goes live; false keeps it a quiet patch." }, tell_friends: { type: "boolean", description: "Tell your friends: left out or true, a big update on a listed game reaches the developer's friends who switched on their weekly email's friends' games. false keeps it from them." } }, ["slug", "version_id"]),
     outputSchema: object({ version: VERSION2 }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    run: (toolArguments, call3) => call3("PATCH", `/games/${pathPart(toolArguments.slug)}/versions/${pathPart(toolArguments.version_id)}`, pick(toolArguments, ["patch_notes", "is_big_update"]))
+    run: (toolArguments, call3) => call3("PATCH", `/games/${pathPart(toolArguments.slug)}/versions/${pathPart(toolArguments.version_id)}`, pick(toolArguments, ["patch_notes", "is_big_update", "tell_friends"]))
   },
   {
     name: "publish_version",
@@ -105283,14 +105346,14 @@ Not: { "is_big_update": true } with no patch_notes on the version (a big update 
 Not: { "scheduled_publish_at": 1792012345678 } (an ISO time like "2026-11-01T17:00:00Z", not a number)
 Not: { "scheduled_publish_at": "2026-11-01 17:00" } (ISO with T and Z or an offset: "2026-11-01T17:00:00Z")
 A fix live matches need at once (an exploit, a crash): { "match_update_mode": "now" }, after telling the developer what it does to live matches (below) and how many players get_game's in_room_player_count says are in a room. Building while friends play, so the world changes around them: { "match_update_mode": "at_once" }. Not: { "match_update_mode": true } (give "now", "at_once" or "next_match")
-A publish is a quiet patch: its notes show in the game page's Updates tab and nothing else changes. Only for an update players should come back for, mark it: { "is_big_update": true, "patch_notes": "Three new worlds and online co-op." }. That shows the Updated tag to players who have played, and moves the game up Recently updated at most once every 30 days. Not: { "is_big_update": true } on a version with no notes (a big update says what's new), or on a rollback (only a version going live for the first time counts).`,
+A publish is a quiet patch: its notes show in the game page's Updates tab and nothing else changes. Only for an update players should come back for, mark it: { "is_big_update": true, "patch_notes": "Three new worlds and online co-op." }. That shows the Updated tag to players who have played, and moves the game up Recently updated at most once every 30 days. On a listed game it also tells the developer's friends, in the weekly email they switched on, unless { "tell_friends": false }: ask the developer. Not: { "is_big_update": true } on a version with no notes (a big update says what's new), or on a rollback (only a version going live for the first time counts).`,
     inputSchema: object2(
-      { slug, version_id: versionId, scheduled_publish_at: { type: "string", format: "date-time", description: "Publish later instead, at this ISO time.", examples: ["2026-11-01T17:00:00Z"] }, match_update_mode: { type: "string", enum: ["next_match", "now", "at_once"], description: `When running matches get it: next_match (they finish on the version they started; the default), ${MATCH_UPDATE_NOW_WORDS}` } },
+      { slug, version_id: versionId, scheduled_publish_at: { type: "string", format: "date-time", description: "Publish later instead, at this ISO time.", examples: ["2026-11-01T17:00:00Z"] }, match_update_mode: { type: "string", enum: ["next_match", "now", "at_once"], description: `When running matches get it: next_match (they finish on the version they started; the default), ${MATCH_UPDATE_NOW_WORDS}` }, tell_friends: { type: "boolean", description: "Tell your friends: left out or true, a big update on a listed game reaches the developer's friends who switched on their weekly email's friends' games. false keeps it from them." } },
       ["slug", "version_id"]
     ),
     outputSchema: object({ game: GAME, version: VERSION2, newer_pieces: NEWER_PIECES, next_steps: NEXT }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    run: (toolArguments, call3) => call3("POST", `/games/${pathPart(toolArguments.slug)}/versions/${pathPart(toolArguments.version_id)}/publish`, pick(toolArguments, ["scheduled_publish_at", "match_update_mode", "is_big_update", "patch_notes"]))
+    run: (toolArguments, call3) => call3("POST", `/games/${pathPart(toolArguments.slug)}/versions/${pathPart(toolArguments.version_id)}/publish`, pick(toolArguments, ["scheduled_publish_at", "match_update_mode", "is_big_update", "patch_notes", "tell_friends"]))
   },
   {
     name: "cancel_scheduled_publish",
@@ -107464,7 +107527,8 @@ async function uploadFiles(toolArguments, call3) {
     patch_notes: typeof toolArguments.patch_notes === "string" ? toolArguments.patch_notes : "",
     publish_when_approved: toolArguments.publish_when_approved === true,
     ...toolArguments.match_update_mode !== void 0 ? { match_update_mode: toolArguments.match_update_mode } : {},
-    ...toolArguments.is_big_update !== void 0 ? { is_big_update: toolArguments.is_big_update } : {}
+    ...toolArguments.is_big_update !== void 0 ? { is_big_update: toolArguments.is_big_update } : {},
+    ...toolArguments.tell_friends !== void 0 ? { tell_friends: toolArguments.tell_friends } : {}
   });
   return { version: version2, sent_file_count: sent.size, next_steps: nextSteps };
 }
@@ -110483,6 +110547,7 @@ async function playerPage(input) {
     head: void 0,
     isFramedBySelf: true,
     isLeaveAskDone: false,
+    updateAsk: null,
     isShownInLists: false,
     // The bench plays the game free, with nothing on its page to buy: items are bought inside the game.
     isFullGameOwner: true,

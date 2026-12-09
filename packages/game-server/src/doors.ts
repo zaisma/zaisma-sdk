@@ -65,6 +65,8 @@ export type DoorTrust =
   | "passkey"
   | "email_code"
   | "clips_page_link"
+  /** The weekly email's stop link: it stops that account's weekly email and reads nothing else. */
+  | "weekly_email_link"
   /** A phone link's screen key or seat key: the device that opened the link, or the phone that took the seat. */
   | "phone_link_key";
 

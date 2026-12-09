@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, extname, join, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
@@ -18,6 +18,7 @@ import { findChrome, openChrome } from "./chrome.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
 import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
+import { RULES_ERROR_CODES, buildRules, newRules } from "./rules.mjs";
 
 const API = (process.env.ZAISMA_API || "https://zaisma.com").replace(/\/+$/, "");
 const KEY = process.env.ZAISMA_KEY || "";
@@ -160,6 +161,7 @@ const COMMAND_ERROR_CODES = {
   no_chrome: "check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count: none to open the players in.",
   local_chrome_failed: "check: the Chrome on this computer couldn't draw the shader; clip: it couldn't take the clip's first frame.",
   game_server_not_run: "play-locally: npx couldn't run @zaisma/game-server, which runs the game on this computer.",
+  ...RULES_ERROR_CODES,
   bad_bot_player_count: "play-locally: --bot-player-count isn't a whole number from 1 to 16.",
   bad_match_duration_sec: "play-locally: --match-duration-sec isn't a whole number from 5 to 600, or came without --bot-player-count.",
   flag_not_for_bot_match: "play-locally: --on-network or --no-open came with --bot-player-count; nothing but the match's own Chrome opens the bench.",
@@ -510,10 +512,22 @@ const COMMANDS = {
     arguments: [{ name: "source" }],
     flags: { to: { hasValue: true, placeholder: "<folder>", about: "The folder to write it into" }, "dry-run": DRY_RUN },
   },
+  "rules new": {
+    about: "Start a game's rules in Rust, for @zaisma/engine: writes rules/Cargo.toml and rules/src/lib.rs, a small set of rules that builds and runs as it is. The game needs the engine first (zaisma pieces add @zaisma/engine)",
+    arguments: [],
+    flags: { folder: GAME_FOLDER },
+  },
+  "rules build": {
+    about:
+      "Build a game's rules (the Rust in its rules folder) into rules.wasm, at the top of the game and beside its game server's code: about half a second after the first time. play-locally runs it by itself whenever the rules' source is saved, and the running game takes the new rules and keeps its place. " +
+      "Needs Rust with its wasm32-unknown-unknown target (https://rustup.rs, then rustup target add wasm32-unknown-unknown). The rules' source is never uploaded: players get rules.wasm",
+    arguments: [],
+    flags: { folder: GAME_FOLDER, release: { hasValue: false, about: "Build the smaller, faster file to upload; it gives the very same answers as the quick build, and takes a few seconds" } },
+  },
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -733,12 +747,18 @@ async function api(method, path, body) {
   return answer;
 }
 
-/** The game's files, without junk; hidden ones (a name starting with a dot) are listed apart, since they're never uploaded. */
+/**
+ * The game's files, without junk; hidden ones (a name starting with a dot) are listed apart, since they're never uploaded.
+ * The Rust a game's rules are built from (a folder whose Cargo.toml names zaisma_rules: the game's rules folder, and
+ * the engine's rules kit) is left out whole: players get the rules.wasm it builds, never its source.
+ */
 async function walk(root) {
   const files = [];
   const hiddenPaths = [];
   async function visit(dir) {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    if (dir !== root && entries.some((entry) => entry.name === "Cargo.toml" && entry.isFile()) && (await readFile(join(dir, "Cargo.toml"), "utf8")).includes("zaisma_rules")) return;
+    for (const entry of entries) {
       // A .d.ts is for editors and AIs (a piece's index.d.ts, the SDK's types): it never runs, so it's never checked or sent.
       if (JUNK.has(entry.name) || entry.name.endsWith(".d.ts")) continue;
       const full = join(dir, entry.name);
@@ -2527,6 +2547,16 @@ async function run({ command, values, flags, globalFlags, rest }) {
   if (command === "clip" || command === "clip remove") return clip(command, values, flags);
   if (command === "trailer" || command === "trailer remove") return trailer(command, values, flags);
   if (command === "play-locally") return playLocally(values, flags);
+  if (command === "rules new" || command === "rules build") {
+    const folder = resolve(flags.folder ?? ".");
+    if (!(await stat(folder).catch(() => null))?.isDirectory()) refuse("not_a_folder", { message: `${folder} isn't a folder.`, field: "folder", fix: "Give the game's folder with --folder, or run it inside the folder." });
+    const answer = command === "rules new" ? newRules(folder, basename(folder)) : buildRules(folder, flags.release === true);
+    if (answer.error) refuse(answer.error.code, { message: answer.error.message, field: null, fix: answer.error.fix }, answer.error.code === "rules_not_built" ? EXIT_CODES.problems_found : EXIT_CODES.failed);
+    if (isJson) return printAnswer(answer);
+    if (command === "rules new") console.log(`Wrote ${answer.written_paths.join(" and ")}. Build them with: zaisma rules build`);
+    else console.log(`Rules built in ${(answer.build_duration_ms / 1000).toFixed(2)} s, ${Math.round(answer.size_bytes / 1024)} KB${answer.written_paths.length ? `: ${answer.written_paths.join(", ")}` : ", the same as before"}.`);
+    return EXIT_CODES.done;
+  }
   if (command === "export") return exportGame(values, flags);
   if (command === "upload") {
     // A newer CLI on npm: one line on stderr once the upload is done, never under --json.

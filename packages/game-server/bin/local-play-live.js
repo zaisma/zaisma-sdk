@@ -12,7 +12,8 @@
 // (/bench/api/live/...), { kind: "take_pictures" | "measure" | "step_back", request_id, ... }. What comes back:
 // { kind: "hello" | "joined" } (a page is here; an engine joined its link), { kind: "swapped" | "failed" |
 // "stepped_back" | "reloading", ... } (what a change did), { kind: "pointed", thing } (Alt and a click) and the
-// answers to what was asked, each with its request_id.
+// answers to what was asked, each with its request_id. A game's rules in Rust are built again by the bench when
+// their source is saved (local-play.js); the rules.wasm that writes is a changed file like any other.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -156,7 +157,9 @@ export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.n
     else if (report.kind === "swapped") {
       const filePath = typeof report.url === "string" ? pathOf(report.url) : null;
       const makerName = typeof report.maker_name === "string" ? report.maker_name : null;
-      if (keep({ change_kind: "swapped", maker_name: makerName, reason: String(report.reason ?? "code"), file_path: filePath, message: null })) log(`${makerName ?? filePath}: changed in the running game.`);
+      // A change of rules says what the game kept and what started fresh, in the engine's own words.
+      const message = report.reason === "rules" && typeof report.message === "string" ? report.message.slice(0, 4000) : null;
+      if (keep({ change_kind: "swapped", maker_name: makerName, reason: String(report.reason ?? "code"), file_path: filePath, message })) log(message ?? `${makerName ?? filePath}: changed in the running game.`);
     } else if (report.kind === "failed") {
       const makerName = typeof report.maker_name === "string" ? report.maker_name : null;
       if (keep({ change_kind: "failed", maker_name: makerName, reason: null, file_path: null, message: String(report.message ?? "") })) log(`${makerName ?? "A change"} kept as it was: ${report.message}`);
@@ -223,6 +226,14 @@ export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.n
     },
 
     ask,
+
+    /** What building the game's rules again did (pieces/@zaisma/engine/rules/build.mjs's answer): a build that failed is kept with the compiler's own words. */
+    noteRulesBuild(answer) {
+      changeNumber += 1;
+      keptOfChange = new Set();
+      if (answer?.is_built === true) keep({ change_kind: "rules_built", maker_name: null, reason: "rules", file_path: "rules.wasm", message: null });
+      else keep({ change_kind: "failed", maker_name: "The rules", reason: "rules", file_path: null, message: String(answer?.error?.message ?? "").slice(0, 8000) });
+    },
 
     /** Pictures of a maker's thing, taken by the running game and kept as PNG files. Answers [{ side_name, picture_file }]. */
     async takePictures({ makerName, sideCount, sizePx, isAlone }) {

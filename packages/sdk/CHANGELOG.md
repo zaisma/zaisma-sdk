@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.25.0
+
+- **A player's avatar, for a game that chooses it.** `Zaisma.player.getAvatar()` gives this tab's player's look, and
+  `getAvatar(playerId)` anyone's: an account's is the look they keep on Zaisma (a random one until they choose), a
+  guest's is random for the time they play, made from their guest ID so every tab in the room draws them the same and
+  nothing about them is kept or sent. Dress a character in it with `@zaisma/character`'s `dressAvatar`. No game has to.
+- **Profiles carry the look and the headshot.** `getProfile` answers `avatar` and `headshotUrl` too.
+
 ## 1.24.0
 
 - **Messages that come before your listener are kept for it.** A `message` or `bytes` event a room gets before the game

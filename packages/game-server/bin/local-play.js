@@ -1695,7 +1695,7 @@ export async function startLocalPlay(givenOptions) {
   });
 
   // --- The stand-in rooms: Zaisma's rooms origin, answering the calls the SDK makes ---
-  const roomsProfile = (account, benchOrigin) => ({ id: account.playerId, name: account.username, username: account.username, display_name: account.username, bio: "", link_urls: [], profile_url: `${benchOrigin}/players/${account.username}`, is_profile_private: false, published_games: [], played_games: [], playing_now: null });
+  const roomsProfile = (account, benchOrigin) => ({ id: account.playerId, name: account.username, username: account.username, display_name: account.username, bio: "", link_urls: [], profile_url: `${benchOrigin}/players/${account.username}`, is_profile_private: false, published_games: [], played_games: [], playing_now: null, avatar: null, headshot_url: null });
   const roomsServer = createServer(async (request, response) => {
     const origin = request.headers.origin;
     const url = new URL(request.url ?? "/", "http://rooms");

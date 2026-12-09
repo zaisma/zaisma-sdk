@@ -140,6 +140,11 @@ export declare function pointsOnFigure(pointsM: readonly Point[], shapeShares?: 
 /** Ties points to the skin once: the call it answers gives each point's step for a shapeFrame's vertexSteps. */
 export declare function figureMover(pointsM: readonly Point[]): (vertexSteps: readonly Point[]) => Point[];
 /**
+ * The bones that move each point of a part carried along the spine (attach_kind "spine"): hips, spine, chest, neck and
+ * head by the point's height, each holding most at its own middle, two bones at most a point, summing to 1.
+ */
+export declare function spineWeightsFor(pointsM: readonly Point[]): PointWeights[];
+/**
  * Points under a mix of body shapes, with the body standing as it was made: each follows the bones in its weights,
  * exactly as the body's own skin does. For each of its bones a point is taken into the bone's own space (back from
  * the bone's joint in STANDARD.bind_pose, turned back by its rotation there), stretched by the bone's stretch, and
@@ -189,7 +194,7 @@ export declare function nearestOnTriangle(pointM: Point, firstCorner: Point, sec
 
 export type PartKind = "hair" | "hat" | "face_wear" | "top" | "bottom" | "shoes" | "gloves" | "armor" | "accessory";
 export declare const PART_KINDS: readonly PartKind[];
-export declare const ATTACH_KINDS: readonly ["bone", "skin"];
+export declare const ATTACH_KINDS: readonly ["bone", "skin", "spine"];
 export declare const COLOR_KINDS: readonly ["hair", "own"];
 
 /**
@@ -209,9 +214,13 @@ export interface PartStatement {
   summary: string;
   /** Its .glb, by its path beside the statement. */
   model_path: string;
-  /** "bone": it moves whole with attach_bone_name (hair, a hat, a shoulder plate). "skin": it bends with the body, each point taking the bones of the skin under it. */
-  attach_kind: "bone" | "skin";
-  /** The bone a "bone" part moves with; null for a "skin" part. */
+  /**
+   * "bone": it moves whole with attach_bone_name (hair, a hat, a sword). "skin": it bends with the body, each point taking
+   * the bones of the skin under it. "spine": it's carried along the spine (a backpack, a hood, a cape, a scarf, a pouch),
+   * each point taking the spine's bones at its height, so it bends down the back and twists as the body does.
+   */
+  attach_kind: "bone" | "skin" | "spine";
+  /** The bone a "bone" part moves with; null for a "skin" or "spine" part. */
   attach_bone_name: BoneName | null;
   /** The layer it lies on. */
   shell_name: ShellName;

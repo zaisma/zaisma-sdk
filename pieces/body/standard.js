@@ -10,7 +10,7 @@ export { STANDARD, nearestOnTriangle };
 
 const standard = makeStandard(STANDARD, BONES);
 
-export const { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
+export const { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, spineWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark } = standard;
 
 /** The names a part, a tool or a game may use: the body's regions, shells, landmarks, body shapes, eyes sets and mouths. */
 export const REGION_NAMES = STANDARD.regions.map((region) => region.name);
@@ -27,9 +27,13 @@ export function eyesSettings(eyesName) {
   return { eyesKind: piece.eyes_kind, [piece.eyes_kind === "shared" ? "eyesName" : `${piece.eyes_kind}EyesName`]: eyesName };
 }
 
-/** The kinds of part there are, and the two ways a part holds on: to one bone, moving with it whole, or to the skin, bending with the body. */
+/**
+ * The kinds of part there are, and the three ways a part holds on: to one bone, moving with it whole; to the skin, bending
+ * with the body; or carried along the spine (a backpack, a hood, a cape, a scarf, a pouch at the waist), bending down the
+ * back and twisting as the spine does.
+ */
 export const PART_KINDS = ["hair", "hat", "face_wear", "top", "bottom", "shoes", "gloves", "armor", "accessory"];
-export const ATTACH_KINDS = ["bone", "skin"];
+export const ATTACH_KINDS = ["bone", "skin", "spine"];
 export const COLOR_KINDS = ["hair", "own"];
 
 const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "standard", "summary", "model_path", "attach_kind", "attach_bone_name", "shell_name", "hidden_region_names", "color_kind"];
@@ -65,7 +69,7 @@ export function readPart(statement) {
   if (typeof statement.model_path !== "string" || !/^[^/.][^\\]*\.glb$/.test(statement.model_path) || statement.model_path.split("/").some((step) => step === ".." || step.startsWith("."))) bad("model_path", "model_path is the part's .glb, by its path beside the statement.", 'Like "hair.glb".');
   oneOf("attach_kind", ATTACH_KINDS);
   if (statement.attach_kind === "bone") oneOf("attach_bone_name", BONES.map((bone) => bone.name));
-  else if (statement.attach_bone_name !== null) bad("attach_bone_name", 'A part that holds on to the skin names no bone.', "Give null.");
+  else if (statement.attach_bone_name !== null) bad("attach_bone_name", `A part attached to the ${statement.attach_kind === "spine" ? "spine" : "skin"} names no bone.`, "Give null.");
   oneOf("shell_name", SHELL_NAMES);
   if (!Array.isArray(statement.hidden_region_names) || new Set(statement.hidden_region_names).size !== statement.hidden_region_names.length) bad("hidden_region_names", "hidden_region_names lists the body's regions the part covers whole, each once.", `Use any of: ${REGION_NAMES.join(", ")}; or an empty list.`);
   for (const regionName of statement.hidden_region_names) if (!REGION_NAMES.includes(regionName)) bad("hidden_region_names", `There's no region "${regionName}".`, `Use any of: ${REGION_NAMES.join(", ")}.`);

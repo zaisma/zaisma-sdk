@@ -89,6 +89,20 @@ declare namespace Zaisma {
     getProfile(playerId: string): Promise<PlayerProfile>;
 
     /**
+     * A player's avatar: the look they keep across Zaisma on the shared body, for a game that chooses to dress
+     * them in it (no game has to). With no ID, this tab's player; with one, anyone's, like a player in the room.
+     * An account's is the look they chose on zaisma.com/avatar, or a random one until they do; a guest's is
+     * random for the time they play, made from their guest ID, so every tab in the room draws them the same and
+     * nothing about them is kept. Dress a character in it with @zaisma/character's dressAvatar. Fails with
+     * error.code "bad_player_id" for anything that isn't a player ID.
+     *
+     * @example
+     * const look = await Zaisma.player.getAvatar(); // { bodyBaseName: "girl", skinColor: "#c68642", wornItemNames: [...], ... }
+     * dressAvatar(characters, myCharacterId, look);
+     */
+    getAvatar(playerId?: string): Promise<Avatar>;
+
+    /**
      * Ask a guest to sign in with their Zaisma account, without leaving the game. Zaisma's page shows a
      * small card beside the game ("Sign in" or make a free account, and "Not now"); signing in opens a
      * new tab, so the game keeps running. Resolves with the account once the player has signed in, and
@@ -1986,6 +2000,33 @@ declare namespace Zaisma {
     playedGames: (ProfileGame & { playedPeriod: PlayedPeriod })[];
     /** The game they're playing right now, when they show that to anyone; null when they aren't, don't show it, appear offline, or the game isn't out yet. */
     playingNow: ProfileGame | null;
+    /** Their avatar's look, for a game that chooses to dress them in it ({@link player.getAvatar}). */
+    avatar: Avatar;
+    /** Their headshot, a WebP picture Zaisma takes of their avatar in 3D: the picture Zaisma shows for them. Null on the local bench. */
+    headshotUrl: string | null;
+  }
+
+  /**
+   * A player's avatar: one look on the shared body, as names from the free starter wardrobe and the body
+   * (@zaisma/character's avatar lists them all).
+   */
+  interface Avatar {
+    /** The body: "boy", or "girl", a shape of the same body, so everything worn fits both. */
+    bodyBaseName: "boy" | "girl";
+    /** "#rrggbb", one of the body's skin tones. */
+    skinColor: string;
+    /** "fighter_hair", or null for none. */
+    hairName: string | null;
+    /** "#rrggbb". */
+    hairColor: string;
+    /** "#rrggbb". */
+    eyeColor: string;
+    /** The face's eyes, as the body names them, like "girl_smiling". */
+    eyesName: string;
+    /** The face's mouth, as the body names it, like "side_grin". */
+    mouthName: string;
+    /** What they wear, at most one item in each wear slot, like ["street_hoodie", "street_trousers", "street_shoes", "street_backpack"]. */
+    wornItemNames: string[];
   }
 
   /** A game on a profile. */

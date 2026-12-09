@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.173.0
+
+- The command starts again: 0.172.0 left a file it needs out of the package, so every command stopped at once with a missing module.
+- The skill's naming reference lists the new names of the camera, the game menu, the prompts and sound (their lock button place, game panels, flat range and pill opacity, stream and playlist).
+
 ## 0.171.0
 
 - **`zaisma picture`** sends a game's pictures from files on your computer: a cover or square cover (`--small` for the

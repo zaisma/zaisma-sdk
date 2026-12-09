@@ -87,6 +87,17 @@ const CATCH_UP_MS = 50;
  * Answers { close(), httpServer, fastLaneReady }: close() saves every room first and finishes once the server
  * has stopped; fastLaneReady settles once the fast lane listens (at once without one), or rejects saying why it can't.
  */
+/**
+ * Makes `import engine from "./x.wasm"` in a game server's folder (and the folders inside it) give a
+ * WebAssembly.Module, as Zaisma's rooms do, for code that imports the game server itself: a game's tests, its own
+ * runner, a bundler's dev server. The `zaisma-game-server` command calls it already. Call it once, before
+ * the game server is imported.
+ */
+export function loadWasmModules(gameServerFolder) {
+  if (typeof gameServerFolder !== "string" || !gameServerFolder) throw new TypeError("loadWasmModules takes the game server's folder, like \"zaisma-server\".");
+  loadWasmAsModules(resolve(gameServerFolder));
+}
+
 export function startServer(options) {
   const nodeError = options?.[LOCAL_BENCH] ? null : newerNodeError();
   if (nodeError) throw nodeError;

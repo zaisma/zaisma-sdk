@@ -59,6 +59,8 @@ Run them in the game's folder (the one with its `index.html`, or its source for 
 
 A piece's files go in `pieces/<name>/` with its `piece.json`, its game server files (when it has any) in `zaisma-server/pieces/<name>/`, where a game server on Zaisma can import them and players are never served them, and the game's record of its pieces in `pieces/pieces.json`. Commit all three.
 
+**One copy for both sides.** A file the game and its game server both run (listed in `file_paths` and in `server_file_paths`) has one copy, the game's in `pieces/<name>/`: a game's own change to a piece goes there. The game server's copy in `zaisma-server/pieces/<name>/` is laid from it: every upload sends it laid that way by itself, and `pieces sync` lays it in the folder too, for `play-locally` and a game's own tools. A change made in the game server's copy on its own is never written over: `pieces sync` refuses it (`piece_server_copy_edited`), the upload sends it as it is and says so, and `--from-game` lays the game's copy over it. The record keeps each file's hash as it was added (`added_files`, each `{ file_path, sha256 }`) to tell which side changed; one written before that tells it from the whole set's.
+
 **What adding does, always:**
 
 - **What a piece needs is stated, and comes with it.** Every piece states what it needs and which versions it accepts; adding brings what's missing, and says what it brought.
@@ -124,6 +126,7 @@ npx @zaisma/cli pieces update @studio/dash-move --version "^1.4"
 npx @zaisma/cli pieces update @studio/dash-move --from ./dash-move-1.5.0.tgz   # one that came from a folder or a .tgz
 npx @zaisma/cli pieces update @studio/dash-move --from @studio/dash-move       # the same version, now from where it's published
 npx @zaisma/cli pieces diff @studio/dash-move             # what the game changed in its copy, line by line
+npx @zaisma/cli pieces sync                               # the game server's copies laid from the game's, the one copy
 npx @zaisma/cli pieces remove @studio/dash-move
 ```
 
@@ -512,6 +515,7 @@ The command's errors, each with a `fix`:
 | `piece_files_differ` | `pieces update --from`, `pieces diff --from`: that source's copy of the same version isn't the files the game added, so nothing was changed; for update, `--discard-edits` takes that source's files. |
 | `piece_not_updatable` | `pieces update`, `pieces diff`: a template is copied once and is the game's own. |
 | `piece_not_removable` | `pieces remove`: a template's files are the game's own. |
+| `piece_server_copy_edited` | `pieces sync`: a file a piece's game and game server share was changed in the game server's copy on its own, so nothing was changed; `--from-game` lays the game's copy over it. |
 | `piece_still_needed` | `pieces remove`: another of the game's pieces needs this one, so nothing was changed. |
 | `template_file_exists` | `pieces add`: a template would write over a file the game already has, so nothing was changed. |
 | `bad_pieces_record` | The game's `pieces/pieces.json` can't be read. |

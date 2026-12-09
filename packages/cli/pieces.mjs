@@ -165,6 +165,9 @@ const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const withPlainLineEndings = (bytes) => (bytes.includes(0) || !bytes.includes(13) ? bytes : Buffer.from(Buffer.from(bytes).toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
 
 /** One hash for a set of files: any file changed, added or removed changes it. files is { path: bytes }. */
+/** The sha256 of one file as a piece's hashes count it: with plain line endings, so a checkout's own don't count as a change. */
+const fileSha256 = (bytes) => sha256Hex(withPlainLineEndings(bytes));
+
 export function filesHash(files) {
   const lines = Object.keys(files).sort().map((path) => `${path}\0${sha256Hex(withPlainLineEndings(files[path]))}`);
   return sha256Hex(lines.join("\n"));
@@ -522,6 +525,7 @@ export async function readRecord(gameFolder) {
   for (const entry of record.pieces) {
     const isHashRight = isPlainObject(entry) && (entry.files_sha256 === null ? entry.statement?.kind === "template" : /^[0-9a-f]{64}$/.test(entry.files_sha256));
     if (!isHashRight || !SOURCE_KINDS.includes(entry.source_kind)) bad();
+    if ("added_files" in entry && !(Array.isArray(entry.added_files) && entry.added_files.every((file) => isPlainObject(file) && typeof file.file_path === "string" && isSafePath(file.file_path) && /^[0-9a-f]{64}$/.test(file.sha256)))) bad();
     try {
       readStatement(JSON.stringify(entry.statement), RECORD_PATH);
     } catch (error) {
@@ -598,7 +602,10 @@ async function writeUnit(gameFolder, unit) {
 /** A unit read from its source, as the record keeps it. */
 function recordedOf(unit) {
   // A template is copied once and then the game's own: its files are never checked again.
-  if (unit.kind !== "library") return { statement: unit.statement, source_kind: unit.sourceKind, files_sha256: unit.kind === "template" ? null : sourceHash(unit) };
+  if (unit.kind === "template") return { statement: unit.statement, source_kind: unit.sourceKind, files_sha256: null };
+  // A piece's files one by one too, as they were added: where its game's and its game server's copies of a file part,
+  // they say which was changed (from CLI 0.170; a record written before has only the whole set's hash).
+  if (unit.kind !== "library") return { statement: unit.statement, source_kind: unit.sourceKind, files_sha256: sourceHash(unit), added_files: placesOf(unit).map((place) => ({ file_path: place.path, sha256: fileSha256(unit.files[place.filePath]) })) };
   return { ...unit.library, source_kind: unit.sourceKind, files_sha256: sourceHash(unit) };
 }
 
@@ -1083,6 +1090,89 @@ export async function diffPiece(gameFolder, name, { source = null, marketplace =
     changedFiles.push({ file_path: place.path, change_kind: gameBytes ? "changed" : "removed", diff_text: isBothText ? lineDiff(addedBytes.toString("utf8"), gameBytes.toString("utf8")) : null });
   }
   return answer(changedFiles);
+}
+
+// ---- One copy of a piece for the game and its game server ----
+
+/**
+ * A piece's files its game and its game server both run (in file_paths and in server_file_paths) have one copy, the
+ * game's in pieces/<name>/: a game's own change goes there, and the game server's copy in zaisma-server/pieces/<name>/
+ * (where a game server on Zaisma can import it, and players are never served it) is laid from it.
+ */
+const sharedPathsOf = (statement) => statement.file_paths.filter((filePath) => statement.server_file_paths.includes(filePath));
+
+/**
+ * Each shared file of the game's pieces (of names, or all) whose two copies in the game differ, with which side was
+ * changed from what was added, changed_side: "game" (the game server's copy is laid from it), "server" (only the game
+ * server's copy was), "both", "unknown" (a record from before files were hashed one by one, with other files changed
+ * too). A game server's copy that's missing is laid again; a game's copy that's missing is left (pieces diff shows it).
+ */
+export async function differingSidesOf(gameFolder, record, names = null) {
+  const differing = [];
+  const had = hadOf(record);
+  const readAt = (path) => readFile(join(gameFolder, ...path.split("/"))).catch(() => null);
+  for (const entry of record.pieces) {
+    const { statement } = entry;
+    if (statement.kind === "template" || (names !== null && !names.includes(statement.name))) continue;
+    const files = [];
+    for (const filePath of sharedPathsOf(statement)) {
+      const gamePath = `${PIECES_FOLDER}/${statement.name}/${filePath}`;
+      const serverPath = `${SERVER_PIECES_FOLDER}/${statement.name}/${filePath}`;
+      const [gameBytes, serverBytes] = [await readAt(gamePath), await readAt(serverPath)];
+      if (gameBytes === null || (serverBytes !== null && fileSha256(gameBytes) === fileSha256(serverBytes))) continue;
+      files.push({ name: statement.name, filePath, gamePath, serverPath, gameBytes, serverBytes });
+    }
+    if (!files.length) continue;
+    let sideOf;
+    if (entry.added_files) {
+      const addedSha256s = new Map(entry.added_files.map((file) => [file.file_path, file.sha256]));
+      sideOf = (file) => {
+        if (file.serverBytes === null || fileSha256(file.serverBytes) === addedSha256s.get(file.serverPath)) return "game";
+        return fileSha256(file.gameBytes) === addedSha256s.get(file.gamePath) ? "server" : "both";
+      };
+    } else {
+      // Only the whole set's hash: the game's copies as the server's (then the server's were as added), or the
+      // server's as the game's (then the game's were), else it can't be told.
+      const onDisk = {};
+      for (const place of placesOf(had[statement.name])) {
+        const bytes = await readAt(place.path);
+        if (bytes) onDisk[place.hashKey] = bytes;
+      }
+      const hashWith = (isGameTakingServers) => filesHash({ ...onDisk, ...Object.fromEntries(files.map((file) => (isGameTakingServers ? [file.filePath, file.serverBytes ?? file.gameBytes] : [`server:${file.filePath}`, file.gameBytes]))) });
+      const side = hashWith(true) === entry.files_sha256 ? "game" : hashWith(false) === entry.files_sha256 ? "server" : "unknown";
+      sideOf = (file) => (file.serverBytes === null ? "game" : side);
+    }
+    for (const file of files) differing.push({ ...file, changedSide: sideOf(file) });
+  }
+  return differing;
+}
+
+/**
+ * zaisma pieces sync: lays the game server's copy of each file a piece's two sides share from the game's, the one
+ * copy (all the game's pieces, or one). A file whose game server's copy was changed on its own is refused, so
+ * nothing is lost, unless isTakingGameCopy: then the game's copy is laid over it too.
+ */
+export async function syncPieceSides(gameFolder, { name = null, isTakingGameCopy = false, isDryRun = false } = {}) {
+  const record = await readRecord(gameFolder);
+  if (name !== null && !record.pieces.some((entry) => entry.statement.name === name)) noSuchPiece(name);
+  const differing = await differingSidesOf(gameFolder, record, name === null ? null : [name]);
+  const kept = differing.filter((file) => file.changedSide !== "game" && !isTakingGameCopy);
+  if (kept.length) {
+    const named = [...new Set(kept.map((file) => file.name))];
+    refuse("piece_server_copy_edited", {
+      message: `${kept.map((file) => file.serverPath).join(", ")} ${kept.length === 1 ? "was" : "were"} changed in the game server's copy, ${kept.some((file) => file.changedSide === "server") ? "not in the game's" : "and the game's copy differs"}: the two sides would run different code. Nothing was changed.`,
+      field: "name",
+      fix: `Make the change in ${kept.map((file) => file.gamePath).join(", ")}, the one copy both sides build from (zaisma pieces diff ${named[0]} shows both), then sync again; or zaisma pieces sync${name === null ? "" : ` ${name}`} --from-game lays the game's copy over the game server's, losing what was changed there.`,
+    });
+  }
+  if (!isDryRun) {
+    for (const file of differing) {
+      const target = join(gameFolder, ...file.serverPath.split("/"));
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, file.gameBytes);
+    }
+  }
+  return { laid_files: differing.map((file) => ({ name: file.name, file_path: file.serverPath, from_file_path: file.gamePath, changed_side: file.changedSide })), is_dry_run: isDryRun };
 }
 
 /** Where a source kind is, as a line says it. */

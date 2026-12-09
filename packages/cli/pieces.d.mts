@@ -27,7 +27,8 @@ export interface RecordedLibrary {
 export interface PiecesRecord {
   about: string;
   record_version_number: number;
-  pieces: { statement: PieceStatement; source_kind: SourceKind; files_sha256: string | null }[];
+  /** added_files: each file's hash where the game holds it, as it was added (a record from before CLI 0.170 has none). */
+  pieces: { statement: PieceStatement; source_kind: SourceKind; files_sha256: string | null; added_files?: { file_path: string; sha256: string }[] }[];
   libraries: RecordedLibrary[];
 }
 /** One thing a game can hold in its pieces folder: a piece (with its statement) or a library that isn't one. */
@@ -215,6 +216,15 @@ export declare function diffPiece(gameFolder: string, name: string, options?: { 
 /** Throws PiecesError piece_not_added, pieces_not_connectable, connections_file_changed. */
 export declare function connectPiece(gameFolder: string, name: string, otherName: string, options?: { isDryRun?: boolean }): Promise<ConnectionsAnswer & { is_dry_run: boolean }>;
 export declare function removePiece(gameFolder: string, name: string, options?: { isDiscardingEdits?: boolean; isDryRun?: boolean }): Promise<RemoveAnswer>;
+/** Which side changed a file a piece's game and game server share, from what was added. */
+export type ChangedSide = "game" | "server" | "both" | "unknown";
+/** Each shared file of the game's pieces (of names, or all) whose game copy and game server copy differ. */
+export declare function differingSidesOf(gameFolder: string, record: PiecesRecord, names?: string[] | null): Promise<{ name: string; filePath: string; gamePath: string; serverPath: string; gameBytes: Uint8Array; serverBytes: Uint8Array | null; changedSide: ChangedSide }[]>;
+/**
+ * Lays the game server's copy of each file a piece's two sides share from the game's, the one copy. Throws PiecesError
+ * piece_not_added, piece_server_copy_edited (a game server's copy changed on its own, unless isTakingGameCopy).
+ */
+export declare function syncPieceSides(gameFolder: string, options?: { name?: string | null; isTakingGameCopy?: boolean; isDryRun?: boolean }): Promise<{ laid_files: { name: string; file_path: string; from_file_path: string; changed_side: ChangedSide }[]; is_dry_run: boolean }>;
 /** Where a source kind is, as a line says it: "a folder", "a .tgz", "npm", "Zaisma's marketplace". */
 export declare const placeName: (sourceKind: SourceKind) => string;
 export declare function newerPieces(gameFolder: string, options?: { marketplace?: MarketplaceReader | null }): Promise<NewerAnswer>;

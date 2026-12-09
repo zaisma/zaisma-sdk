@@ -2536,6 +2536,21 @@
   /** Joined without a microphone: a guest, a player who can't talk, one who chose to listen, or one who said no to the microphone. */
   Object.defineProperty(RoomVoice.prototype, "isListeningOnly", { get: function () { return this.isJoined && !this._microphone; } });
 
+  /**
+   * Zaisma's page hears whose voices the game's voice plays now, across its rooms: party voice (Zaisma's own, over the game) then
+   * doesn't play a friend a second time. Only player IDs, and only to Zaisma's page.
+   */
+  var toldGameVoices = "";
+  function tellPageGameVoices() {
+    if (!config.site || window.parent === window) return;
+    var playerIds = [];
+    joined.forEach(function (room) { room.voice.speakerPlayerIds.forEach(function (playerId) { if (playerIds.indexOf(playerId) === -1) playerIds.push(playerId); }); });
+    playerIds = playerIds.sort().slice(0, 16);
+    if (playerIds.join(",") === toldGameVoices) return;
+    toldGameVoices = playerIds.join(",");
+    window.parent.postMessage({ type: "zaisma:game-voice-heard", playerIds: playerIds }, config.site);
+  }
+
   /** The channel a voice ticket names (its server signed it; Zaisma checks it), or null. */
   function voiceTicketChannel(ticket) {
     try {
@@ -2779,6 +2794,7 @@
       this.speakerPlayerIds = speakerPlayerIds;
       this.microphoneMutedPlayerIds = microphoneMutedPlayerIds;
       this._room._emit("voiceSpeakers", { playerIds: speakerPlayerIds.slice(), microphoneMutedPlayerIds: microphoneMutedPlayerIds.slice() });
+      tellPageGameVoices();
     }
     this._watchLevels();
   };
@@ -3000,6 +3016,7 @@
       this.speakerPlayerIds = [];
       this.microphoneMutedPlayerIds = [];
       this._room._emit("voiceSpeakers", { playerIds: [], microphoneMutedPlayerIds: [] });
+      tellPageGameVoices();
     }
   };
   RoomVoice.prototype._sendVoice = function (fields) {

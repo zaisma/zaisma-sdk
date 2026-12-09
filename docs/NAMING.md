@@ -308,6 +308,7 @@ One name per concept. The API and MCP column is snake_case; the SDK and game ser
 | A post saved to read again, private to the account | `bookmark`; `is_bookmarked`, `bookmarked_post_ids` | |
 | Taking back a vote, a rating, a bookmark or a follow | `undo: true` in the MCP; `DELETE` in the API | |
 | Posts an account can still make today | `remaining_post_count` | |
+| How a game plays online on Zaisma rooms: Relay (Zaisma passes messages, each player's game decides) or Dedicated server (the game's own server code runs each match and decides) | `multiplayer_mode`: `none`, `relay`, `dedicated_server`, `built-in`; `own` is the old name for `dedicated_server`, still taken and still read from stored rows, and answers say `dedicated_server` | |
 | A room players join by typing it | `room_code` | `roomCode`; the game server's own room's, `room.roomCode` |
 | A player, and the players a call is for or leaves out | `player_id` | `playerId`; `playerIds`, `exceptPlayerId` |
 | Whether a player is signed in | a player's `kind`: `account`, `guest` (also the player pass's `kind` claim), and on a developer's own server `outside_zaisma` | `kind`; `playerKind` where it isn't on a player |

@@ -145,7 +145,7 @@ Games without server code can use the built-in `relay` (up to 16 players), which
 
 #### Your game server on Zaisma
 
-Put your game server in a `zaisma-server/` folder at the top of your upload and set multiplayer to "Your game server" (dashboard), or `multiplayer: "own"` (MCP or API). Zaisma's rooms run it for you:
+Put your game server in a `zaisma-server/` folder at the top of your upload and set "How players connect" to "Dedicated server" (dashboard), or `multiplayer_mode: "dedicated_server"` (MCP or API; `own` is its old name and still works). Zaisma's rooms run it for you:
 
 ```
 index.html

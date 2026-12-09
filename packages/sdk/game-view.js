@@ -8,6 +8,7 @@
  * held for the game, the screen kept awake, the leave check.
  *
  * A game turns any of these back on with Zaisma.page.setGameView (the SDK), which this hears as the zaisma:game-view event on the frame's own window.
+ * When Zaisma's page focuses the frame, the focus goes on to the game's canvas, so an engine that listens there hears its first keys with no click.
  * The first press in the game tells the page (zaisma:first-press), so a game started without a press (a room link) still goes full screen on its first.
  * F8 marks a moment for feedback (zaisma:mark-key to the page), unless the game turns it off (markMomentEnabled).
  * The guide's key (the player's own: holding Esc by default, Shift Tab or F1) is caught here first, before any of the game's own code, whatever the
@@ -58,13 +59,26 @@
     return false;
   };
   var stop = function (event) { if (event.cancelable) event.preventDefault(); };
+  // Stopping the browser's own use of an input, after the game has heard it: engines skip an event something already stopped (Phaser's keyboard,
+  // mouse and wheel do), so a stop that ran first took the arrow keys, Space and the wheel from them. As each event starts, a listener is added
+  // last on the window, where it runs after every listener of the game's own (on its canvas, the document or the window); stopping the browser's
+  // use works from there all the same. One the game stopped from going on is never stopped here, and its listener is dropped at the next.
+  var afterGame = function (eventType, handler, options) {
+    window.addEventListener(eventType, function (event) {
+      var late = function (lateEvent) {
+        window.removeEventListener(eventType, late, options);
+        if (lateEvent === event) handler(event);
+      };
+      window.addEventListener(eventType, late, options);
+    }, Object.assign({ capture: true }, options));
+  };
 
   // Zoom: Safari's own gestures, and a trackpad's pinch, which is a wheel with Ctrl held.
   var stopZoom = function (event) { if (!gameView.zoomEnabled) stop(event); };
   document.addEventListener("gesturestart", stopZoom, { passive: false });
   document.addEventListener("gesturechange", stopZoom, { passive: false });
   // The wheel and a trackpad's two fingers scroll the game's page, and sideways swipe a Mac's Back: only what the game scrolls itself moves.
-  window.addEventListener("wheel", function (event) {
+  afterGame("wheel", function (event) {
     if (event.ctrlKey) return stopZoom(event);
     if (!gameView.pageScrollEnabled && !canScrollInside(event.target, event.deltaX, event.deltaY)) stop(event);
   }, { passive: false });
@@ -214,7 +228,7 @@
     if (message.guideKey === "hold_escape" || message.guideKey === "shift_tab" || message.guideKey === "f1") playerGuideKey = message.guideKey;
   });
 
-  window.addEventListener("keydown", function (event) {
+  afterGame("keydown", function (event) {
     var target = event.target;
     // Tab is the game's, never a hop between its buttons or out of it (Shift Tab too, unless it's the guide's key, above).
     if (event.key === "Tab" && !gameView.keyboardFocusEnabled && !hasModifier(event)) return stop(event);
@@ -233,16 +247,16 @@
     stop(event);
     window.parent.postMessage({ type: "zaisma:mark-key" }, site);
   });
-  window.addEventListener("keyup", function (event) { if (!gameView.browserShortcutsEnabled && event.key === "Alt" && !isTextField(event.target)) stop(event); });
+  afterGame("keyup", function (event) { if (!gameView.browserShortcutsEnabled && event.key === "Alt" && !isTextField(event.target)) stop(event); });
 
   // The mouse: its side buttons are the game's, never Back and Forward, and its middle button never starts autoscroll.
   var stopMouse = function (event) {
     if (!gameView.browserShortcutsEnabled && (event.button === 3 || event.button === 4)) stop(event);
     else if (!gameView.pageScrollEnabled && event.button === 1 && event.type === "mousedown" && !isTextField(event.target)) stop(event);
   };
-  window.addEventListener("mousedown", stopMouse);
-  window.addEventListener("mouseup", stopMouse);
-  window.addEventListener("auxclick", stopMouse);
+  afterGame("mousedown", stopMouse);
+  afterGame("mouseup", stopMouse);
+  afterGame("auxclick", stopMouse);
   // The browser's own menu: a game's right click is the game's, and a game that draws its own menu has stopped this already.
   window.addEventListener("contextmenu", function (event) { if (!gameView.browserMenuEnabled && !isTextField(event.target)) stop(event); });
 
@@ -270,6 +284,45 @@
     Object.keys(gameView).forEach(function (name) { if (typeof changes[name] === "boolean") gameView[name] = changes[name]; });
     draw();
   });
+
+  // The keyboard on into the game itself. Zaisma's page focuses this frame as Play starts, which puts the keys on this page's body, and most engines
+  // listen on their canvas (Bevy, Godot, macroquad): their first presses went nowhere until a click. Chrome refuses a game frame focusing itself
+  // before the player touches it, and that stays so; once the page has given this frame the focus, moving it within the frame is allowed, so it
+  // moves on here to the game's canvas, the biggest one, given a tabindex of -1 if it has none (focusable, never in Tab's order). Only from
+  // nothing: whatever the game focused itself keeps the focus. A canvas the engine makes later (Phaser's, three.js's) gets it as it's added.
+  var gameCanvas = function () {
+    var canvases = document.getElementsByTagName("canvas"), biggest = null, biggestPixelCount = -1;
+    for (var i = 0; i < canvases.length; i++) {
+      var box = canvases[i].getBoundingClientRect(), pixelCount = box.width * box.height;
+      if (pixelCount > biggestPixelCount) { biggest = canvases[i]; biggestPixelCount = pixelCount; }
+    }
+    return biggest;
+  };
+  // Whether there's nothing left to do: the keys are with the game already, or with a canvas now, or this frame hasn't the focus.
+  var passFocus = function () {
+    if (!document.hasFocus()) return true;
+    var holder = document.activeElement;
+    if (holder && holder !== document.body && holder !== document.documentElement) return true;
+    var canvas = gameCanvas();
+    if (!canvas) return false;
+    if (!canvas.hasAttribute("tabindex")) canvas.setAttribute("tabindex", "-1");
+    try { canvas.focus({ preventScroll: true }); } catch (error) {}
+    return true;
+  };
+  var canvasWatch = null;
+  var keepPassingFocus = function () {
+    if (passFocus()) {
+      if (canvasWatch) { canvasWatch.disconnect(); canvasWatch = null; }
+      return;
+    }
+    if (canvasWatch || typeof MutationObserver !== "function") return;
+    canvasWatch = new MutationObserver(keepPassingFocus);
+    canvasWatch.observe(document.documentElement, { childList: true, subtree: true });
+  };
+  window.addEventListener("focus", keepPassingFocus);
+  // The page may have given this frame the focus before this page started: then it's passed on as the game's page comes in.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", keepPassingFocus);
+  else keepPassingFocus();
 
   // The first press in the game (a tap or a click ends, a key goes down: what browsers count as a press): the page goes full screen on it if Play
   // had no press of its own. The press is the frame's, and a frame's press counts for the page around it.

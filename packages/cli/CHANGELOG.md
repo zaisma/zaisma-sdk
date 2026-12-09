@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.174.0
+
+- The skill's naming guide names the character piece's new calls: shapes the level moves, a parked character, a
+  level's reach, the camera's own ray test, what's on screen and the room a step is in.
+
 ## 0.173.0
 
 - The command starts again: 0.172.0 left a file it needs out of the package, so every command stopped at once with a missing module.

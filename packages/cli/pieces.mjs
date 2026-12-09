@@ -1401,9 +1401,11 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
       }
     }
   }
+  // Rust that's built into a file of the game (a folder with a Cargo.toml, like a rules kit) is never uploaded with it.
+  const builtSourceFolders = listedPaths.filter((path) => path.endsWith("/Cargo.toml")).map((path) => path.slice(0, -"Cargo.toml".length));
   for (const path of listedPaths) {
     // A skill and a tool never go into a game's folder, so what a game's upload takes doesn't hold them.
-    if (FETCHED_KINDS.includes(statement.kind) || path.endsWith(".d.ts") || GAME_FILE_EXTENSIONS.includes(extensionOf(path))) continue;
+    if (FETCHED_KINDS.includes(statement.kind) || path.endsWith(".d.ts") || GAME_FILE_EXTENSIONS.includes(extensionOf(path)) || builtSourceFolders.some((folder) => path.startsWith(folder))) continue;
     add("file_not_uploadable", `${path} is of a type Zaisma's upload doesn't take.`, path, "A game whose folder is uploaded as it is can't hold this file. Rename it (a licence travels as LICENSE.txt), or leave it out if the game never reads it.");
   }
   // A connect method the piece's own code never names would fail in the game's connections: read, never run.

@@ -2022,9 +2022,31 @@ export async function startLocalPlay(givenOptions) {
     });
   }
   let restartChain = Promise.resolve();
-  const restartRunner = () => {
+  // Only the game's rules in Rust changed (@zaisma/engine): every room takes them where it stands, as each player's
+  // game does, so no connection starts again and no press is lost. Where the rooms can't, the game server starts again.
+  const swapRulesInRooms = () => {
+    restartChain = restartChain.then(async () => {
+      if (isClosing || !runner) return;
+      const rulesPath = join(gameFolder, "zaisma-server", "rules.wasm");
+      const source = sourceOf(gameFolder);
+      const answer = existsSync(rulesPath) ? await askRunner({ askKind: "rules_swap", rulesBase64: readFileSync(rulesPath).toString("base64") }) : null;
+      if (answer?.is_swapped === true) {
+        runnerSource = source;
+        log(`Your game server took the new rules where it stands, in ${answer.swapped_room_count} ${answer.swapped_room_count === 1 ? "room" : "rooms"}: nobody's connection started again.`);
+        return;
+      }
+      log(`Your game server changed: starting it again${answer?.reason ? ` (${answer.reason})` : ""}.`);
+      await stopRunner();
+      await startRunner();
+      if (runner) log("Your game server is running again, with its rooms as they were.");
+    });
+    return restartChain;
+  };
+  const restartRunner = ({ isOnlyWhenChanged = false } = {}) => {
     restartChain = restartChain.then(async () => {
       if (isClosing) return;
+      // A change seen while the game server was starting, which it then started with: it runs those very files.
+      if (isOnlyWhenChanged && runner && sourceOf(gameFolder) === runnerSource) return;
       await stopRunner();
       await startRunner();
       if (runner) log("Your game server is running again, with its rooms as they were.");
@@ -2037,16 +2059,60 @@ export async function startLocalPlay(givenOptions) {
   let watcher = null;
   let timer = null;
   let isServerChanged = false;
+  const changedServerPaths = new Set();
+  let isRulesSourceChanged = false;
   const changedPaths = new Set();
+  // A game's rules in Rust (@zaisma/engine): saving their source builds them again with the build script of the game's
+  // own engine. What it writes (rules.wasm, and the game server's copy) is then a changed file like any other: the
+  // running game takes the new rules in place, and the game server starts again with its rooms as they were.
+  const rulesBuildScript = join(gameFolder, "pieces/@zaisma/engine/rules/build.mjs");
+  let rulesBuilding = Promise.resolve();
+  const buildRules = () => {
+    rulesBuilding = rulesBuilding.then(
+      () =>
+        new Promise((done) => {
+          if (isClosing || !existsSync(rulesBuildScript)) return done();
+          let answered = "";
+          const building = spawn(process.execPath, [rulesBuildScript, gameFolder, "--json"], { stdio: ["ignore", "pipe", "ignore"] });
+          building.stdout.on("data", (chunk) => (answered += chunk));
+          building.on("error", () => done());
+          building.on("close", () => {
+            try {
+              const answer = JSON.parse(answered.trim().split("\n").pop());
+              live.noteRulesBuild(answer);
+              log(answer.is_built ? `The rules built in ${(answer.build_duration_ms / 1000).toFixed(2)} s${answer.written_paths.length === 0 ? ", the same as before" : ""}.` : `The rules didn't build, so the game keeps the rules it has: ${answer.error.message}\n${answer.error.fix}`);
+            } catch {
+              log("The rules' build answered nothing to read: run npx @zaisma/cli rules build to see why.");
+            }
+            done();
+          });
+        }),
+    );
+  };
   try {
     watcher = watch(gameFolder, { recursive: true }, (eventType, name) => {
       const relative = String(name ?? "").split(sep).join("/");
       if (!relative || relative === LOCAL_FOLDER || relative.startsWith(`${LOCAL_FOLDER}/`) || relative.startsWith(".git/") || relative.startsWith("node_modules/") || relative.endsWith(".DS_Store")) return;
-      if (isServerFile(relative)) isServerChanged = true;
+      // Rust's own build folder, and a file half written by the rules' build.
+      if (/(^|\/)target\//.test(relative) || relative.endsWith("Cargo.lock") || relative.endsWith(".part")) return;
+      if (relative.endsWith(".rs") || relative.endsWith("Cargo.toml")) {
+        // Source no page loads: the game's own rules are built again, and the files that writes are what changes.
+        if (!relative.startsWith("rules/")) return;
+        isRulesSourceChanged = true;
+      } else if (isServerFile(relative)) {
+        isServerChanged = true;
+        changedServerPaths.add(relative.toLowerCase());
+      }
       else changedPaths.add(relative);
       clearTimeout(timer);
       timer = setTimeout(() => {
+        if (isRulesSourceChanged) {
+          isRulesSourceChanged = false;
+          buildRules();
+        }
         const wasServerChanged = isServerChanged;
+        const isOnlyRulesChanged = [...changedServerPaths].every((changedPath) => changedPath === "zaisma-server/rules.wasm");
+        changedServerPaths.clear();
         // A save often goes through a file of the editor's own beside the real one, gone again by now: only the files
         // still there are told, unless every one is gone (files were deleted).
         const named = [...changedPaths].filter((changedPath) => !changedPath.split("/").pop().startsWith(".") && !statSync(join(gameFolder, changedPath), { throwIfNoEntry: false })?.isDirectory());
@@ -2055,8 +2121,11 @@ export async function startLocalPlay(givenOptions) {
         isServerChanged = false;
         changedPaths.clear();
         if (wasServerChanged && (!runner || sourceOf(gameFolder) !== runnerSource)) {
-          log("Your game server changed: starting it again.");
-          void restartRunner();
+          if (isOnlyRulesChanged && runner) void swapRulesInRooms();
+          else {
+            log("Your game server changed: starting it again.");
+            void restartRunner({ isOnlyWhenChanged: true });
+          }
         }
         // An open game hears which files, and says what each did; with none open, the dev pages reload at their next ask.
         if (paths.length > 0 && !live.tellFiles(paths.map((changedPath) => `/${gameSlug}/${changedPath.split("/").map(encodeURIComponent).join("/")}`))) {
@@ -2104,7 +2173,15 @@ export async function startLocalPlay(givenOptions) {
     watcher?.close();
     throw error;
   }
-  await startRunner();
+  // A game with rules in Rust starts on rules built from the source as it is now.
+  if (existsSync(join(gameFolder, "rules/Cargo.toml"))) {
+    buildRules();
+    await rulesBuilding;
+  }
+  // In line with every later start: a change seen meanwhile (the rules' build just wrote the game server's copy)
+  // waits for this start, and never starts a second game server beside it.
+  restartChain = restartChain.then(() => startRunner());
+  await restartChain;
 
   const benchUrl = localhostOrigin(ports.bench);
   const networkUrl = networkOrigin;

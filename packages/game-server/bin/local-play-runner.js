@@ -18,6 +18,8 @@ const LOCAL_BENCH_ROOM_MESSAGE = Symbol.for("zaisma.localBenchRoomMessage");
 const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
 const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
+// Where @zaisma/engine's game server code leaves its way to swap a game's rules into every room as it runs.
+const ENGINE_RULES_SWAP = Symbol.for("zaisma.engineRulesSwap");
 // How startServer hands this runner how playing in its rooms went (node.js).
 const LOCAL_BENCH_RELIABILITY = Symbol.for("zaisma.localBenchReliability");
 
@@ -180,7 +182,7 @@ try {
   // The bench holds this pipe open while it runs: when it ends, however it ended, this game server stops too (rooms save first).
   process.stdin.once("close", () => stop());
   // The bench's asks come as JSON lines on the same pipe, { askNumber, askKind, message, roomCode }, each answered on a line of its own:
-  // a room message (askKind room_message), the copy starting again (copy_restart), a version published (version_update), or how the game server's calls went (numbers).
+  // a room message (askKind room_message), the copy starting again (copy_restart), a version published (version_update), a game's rules built again (rules_swap), or how the game server's calls went (numbers).
   const answers = {
     room_message: (asked) => {
       const checked = checkRoomData(asked?.message, ROOM_MESSAGE_LIMITS.maximumRoomMessageSizeBytes);
@@ -192,6 +194,12 @@ try {
     idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
     version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](["next_match", "at_once"].includes(asked.matchUpdateMode) ? asked.matchUpdateMode : "now", asked.isReloading === true),
     numbers: () => ({ numbers: numbersNow(), roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null }),
+    // A game's rules in Rust built again (@zaisma/engine): swapped into every room as it runs, where the engine can.
+    rules_swap: async (asked) => {
+      const swap = globalThis[ENGINE_RULES_SWAP];
+      if (typeof swap !== "function" || typeof asked?.rulesBase64 !== "string") return { is_swapped: false, swapped_room_count: 0, reason: "This game server runs no rules in Rust." };
+      return await swap(Buffer.from(asked.rulesBase64, "base64"));
+    },
   };
   let rest = "";
   process.stdin.setEncoding("utf8");

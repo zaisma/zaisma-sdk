@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.175.0
+
+- The skill's pieces list names the new terrain piece: land made from a short recipe while a game is made, kept as one file the game streams.
+
 ## 0.174.0
 
 - The skill's naming guide names the character piece's new calls: shapes the level moves, a parked character, a

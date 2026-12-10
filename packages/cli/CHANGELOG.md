@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.182.0
+
+- `play-locally --port` says what the bench does with its ports: given, all four must be free, or the bench stops and
+  names what holds each; left out, it takes the first four free from 4800 and says which.
+
 ## 0.175.0
 
 - The skill's pieces list names the new terrain piece: land made from a short recipe while a game is made, kept as one file the game streams.

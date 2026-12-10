@@ -3,7 +3,8 @@
 //
 //   zaisma-game-server play-locally [folder] [--port 4800] [--game <slug>] [--on-network]
 //
-// It starts four things on consecutive ports from --port: the test bench (4800), whose dev page has the bench's own bar
+// It starts four things on consecutive ports from --port, or without it from the first four free ones from 4800 (then 4810,
+// 4820 and so on, saying which): the test bench (4800), whose dev page has the bench's own bar
 // above a frame of the player's page, zaisma.com's game page drawn by the site's own code, with the bench answering its
 // calls; the game's site (4801), your folder served as Zaisma serves it, with the SDK set up, framed by the player's
 // page; the stand-in rooms (4802), which answers the calls the SDK makes to Zaisma's rooms and signs real player passes
@@ -14,9 +15,9 @@
 // stand-in passes the way it checks Zaisma's, against the keys the stand-in rooms publishes.
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createSecureServer } from "node:https";
-import { createServer as createSocketServer } from "node:net";
+import { connect, createServer as createSocketServer } from "node:net";
 import { homedir, hostname as computerName } from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -34,8 +35,14 @@ import { isCertificateGood, makeCertificate } from "./local-play-certificate.js"
 import { LiveError, MAXIMUM_LIVE_MESSAGE_SIZE_BYTES, createLiveLook, liveScriptSource } from "./local-play-live.js";
 import { BenchInputError, ConditionedLink, apiConditions, checkedConditions, checkedDropDurationSec, deviceScriptSource, noConditions } from "./local-play-conditions.js";
 
-/** The first of the four ports. */
+/** The first of the four ports, when --port isn't given and they're free. */
 export const DEFAULT_PORT_NUMBER = 4800;
+/** Without --port, the bench tries four ports from 4800, then from 4810, 4820 and so on (a block of 10 ports each), until it finds four nothing holds. */
+export const BLOCK_PORT_COUNT = 10;
+export const PORT_BLOCK_TRY_COUNT = 20;
+/** Where a browser's "localhost" goes: a program on either one would get what's meant for the bench. */
+export const LOCALHOST_ADDRESSES = ["127.0.0.1", "::1"];
+const PORT_PROBE_TIMEOUT_MS = 1000;
 /** The version the SDK's setup names. */
 export const LOCAL_VERSION_ID = "version_local";
 /** The folder in the game's folder that held what the bench keeps, before it moved out (benchFolderOf): still never served, watched or uploaded, and moved out on the next start. */
@@ -233,7 +240,91 @@ function checkedOptions(options) {
   if (gameSlug !== null && !(typeof gameSlug === "string" && /^[a-z0-9-]{1,40}$/.test(gameSlug))) throw fail("bad_option", "gameSlug", "gameSlug isn't a game's slug.", "A slug is 1 to 40 lowercase letters, digits or hyphens, like sky-hopper.");
   if (benchFolder !== null && !(typeof benchFolder === "string" && benchFolder)) throw fail("bad_option", "benchFolder", "benchFolder isn't a folder's path.", "Give the folder for what the bench keeps, outside the game's folder, or leave it out for ~/.zaisma/play-locally/.");
   if (typeof log !== "function") throw fail("bad_option", "log", "log isn't a function.", "Give a function that takes one line of text, or leave it out to print to the terminal.");
-  return { gameFolder: resolve(gameFolder), port, isOnNetwork, isPostQuantum, gameSlug, benchFolder: benchFolder === null ? null : resolve(benchFolder), zaismaKey, developerApiUrl, log };
+  return { gameFolder: resolve(gameFolder), port, isPortGiven: options.port !== undefined, isOnNetwork, isPostQuantum, gameSlug, benchFolder: benchFolder === null ? null : resolve(benchFolder), zaismaKey, developerApiUrl, log };
+}
+
+/** Whether a connection to address:portNumber opens: something listens there. Refused, unreachable or no IPv6 is "no". */
+function isAnswering(address, portNumber) {
+  return new Promise((done) => {
+    const socket = connect({ host: address, port: portNumber });
+    const finish = (isOpen) => {
+      socket.destroy();
+      done(isOpen);
+    };
+    socket.setTimeout(PORT_PROBE_TIMEOUT_MS, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/** Whether this process could listen on portNumber at host (undefined: every address), trying and letting go at once. */
+function canListen(portNumber, host) {
+  return new Promise((done) => {
+    const probe = createSocketServer();
+    probe.once("error", () => done(false));
+    probe.listen(portNumber, host, () => probe.close(() => done(true)));
+  });
+}
+
+/** What holds a port, in a developer's words: "another test bench (node, process 4242)", "vite (process 77)", or "another program" when the system won't say. */
+export function holderOfPort(portNumber) {
+  const unknown = "another program";
+  if (process.platform === "win32") return unknown;
+  const listed = spawnSync("lsof", ["-nP", `-iTCP:${portNumber}`, "-sTCP:LISTEN", "-Fp"], { encoding: "utf8", timeout: 5000 });
+  const processId = /^p(\d+)$/m.exec(listed.stdout ?? "")?.[1];
+  if (!processId) return unknown;
+  if (Number(processId) === process.pid) return "this test bench";
+  const commandLine = spawnSync("ps", ["-o", "command=", "-p", processId], { encoding: "utf8", timeout: 5000 }).stdout?.trim() ?? "";
+  const programName = basename(commandLine.split(/\s+/)[0] || "") || "a program";
+  return /play-locally/.test(commandLine) ? `another test bench (${programName}, process ${processId})` : `${programName} (process ${processId})`;
+}
+
+/**
+ * The ports of four from firstPortNumber that something already holds: something answers there on 127.0.0.1 or ::1, where a
+ * browser's localhost goes, or the bench couldn't listen there itself. A program on ::1 alone doesn't stop a listen on
+ * 127.0.0.1, yet the browser reaches it first and the game's frame says "not found"; only asking both addresses finds it.
+ */
+export async function heldPortsFrom(firstPortNumber, { host = "127.0.0.1" } = {}) {
+  const portNumbers = [firstPortNumber, firstPortNumber + 1, firstPortNumber + 2, firstPortNumber + 3];
+  const held = await Promise.all(portNumbers.map(async (portNumber) => (await Promise.all(LOCALHOST_ADDRESSES.map((address) => isAnswering(address, portNumber)))).some(Boolean) || !(await canListen(portNumber, host))));
+  return portNumbers.filter((_, index) => held[index]);
+}
+
+const PORT_ROLES = ["the bench", "the game's site", "the stand-in rooms", "your game server"];
+/** "4800 (the bench) and 4801 (the game's site) are held by another test bench (node, process 3692)", one clause for each holder. */
+function heldPortsText(firstPortNumber, heldPorts) {
+  const portsByHolder = new Map();
+  for (const portNumber of heldPorts) {
+    const holder = holderOfPort(portNumber);
+    portsByHolder.set(holder, [...(portsByHolder.get(holder) ?? []), `${portNumber} (${PORT_ROLES[portNumber - firstPortNumber]})`]);
+  }
+  const listed = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0]);
+  return [...portsByHolder].map(([holder, ports]) => `${listed(ports)} ${ports.length > 1 ? "are" : "is"} held by ${holder}`).join("; ");
+}
+
+/**
+ * The bench's four ports. With --port, those four, or a stop naming each port that's held and what holds it. Without, the
+ * first four from 4800 that nothing holds, stepping by 10, and a line saying which when 4800 to 4803 weren't free.
+ */
+export async function choosePorts({ firstPortNumber: givenPortNumber = DEFAULT_PORT_NUMBER, isPortGiven = false, host = "127.0.0.1", log = () => {}, blockTryCount = PORT_BLOCK_TRY_COUNT } = {}) {
+  if (isPortGiven) {
+    const heldPorts = await heldPortsFrom(givenPortNumber, { host });
+    if (heldPorts.length) throw new GameServerError("bad_option", "port", `The bench needs ports ${givenPortNumber} to ${givenPortNumber + 3}, and ${heldPortsText(givenPortNumber, heldPorts)}.`, `Stop it, or leave out --port and the bench picks four free ports itself, or give another first port, like --port ${givenPortNumber + BLOCK_PORT_COUNT}.`);
+    return givenPortNumber;
+  }
+  let firstHeld = null;
+  for (let blockIndex = 0; blockIndex < blockTryCount; blockIndex++) {
+    const firstPortNumber = givenPortNumber + blockIndex * BLOCK_PORT_COUNT;
+    if (firstPortNumber + 3 > 65535) break;
+    const heldPorts = await heldPortsFrom(firstPortNumber, { host });
+    if (!heldPorts.length) {
+      if (firstHeld) log(`Ports ${givenPortNumber} to ${givenPortNumber + 3} aren't free (${heldPortsText(givenPortNumber, firstHeld)}), so this bench runs on ports ${firstPortNumber} to ${firstPortNumber + 3}.`);
+      return firstPortNumber;
+    }
+    firstHeld ??= heldPorts;
+  }
+  const lastPortNumber = givenPortNumber + (blockTryCount - 1) * BLOCK_PORT_COUNT;
+  throw new GameServerError("bad_option", "port", `No four free ports from ${givenPortNumber} to ${lastPortNumber + 3}: ${heldPortsText(givenPortNumber, firstHeld ?? [])}.`, "Stop a test bench or other server you don't need, or give a first port where four are free, like --port 5800.");
 }
 
 /**
@@ -256,7 +347,7 @@ export function benchFolderOf(gameFolder) {
 
 /**
  * Start the bench for a game folder. Options (all closed, as startServer's): gameFolder (required), port
- * (4800: the first of four), isOnNetwork (false: localhost only), isPostQuantum (false: passes and receipts signed with
+ * (the first of four: given, they must be free; left out, the first four free from 4800), isOnNetwork (false: localhost only), isPostQuantum (false: passes and receipts signed with
  * Ed25519, as Zaisma's are; true: with ML-DSA-65), gameSlug (by default the folder's name),
  * zaismaKey (an API key; with gameSlug, each start brings in the game's items from Zaisma; by default the
  * ZAISMA_KEY environment variable), developerApiUrl (where that copy is read from) and log (a function for lines
@@ -264,7 +355,7 @@ export function benchFolderOf(gameFolder) {
  * close() }: close() saves every room first and finishes once everything has stopped.
  */
 export async function startLocalPlay(givenOptions) {
-  const { gameFolder, port, isOnNetwork, isPostQuantum, gameSlug: givenSlug, benchFolder: givenBenchFolder, zaismaKey, developerApiUrl, log: printLine } = checkedOptions(givenOptions);
+  const { gameFolder, port: givenPortNumber, isPortGiven, isOnNetwork, isPostQuantum, gameSlug: givenSlug, benchFolder: givenBenchFolder, zaismaKey, developerApiUrl, log: printLine } = checkedOptions(givenOptions);
   // Everything the bench says goes to the terminal, and the last of it to the dev page's Log and GET /bench/api/log, each line
   // numbered from 1 as it's said, so a reader carries on from where it left off (new_lines_cursor) however many came since.
   const logLines = [];
@@ -284,8 +375,11 @@ export async function startLocalPlay(givenOptions) {
   } catch {
     // No index.html yet: the game's site says it's missing.
   }
-  const ports = { bench: port, game: port + 1, rooms: port + 2, runner: port + 3 };
   const host = isOnNetwork ? undefined : "127.0.0.1";
+  // Four ports nothing else holds, on 127.0.0.1 or ::1, before anything listens: a program already on one would get the game's
+  // frame or its rooms, and the bench would show "not found" (two benches on one computer did, Dec 9, 2026).
+  const firstPortNumber = await choosePorts({ firstPortNumber: givenPortNumber, isPortGiven, host, log });
+  const ports = { bench: firstPortNumber, game: firstPortNumber + 1, rooms: firstPortNumber + 2, runner: firstPortNumber + 3 };
   const localFolder = givenBenchFolder ?? benchFolderOf(gameFolder);
   // What an older bench kept in the game's folder moves out once, keys, players and saves with it: copied beside its
   // new place and renamed into it, so a copy cut short is never taken for the whole.
@@ -2212,7 +2306,8 @@ export async function startLocalPlay(givenOptions) {
   };
   const listen = (server, portNumber) =>
     new Promise((done, failed) => {
-      server.once("error", (error) => failed(error?.code === "EADDRINUSE" ? new GameServerError("bad_option", "port", `Port ${portNumber} is already in use.`, `Stop what's using ports ${port} to ${port + 3}, or give another first port: --port ${port + 10}.`) : error));
+      // Taken between the check above and now: said the same way, with what holds it.
+      server.once("error", (error) => failed(error?.code === "EADDRINUSE" ? new GameServerError("bad_option", "port", `The bench needs ports ${firstPortNumber} to ${firstPortNumber + 3}, and ${heldPortsText(firstPortNumber, [portNumber])}.`, `Stop it, or start the bench again${isPortGiven ? ` with another first port, like --port ${firstPortNumber + BLOCK_PORT_COUNT}` : ": it picks four free ports itself"}.`) : error));
       server.listen(portNumber, host, () => done());
     });
   const listening = [[benchServer, ports.bench], [gameServer, ports.game], [roomsServer, ports.rooms]].map(([server, portNumber]) => [frontFor(server), portNumber]);

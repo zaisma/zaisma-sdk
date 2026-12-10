@@ -1,7 +1,7 @@
 # The only way @zaisma/cli reaches npm: from this repository's main, through npm's trusted publishing with provenance, never
 # from a laptop. npm shows the commit that built each version. No token or secret is used anywhere: the only credential is the
-# OIDC token that `id-token: write` gives this job. The code was tested before it reached this repository; this job checks the
-# package starts and holds what it names before it publishes.
+# OIDC token that `id-token: write` gives this job. The code was tested before it reached this repository; this job installs the
+# packed file into an empty folder and runs it before it publishes (scripts/published-run.mjs).
 name: Publish CLI
 
 on:
@@ -41,15 +41,15 @@ jobs:
             echo "is_new=true" >> "$GITHUB_OUTPUT"
             echo "@zaisma/cli $VERSION is new: publishing."
           fi
-      # The CLI's own dependencies, as `npx @zaisma/cli` installs them with the package: the smoke test imports them.
-      - if: steps.version.outputs.is_new == 'true'
-        run: npm install --no-audit --no-fund
-      # The command starts and lists its commands, and the package holds every file it names.
+      # The packed file, installed into an empty folder as a developer gets it: its version, its commands list, and its check
+      # passes a sample game. A module left out of package.json's files stops it here, before npm has it (0.172.0 reached
+      # every developer that way); npm run ship runs the version npm serves the same way after.
       - if: steps.version.outputs.is_new == 'true'
         working-directory: packages/cli
         run: |
-          node zaisma.mjs help --json | node -e "let text = ''; process.stdin.on('data', (part) => (text += part)).on('end', () => { if (!JSON.parse(text).commands.length) process.exit(1) })"
-          npm pack --dry-run
+          VERSION=$(node -p "require('./package.json').version")
+          npm pack --pack-destination "$RUNNER_TEMP"
+          node ../../scripts/published-run.mjs @zaisma/cli --package-file "$RUNNER_TEMP/zaisma-cli-$VERSION.tgz" --version "$VERSION"
       - if: steps.version.outputs.is_new == 'true'
         working-directory: packages/cli
         run: npm publish --provenance --access public

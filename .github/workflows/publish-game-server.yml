@@ -1,7 +1,7 @@
 # The only way @zaisma/game-server reaches npm: from this repository's main, through npm's trusted publishing with provenance,
 # never from a laptop. npm shows the commit that built each version. No token or secret is used anywhere: the only credential is
 # the OIDC token that `id-token: write` gives this job. The code was tested before it reached this repository; this job builds
-# the package and checks it loads before it publishes.
+# the package, installs its packed file into an empty folder and runs it before it publishes (scripts/published-run.mjs).
 name: Publish game server
 
 on:
@@ -45,13 +45,15 @@ jobs:
         run: npm install --no-audit --no-fund
       - if: steps.version.outputs.is_new == 'true'
         run: npm run build -w packages/game-server
-      # The built package loads, as Node and as its runner.
+      # The packed file, installed into an empty folder as a developer gets it: its version, it imports, and its runner starts
+      # and answers a request. A file left out of the package stops it here, before npm has it; npm run ship runs the version
+      # npm serves the same way after.
       - if: steps.version.outputs.is_new == 'true'
         working-directory: packages/game-server/dist
         run: |
-          node -e "import('./src/index.js').then((module) => { if (typeof module.verifyPass !== 'function') process.exit(1) })"
-          node bin/node.js --help 2>&1 | grep -q "Usage: zaisma-game-server"
-          npm pack --dry-run
+          VERSION=$(node -p "require('./package.json').version")
+          npm pack --pack-destination "$RUNNER_TEMP"
+          node ../../../scripts/published-run.mjs @zaisma/game-server --package-file "$RUNNER_TEMP/zaisma-game-server-$VERSION.tgz" --version "$VERSION"
       - if: steps.version.outputs.is_new == 'true'
         working-directory: packages/game-server/dist
         run: npm publish --provenance --access public

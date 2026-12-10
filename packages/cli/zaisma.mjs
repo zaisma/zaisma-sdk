@@ -230,7 +230,7 @@ const COMMANDS = {
       "needs no key and no internet. A saved file reaches the running game (the live look: what its makers made changes in place, anything else reloads it); a change to the game server starts it again with its rooms kept. It runs @zaisma/game-server's play-locally",
     arguments: [{ name: "folder", isOptional: true }],
     flags: {
-      port: { hasValue: true, placeholder: "<port>", about: "The first of four ports, 4800 unless given: the bench, the game's site, the stand-in rooms and your game server take it and the next three" },
+      port: { hasValue: true, placeholder: "<port>", about: "The first of four ports: the bench, the game's site, the stand-in rooms and your game server take it and the next three. Given, all four must be free, or the bench stops and names what holds each; left out, it takes the first four free from 4800 and says which" },
       game: { hasValue: true, placeholder: "<slug>", about: "The game's slug; with ZAISMA_KEY set, each start brings in the game's items from Zaisma" },
       "on-network": { hasValue: false, about: "Let a phone on the same Wi-Fi open the bench too; it prints the address and a QR code" },
       "post-quantum": { hasValue: false, about: "Sign the bench's passes and receipts with ML-DSA-65, to try a server of your own against them; needs Node 24.7 or newer" },

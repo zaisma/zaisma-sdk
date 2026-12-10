@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.43.0
+
+The local bench (`play-locally`):
+
+- **Two benches never cross.** Before it starts, the bench checks each of its four ports is free, on both addresses a
+  browser's `localhost` can go to (127.0.0.1 and ::1), so another program on one of them can no longer take the game's
+  frame and show "not found". With `--port`, a port that's held stops it, naming the port and what holds it (another
+  test bench, or which program). Without `--port`, it takes the first four free ports from 4800 (then 4810, 4820, …)
+  and says which.
+- A stop says its fix once: `play-locally` printed each error's fix and code twice.
+
 ## 2.41.0
 
 - Brings the SDK's `Zaisma.player.getAvatar`. On the local bench, every player has a random look made from their

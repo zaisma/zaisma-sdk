@@ -1125,8 +1125,9 @@ function playLocallyArguments(argumentList) {
     if (flagValue === undefined || flagValue.startsWith("--")) return refuse(`${given} needs a value.`, name === "port" ? "Give the first of four ports, like --port 4800." : "Give your game's slug, like --game sky-hopper.");
     flags[name] = flagValue;
   }
-  const portNumber = flags.port === undefined ? 4800 : Number(flags.port);
-  if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65532) return refuse("--port isn't a whole number from 1 to 65532.", "Give the first of four ports, like --port 4800: the bench, the game's site, the stand-in rooms and your game server take it and the next three.");
+  // Left out, the bench takes the first four free ports from 4800 itself; given, those four or a stop naming what holds them.
+  const portNumber = flags.port === undefined ? null : Number(flags.port);
+  if (portNumber !== null && (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65532)) return refuse("--port isn't a whole number from 1 to 65532.", "Give the first of four ports, like --port 4800: the bench, the game's site, the stand-in rooms and your game server take it and the next three.");
   if (flags.game !== undefined && !/^[a-z0-9-]{1,40}$/.test(flags.game)) return refuse("--game isn't a game's slug.", "A slug is 1 to 40 lowercase letters, digits or hyphens, like sky-hopper.");
   return { folder: folder ?? ".", portNumber, gameSlug: flags.game ?? null, isOnNetwork: flags["on-network"] === true, isPostQuantum: flags["post-quantum"] === true, isOpening: flags["no-open"] !== true, isJson: flags.json === true };
 }
@@ -1217,9 +1218,10 @@ async function playLocally(argumentList) {
   const say = given.isJson ? (line) => console.error(line) : (line) => console.log(line);
   let running;
   try {
-    running = await startLocalPlay({ gameFolder: given.folder, port: given.portNumber, isOnNetwork: given.isOnNetwork, isPostQuantum: given.isPostQuantum, gameSlug: given.gameSlug, log: say });
+    running = await startLocalPlay({ gameFolder: given.folder, ...(given.portNumber === null ? {} : { port: given.portNumber }), isOnNetwork: given.isOnNetwork, isPostQuantum: given.isPostQuantum, gameSlug: given.gameSlug, log: say });
   } catch (error) {
-    console.error(error instanceof GameServerError ? `${error.message} ${error.fix ?? ""} (${error.code})` : error);
+    // A GameServerError's message already ends with its fix and code.
+    console.error(error instanceof GameServerError ? error.message : error);
     process.exit(1);
   }
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => running.close().then(() => process.exit(0)));

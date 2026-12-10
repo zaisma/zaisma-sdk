@@ -27577,6 +27577,7 @@ var ADMIN_ERROR_CODES = {
   // The outreach desk
   no_outreach_account: { httpStatus: 404, meaning: "There's no account with that username.", messageForPeople: "There's no account with that username." },
   no_outreach_person: { httpStatus: 404, meaning: "Nobody on the outreach desk has that handle or ID.", messageForPeople: "Nobody on the desk is that person." },
+  unconfirmed_adult_evidence: { httpStatus: 400, meaning: "adult_evidence leaves their age to check instead of saying what shows they're 18 or over.", messageForPeople: "Say what shows they're 18 or over, or leave it out." },
   outreach_web_address: { httpStatus: 400, meaning: "A draft holds a web address; its only one is {link}.", messageForPeople: "A draft can't hold a web address." },
   outreach_desk_full: { httpStatus: 409, meaning: "The outreach desk holds as many people as it can.", messageForPeople: "The desk is full." },
   bad_x_handle: { httpStatus: 400, meaning: "x_handle isn't 1 to 15 letters, digits or underscores, without @.", messageForPeople: "An X handle is 1 to 15 letters, digits or underscores." },
@@ -29959,11 +29960,15 @@ function notReadyReasons(person2) {
   const wordsProblem = person2.own_message_text === null ? "Their message isn't written yet" : messageProblem(person2.own_message_text, person2.offer_kind);
   return [
     ...isPlain ? [] : person2.founder_link_code ? person2.founder_link_used_at_ms !== null ? ["Their founder link is used already"] : [] : ["Their founder link isn't made yet"],
-    ...person2.adult_evidence ? [] : ["Nothing says they're 18 or over"],
+    ...person2.adult_evidence === null || person2.adult_evidence === "" ? ["Nothing says they're 18 or over"] : adultEvidenceProblem(person2.adult_evidence) ? ["What it says about their age is a thing to check, not what shows they're 18 or over"] : [],
     ...person2.x_handle || person2.contact_url ? [] : ["No way to reach them yet"],
     ...isGamePlayed(person2) ? [] : ["Nobody has played their game yet"],
     ...wordsProblem ? [wordsProblem] : []
   ];
+}
+var UNCONFIRMED_AGE_PATTERN = /\b(not confirmed|unconfirmed|unverified|unknown|unclear|not sure|unsure|can'?t tell|cannot tell|couldn'?t (tell|confirm|find)|check (the|their|his|her|x|it)\b|before sending)/i;
+function adultEvidenceProblem(adultEvidence) {
+  return UNCONFIRMED_AGE_PATTERN.test(adultEvidence) ? "adult_evidence leaves their age to check instead of saying what shows they're 18 or over." : null;
 }
 var isGamePlayed = (person2) => person2.is_game_played === 1 || person2.session_played_at_ms !== null;
 function playedWords(person2) {
@@ -95090,7 +95095,7 @@ var OUTREACH_PERSON = object({
   founder_link_id: nullable(idOf("founder_link")),
   adult_evidence: nullable(text2("What shows they're 18 or over; null when nothing does, and the message can't be opened.")),
   is_changed_by_ai: yes("Whether the AI changed what they'd be sent since the admin last opened it."),
-  is_game_played: yes("Whether the admin played their game."),
+  is_game_played: yes("Whether their game was played before writing to them, by the admin or a session (session_played_at says when a session did)."),
   session_played_at: nullable(isoTime2("When a session played their game before writing to them; null when none has.")),
   offer_kind: choice({ founder_link: "a founder link, for the best games", plain_offer: "the plain offer: 0%, free reach and the upload done together, with no link" }),
   english_text: nullable(text2("The message in English, beside one written in another language; never sent.")),
@@ -105294,7 +105299,7 @@ var outreachPersonAnswer = (person2, siteOrigin) => ({
   founder_link_id: person2.founder_link_id,
   adult_evidence: person2.adult_evidence,
   is_changed_by_ai: isChangedByAi(person2),
-  is_game_played: person2.is_game_played === 1,
+  is_game_played: isGamePlayed(person2),
   session_played_at: iso(person2.session_played_at_ms),
   offer_kind: person2.offer_kind,
   english_text: person2.english_text,
@@ -109830,6 +109835,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
       const username = optional("username");
       const account = username ? await env2.DB.prepare("SELECT id, age_band FROM accounts WHERE username = ?").bind(username).first() : null;
       if (username && !account) throw new ApiError("no_outreach_account", { message: `There's no account named ${username}.`, field: "username", fix: "Check the username on their profile." });
+      refuseUnconfirmedAge(optional("adult_evidence"));
       const personId = await outreachPersonIdOf(env2.DB, { id: optional("outreach_person_id"), xHandle: optional("x_handle") });
       const id = personId ? await setOutreachIdentity(env2.DB, personId, { xUserId: optional("x_user_id"), contactUrl: optional("contact_url"), founderLinkId, accountId: account?.id ?? null, adultEvidence: optional("adult_evidence") }) : null;
       if (!id) throw new ApiError("no_outreach_person", { message: "Nobody on the desk has that x_handle or outreach_person_id, or neither was given.", field: toolArguments.outreach_person_id === void 0 ? "x_handle" : "outreach_person_id", fix: "list_outreach lists everyone; draft_outreach_person adds them." });
@@ -109841,7 +109847,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     name: "draft_outreach_person",
     reaches: "any_account",
     title: "Draft an invite on the outreach desk",
-    description: "Put one developer on the outreach desk with their whole message, written for them alone, or change the draft of the one with that x_handle (or, with none given, that developer_name); what the admin marked (sent, answered, played, notes) stays, and so does a message already sent. The admin reads the message, with their founder link filled in, and sends it on X. own_message_text is the whole message as it's sent: it says our cut is 0%, names no rival, and holds no { or } but {link}. offer_kind founder_link is for the best games, whose message holds {link} once, where their founder link goes; plain_offer holds none. is_played_by_session true says you played their game for this draft, which lifts the desk's hold. A message in another language keeps its English in english_text, beside it on the desk and never sent. It runs at once: the desk marks what changed, and the admin reads it before sending. It holds no web address but {link}. Write it in the admin's voice as the x-messages skill says, after playing their game. set_outreach_identity says who they are on X, their founder link and their account.",
+    description: "Put one developer on the outreach desk with their whole message, written for them alone, or change the draft of the one with that x_handle (or, with none given, that developer_name); what the admin marked (sent, answered, played, notes) stays, and so does a message already sent. The admin reads the message, with their founder link filled in, and sends it on X. own_message_text is the whole message as it's sent: it says our cut is 0%, names no rival, and holds no { or } but {link}. offer_kind founder_link is for the best games, whose message holds {link} once, where their founder link goes; plain_offer holds none. is_played_by_session true says you played their game for this draft, which lifts the desk's hold. A message in another language keeps its English in english_text, beside it on the desk and never sent. It runs at once: the desk marks what changed, and the admin reads it before sending. It holds no web address but {link}. Write it in the admin's voice as the x-messages skill says, after playing their game and reading its page: the message pitches nothing the game already has (online play, rooms, friends joining, saves), and says it was played only as far as you played it. A vs-the-computer play of an online game says nothing of playing people. set_outreach_identity says who they are on X, their founder link and their account.",
     inputSchema: object3(
       {
         developer_name: { type: "string", minLength: 1, maxLength: FOUNDER_LINK_LIMITS.maximumDeveloperNameCharacterCount, description: "The developer's name.", examples: ["Emma Walker"] },
@@ -109858,7 +109864,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         is_played_by_session: { type: "boolean", description: "True when you played their game for this draft; false keeps what was known." },
         english_text: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumMessageCharacterCount, description: "The message in English, for one written in another language; never sent. Left out, it has none." },
         contact_url: { type: "string", pattern: CONTACT_URL_PATTERN, maxLength: 300, description: "Where they say themselves they can be reached, for one with no X account or closed X messages: an https address or mailto:, never guessed. Left out, it keeps the one it had.", examples: ["https://example.com/contact"] },
-        adult_evidence: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "What shows they're 18 or over, as the admin will read it before sending. Left out, it keeps what it had.", examples: ["Works full time as a programmer, says so on their site"] }
+        adult_evidence: { type: "string", minLength: 1, maxLength: OUTREACH_LIMITS.maximumLineCharacterCount, description: "What shows they're 18 or over, as the admin will read it before sending; never a note to check. Left out when you couldn't confirm it, it keeps what it had.", examples: ["Works full time as a programmer, says so on their site"] }
       },
       ["developer_name", "game_title", "why_invited", "maker_kind", "is_watched", "send_order_index", "greeting_name", "own_message_text", "offer_kind", "is_played_by_session"]
     ),
@@ -109875,6 +109881,7 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
       const wrongEnglish = englishText === null ? null : aiRivalProblem(englishText, makerKind);
       if (wrongEnglish) throw new ApiError("bad_english_text", { message: wrongEnglish, field: "english_text", fix: "Change the English and ask again." });
       const adultEvidence = optional("adult_evidence") === null ? null : oneLine2(toolArguments.adult_evidence, "adult_evidence", "bad_adult_evidence");
+      refuseUnconfirmedAge(adultEvidence);
       const addressed = [["developer_name", toolArguments.developer_name], ["game_title", toolArguments.game_title], ["greeting_name", toolArguments.greeting_name], ["own_message_text", ownMessageText], ["english_text", englishText ?? ""]].find(([, writtenText]) => aiWordsProblem(String(writtenText)));
       if (addressed) throw new ApiError("outreach_web_address", { message: aiWordsProblem(String(addressed[1])), field: String(addressed[0]), fix: "Take the address out." });
       const id = await draftOutreachPerson(env2.DB, {
@@ -110024,6 +110031,10 @@ function chatReviewAnswer(review) {
     reported_at: review.reported_at_ms === null ? null : iso(review.reported_at_ms),
     kept_until_at: review.kept_until_ms === null ? null : iso(review.kept_until_ms)
   };
+}
+function refuseUnconfirmedAge(adultEvidence) {
+  const problem = adultEvidence === null ? null : adultEvidenceProblem(adultEvidence);
+  if (problem) throw new ApiError("unconfirmed_adult_evidence", { message: problem, field: "adult_evidence", fix: "Leave adult_evidence out and say in why_invited what the admin should check; the desk holds the message until then." });
 }
 function toBase642(bytes) {
   let binary = "";

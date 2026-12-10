@@ -23,6 +23,12 @@ import { pathToFileURL } from "node:url";
 export const RUN_PACKAGE_NAMES = ["@zaisma/cli", "@zaisma/game-server"];
 /** How long npm may take to install the package into the empty folder. */
 export const INSTALL_TIMEOUT_SEC = 300;
+/**
+ * How long an install that npm answers "no matching version" (ETARGET) is tried again: a version just published is in the
+ * registry's document before every server npm installs from has it (the ship's first run of game server 2.43.0, Dec 10, 2026).
+ */
+export const NOT_YET_SERVED_WAIT_SEC = 300;
+export const NOT_YET_SERVED_INTERVAL_SEC = 15;
 /** How long one command of the package may take to start and answer. */
 export const STEP_TIMEOUT_SEC = 60;
 const OUTPUT_TAIL_LINE_COUNT = 6;
@@ -140,7 +146,7 @@ async function startAndAnswer(folder) {
  * as a developer would. Answers { package_name, version, is_pass, steps: [{ name, is_pass, note }], note }: note is one line,
  * naming what didn't start. The folder is removed after, unless keepFolder.
  */
-export async function runPublishedPackage({ packageName, version = null, packageFile = null, keepFolder = false }) {
+export async function runPublishedPackage({ packageName, version = null, packageFile = null, keepFolder = false, notYetServedWaitSec = NOT_YET_SERVED_WAIT_SEC }) {
   if (!RUN_PACKAGE_NAMES.includes(packageName)) throw new Error(`published-run runs ${RUN_PACKAGE_NAMES.join(" and ")}, not ${packageName}.`);
   if (!version && !packageFile) throw new Error("Give the version npm serves, or the packed file to run.");
   const folder = mkdtempSync(join(tmpdir(), "zaisma-published-run-"));
@@ -154,7 +160,13 @@ export async function runPublishedPackage({ packageName, version = null, package
     writeFileSync(join(folder, "package.json"), `${JSON.stringify({ name: "zaisma-published-run", private: true, type: "module" })}\n`);
     const installSpec = packageFile ? resolve(packageFile) : `${packageName}@${version}`;
     // npm's own cache may hold a just-published version's "not found": --prefer-online asks the registry.
-    const install = await runCommand("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefer-online", "--loglevel=error", installSpec], { cwd: folder, timeoutSec: INSTALL_TIMEOUT_SEC });
+    const installOnce = () => runCommand("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefer-online", "--loglevel=error", installSpec], { cwd: folder, timeoutSec: INSTALL_TIMEOUT_SEC });
+    let install = await installOnce();
+    // A version npm lists but doesn't serve yet: tried again every NOT_YET_SERVED_INTERVAL_SEC, up to NOT_YET_SERVED_WAIT_SEC.
+    for (let waitedSec = 0; !packageFile && install.exitCode !== 0 && /ETARGET/.test(install.output) && waitedSec < notYetServedWaitSec; waitedSec += NOT_YET_SERVED_INTERVAL_SEC) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, NOT_YET_SERVED_INTERVAL_SEC * 1000));
+      install = await installOnce();
+    }
     if (install.exitCode !== 0) return finish([stepOf("installs", false, failedRunNote(`npm install ${packageFile ? "of the packed file" : installSpec}`, install))]);
     let installedVersion = null;
     try {

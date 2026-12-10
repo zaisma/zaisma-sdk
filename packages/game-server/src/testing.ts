@@ -105,6 +105,36 @@ export interface JoinOptions {
 export type StandInRoom = ReturnType<TestRoom["join"]>;
 export type TestRoom = ReturnType<typeof createTestRoom>;
 
+/** Whether something a handler was given is the room: what every room hands its game server. */
+const isRoom = (given: unknown): given is object => typeof given === "object" && given !== null && typeof (given as { serverTimeMs?: unknown }).serverTimeMs === "function" && "players" in given;
+
+/**
+ * The game server with each of its calls given a room of its own, as Zaisma's rooms do: the same room underneath,
+ * but never the same object twice. So a game server or a piece that keeps memory keyed by the room object (which
+ * on Zaisma starts empty at every call) fails its tests here too, instead of only online.
+ */
+function roomEachCall(given: GameServer): GameServer {
+  const wrapped: Record<string, unknown> = {};
+  for (const [name, handler] of Object.entries(given)) {
+    if (typeof handler !== "function") {
+      wrapped[name] = handler;
+      continue;
+    }
+    wrapped[name] = (...handed: unknown[]) => handler.apply(given, handed.map((each) => (isRoom(each) ? roomView(each) : each)));
+  }
+  return wrapped as unknown as GameServer;
+}
+
+/** A new object for the room: every read and call goes to the room itself. */
+function roomView(room: object): object {
+  return new Proxy(room, {
+    get(target, key) {
+      const found = Reflect.get(target, key, target);
+      return typeof found === "function" ? found.bind(target) : found;
+    },
+  });
+}
+
 export function createTestRoom(options: TestRoomOptions = {}) {
   const { delayMs = 40, jitterMs = 0, seedNumber = 7, frameDurationMs = 1000 / 60, datagramLossPct = 0, tickLateMs = 0, streamLossPct = 0, gameServerErrorMode = "throw", isRepeatable = false } = options;
   if (gameServerErrorMode !== "throw" && gameServerErrorMode !== "log") throw new Error(`createTestRoom's gameServerErrorMode is ${JSON.stringify(gameServerErrorMode)}: give "throw" or "log".`);
@@ -238,7 +268,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     },
   });
   const nextRoomCode = () => `R${String((reservedCount += 1)).padStart(5, "0")}`;
-  const gameServer = options.gameServer ? defineGameServer(options.gameServer) : relay;
+  const gameServer = options.gameServer ? defineGameServer(roomEachCall(options.gameServer)) : relay;
   const transport = transportOf(FIRST_ROOM_CODE);
   let core = roomCall(() => new RoomCore(gameServer, transport, coreStart));
   cores.set(FIRST_ROOM_CODE, core);

@@ -196,6 +196,8 @@ export type PartKind = "hair" | "hat" | "face_wear" | "top" | "bottom" | "shoes"
 export declare const PART_KINDS: readonly PartKind[];
 export declare const ATTACH_KINDS: readonly ["bone", "skin", "spine"];
 export declare const COLOR_KINDS: readonly ["hair", "own"];
+/** The colours of a part a player may change. */
+export declare const COLOR_ROLE_NAMES: readonly ["main", "accent"];
 
 /**
  * A part's statement, its part.json: every field there every time, an unknown one refused. Its model is a plain
@@ -230,6 +232,15 @@ export interface PartStatement {
   color_kind: "hair" | "own";
   /** Cloth that hangs (a skirt, a coat's tails), up to 16 panels; left out for a part with none. Only a "skin" part has them. */
   swing_panels?: SwingPanel[];
+  /** The colours a player may change, each once: left out for a part whose colours stay as made. Only an "own" part has them. */
+  color_roles?: ColorRole[];
+}
+
+/** A colour of a part that may change: every colour the part is made in for it, its own first. setPartColors repaints them all, keeping how much lighter or darker each is than the first. */
+export interface ColorRole {
+  role_name: "main" | "accent";
+  /** "#rrggbb", up to 8. */
+  made_colors: string[];
 }
 
 /** One panel of hanging cloth: it turns at its pivot, hangs straight down, and a leg that moves out under it carries it. */

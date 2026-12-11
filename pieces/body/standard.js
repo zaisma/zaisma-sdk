@@ -35,6 +35,10 @@ export function eyesSettings(eyesName) {
 export const PART_KINDS = ["hair", "hat", "face_wear", "top", "bottom", "shoes", "gloves", "armor", "accessory"];
 export const ATTACH_KINDS = ["bone", "skin", "spine"];
 export const COLOR_KINDS = ["hair", "own"];
+/** The colours of a part a player may change: its main colour, and an accent. */
+export const COLOR_ROLE_NAMES = ["main", "accent"];
+const COLOR = /^#[0-9a-f]{6}$/;
+const MAXIMUM_MADE_COLOR_COUNT = 8;
 
 const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "standard", "summary", "model_path", "attach_kind", "attach_bone_name", "shell_name", "hidden_region_names", "color_kind"];
 /** The cloth of a part that hangs free of the body, as panels each swinging from a place of its own; a part with none leaves it out. */
@@ -56,7 +60,7 @@ export function readPart(statement) {
   const bad = (field, message, fix) => refuse("bad_part_statement", message, field, fix);
   if (typeof statement !== "object" || statement === null || Array.isArray(statement)) bad(null, "A part's statement is an object.", "Give the part.json's contents, parsed.");
   if (Number.isInteger(statement.part_statement_version_number) && statement.part_statement_version_number > 1) refuse("part_statement_newer", `This part's statement is written in format ${statement.part_statement_version_number}; this body reads format 1.`, "part_statement_version_number", "Move the game to a newer @zaisma/body.");
-  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}, and swing_panels when it has cloth that hangs.`);
+  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels" && field !== "color_roles") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}; swing_panels when it has cloth that hangs, and color_roles when its colours may change.`);
   for (const field of PART_FIELDS) if (!(field in statement)) bad(field, `The part's statement lacks "${field}".`, `Every field is there every time: ${PART_FIELDS.join(", ")}.`);
   const oneOf = (field, choices) => {
     if (!choices.includes(statement[field])) bad(field, `${field} is ${JSON.stringify(statement[field])}.`, `Use one of: ${choices.join(", ")}.`);
@@ -74,6 +78,12 @@ export function readPart(statement) {
   if (!Array.isArray(statement.hidden_region_names) || new Set(statement.hidden_region_names).size !== statement.hidden_region_names.length) bad("hidden_region_names", "hidden_region_names lists the body's regions the part covers whole, each once.", `Use any of: ${REGION_NAMES.join(", ")}; or an empty list.`);
   for (const regionName of statement.hidden_region_names) if (!REGION_NAMES.includes(regionName)) bad("hidden_region_names", `There's no region "${regionName}".`, `Use any of: ${REGION_NAMES.join(", ")}.`);
   oneOf("color_kind", COLOR_KINDS);
+  if (statement.color_roles !== undefined) {
+    const roles = statement.color_roles;
+    const isRole = (role) => typeof role === "object" && role !== null && Object.keys(role).length === 2 && COLOR_ROLE_NAMES.includes(role.role_name) && Array.isArray(role.made_colors) && role.made_colors.length > 0 && role.made_colors.length <= MAXIMUM_MADE_COLOR_COUNT && role.made_colors.every((color) => typeof color === "string" && COLOR.test(color));
+    if (!Array.isArray(roles) || roles.length === 0 || roles.length > COLOR_ROLE_NAMES.length || !roles.every(isRole) || new Set(roles.map((role) => role.role_name)).size !== roles.length) bad("color_roles", `color_roles lists each colour a player may change, once each: { role_name (${COLOR_ROLE_NAMES.join(" or ")}), made_colors (the "#rrggbb" colours the part is made in for it, its own first, up to ${MAXIMUM_MADE_COLOR_COUNT}) }.`, "Leave it out for a part whose colours stay as made.");
+    if (statement.color_kind !== "own") bad("color_roles", "Only a part in its own colours has colours a player may change.", 'Use color_kind "own".');
+  }
   if (statement.swing_panels !== undefined) {
     const panels = statement.swing_panels;
     const isNumber = (given) => typeof given === "number" && Number.isFinite(given);

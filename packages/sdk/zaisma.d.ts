@@ -2015,7 +2015,7 @@ declare namespace Zaisma {
     bodyBaseName: "boy" | "girl";
     /** "#rrggbb", one of the body's skin tones. */
     skinColor: string;
-    /** "fighter_hair", or null for none. */
+    /** "fighter_hair", "crop_hair", "bob_hair" or "ponytail_hair", or null for none. */
     hairName: string | null;
     /** "#rrggbb". */
     hairColor: string;
@@ -2025,8 +2025,10 @@ declare namespace Zaisma {
     eyesName: string;
     /** The face's mouth, as the body names it, like "side_grin". */
     mouthName: string;
-    /** What they wear, at most one item in each wear slot, like ["street_hoodie", "street_trousers", "street_shoes", "street_backpack"]. */
+    /** What they wear, at most one item in each wear slot, like ["grid_jacket", "joggers", "running_shoes", "rounded_backpack"]. */
     wornItemNames: string[];
+    /** Each worn item's colours, in the same order: "#rrggbb", or null where the item keeps its own (mainColor) or has no accent (accentColor). */
+    wornItemColors: { itemName: string; mainColor: string | null; accentColor: string | null }[];
   }
 
   /** A game on a profile. */

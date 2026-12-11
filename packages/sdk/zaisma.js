@@ -487,18 +487,26 @@
    * character piece's (pieces/character/avatar.js); test/node/avatar-sdk.test.ts keeps them the same.
    */
   var DEFAULT_AVATARS = [
-    ["boy", "#e7aa79", "#231c1a", "#2f86d6", "boy_confident", "side_grin"],
-    ["girl", "#efc3a4", "#7a3b23", "#3a963e", "girl_smiling", "open_smile"],
-    ["boy", "#8d5524", "#231c1a", "#7a4a26", "boy_smiling", "open_smile"],
-    ["girl", "#c68642", "#4a2f1f", "#c28a2e", "girl_confident", "smirk"],
-    ["boy", "#f6d7c3", "#d9a441", "#3a963e", "boy_kind", "smirk"],
-    ["girl", "#6e3f1f", "#231c1a", "#7a4a26", "girl_calm", "side_grin"],
-    ["boy", "#c68642", "#7a3b23", "#2f86d6", "boy_excited", "open_smile"],
-    ["girl", "#e7aa79", "#e8d3a0", "#2f86d6", "girl_kind", "parted"],
+    ["boy", "#e7aa79", "#231c1a", "#2f86d6", "boy_confident", "side_grin", [["grid_jacket", "#1f2a44", "#f07a1e"], ["joggers", "#3a3b42", null], ["running_shoes", "#f2f0ea", "#f07a1e"]], "fighter_hair"],
+    ["girl", "#efc3a4", "#7a3b23", "#3a963e", "girl_smiling", "open_smile", [["tee_overshirt", "#ece6d8", "#1f8c8c"], ["straight_trousers", "#3b5d8f", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["rounded_backpack", "#1f8c8c", "#3b5d8f"]], "bob_hair"],
+    ["boy", "#8d5524", "#231c1a", "#7a4a26", "boy_smiling", "open_smile", [["utility_vest", "#d9a531", "#f2f0ea"], ["cargo_trousers", "#5c6640", null], ["chunky_sneakers", "#3a3b42", "#f2f0ea"]], "crop_hair"],
+    ["girl", "#c68642", "#4a2f1f", "#c28a2e", "girl_confident", "smirk", [["streak_windbreaker", "#ece6d8", "#c8322c"], ["joggers", "#1c1c21", null], ["running_shoes", "#f2f0ea", "#c8322c"], ["round_glasses", "#1d1d21", null]], "ponytail_hair"],
+    ["boy", "#f6d7c3", "#d9a441", "#3a963e", "boy_kind", "smirk", [["tee_overshirt", "#5c6640", "#efd77a"], ["straight_trousers", "#b9a888", null], ["canvas_sneakers", "#3a3b42", "#f2f0ea"], ["knit_beanie", "#efd77a", null]], "fighter_hair"],
+    ["girl", "#6e3f1f", "#231c1a", "#7a4a26", "girl_calm", "side_grin", [["grid_jacket", "#ece6d8", "#b9a3de"], ["straight_trousers", "#1f2a44", null], ["chunky_sneakers", "#f2f0ea", "#b9a3de"]], "bob_hair"],
+    ["boy", "#c68642", "#7a3b23", "#2f86d6", "boy_excited", "open_smile", [["streak_windbreaker", "#1f2a44", "#3fb7c9"], ["joggers", "#55575f", null], ["running_shoes", "#f2f0ea", "#3fb7c9"], ["neck_headphones", "#f1f0ec", "#3a3a42"]], "crop_hair"],
+    ["girl", "#e7aa79", "#e8d3a0", "#2f86d6", "girl_kind", "parted", [["utility_vest", "#1f8c8c", "#ece6d8"], ["cargo_trousers", "#b9a888", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["chunky_scarf", "#d9a531", null]], "ponytail_hair"],
+    ["boy", "#4f2c18", "#231c1a", "#3b2a1e", "boy_calm", "parted", [["grid_jacket", "#c8322c", "#1c1c21"], ["straight_trousers", "#1c1c21", null], ["chunky_sneakers", "#f2f0ea", "#1c1c21"]], "fighter_hair"],
+    ["girl", "#f6d7c3", "#b5672c", "#3a963e", "girl_curious", "unsure", [["tee_overshirt", "#f2f0ea", "#2f4a3a"], ["joggers", "#2f4a3a", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["belt_bag", "#ee7a62", "#2e2e34"]], "bob_hair"],
+    ["boy", "#d99a6c", "#4a2f1f", "#7a4a26", "boy_serious", "parted", [["utility_vest", "#3a3b42", "#d9a531"], ["cargo_trousers", "#1c1c21", null], ["chunky_sneakers", "#8a8d94", "#f2f0ea"], ["sling_bag", "#3a3b42", "#d9a531"]], "crop_hair"],
+    ["girl", "#a8683f", "#231c1a", "#c28a2e", "girl_excited", "open_smile", [["streak_windbreaker", "#b9a3de", "#1f2a44"], ["straight_trousers", "#ece6d8", null], ["running_shoes", "#3a3b42", "#b9a3de"]], "ponytail_hair"],
   ];
   function defaultAvatar(randomNumber) {
     var look = DEFAULT_AVATARS[Math.min(DEFAULT_AVATARS.length - 1, Math.floor(randomNumber * DEFAULT_AVATARS.length))];
-    return { bodyBaseName: look[0], skinColor: look[1], hairName: "fighter_hair", hairColor: look[2], eyeColor: look[3], eyesName: look[4], mouthName: look[5], wornItemNames: ["fighter_vest", "fighter_trousers", "fighter_shoes"] };
+    return {
+      bodyBaseName: look[0], skinColor: look[1], hairName: look[7], hairColor: look[2], eyeColor: look[3], eyesName: look[4], mouthName: look[5],
+      wornItemNames: look[6].map(function (worn) { return worn[0]; }),
+      wornItemColors: look[6].map(function (worn) { return { itemName: worn[0], mainColor: worn[1], accentColor: worn[2] }; }),
+    };
   }
   function seededRandom(seedText) {
     var seedNumber = 2166136261;
@@ -516,7 +524,7 @@
     };
   }
   function avatarOfData(avatarData) {
-    return { bodyBaseName: avatarData.body_base_name, skinColor: avatarData.skin_color, hairName: avatarData.hair_name, hairColor: avatarData.hair_color, eyeColor: avatarData.eye_color, eyesName: avatarData.eyes_name, mouthName: avatarData.mouth_name, wornItemNames: avatarData.worn_item_names.slice() };
+    return { bodyBaseName: avatarData.body_base_name, skinColor: avatarData.skin_color, hairName: avatarData.hair_name, hairColor: avatarData.hair_color, eyeColor: avatarData.eye_color, eyesName: avatarData.eyes_name, mouthName: avatarData.mouth_name, wornItemNames: avatarData.worn_item_names.slice(), wornItemColors: avatarData.worn_item_colors.map(function (entry) { return { itemName: entry.item_name, mainColor: entry.main_color, accentColor: entry.accent_color }; }) };
   }
   /** A guest's look: a default one, from their guest ID, the same in every tab and kept nowhere. Outside Zaisma, one picked for the page. */
   var pageGuestAvatar = null;

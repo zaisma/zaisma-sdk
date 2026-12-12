@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/tennis",
   "version": "1.0.0",
-  "description": "Tennis played with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. A match against one of three rivals, or two phones against each other on one screen, with players who run to the ball, a ball with drag, spin and real bounces, scoring with deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
+  "description": "Tennis with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. Three rivals or two phones on one screen, a ball with drag, spin and real bounces, scoring with deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/pickleball",
   "version": "1.0.0",
-  "description": "Pickleball with the phone as the paddle: the paddle on the court is turned exactly as the phone is, and the ball is hit only when it meets the face, coming off it as off a real paddle. A drop serve in front of the paddle, the two-bounce rule and the kitchen, side-out scoring to 11, players who run and stoop to the ball, three rivals or two phones on one screen, and a stadium. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "description": "Pickleball with the phone as the paddle: the paddle on the court turns exactly as the phone does, and the ball comes off its face as off a real paddle. A drop serve, the two-bounce rule and the kitchen, side-out scoring to 11, three rivals or two phones on one screen, and a stadium. Mouse and touch hold the paddle too. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",

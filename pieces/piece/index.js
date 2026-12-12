@@ -338,6 +338,12 @@ export function beginWork(pieceName) {
   ledger.markedMs = startedMs;
 }
 
+/** The piece whose work is under way now (the one begun last), or null outside any piece's work. */
+export function workingPieceName() {
+  const names = workLedger().workingPieceNames;
+  return names.length > 0 ? names[names.length - 1] : null;
+}
+
 /** The work begun last is over. */
 export function endWork() {
   const ledger = workLedger();

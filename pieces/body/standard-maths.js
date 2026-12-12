@@ -236,21 +236,40 @@ export function makeStandard(standardData, bones) {
   }
 
   // Each triangle's middle and its farthest corner from it, so one too far off to be nearest is passed over.
-  const triangleReaches = standardData.triangles.map((triangle) => {
+  const triangleCount = standardData.triangles.length;
+  const middles = new Float64Array(triangleCount * 3);
+  const reaches = new Float64Array(triangleCount);
+  standardData.triangles.forEach((triangle, triangleIndex) => {
     const corners = triangle.map((vertexIndex) => standardData.vertices_m[vertexIndex]);
     const middleM = AXES.map((axisIndex) => (corners[0][axisIndex] + corners[1][axisIndex] + corners[2][axisIndex]) / 3);
-    return { middleM, reachM: Math.max(...corners.map((corner) => lengthOf(subtract(corner, middleM)))) + 1e-9 };
+    middles.set(middleM, triangleIndex * 3);
+    reaches[triangleIndex] = Math.max(...corners.map((corner) => lengthOf(subtract(corner, middleM)))) + 1e-9;
   });
+  // How near each triangle could be to the point asked about: its middle's distance less its reach.
+  const leastReaches = new Float64Array(triangleCount);
 
   /** The nearest spot on the body's skin to a point, as made: its triangle, the corners' shares, and how far out the point is (negative inside the body). */
   function nearestOnBody(pointM) {
-    let best = null;
-    standardData.triangles.forEach((triangle, triangleIndex) => {
-      const { middleM, reachM } = triangleReaches[triangleIndex];
-      if (best && Math.hypot(pointM[0] - middleM[0], pointM[1] - middleM[1], pointM[2] - middleM[2]) - reachM > best.distanceM) return;
-      const found = nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]);
-      if (!best || found.distanceM < best.distanceM) best = { ...found, triangleIndex };
-    });
+    // The triangle that could be nearest is measured first, so nearly every other is passed over without measuring.
+    // Of two as near, the one earlier in the list is the answer, whichever was measured first.
+    let firstIndex = 0;
+    for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
+      const xM = pointM[0] - middles[triangleIndex * 3];
+      const yM = pointM[1] - middles[triangleIndex * 3 + 1];
+      const zM = pointM[2] - middles[triangleIndex * 3 + 2];
+      leastReaches[triangleIndex] = Math.sqrt(xM * xM + yM * yM + zM * zM) - reaches[triangleIndex];
+      if (leastReaches[triangleIndex] < leastReaches[firstIndex]) firstIndex = triangleIndex;
+    }
+    const measure = (triangleIndex) => {
+      const triangle = standardData.triangles[triangleIndex];
+      return { ...nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]), triangleIndex };
+    };
+    let best = measure(firstIndex);
+    for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
+      if (triangleIndex === firstIndex || leastReaches[triangleIndex] > best.distanceM) continue;
+      const found = measure(triangleIndex);
+      if (found.distanceM < best.distanceM || (found.distanceM === best.distanceM && triangleIndex < best.triangleIndex)) best = found;
+    }
     const triangle = standardData.triangles[best.triangleIndex];
     // Outward at that spot: the corners' own outward directions, blended, so the answer holds on an edge or a corner too.
     const outward = AXES.map((axisIndex) => standardData.vertex_shell_directions[triangle[0]][axisIndex] * best.shares[0] + standardData.vertex_shell_directions[triangle[1]][axisIndex] * best.shares[1] + standardData.vertex_shell_directions[triangle[2]][axisIndex] * best.shares[2]);

@@ -27599,6 +27599,10 @@ var ADMIN_ERROR_CODES = {
   bad_why_answer: { httpStatus: 400, meaning: "why_answer isn't 1 to 400 characters on one line.", messageForPeople: "Why it's worth a reply is 1 to 400 characters." },
   bad_posted_at: { httpStatus: 400, meaning: "posted_at isn't a time.", messageForPeople: "Give the time it was posted, or leave it out." },
   outreach_post_not_drafted: { httpStatus: 409, meaning: "The admin replied to or skipped that post already, or the day holds as many posts as it can.", messageForPeople: "That post is done, or today is full." },
+  bad_outreach_caption: { httpStatus: 400, meaning: "A clip's caption is missing for a platform its videos go to, given for one they don't, too long for its platform, or says what Zaisma's words never say.", messageForPeople: "That caption doesn't fit." },
+  outreach_clip_not_uploaded: { httpStatus: 409, meaning: "Neither of the clip's videos is in the clips bucket under that video_name.", messageForPeople: "Upload the clip first." },
+  outreach_clip_already_drafted: { httpStatus: 409, meaning: "A clip with that video_name is on the outreach desk already.", messageForPeople: "That clip is on the desk already." },
+  outreach_shots_full: { httpStatus: 409, meaning: "The outreach desk's To film list holds as many shots waiting as it takes.", messageForPeople: "To film is full: film some first." },
   bad_adult_evidence: { httpStatus: 400, meaning: "adult_evidence isn't 1 to 200 characters.", messageForPeople: "What shows they're 18 or over is 1 to 200 characters." },
   // Page speed
   speed_not_set_up: { httpStatus: 503, meaning: "The site has no CLOUDFLARE_ACCOUNT_ID and ANALYTICS_API_TOKEN to read real visits' speed with.", messageForPeople: "Page speed isn't set up." },
@@ -27667,7 +27671,7 @@ var ApiError = class extends Error {
 };
 
 // packages/core/src/ids.ts
-var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "piece_feedback_item", "feedback", "founder_link", "outreach_person", "outreach_pitch", "outreach_day_line", "outreach_post", "outreach_answer", "saved_card", "refund_request", "chat", "chat_message", "chat_report", "phone_link", "party", "party_invite", "party_tag", "group_chat", "group_chat_message"];
+var ID_KINDS = ["game", "version", "image", "clip", "trailer", "shader", "tester", "topic", "post", "report", "media", "precedent", "player", "owner", "save_copy", "play_ticket", "room_key", "sign_in_app", "chat_group", "player_tag", "webhook", "webhook_event", "chat_review", "mcp_client", "database_restore", "kept_room_restore", "kept_room_restore_batch", "whats_on_entry", "announcement", "top_up", "credit_entry", "purchase", "spending_request", "game_deletion_request", "pending_refund", "scheduled_room_message", "ban_match", "ncmec_report", "admin_change", "inbox_notice", "room_invite", "game_invite", "piece", "piece_version", "piece_image", "piece_feedback_item", "feedback", "founder_link", "outreach_person", "outreach_pitch", "outreach_day_line", "outreach_post", "outreach_answer", "outreach_clip", "outreach_shot", "saved_card", "refund_request", "chat", "chat_message", "chat_report", "phone_link", "party", "party_invite", "party_tag", "group_chat", "group_chat_message"];
 function newRandomPart() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return Array.from(bytes, (byte) => byte.toString(36).padStart(2, "0")).join("").slice(0, 20);
@@ -29667,6 +29671,236 @@ var ARRIVAL_SOURCE_PART = String.raw`function arrivalSource() {
   return "other_site";
 }`;
 
+// packages/core/src/outreach-replies.ts
+var POST_KINDS = ["showing_game", "asking_where_to_publish", "complaining_about_cuts", "complaining_about_gatekeeping", "other"];
+var OUTREACH_REPLY_LIMITS = {
+  /** About ten a weekday: what the day's checklist asks for. */
+  dayReplyCount: 10,
+  /** Posts a session may add for one day, so a run gone wrong can't bury the desk. */
+  maximumDayPostCount: 30,
+  /** Posts not yet replied to or skipped stay this many days, then drop off the page. */
+  shownPostDayCount: 3,
+  maximumPostCharacterCount: 4e3,
+  /** X's own limit for a post without Premium, counted the way X counts (xCharacterCount): over it, the end hides behind "show more". */
+  maximumReplyCharacterCount: 280,
+  /** What reply_text may hold before it's counted: a cap on the input, not X's limit. */
+  maximumReplyInputCharacterCount: 1e3,
+  maximumWhyCharacterCount: 400,
+  maximumAuthorNameCharacterCount: 60,
+  /** What a developer wrote back, pasted whole. */
+  maximumTheirCharacterCount: 4e3,
+  maximumAnswerCharacterCount: 2e3,
+  /** Messages kept for one person: more is a conversation for X, not the desk. */
+  maximumAnswerCountPerPerson: 40
+};
+var replyDateOf = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+var xPostUrl = (post) => `https://x.com/${post.x_handle}/status/${post.x_post_id}`;
+var X_LINK_CHARACTER_COUNT = 23;
+var X_LINK_PATTERN = /\bhttps?:\/\/[^\s]*[^\s.,!?:;)'"]|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|gg|dev|app|ai|co|me|tv|xyz|games|game|info|biz|us|uk|de|fr|nl|ca|au|eu|ly|so|to|sh|it|es|jp|be|ch|se|no|fi|dk|pl|br|in)\b(?:\/[^\s]*[^\s.,!?:;)'"])?/giu;
+var X_LIGHT_RANGES = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
+var EMOJI_PATTERN = new RegExp("\\p{Extended_Pictographic}|\\p{Regional_Indicator}|\\u20e3", "u");
+var GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
+function xCharacterCount(text4) {
+  const normalized = text4.normalize("NFC");
+  let characterCount = 0;
+  let restText = "";
+  let lastIndex = 0;
+  for (const link of normalized.matchAll(X_LINK_PATTERN)) {
+    restText += normalized.slice(lastIndex, link.index);
+    characterCount += X_LINK_CHARACTER_COUNT;
+    lastIndex = link.index + link[0].length;
+  }
+  restText += normalized.slice(lastIndex);
+  for (const { segment } of GRAPHEMES.segment(restText)) {
+    if (EMOJI_PATTERN.test(segment)) {
+      characterCount += 2;
+      continue;
+    }
+    for (const character of segment) {
+      const codePointNumber = character.codePointAt(0);
+      characterCount += X_LIGHT_RANGES.some(([firstNumber, lastNumber]) => codePointNumber >= firstNumber && codePointNumber <= lastNumber) ? 1 : 2;
+    }
+  }
+  return characterCount;
+}
+function xPostOf(postUrl) {
+  const match = postUrl.trim().match(/^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})(?:[/?#].*)?$/);
+  return match ? { xHandle: match[1], xPostId: match[2] } : null;
+}
+async function draftOutreachPost(database, given, nowMs = Date.now()) {
+  const row4 = await database.prepare(
+    `INSERT INTO outreach_posts (id, x_post_id, x_handle, author_name, post_text, post_kind, why_answer, reply_text, found_date, posted_at_ms, created_at_ms, updated_at_ms)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11 WHERE (SELECT COUNT(*) FROM outreach_posts WHERE found_date = ?9) < ?12 OR EXISTS (SELECT 1 FROM outreach_posts WHERE x_post_id = ?2)
+       ON CONFLICT (x_post_id) DO UPDATE SET author_name = excluded.author_name, post_text = excluded.post_text, post_kind = excluded.post_kind, why_answer = excluded.why_answer, reply_text = excluded.reply_text, posted_at_ms = COALESCE(excluded.posted_at_ms, posted_at_ms), updated_at_ms = excluded.updated_at_ms
+         WHERE reply_status = 'drafted'
+       RETURNING id`
+  ).bind(newId("outreach_post"), given.xPostId, given.xHandle, given.authorName, given.postText, given.postKind, given.whyAnswer, given.replyText, given.foundDate, given.postedAtMs, nowMs, OUTREACH_REPLY_LIMITS.maximumDayPostCount).first();
+  return row4?.id ?? null;
+}
+async function recentOutreachPosts(database, nowMs = Date.now()) {
+  const sinceDate = replyDateOf(nowMs - (OUTREACH_REPLY_LIMITS.shownPostDayCount - 1) * 864e5);
+  return (await database.prepare("SELECT * FROM outreach_posts WHERE found_date >= ? ORDER BY found_date DESC, CASE reply_status WHEN 'drafted' THEN 0 ELSE 1 END, created_at_ms LIMIT ?").bind(sinceDate, OUTREACH_REPLY_LIMITS.maximumDayPostCount * OUTREACH_REPLY_LIMITS.shownPostDayCount).all()).results;
+}
+async function outreachPostById(database, id) {
+  return database.prepare("SELECT * FROM outreach_posts WHERE id = ?").bind(id).first();
+}
+async function markOutreachPost(database, id, given, nowMs = Date.now()) {
+  return (await database.prepare("UPDATE outreach_posts SET reply_status = ?2, reply_text = ?3, sent_at_ms = CASE WHEN ?2 = 'sent' THEN COALESCE(sent_at_ms, ?4) ELSE NULL END, updated_at_ms = ?4 WHERE id = ?1").bind(id, given.replyStatus, given.replyText, nowMs).run()).meta.changes > 0;
+}
+async function outreachAnswersOf(database, outreachPersonId) {
+  return (await database.prepare("SELECT * FROM outreach_answers WHERE outreach_person_id = ? ORDER BY received_at_ms, rowid LIMIT ?").bind(outreachPersonId, OUTREACH_REPLY_LIMITS.maximumAnswerCountPerPerson).all()).results;
+}
+async function waitingAnswerPersonIds(database) {
+  return new Set(
+    (await database.prepare("SELECT DISTINCT outreach_person_id FROM outreach_answers WHERE answer_status = 'drafted' LIMIT 500").all()).results.map((row4) => row4.outreach_person_id)
+  );
+}
+async function addOutreachAnswer(database, outreachPersonId, given, nowMs = Date.now()) {
+  const id = newId("outreach_answer");
+  const [inserted] = await database.batch([
+    database.prepare(
+      `INSERT INTO outreach_answers (id, outreach_person_id, their_text, answer_text, draft_problem, received_at_ms, updated_at_ms)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6 WHERE (SELECT COUNT(*) FROM outreach_answers WHERE outreach_person_id = ?2) < ?7 RETURNING id`
+    ).bind(id, outreachPersonId, given.theirText, given.answerText, given.draftProblem, nowMs, OUTREACH_REPLY_LIMITS.maximumAnswerCountPerPerson),
+    database.prepare("UPDATE outreach_people SET invite_status = 'answered', answered_at_ms = COALESCE(answered_at_ms, ?2), updated_at_ms = ?2 WHERE id = ?1 AND invite_status IN ('sent', 'stuck') AND EXISTS (SELECT 1 FROM outreach_answers WHERE id = ?3)").bind(outreachPersonId, nowMs, id)
+  ]);
+  return inserted.results[0]?.id ?? null;
+}
+async function setOutreachAnswerDraft(database, id, given, nowMs = Date.now()) {
+  return (await database.prepare("UPDATE outreach_answers SET answer_text = ?, draft_problem = ?, updated_at_ms = ? WHERE id = ? AND answer_status = 'drafted'").bind(given.answerText, given.draftProblem, nowMs, id).run()).meta.changes > 0;
+}
+async function markOutreachAnswer(database, id, given, nowMs = Date.now()) {
+  return (await database.prepare("UPDATE outreach_answers SET answer_status = ?2, answer_text = ?3, sent_at_ms = CASE WHEN ?2 = 'sent' THEN COALESCE(sent_at_ms, ?4) ELSE NULL END, updated_at_ms = ?4 WHERE id = ?1").bind(id, given.answerStatus, given.answerText, nowMs).run()).meta.changes > 0;
+}
+async function outreachAnswerById(database, id) {
+  return database.prepare("SELECT * FROM outreach_answers WHERE id = ?").bind(id).first();
+}
+
+// packages/core/src/outreach-clips.ts
+var OUTREACH_CLIP_PLATFORMS = ["zaisma_x", "julius_x", "youtube_shorts", "instagram", "tiktok"];
+var GLEB_CLIP_PLATFORMS = ["instagram", "tiktok"];
+var COUNTED_CLIP_PLATFORMS = ["zaisma_x", "julius_x", "youtube_shorts"];
+var VIDEO_SHAPES = ["wide", "vertical"];
+var VIDEO_SHAPE_OF = { zaisma_x: "wide", julius_x: "wide", youtube_shorts: "vertical", instagram: "vertical", tiktok: "vertical" };
+var CLIP_CAPTION_LIMITS = { zaisma_x: 280, julius_x: 280, youtube_shorts: 100, instagram: 2200, tiktok: 2200 };
+var OUTREACH_CLIP_LIMITS = {
+  maximumGameTitleCharacterCount: 80,
+  maximumNoteCharacterCount: 600,
+  /** Clips the desk shows: the ones still to post and the last few weeks'. */
+  shownClipCount: 60
+};
+var outreachClipKey = (videoName, videoShape, fileKind = "video") => `outreach-clips/${videoName}-${videoShape}.${fileKind === "video" ? "mp4" : "jpg"}`;
+var VIDEO_NAME_PATTERN = /^[a-z0-9]{16,40}$/;
+var CLIP_COLUMNS = "id, game_title, video_name, note, planned_date, clip_status, has_wide_video, has_vertical_video, zaisma_x_caption, julius_x_caption, youtube_shorts_caption, instagram_caption, tiktok_caption, zaisma_x_posted_at_ms, julius_x_posted_at_ms, youtube_shorts_posted_at_ms, instagram_posted_at_ms, tiktok_posted_at_ms, created_at_ms";
+var CAPTION_COLUMNS = { zaisma_x: "zaisma_x_caption", julius_x: "julius_x_caption", youtube_shorts: "youtube_shorts_caption", instagram: "instagram_caption", tiktok: "tiktok_caption" };
+var POSTED_COLUMNS = { zaisma_x: "zaisma_x_posted_at_ms", julius_x: "julius_x_posted_at_ms", youtube_shorts: "youtube_shorts_posted_at_ms", instagram: "instagram_posted_at_ms", tiktok: "tiktok_posted_at_ms" };
+var captionOf = (clip2, platform) => clip2[CAPTION_COLUMNS[platform]];
+var hasVideo = (clip2, videoShape) => (videoShape === "wide" ? clip2.has_wide_video : clip2.has_vertical_video) === 1;
+var clipPlatformsOf = (clip2) => OUTREACH_CLIP_PLATFORMS.filter((platform) => hasVideo(clip2, VIDEO_SHAPE_OF[platform]));
+var postedAtOf = (clip2, platform) => clip2[POSTED_COLUMNS[platform]];
+var captionCharacterCount = (platform, caption) => platform === "zaisma_x" || platform === "julius_x" ? xCharacterCount(caption) : [...caption].length;
+function captionProblem(platform, caption) {
+  if (!caption.trim()) return "Write the caption.";
+  const characterCount = captionCharacterCount(platform, caption.trim());
+  const maximumCharacterCount = CLIP_CAPTION_LIMITS[platform];
+  if (characterCount > maximumCharacterCount) return `${characterCount.toLocaleString("en-US")} characters, over the ${maximumCharacterCount.toLocaleString("en-US")} it takes${platform === "zaisma_x" || platform === "julius_x" ? ", as X counts: a link is 23" : ""}.`;
+  if (platform === "youtube_shorts" && /\n/.test(caption.trim())) return "A Short's title is one line.";
+  return null;
+}
+async function outreachClips(database) {
+  return (await database.prepare(`SELECT ${CLIP_COLUMNS} FROM outreach_clips WHERE clip_status != 'dropped' ORDER BY planned_date DESC LIMIT ?`).bind(OUTREACH_CLIP_LIMITS.shownClipCount).all()).results;
+}
+async function outreachClipById(database, id) {
+  return database.prepare(`SELECT ${CLIP_COLUMNS} FROM outreach_clips WHERE id = ?`).bind(id).first();
+}
+function nextPlannedDate(lastPlannedDate, todayDate) {
+  let day2 = lastPlannedDate && lastPlannedDate >= todayDate ? addDays(lastPlannedDate, 1) : todayDate;
+  while (!isWeekday(day2)) day2 = addDays(day2, 1);
+  return day2;
+}
+async function draftOutreachClip(database, fields2, nowMs = Date.now()) {
+  const hasWide = fields2.videoShapes.includes("wide") ? 1 : 0;
+  const hasVertical = fields2.videoShapes.includes("vertical") ? 1 : 0;
+  const last2 = await database.prepare("SELECT MAX(planned_date) AS planned_date FROM outreach_clips WHERE clip_status != 'dropped' AND ((?1 = 1 AND has_wide_video = 1) OR (?2 = 1 AND has_vertical_video = 1))").bind(hasWide, hasVertical).first();
+  const id = newId("outreach_clip");
+  const insertResult = await database.prepare(`INSERT OR IGNORE INTO outreach_clips (id, game_title, video_name, note, planned_date, clip_status, has_wide_video, has_vertical_video, zaisma_x_caption, julius_x_caption, youtube_shorts_caption, instagram_caption, tiktok_caption, created_at_ms) VALUES (?, ?, ?, ?, ?, 'drafted', ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, fields2.gameTitle, fields2.videoName, fields2.note, nextPlannedDate(last2?.planned_date ?? null, outreachDateOf(nowMs)), hasWide, hasVertical, ...OUTREACH_CLIP_PLATFORMS.map((platform) => fields2.captions[platform]?.trim() ?? null), nowMs).run();
+  return insertResult.meta.changes ? id : null;
+}
+async function markOutreachClip(database, id, platform, isPosted, caption, nowMs = Date.now()) {
+  const postedColumn = POSTED_COLUMNS[platform];
+  const captionColumn = CAPTION_COLUMNS[platform];
+  const updateResult = await (caption === null ? database.prepare(`UPDATE outreach_clips SET ${postedColumn} = CASE WHEN ?1 THEN COALESCE(${postedColumn}, ?2) ELSE NULL END WHERE id = ?3 AND clip_status != 'dropped'`).bind(isPosted ? 1 : 0, nowMs, id) : database.prepare(`UPDATE outreach_clips SET ${postedColumn} = CASE WHEN ?1 THEN COALESCE(${postedColumn}, ?2) ELSE NULL END, ${captionColumn} = ?4 WHERE id = ?3 AND clip_status != 'dropped'`).bind(isPosted ? 1 : 0, nowMs, id, caption.trim())).run();
+  return updateResult.meta.changes > 0;
+}
+async function setOutreachClipCaption(database, id, platform, caption) {
+  const updateResult = await database.prepare(`UPDATE outreach_clips SET ${CAPTION_COLUMNS[platform]} = ? WHERE id = ? AND clip_status != 'dropped'`).bind(caption.trim(), id).run();
+  return updateResult.meta.changes > 0;
+}
+async function setOutreachClipStatus(database, id, clipStatus) {
+  const updateResult = await database.prepare("UPDATE outreach_clips SET clip_status = ?1 WHERE id = ?2 AND clip_status != 'dropped' AND (?1 != 'for_gleb' OR has_vertical_video = 1)").bind(clipStatus, id).run();
+  return updateResult.meta.changes > 0;
+}
+async function clipPostsByDay(database, fromDate, untilDate) {
+  const fromMs = Date.parse(`${fromDate}T00:00:00Z`) - 864e5;
+  const untilMs = Date.parse(`${untilDate}T00:00:00Z`) + 864e5;
+  const rows = (await database.prepare(`SELECT ${CLIP_COLUMNS} FROM outreach_clips WHERE created_at_ms < ? AND planned_date >= ? LIMIT 2000`).bind(untilMs, addDays(fromDate, -30)).all()).results;
+  const days = /* @__PURE__ */ new Map();
+  for (const clip2 of rows) {
+    for (const platform of OUTREACH_CLIP_PLATFORMS) {
+      const postedAtMs = postedAtOf(clip2, platform);
+      if (postedAtMs === null || postedAtMs < fromMs || postedAtMs >= untilMs) continue;
+      const day2 = outreachDateOf(postedAtMs);
+      if (day2 < fromDate || day2 >= untilDate) continue;
+      const counts = days.get(day2) ?? { zaisma_x: 0, julius_x: 0, youtube_shorts: 0, instagram: 0, tiktok: 0 };
+      counts[platform] += 1;
+      days.set(day2, counts);
+    }
+  }
+  return days;
+}
+async function glebClipsPostedByDay(database, fromDate, untilDate) {
+  const rows = (await database.prepare(`SELECT ${CLIP_COLUMNS} FROM outreach_clips WHERE (instagram_posted_at_ms IS NOT NULL OR tiktok_posted_at_ms IS NOT NULL) AND planned_date >= ? LIMIT 2000`).bind(addDays(fromDate, -30)).all()).results;
+  const days = /* @__PURE__ */ new Map();
+  for (const clip2 of rows) {
+    const posted = GLEB_CLIP_PLATFORMS.filter((platform) => postedAtOf(clip2, platform) !== null);
+    const lastDay = outreachDateOf(Math.max(...posted.map((platform) => postedAtOf(clip2, platform))));
+    if (lastDay < fromDate || lastDay >= untilDate) continue;
+    const day2 = days.get(lastDay) ?? { posted_count: 0, platforms: [] };
+    if (posted.length === GLEB_CLIP_PLATFORMS.length) day2.posted_count += 1;
+    day2.platforms = GLEB_CLIP_PLATFORMS.filter((platform) => posted.includes(platform) || day2.platforms.includes(platform));
+    days.set(lastDay, day2);
+  }
+  return days;
+}
+var OUTREACH_SHOT_LIMITS = {
+  maximumTitleCharacterCount: 160,
+  maximumNoteCharacterCount: 600,
+  /** Shots waiting at once: past this a session films nothing new into the list. */
+  maximumWaitingShotCount: 30,
+  /** Shots the desk shows marked filmed, newest first. */
+  shownFilmedShotCount: 10
+};
+var SHOT_COLUMNS = "id, game_title, title, device_kind, note, shot_status, created_at_ms, filmed_at_ms";
+async function outreachShots(database) {
+  const [waiting, filmed] = await Promise.all([
+    database.prepare(`SELECT ${SHOT_COLUMNS} FROM outreach_shots WHERE shot_status = 'waiting' ORDER BY created_at_ms LIMIT ?`).bind(OUTREACH_SHOT_LIMITS.maximumWaitingShotCount).all(),
+    database.prepare(`SELECT ${SHOT_COLUMNS} FROM outreach_shots WHERE shot_status = 'filmed' ORDER BY filmed_at_ms DESC LIMIT ?`).bind(OUTREACH_SHOT_LIMITS.shownFilmedShotCount).all()
+  ]);
+  return [...waiting.results, ...filmed.results];
+}
+async function outreachShotById(database, id) {
+  return database.prepare(`SELECT ${SHOT_COLUMNS} FROM outreach_shots WHERE id = ?`).bind(id).first();
+}
+async function draftOutreachShot(database, fields2, nowMs = Date.now()) {
+  const id = newId("outreach_shot");
+  const insertResult = await database.prepare("INSERT INTO outreach_shots (id, game_title, title, device_kind, note, shot_status, created_at_ms) SELECT ?, ?, ?, ?, ?, 'waiting', ? WHERE (SELECT COUNT(*) FROM outreach_shots WHERE shot_status = 'waiting') < ?").bind(id, fields2.gameTitle, fields2.title, fields2.deviceKind, fields2.note, nowMs, OUTREACH_SHOT_LIMITS.maximumWaitingShotCount).run();
+  return insertResult.meta.changes ? id : null;
+}
+async function setOutreachShotStatus(database, id, shotStatus, nowMs = Date.now()) {
+  const updateResult = await database.prepare("UPDATE outreach_shots SET shot_status = ?1, filmed_at_ms = CASE WHEN ?1 = 'filmed' THEN ?2 ELSE NULL END WHERE id = ?3 AND shot_status != 'dropped'").bind(shotStatus, nowMs, id).run();
+  return updateResult.meta.changes > 0;
+}
+
 // packages/core/src/outreach-day.ts
 var OUTREACH_TIME_ZONE = "America/New_York";
 var DAY_LINE_KINDS = ["messages_sent", "clip_posted", "hand"];
@@ -29688,7 +29922,6 @@ function contactPlatformOf(person2) {
 }
 var platformCheckLineId = (platform) => `outreach_day_line_check${platform.replace(/_/g, "")}`;
 var SCORE_FIELDS = ["clip_count", "x_post_count"];
-var CLIP_PLATFORMS = ["instagram", "tiktok"];
 var OUTREACH_DAY_LIMITS = {
   maximumLineCount: 20,
   maximumTargetCount: 999,
@@ -29709,7 +29942,7 @@ function weekdaysBefore(dayDate, dayCount) {
   return days;
 }
 var isOnDay = (line, dayDate) => line.from_date <= dayDate && (line.until_date === null || dayDate < line.until_date) && (line.cadence !== "fridays" || weekdayIndexOf(dayDate) === 4);
-var LINE_COLUMNS = "id, title, line_kind, target_count, cadence, score_field, position_index, from_date, until_date, counted_kind";
+var LINE_COLUMNS = "id, title, line_kind, target_count, cadence, score_field, position_index, from_date, until_date, counted_kind, counted_clip_platform";
 async function allDayLines(database) {
   return (await database.prepare(`SELECT ${LINE_COLUMNS} FROM outreach_day_lines ORDER BY from_date, position_index LIMIT 2000`).all()).results;
 }
@@ -29749,37 +29982,19 @@ async function contactsByPlatform(database) {
   }
   return { first_dates: firstDates, sent_days: sentDays };
 }
-async function clipPostsByDay(database, fromDate, untilDate) {
-  const rows = (await database.prepare("SELECT clip_id, platform, posted_date FROM outreach_clip_posts WHERE posted_date >= ? AND posted_date < ? ORDER BY posted_at_ms LIMIT 2000").bind(addDays(fromDate, -7), untilDate).all()).results;
-  const byClip = /* @__PURE__ */ new Map();
-  for (const row4 of rows) {
-    const clip2 = byClip.get(row4.clip_id) ?? { platforms: [], last_date: row4.posted_date };
-    clip2.platforms.push(row4.platform);
-    clip2.last_date = row4.posted_date > clip2.last_date ? row4.posted_date : clip2.last_date;
-    byClip.set(row4.clip_id, clip2);
-  }
-  const days = /* @__PURE__ */ new Map();
-  for (const clip2 of byClip.values()) {
-    if (clip2.last_date < fromDate) continue;
-    const day2 = days.get(clip2.last_date) ?? { posted_count: 0, platforms: [] };
-    if (CLIP_PLATFORMS.every((platform) => clip2.platforms.includes(platform))) day2.posted_count += 1;
-    day2.platforms = CLIP_PLATFORMS.filter((platform) => clip2.platforms.includes(platform) || day2.platforms.includes(platform));
-    days.set(clip2.last_date, day2);
-  }
-  return days;
-}
 async function outreachDays(database, dayDates, todayDate) {
   if (!dayDates.length) return [];
   const sorted2 = [...dayDates].sort();
   const fromDate = mondayOf(sorted2[0]);
   const untilDate = addDays(sorted2.at(-1), 1);
-  const [lines, ticks, sentCounts, clipDays, replyCounts, contacts] = await Promise.all([
+  const [lines, ticks, sentCounts, clipDays, replyCounts, contacts, clipCounts] = await Promise.all([
     allDayLines(database),
     database.prepare("SELECT outreach_day_line_id, day_date, done_count FROM outreach_day_ticks WHERE day_date >= ? AND day_date < ? LIMIT 5000").bind(fromDate, untilDate).all(),
     sentCountByDay(database, fromDate, untilDate),
-    clipPostsByDay(database, fromDate, untilDate),
+    glebClipsPostedByDay(database, fromDate, untilDate),
     repliesSentByDay(database, fromDate, untilDate),
-    contactsByPlatform(database)
+    contactsByPlatform(database),
+    clipPostsByDay(database, fromDate, untilDate)
   ]);
   const keptOf = (lineId, dayDate) => ticks.results.find((tick) => tick.outreach_day_line_id === lineId && tick.day_date === dayDate)?.done_count;
   const tickOf = (lineId, dayDate) => keptOf(lineId, dayDate) ?? 0;
@@ -29787,6 +30002,7 @@ async function outreachDays(database, dayDates, todayDate) {
     if (line.line_kind === "messages_sent") return dayDate > todayDate ? 0 : dayDate === todayDate ? sentCounts.get(dayDate) ?? 0 : keptOf(line.id, dayDate) ?? sentCounts.get(dayDate) ?? 0;
     if (line.line_kind === "clip_posted") return Math.max(tickOf(line.id, dayDate), clipDays.get(dayDate)?.posted_count ?? 0);
     if (line.counted_kind === "replies_sent") return Math.max(tickOf(line.id, dayDate), replyCounts.get(dayDate) ?? 0);
+    if (line.counted_clip_platform) return Math.max(tickOf(line.id, dayDate), clipCounts.get(dayDate)?.[line.counted_clip_platform] ?? 0);
     return tickOf(line.id, dayDate);
   };
   return dayDates.map((dayDate) => {
@@ -29799,7 +30015,7 @@ async function outreachDays(database, dayDates, todayDate) {
       const id = platformCheckLineId(platform);
       const isContacted = dayDate <= todayDate && contacts.sent_days.has(`${platform} ${dayDate}`);
       const doneCount = Math.max(tickOf(id, dayDate), isContacted ? 1 : 0);
-      return { id, title: PLATFORM_CHECK_TITLES[platform], line_kind: "platform_check", target_count: 1, cadence: "each_weekday", score_field: null, position_index: 1e3 + platformIndex, from_date: contacts.first_dates.get(platform), until_date: null, counted_kind: null, checked_platform: platform, is_contacted_that_day: isContacted, done_count: doneCount, clip_platforms: [], is_done: doneCount >= 1, is_done_this_week: false };
+      return { id, title: PLATFORM_CHECK_TITLES[platform], line_kind: "platform_check", target_count: 1, cadence: "each_weekday", score_field: null, position_index: 1e3 + platformIndex, from_date: contacts.first_dates.get(platform), until_date: null, counted_kind: null, counted_clip_platform: null, checked_platform: platform, is_contacted_that_day: isContacted, done_count: doneCount, clip_platforms: [], is_done: doneCount >= 1, is_done_this_week: false };
     });
     shown.push(...checks2);
     if (!isWeekday(dayDate)) return { day_date: dayDate, is_weekday: false, lines: shown, is_complete: false, done_line_count: 0, due_line_count: 0 };
@@ -29840,7 +30056,7 @@ async function addDayLine(database, fields2, nowMs = Date.now()) {
   const running = currentLines(await allDayLines(database), todayDate);
   if (running.length >= OUTREACH_DAY_LIMITS.maximumLineCount) return false;
   const positionIndex = running.reduce((nextIndex2, line) => Math.max(nextIndex2, line.position_index + 1), 0);
-  await database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`).bind(newId("outreach_day_line"), fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, positionIndex, todayDate).run();
+  await database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`).bind(newId("outreach_day_line"), fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, positionIndex, todayDate).run();
   return true;
 }
 async function changeDayLine(database, lineId, fields2, nowMs = Date.now()) {
@@ -29855,7 +30071,7 @@ async function changeDayLine(database, lineId, fields2, nowMs = Date.now()) {
   await database.batch([
     database.prepare("UPDATE outreach_day_lines SET until_date = ? WHERE id = ?").bind(todayDate, lineId),
     // What the desk counts toward it goes with the line: a hand line only, since the others count themselves.
-    database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).bind(newLineId, fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, line.position_index, todayDate, fields2.line_kind === "hand" ? line.counted_kind : null),
+    database.prepare(`INSERT INTO outreach_day_lines (${LINE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).bind(newLineId, fields2.title, fields2.line_kind, fields2.target_count, fields2.cadence, fields2.score_field, line.position_index, todayDate, fields2.line_kind === "hand" ? line.counted_kind : null, fields2.line_kind === "hand" ? line.counted_clip_platform : null),
     database.prepare("INSERT OR IGNORE INTO outreach_day_ticks (outreach_day_line_id, day_date, done_count, updated_at_ms) SELECT ?, day_date, done_count, ? FROM outreach_day_ticks WHERE outreach_day_line_id = ? AND day_date = ?").bind(newLineId, nowMs, lineId, todayDate)
   ]);
   return true;
@@ -30125,111 +30341,6 @@ async function outreachReading(database, weekStartDate, nowMs = Date.now()) {
     buyer_count: sales.buyer_count,
     month_sales_cents: sales.month_minor_units
   };
-}
-
-// packages/core/src/outreach-replies.ts
-var POST_KINDS = ["showing_game", "asking_where_to_publish", "complaining_about_cuts", "complaining_about_gatekeeping", "other"];
-var OUTREACH_REPLY_LIMITS = {
-  /** About ten a weekday: what the day's checklist asks for. */
-  dayReplyCount: 10,
-  /** Posts a session may add for one day, so a run gone wrong can't bury the desk. */
-  maximumDayPostCount: 30,
-  /** Posts not yet replied to or skipped stay this many days, then drop off the page. */
-  shownPostDayCount: 3,
-  maximumPostCharacterCount: 4e3,
-  /** X's own limit for a post without Premium, counted the way X counts (xCharacterCount): over it, the end hides behind "show more". */
-  maximumReplyCharacterCount: 280,
-  /** What reply_text may hold before it's counted: a cap on the input, not X's limit. */
-  maximumReplyInputCharacterCount: 1e3,
-  maximumWhyCharacterCount: 400,
-  maximumAuthorNameCharacterCount: 60,
-  /** What a developer wrote back, pasted whole. */
-  maximumTheirCharacterCount: 4e3,
-  maximumAnswerCharacterCount: 2e3,
-  /** Messages kept for one person: more is a conversation for X, not the desk. */
-  maximumAnswerCountPerPerson: 40
-};
-var replyDateOf = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
-var xPostUrl = (post) => `https://x.com/${post.x_handle}/status/${post.x_post_id}`;
-var X_LINK_CHARACTER_COUNT = 23;
-var X_LINK_PATTERN = /\bhttps?:\/\/[^\s]*[^\s.,!?:;)'"]|\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|gg|dev|app|ai|co|me|tv|xyz|games|game|info|biz|us|uk|de|fr|nl|ca|au|eu|ly|so|to|sh|it|es|jp|be|ch|se|no|fi|dk|pl|br|in)\b(?:\/[^\s]*[^\s.,!?:;)'"])?/giu;
-var X_LIGHT_RANGES = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
-var EMOJI_PATTERN = new RegExp("\\p{Extended_Pictographic}|\\p{Regional_Indicator}|\\u20e3", "u");
-var GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
-function xCharacterCount(text4) {
-  const normalized = text4.normalize("NFC");
-  let characterCount = 0;
-  let restText = "";
-  let lastIndex = 0;
-  for (const link of normalized.matchAll(X_LINK_PATTERN)) {
-    restText += normalized.slice(lastIndex, link.index);
-    characterCount += X_LINK_CHARACTER_COUNT;
-    lastIndex = link.index + link[0].length;
-  }
-  restText += normalized.slice(lastIndex);
-  for (const { segment } of GRAPHEMES.segment(restText)) {
-    if (EMOJI_PATTERN.test(segment)) {
-      characterCount += 2;
-      continue;
-    }
-    for (const character of segment) {
-      const codePointNumber = character.codePointAt(0);
-      characterCount += X_LIGHT_RANGES.some(([firstNumber, lastNumber]) => codePointNumber >= firstNumber && codePointNumber <= lastNumber) ? 1 : 2;
-    }
-  }
-  return characterCount;
-}
-function xPostOf(postUrl) {
-  const match = postUrl.trim().match(/^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})(?:[/?#].*)?$/);
-  return match ? { xHandle: match[1], xPostId: match[2] } : null;
-}
-async function draftOutreachPost(database, given, nowMs = Date.now()) {
-  const row4 = await database.prepare(
-    `INSERT INTO outreach_posts (id, x_post_id, x_handle, author_name, post_text, post_kind, why_answer, reply_text, found_date, posted_at_ms, created_at_ms, updated_at_ms)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11 WHERE (SELECT COUNT(*) FROM outreach_posts WHERE found_date = ?9) < ?12 OR EXISTS (SELECT 1 FROM outreach_posts WHERE x_post_id = ?2)
-       ON CONFLICT (x_post_id) DO UPDATE SET author_name = excluded.author_name, post_text = excluded.post_text, post_kind = excluded.post_kind, why_answer = excluded.why_answer, reply_text = excluded.reply_text, posted_at_ms = COALESCE(excluded.posted_at_ms, posted_at_ms), updated_at_ms = excluded.updated_at_ms
-         WHERE reply_status = 'drafted'
-       RETURNING id`
-  ).bind(newId("outreach_post"), given.xPostId, given.xHandle, given.authorName, given.postText, given.postKind, given.whyAnswer, given.replyText, given.foundDate, given.postedAtMs, nowMs, OUTREACH_REPLY_LIMITS.maximumDayPostCount).first();
-  return row4?.id ?? null;
-}
-async function recentOutreachPosts(database, nowMs = Date.now()) {
-  const sinceDate = replyDateOf(nowMs - (OUTREACH_REPLY_LIMITS.shownPostDayCount - 1) * 864e5);
-  return (await database.prepare("SELECT * FROM outreach_posts WHERE found_date >= ? ORDER BY found_date DESC, CASE reply_status WHEN 'drafted' THEN 0 ELSE 1 END, created_at_ms LIMIT ?").bind(sinceDate, OUTREACH_REPLY_LIMITS.maximumDayPostCount * OUTREACH_REPLY_LIMITS.shownPostDayCount).all()).results;
-}
-async function outreachPostById(database, id) {
-  return database.prepare("SELECT * FROM outreach_posts WHERE id = ?").bind(id).first();
-}
-async function markOutreachPost(database, id, given, nowMs = Date.now()) {
-  return (await database.prepare("UPDATE outreach_posts SET reply_status = ?2, reply_text = ?3, sent_at_ms = CASE WHEN ?2 = 'sent' THEN COALESCE(sent_at_ms, ?4) ELSE NULL END, updated_at_ms = ?4 WHERE id = ?1").bind(id, given.replyStatus, given.replyText, nowMs).run()).meta.changes > 0;
-}
-async function outreachAnswersOf(database, outreachPersonId) {
-  return (await database.prepare("SELECT * FROM outreach_answers WHERE outreach_person_id = ? ORDER BY received_at_ms, rowid LIMIT ?").bind(outreachPersonId, OUTREACH_REPLY_LIMITS.maximumAnswerCountPerPerson).all()).results;
-}
-async function waitingAnswerPersonIds(database) {
-  return new Set(
-    (await database.prepare("SELECT DISTINCT outreach_person_id FROM outreach_answers WHERE answer_status = 'drafted' LIMIT 500").all()).results.map((row4) => row4.outreach_person_id)
-  );
-}
-async function addOutreachAnswer(database, outreachPersonId, given, nowMs = Date.now()) {
-  const id = newId("outreach_answer");
-  const [inserted] = await database.batch([
-    database.prepare(
-      `INSERT INTO outreach_answers (id, outreach_person_id, their_text, answer_text, draft_problem, received_at_ms, updated_at_ms)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6 WHERE (SELECT COUNT(*) FROM outreach_answers WHERE outreach_person_id = ?2) < ?7 RETURNING id`
-    ).bind(id, outreachPersonId, given.theirText, given.answerText, given.draftProblem, nowMs, OUTREACH_REPLY_LIMITS.maximumAnswerCountPerPerson),
-    database.prepare("UPDATE outreach_people SET invite_status = 'answered', answered_at_ms = COALESCE(answered_at_ms, ?2), updated_at_ms = ?2 WHERE id = ?1 AND invite_status IN ('sent', 'stuck') AND EXISTS (SELECT 1 FROM outreach_answers WHERE id = ?3)").bind(outreachPersonId, nowMs, id)
-  ]);
-  return inserted.results[0]?.id ?? null;
-}
-async function setOutreachAnswerDraft(database, id, given, nowMs = Date.now()) {
-  return (await database.prepare("UPDATE outreach_answers SET answer_text = ?, draft_problem = ?, updated_at_ms = ? WHERE id = ? AND answer_status = 'drafted'").bind(given.answerText, given.draftProblem, nowMs, id).run()).meta.changes > 0;
-}
-async function markOutreachAnswer(database, id, given, nowMs = Date.now()) {
-  return (await database.prepare("UPDATE outreach_answers SET answer_status = ?2, answer_text = ?3, sent_at_ms = CASE WHEN ?2 = 'sent' THEN COALESCE(sent_at_ms, ?4) ELSE NULL END, updated_at_ms = ?4 WHERE id = ?1").bind(id, given.answerStatus, given.answerText, nowMs).run()).meta.changes > 0;
-}
-async function outreachAnswerById(database, id) {
-  return database.prepare("SELECT * FROM outreach_answers WHERE id = ?").bind(id).first();
 }
 
 // packages/core/src/rooms.ts
@@ -32762,7 +32873,7 @@ var FORUM_SECTIONS = [
   { id: "show", name: "Show your game", categories: { games: "Your games", devlogs: "Devlogs", feedback: "Feedback wanted" } },
   { id: "general", name: "General", categories: { docs: "Docs", other: "Anything else" } }
 ];
-var FORUM_CATEGORIES = FORUM_SECTIONS.flatMap((section) => Object.keys(section.categories));
+var FORUM_CATEGORIES = FORUM_SECTIONS.flatMap((section2) => Object.keys(section2.categories));
 var FORUM_TABS = ["latest", "top", "unanswered", "known", "yours", "messages", "bookmarks"];
 var POST_RATINGS = ["like", "dislike"];
 var POST_SELECTIONS = ["all", "answer", "latest", "none"];
@@ -34418,7 +34529,7 @@ function gridMarkup(options, variantClass) {
   return html`<div class="layout-grid item-${options.itemSize}${variantClass}"${options.id ? html` id="${options.id}"` : ""}${groupLabel(options.label)}>${options.items.map((layoutItem) => html`<div class="grid-cell is-${layoutItem.kind}"${placeAttributes(layoutItem)}>${layoutItem.markup}</div>`)}</div>${options.whenEmpty ? html`<div class="when-empty"${options.items.some((layoutItem) => !layoutItem.isHidden) ? raw(" hidden") : ""}>${options.whenEmpty}</div>` : ""}`;
 }
 function leadAndSide(options) {
-  const variants = `${options.isEven ? " is-even" : ""}${options.isSideFirst ? " is-side-first" : ""}${options.isTopAligned ? " is-top-aligned" : ""}${options.isSideStuck ? " is-side-stuck" : ""}`;
+  const variants = `${options.isEven ? " is-even" : ""}${options.isSideFirst ? " is-side-first" : ""}${options.isTopAligned ? " is-top-aligned" : ""}${options.isSideStuck ? " is-side-stuck" : ""}${options.isSideFirstWhenStacked ? " is-side-first-when-stacked" : ""}`;
   return asLayout(html`<div class="lead-and-side${variants}"><div class="lead-and-side-in"><div class="lead-and-side-lead">${options.lead.markup}</div><div class="lead-and-side-side">${options.side.markup}</div></div></div>`);
 }
 function track(options) {
@@ -34543,6 +34654,9 @@ var ROW_STYLES = `
 /* Fields that show their labels, wrapped onto lines of their own, are blocks one under another. */
 .layout-row.is-on-field-boxes { align-items: flex-end; row-gap: var(--gap-block-block); }
 .row-cell { display: flex; align-items: center; }
+/* A block that wraps its own parts (key details) wraps them at the row's width, never running past it. */
+.row-cell.is-block { max-width: 100%; }
+.row-cell.is-block > * { min-width: 0; }
 /* A box in a cell that scrolls sideways has its rail laid under it (navigation.ts), hanging in the gap below the row: beside it, the rail
    would have no width, its thumb past the row's end, and past a phone's screen, widening the page. Out of the cell's flow, so it never
    changes what the row measures to decide whether it stacks. */
@@ -34683,6 +34797,8 @@ var LEAD_AND_SIDE_STYLES = `
 .lead-and-side-in { display: grid; gap: var(--gap-block-block); grid-template-columns: minmax(0, 1fr); align-items: start; }
 /* Lead and side stand side by side once the words fit: equal halves, then two thirds and one third. In rem, so larger text stacks them sooner. */
 @container lead-and-side (min-width: 27.5rem) { .lead-and-side-in { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Stacked, a short side goes first, so it isn't lost under a long lead. */
+@container lead-and-side (max-width: 27.49rem) { .lead-and-side.is-side-first-when-stacked > .lead-and-side-in > .lead-and-side-side { order: -1; } }
 @container lead-and-side (min-width: 50rem) {
   .lead-and-side-in { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
   .lead-and-side:not(.is-even) .lead-and-side-side .layout-grid.item-cover.is-one-line { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
@@ -40367,8 +40483,8 @@ var examplePane = (body) => glassPane({ paneWidth: "fit", body: stackOfOne(body)
 var SMALL_GAME_CARD_LARGEST_PX = 64;
 function smallGameCard(options) {
   const isPlaceholder = options.imageUrl === null;
-  const art2 = isPlaceholder ? "" : html`<span class="cover-picture carving-art" data-cut-line="0">${picture({ imageUrl: options.imageUrl, widthPx: SMALL_GAME_CARD_LARGEST_PX, heightPx: SMALL_GAME_CARD_LARGEST_PX, placeholderDataUrl: options.placeholderDataUrl ?? null }, { shownSizes: `${SMALL_GAME_CARD_LARGEST_PX}px`, largestPx: SMALL_GAME_CARD_LARGEST_PX * 3, isEager: true })}</span>`;
-  return html`<span class="cover is-small${isPlaceholder ? " is-placeholder" : ""}"><span class="cover-art carving holds-art" data-cut-line="0" data-cut-square>${CUT_LINE}${art2}</span></span>`;
+  const art3 = isPlaceholder ? "" : html`<span class="cover-picture carving-art" data-cut-line="0">${picture({ imageUrl: options.imageUrl, widthPx: SMALL_GAME_CARD_LARGEST_PX, heightPx: SMALL_GAME_CARD_LARGEST_PX, placeholderDataUrl: options.placeholderDataUrl ?? null }, { shownSizes: `${SMALL_GAME_CARD_LARGEST_PX}px`, largestPx: SMALL_GAME_CARD_LARGEST_PX * 3, isEager: true })}</span>`;
+  return html`<span class="cover is-small${isPlaceholder ? " is-placeholder" : ""}"><span class="cover-art carving holds-art" data-cut-line="0" data-cut-square>${CUT_LINE}${art3}</span></span>`;
 }
 
 // apps/site/src/components/materials.ts
@@ -46553,10 +46669,10 @@ function gameCard(options) {
   const whoCanPlayMarkup = facts.whoCanPlay ? html`<span class="cover-who-can-play" aria-hidden="true">${icon(facts.whoCanPlay.icon)}</span>` : "";
   const nameMarkup = facts.whoCanPlay ? html`<span class="cover-name-line">${whoCanPlayMarkup}${nameWords}</span>` : facts.friends?.length ? html`<span class="cover-name-line">${pictureRow(facts.friends, "xs", { shownPictureCount: options.joinHref ? 1 : 3 })}${nameWords}</span>` : nameWords;
   const endMarkup = tagAtEnd ?? (facts.priceText ? tag(facts.priceText, "plain") : void 0);
-  const art2 = isNameTile ? html`<span class="cover-tile-name"><span>${options.title}</span></span>` : isPlaceholder ? "" : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: options.isEager, hasHighPriority: options.hasHighPriority, ...CARD_ART_SIZES[options.artSize ?? "row"] })}</span>`;
+  const art3 = isNameTile ? html`<span class="cover-tile-name"><span>${options.title}</span></span>` : isPlaceholder ? "" : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: options.isEager, hasHighPriority: options.hasHighPriority, ...CARD_ART_SIZES[options.artSize ?? "row"] })}</span>`;
   const playerCountMarkup = facts.playerCount !== void 0 && !options.isGone ? html`<span class="count">${icon("people")}<span>${facts.playerCount.toLocaleString("en-US")}<span class="sr"> playing now</span></span></span>` : "";
   const menu = options.menu ? html`<span class="cover-more">${tertiaryButton(action("more", `More for ${options.title}`), { type: "button", isLabelHidden: true, isTiny: true, controls: options.menu.id, isExpanded: false })}${dropdown({ id: options.menu.id, label: options.menu.label, head: options.isGone ? { title: options.title, note: "Not available right now" } : facts.reasonText ? { title: options.title, note: facts.reasonText } : void 0, items: options.menu.items })}</span>` : "";
-  const well2 = options.isGone || options.inviteAnswer ? html`<span class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square role="img" aria-label="${cardLabel(options)}">${CUT_LINE}${art2}</span>` : html`<a class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" data-game-title="${options.title}"${options.viewTransitionName ? html` data-cover-grow style="--cover-grow-name: ${options.viewTransitionName}"` : ""} aria-label="${cardLabel(options)}"${options.isArtAlone && !isNameTile ? html` title="${cardLabel(options)}"` : ""}>${CUT_LINE}${art2}${options.isArtAlone && options.linkOutHost ? html`<span class="cover-leaves glass" aria-hidden="true">${icon("out-of-page")}</span>` : ""}${options.isDemo && !options.linkOutHost && !isNameTile ? html`<span class="cover-demo" aria-hidden="true">${tag("Demo", "glass")}</span>` : ""}${EDGE_LIGHT}</a>`;
+  const well2 = options.isGone || options.inviteAnswer ? html`<span class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square role="img" aria-label="${cardLabel(options)}">${CUT_LINE}${art3}</span>` : html`<a class="cover-art carving holds-art${options.state ? ` ${options.state}` : ""}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" data-game-title="${options.title}"${options.viewTransitionName ? html` data-cover-grow style="--cover-grow-name: ${options.viewTransitionName}"` : ""} aria-label="${cardLabel(options)}"${options.isArtAlone && !isNameTile ? html` title="${cardLabel(options)}"` : ""}>${CUT_LINE}${art3}${options.isArtAlone && options.linkOutHost ? html`<span class="cover-leaves glass" aria-hidden="true">${icon("out-of-page")}</span>` : ""}${options.isDemo && !options.linkOutHost && !isNameTile ? html`<span class="cover-demo" aria-hidden="true">${tag("Demo", "glass")}</span>` : ""}${EDGE_LIGHT}</a>`;
   const usageMarkup = options.usage ? html`<a class="cover-usage${options.usage.tone ? ` is-${options.usage.tone}` : ""}" href="${options.usage.href}" title="${options.usage.words}" aria-label="${options.usage.words}">${groove({ kind: "cover-usage-groove", filledPct: options.usage.filledPct })}</a>` : "";
   const line = options.inviteAnswer && !options.isGone ? gameCardInviteAnswer(nameMarkup, options.inviteAnswer, menu) : options.playHref && !options.linkOutHost ? gameCardActions(nameMarkup, options.playHref, options.href) : options.joinHref && !options.linkOutHost ? gameCardJoin(nameMarkup, options.joinHref, menu) : html`<div class="cover-meta">${nameMarkup}${endMarkup ?? playerCountMarkup}${menu}</div>`;
   const dataAttributeMarkup = options.dataAttributes ? html`${Object.entries(options.dataAttributes).map(([name, text4]) => html` data-${name}="${text4}"`)}` : "";
@@ -46573,15 +46689,15 @@ function pieceCard(options) {
   const rating = pieceRatingTag(options.likeCount, options.dislikeCount, options.isNew);
   const label = [options.title, rating.words, options.kind?.label ?? "", options.maker ? `by ${options.maker.username}` : ""].filter(Boolean).join(", ");
   const isKindTile = options.picture === null;
-  const art2 = isKindTile ? html`<span class="cover-tile-name piece-kind-tile">${options.kind ? html`<span class="piece-kind-mark">${icon(options.kind.icon)}</span>` : ""}<span>${options.title}</span></span>` : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: options.isEager, ...CARD_ART_SIZES.row })}</span>`;
+  const art3 = isKindTile ? html`<span class="cover-tile-name piece-kind-tile">${options.kind ? html`<span class="piece-kind-mark">${icon(options.kind.icon)}</span>` : ""}<span>${options.title}</span></span>` : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: options.isEager, ...CARD_ART_SIZES.row })}</span>`;
   const state = options.state ? ` ${options.state}` : "";
-  return html`<div class="cover piece-card sleek-cast${isKindTile ? " is-name-tile" : ""}${state}"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art${state}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" aria-label="${label}">${CUT_LINE}${art2}${EDGE_LIGHT}</a><div class="cover-plate piece-plate"><div class="cover-meta"><span class="cover-name one-line">${options.title}</span>${rating.markup}</div><p class="piece-summary">${options.summary ?? ""}</p><div class="cover-meta piece-foot">${options.maker ? html`<a class="piece-maker" href="${options.maker.href}">${pictureFrame(options.maker.username, "xs")}<span class="one-line">${options.maker.username}</span></a>` : html`<span></span>`}${options.kind ? html`<span class="piece-kind">${icon(options.kind.icon)}<span>${options.kind.label}</span></span>` : ""}</div></div></div></div>`;
+  return html`<div class="cover piece-card sleek-cast${isKindTile ? " is-name-tile" : ""}${state}"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art${state}" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.href}" aria-label="${label}">${CUT_LINE}${art3}${EDGE_LIGHT}</a><div class="cover-plate piece-plate"><div class="cover-meta"><span class="cover-name one-line">${options.title}</span>${rating.markup}</div><p class="piece-summary">${options.summary ?? ""}</p><div class="cover-meta piece-foot">${options.maker ? html`<a class="piece-maker" href="${options.maker.href}">${pictureFrame(options.maker.username, "xs")}<span class="one-line">${options.maker.username}</span></a>` : html`<span></span>`}${options.kind ? html`<span class="piece-kind">${icon(options.kind.icon)}<span>${options.kind.label}</span></span>` : ""}</div></div></div></div>`;
 }
 function pieceHead(options) {
   const rating = pieceRatingTag(options.likeCount, options.dislikeCount, options.isNew);
   const isKindTile = options.picture === null;
-  const art2 = isKindTile ? html`<span class="cover-tile-name piece-kind-tile">${options.kind ? html`<span class="piece-kind-mark">${icon(options.kind.icon)}</span>` : ""}<span>${options.title}</span></span>` : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: true, ...CARD_ART_SIZES.row })}</span>`;
-  return html`<div class="piece-head"><div class="cover piece-head-cover${isKindTile ? " is-name-tile" : ""}"><div class="cover-art carving holds-art" data-cut-line="0" data-cut-square>${CUT_LINE}${art2}</div></div><div class="piece-head-words"><h1>${options.title}</h1><p class="piece-head-name">${options.name}</p>${options.summary ? html`<p class="piece-head-summary">${options.summary}</p>` : ""}<div class="piece-head-meta">${options.maker ? html`<a class="piece-maker" href="${options.maker.href}">${pictureFrame(options.maker.username, "xs")}<span class="one-line">${options.maker.username}</span></a>` : ""}${options.kind ? html`<span class="piece-kind">${icon(options.kind.icon)}<span>${options.kind.label}</span></span>` : ""}${rating.markup}</div></div></div>`;
+  const art3 = isKindTile ? html`<span class="cover-tile-name piece-kind-tile">${options.kind ? html`<span class="piece-kind-mark">${icon(options.kind.icon)}</span>` : ""}<span>${options.title}</span></span>` : html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { isEager: true, ...CARD_ART_SIZES.row })}</span>`;
+  return html`<div class="piece-head"><div class="cover piece-head-cover${isKindTile ? " is-name-tile" : ""}"><div class="cover-art carving holds-art" data-cut-line="0" data-cut-square>${CUT_LINE}${art3}</div></div><div class="piece-head-words"><h1>${options.title}</h1><p class="piece-head-name">${options.name}</p>${options.summary ? html`<p class="piece-head-summary">${options.summary}</p>` : ""}<div class="piece-head-meta">${options.maker ? html`<a class="piece-maker" href="${options.maker.href}">${pictureFrame(options.maker.username, "xs")}<span class="one-line">${options.maker.username}</span></a>` : ""}${options.kind ? html`<span class="piece-kind">${icon(options.kind.icon)}<span>${options.kind.label}</span></span>` : ""}${rating.markup}</div></div></div>`;
 }
 var PIECE_HEAD_STYLES = `
 /* A Piece head: the art a fixed share of the pane beside the words, the words' lines each their own look: the title, the full name quiet and
@@ -48675,8 +48791,8 @@ component({
   ]
 });
 function eventPoster(options) {
-  const art2 = options.picture ? html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { label: options.title, isEager: true, shownSizes: "(max-width: 760px) 100vw, 360px", largestPx: 1248 })}</span>` : html`<span class="cover-tile-name"><span>${options.title}</span></span>`;
-  return html`<div class="event-poster sleek-cast"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.action.href}" aria-label="${options.title}">${CUT_LINE}${art2}${EDGE_LIGHT}</a><div class="event-poster-bar">${row({ widths: "lead-fills", items: [{ kind: "words", markup: html`<p class="event-poster-words">${options.barWords}</p>` }, { kind: "control", markup: primaryButton(options.action.label, { href: options.action.href, isSmall: true }) }] })}</div></div></div>`;
+  const art3 = options.picture ? html`<span class="cover-picture carving-art" data-cut-line="0">${picture(options.picture, { label: options.title, isEager: true, shownSizes: "(max-width: 760px) 100vw, 360px", largestPx: 1248 })}</span>` : html`<span class="cover-tile-name"><span>${options.title}</span></span>`;
+  return html`<div class="event-poster sleek-cast"><div class="cover-glass glass sleek" data-cut-line="0"><a class="cover-art carving holds-art" data-cut-line="0" data-cut-square data-edge-light="bottom" data-lights href="${options.action.href}" aria-label="${options.title}">${CUT_LINE}${art3}${EDGE_LIGHT}</a><div class="event-poster-bar">${row({ widths: "lead-fills", items: [{ kind: "words", markup: html`<p class="event-poster-words">${options.barWords}</p>` }, { kind: "control", markup: primaryButton(options.action.label, { href: options.action.href, isSmall: true }) }] })}</div></div></div>`;
 }
 component({
   name: "Event poster",
@@ -48733,8 +48849,8 @@ function eventSpot(options) {
     ]
   });
   const artSizes = { shownSizes: "(max-width: 760px) 100vw, 62vw", largestPx: 1600 };
-  const art2 = options.media ?? (options.picture ? well({ kind: "event-spot-well holds-art", body: picture(options.picture, { label: options.title, isEager: true, hasHighPriority: true, ...artSizes }) }) : null);
-  return html`<div class="event-spot${options.isGameArt ? " is-game-art" : ""}"${options.game ? html` data-card-game="/g/${options.game.slug}" data-card-game-title="${options.game.title}"` : ""}>${glassPane({ paneWidth: "full", label: options.title, body: art2 ? stackOfOne(leadAndSide({ lead: { kind: "block", markup: art2 }, side: { kind: "block", markup: words5 } })) : words5 })}</div>`;
+  const art3 = options.media ?? (options.picture ? well({ kind: "event-spot-well holds-art", body: picture(options.picture, { label: options.title, isEager: true, hasHighPriority: true, ...artSizes }) }) : null);
+  return html`<div class="event-spot${options.isGameArt ? " is-game-art" : ""}"${options.game ? html` data-card-game="/g/${options.game.slug}" data-card-game-title="${options.game.title}"` : ""}>${glassPane({ paneWidth: "full", label: options.title, body: art3 ? stackOfOne(leadAndSide({ lead: { kind: "block", markup: art3 }, side: { kind: "block", markup: words5 } })) : words5 })}</div>`;
 }
 component({
   name: "Event spot",
@@ -57958,6 +58074,85 @@ component({
   ]
 });
 
+// apps/site/src/components/news-feed.ts
+var CHANGE_TAGS = {
+  new: { words: "New", tone: "new" },
+  fixed: { words: "Fixed", tone: "plain" },
+  known_issue: { words: "Known issue", tone: "warning" }
+};
+var art = (shown, shownSizes) => html`<span class="news-art carving holds-art" data-cut-line="0">${CUT_LINE}${shown ? html`<span class="carving-art" data-cut-line="0">${picture(shown, { shownSizes, largestPx: 960 })}</span>` : ""}</span>`;
+var story = (each, size) => html`<a class="news-story is-${size}" href="${each.href}">${art(each.picture, size === "lead" ? "400px" : size === "pair" ? "200px" : "130px")}<span class="news-story-words"><span class="news-story-title">${each.title}</span><span class="news-story-when">${each.whenWords}</span></span></a>`;
+var section = (heading, body) => html`<section class="news-section"><h3>${heading}</h3>${body}</section>`;
+function newsFeed(options) {
+  const [lead, ...rest] = options.events;
+  const events = lead ? html`<div class="news-events">${story(lead, "lead")}${rest.length ? html`<div class="news-pair">${rest.slice(0, 2).map((each) => story(each, "pair"))}</div>` : ""}</div>` : "";
+  const games = options.forYourGames.length ? section("For your games", inboxList({ label: "For your games", rows: options.forYourGames })) : "";
+  const pieces = options.pieces.length ? section("Marketplace", html`<div class="news-pieces">${options.pieces.slice(0, 3).map((each) => story(each, "small"))}</div>`) : "";
+  const changes = options.changes.length ? section("Zaisma", html`<ul class="news-changes">${options.changes.map((change2) => html`<li><a href="${change2.href}"><span class="news-change-title">${change2.title}</span>${tag(CHANGE_TAGS[change2.changeKind].words, CHANGE_TAGS[change2.changeKind].tone)}</a></li>`)}</ul>`) : "";
+  return html`<div class="news-feed" aria-label="${options.label}"><h2>News</h2>${events}${options.isPiecesFirst ? html`${pieces}${games}` : html`${games}${pieces}`}${changes}</div>`;
+}
+var SAMPLE_ART = (name) => STAND_IN_COVER_PICTURES[name] ?? null;
+var SAMPLE = {
+  label: "News for developers",
+  events: [
+    { title: "Zombie weekend", whenWords: "30 days left", href: "#news-feed", picture: SAMPLE_ART("ashen-crown") },
+    { title: "This week's jam: Tycoon", whenWords: "2 days left", href: "#news-feed", picture: SAMPLE_ART("neon-drift") },
+    { title: "Bring your game", whenWords: "9 days left", href: "#news-feed", picture: SAMPLE_ART("kestrel") }
+  ],
+  forYourGames: [{ tile: { tileKind: "game", cover: null }, title: "Dash Move 2.0.0", whenWords: "Couch Dots uses 1.4.0", href: "#news-feed", isUnread: true }],
+  pieces: [
+    { title: "Drift", whenWords: "New", href: "#news-feed", picture: null },
+    { title: "Dungeon Tiles", whenWords: "New", href: "#news-feed", picture: SAMPLE_ART("neon-drift") },
+    { title: "Level Notes 1.1.0", whenWords: "Big update", href: "#news-feed", picture: SAMPLE_ART("kestrel") }
+  ],
+  changes: [
+    { title: "Rooms reconnect after a phone sleeps", changeKind: "fixed", href: "#news-feed" },
+    { title: "Uploads over 2 GB stall near the end", changeKind: "known_issue", href: "#news-feed" }
+  ]
+};
+component({
+  name: "News feed",
+  slug: "news-feed",
+  group: "panes",
+  subgroup: "layers",
+  after: "inbox-list",
+  summary: "What's new for developers on one pane, each kind in its own shape: what's on leads as a wide picture with the other events two across under it, a developer's own games' piece updates as inbox rows, new pieces as small pictures three across, and Zaisma's changes as lines with their state in a tag. Every part is a link; a part with nothing to say leaves no gap.",
+  styles: `
+.news-feed { display: grid; gap: var(--gap-block-block); min-width: 0; }
+.news-feed > h2 { margin: 0; font: var(--type-heading); }
+.news-section { display: grid; gap: var(--gap-control-stack); min-width: 0; }
+.news-section > h3 { margin: 0; font: var(--type-name); }
+.news-events { display: grid; gap: var(--pad-frame); }
+.news-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--pad-frame); }
+/* One event under the lead: its picture beside its words, so it doesn't stand alone at half the width. */
+.news-pair:has(> :only-child) { grid-template-columns: 1fr; }
+.news-pair > .news-story:only-child { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: center; gap: var(--pad-frame); }
+.news-pieces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--pad-frame); }
+/* A story: its picture carved, its words under it, as a game card's are. */
+.news-story { display: grid; gap: 6px; min-width: 0; color: var(--ink); text-decoration: none; }
+.news-art { position: relative; display: block; aspect-ratio: 16 / 9; }
+.news-story.is-lead .news-art { aspect-ratio: 2 / 1; }
+.news-story.is-small .news-art { aspect-ratio: 1; }
+.news-story-words { display: grid; min-width: 0; }
+.news-story-title { font: var(--type-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.news-story.is-lead .news-story-title { font: var(--type-name); }
+.news-story-when { font: var(--type-note); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.news-story:hover .news-story-title, .news-story:focus-visible .news-story-title { text-decoration: underline; text-underline-offset: 3px; }
+/* Zaisma's changes: a line each, its state at its end. */
+.news-changes { list-style: none; margin: 0; padding: 0; display: grid; }
+.news-changes > li + li { border-top: 1px solid var(--line); }
+.news-changes a { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-words-control); padding-block: 8px; color: var(--ink); text-decoration: none; min-width: 0; }
+.news-change-title { min-width: 0; font: var(--type-label); font-weight: 450; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.news-changes a > .tag { flex: none; }
+.news-changes a:hover .news-change-title, .news-changes a:focus-visible .news-change-title { text-decoration: underline; text-underline-offset: 3px; }
+`,
+  render: newsFeed,
+  examples: [
+    { label: "Every kind: what's on, a piece a game uses, the marketplace and Zaisma's changes", markup: glassPane({ paneWidth: "full", body: stackOfOne(newsFeed(SAMPLE)) }), isStill: true },
+    { label: "A new developer's: what's on and the marketplace, no games yet", markup: glassPane({ paneWidth: "full", body: stackOfOne(newsFeed({ ...SAMPLE, forYourGames: [], changes: [], events: SAMPLE.events.slice(0, 2) })) }), isStill: true }
+  ]
+});
+
 // apps/site/src/components/phone-camera.ts
 function cameraScreen(options) {
   return html`<div class="camera-screen${options.fills === "screen" ? " fills-screen" : ""}" id="${options.id}"${options.isShown ? "" : raw(" hidden")}><div class="camera-sign carving is-used" id="${options.id}-sign" role="status" data-cut-line="10">${CUT_LINE}<span class="camera-sign-title">${options.title}</span><span class="camera-sign-text">${options.text}</span><canvas class="camera-sign-figure" id="${options.id}-figure" role="img" aria-label="A figure that moves as this phone sees you"></canvas><span class="camera-sign-placement" id="${options.id}-placement" role="status">${options.placement}</span></div><div class="camera-screen-foot">${tertiaryButton(options.switchLabel, { type: "button", id: options.switchButtonId, isFullWidth: true })}${tertiaryButton("Stop", { type: "button", id: options.stopButtonId, isFullWidth: true })}</div></div>`;
@@ -58171,7 +58366,8 @@ component({
   render: leadAndSide,
   examples: [
     { label: "Even, the side first: a story's words beside what shows them", isWide: true, markup: leadAndSide({ isEven: true, isSideFirst: true, lead: { kind: "words", markup: html`<p>Browsers run games as big as PC games now. Bring a painted RPG or a blocky battleground: if it builds for the web, it plays here.</p>` }, side: block(glassPane({ paneWidth: "full", body: stackOfOne(covers(["ashen-crown"])[0].markup) })) }) },
-    { label: "Your game and What's on", isWide: true, markup: leadAndSide({ lead: block(glassPane({ paneWidth: "full", body: stackOfOne(covers(["ashen-crown"])[0].markup) })), side: block(glassPane({ paneWidth: "full", body: stackOfOne(grid({ whenEmpty: noGames, itemSize: "cover", isAllOnOneLine: true, isAtLeastTwoAcross: true, items: covers(["neon-drift", "hollow-tide"]) })) })) }) }
+    { label: "Your game and What's on", isWide: true, markup: leadAndSide({ lead: block(glassPane({ paneWidth: "full", body: stackOfOne(covers(["ashen-crown"])[0].markup) })), side: block(glassPane({ paneWidth: "full", body: stackOfOne(grid({ whenEmpty: noGames, itemSize: "cover", isAllOnOneLine: true, isAtLeastTwoAcross: true, items: covers(["neon-drift", "hollow-tide"]) })) })) }) },
+    { label: "A short side first when they stack (the developer home's news over every game)", isWide: true, markup: leadAndSide({ isSideFirstWhenStacked: true, lead: block(glassPane({ paneWidth: "full", body: stackOfOne(grid({ whenEmpty: noGames, itemSize: "cover", isAtLeastTwoAcross: true, items: covers(["ashen-crown", "neon-drift", "hollow-tide", "verdant"]) })) })), side: block(glassPane({ paneWidth: "full", body: stackOfOne(html`<p>The news, a few rows.</p>`) })) }) }
   ]
 });
 component({
@@ -59108,7 +59304,7 @@ component({
 });
 
 // apps/site/src/components/showcase.ts
-var art = (shown, kind, shownSizes) => html`<span class="${kind} carving holds-art" data-cut-line="0">${CUT_LINE}<span class="carving-art" data-cut-line="0">${picture(shown, { isEager: true, shownSizes })}</span></span>`;
+var art2 = (shown, kind, shownSizes) => html`<span class="${kind} carving holds-art" data-cut-line="0">${CUT_LINE}<span class="carving-art" data-cut-line="0">${picture(shown, { isEager: true, shownSizes })}</span></span>`;
 function showcaseWords(options) {
   const heading = options.level === "page" ? html`<h1>${options.heading}</h1>` : options.level === "section" ? html`<h2>${options.heading}</h2>` : html`<h3>${options.heading}</h3>`;
   return html`<div class="showcase-words is-${options.level}">${heading}${options.line}</div>`;
@@ -59125,7 +59321,7 @@ var SHOWCASE_WORDS_STYLES = `
 var MAXIMUM_SHELF_PICTURE_COUNT = 6;
 function pictureShelf(options) {
   if (options.pictures.length > MAXIMUM_SHELF_PICTURE_COUNT) throw new Error(`A picture shelf holds ${MAXIMUM_SHELF_PICTURE_COUNT} pictures at most, not ${options.pictures.length}.`);
-  return html`<div class="picture-shelf" role="radiogroup" aria-label="${options.label}"><div class="shelf-stage">${options.pictures.map((each) => html`<span class="shelf-large" role="img" aria-label="${each.name}">${art(each.shown, "shelf-art", "(max-width: 760px) 92vw, 700px")}</span>`)}</div><div class="shelf-row">${options.pictures.map((each, pictureIndex) => html`<label class="shelf-pick"><input type="radio" name="${options.id}" value="${String(pictureIndex)}" aria-label="${each.name}"${pictureIndex === 0 ? raw(" checked") : ""}>${art(each.shown, "shelf-thumb", "140px")}<span class="shelf-line" aria-hidden="true"></span></label>`)}</div></div>`;
+  return html`<div class="picture-shelf" role="radiogroup" aria-label="${options.label}"><div class="shelf-stage">${options.pictures.map((each) => html`<span class="shelf-large" role="img" aria-label="${each.name}">${art2(each.shown, "shelf-art", "(max-width: 760px) 92vw, 700px")}</span>`)}</div><div class="shelf-row">${options.pictures.map((each, pictureIndex) => html`<label class="shelf-pick"><input type="radio" name="${options.id}" value="${String(pictureIndex)}" aria-label="${each.name}"${pictureIndex === 0 ? raw(" checked") : ""}>${art2(each.shown, "shelf-thumb", "140px")}<span class="shelf-line" aria-hidden="true"></span></label>`)}</div></div>`;
 }
 var shelfShownRules = Array.from({ length: MAXIMUM_SHELF_PICTURE_COUNT }, (_, pictureIndex) => `.picture-shelf:has(input[value="${pictureIndex}"]:checked) .shelf-large:nth-child(${pictureIndex + 1})`).join(", ");
 var PICTURE_SHELF_STYLES = `
@@ -59168,7 +59364,7 @@ var DEVICE_PICTURES_STYLES = `
 function pictureCards(cards) {
   return html`<div class="picture-cards">${cards.map((card) => {
     const items = [
-      { kind: "block", markup: art(card.shown, "picture-card-art", "(max-width: 760px) 90vw, 400px") },
+      { kind: "block", markup: art2(card.shown, "picture-card-art", "(max-width: 760px) 90vw, 400px") },
       { kind: "words", markup: showcaseWords({ heading: card.title, line: html`<p>${card.text}</p>`, level: "card" }) },
       ...card.fold ? [{ kind: "block", markup: listRows({ label: card.title, whenEmpty: NO_EMPTY_NOTE, rows: [{ title: card.fold.title, fold: { id: card.fold.id, body: card.fold.body } }] }) }] : []
     ];
@@ -59198,7 +59394,7 @@ function factWells(options) {
   return html`<ul class="fact-wells" aria-label="${options.label}">${options.facts.map((fact) => html`<li class="fact-well carving" data-cut-line="10">${CUT_LINE}<span>${fact}</span></li>`)}</ul>`;
 }
 function priceFact(options) {
-  return html`<div class="price-fact${options.shown ? " has-art" : ""}">${options.shown ? art(options.shown, "price-fact-art", "(max-width: 760px) 90vw, 320px") : ""}<div><p class="price-fact-label">${options.label}</p><p class="price-fact-number">${options.price}</p><p>${options.text}</p></div></div>`;
+  return html`<div class="price-fact${options.shown ? " has-art" : ""}">${options.shown ? art2(options.shown, "price-fact-art", "(max-width: 760px) 90vw, 320px") : ""}<div><p class="price-fact-label">${options.label}</p><p class="price-fact-number">${options.price}</p><p>${options.text}</p></div></div>`;
 }
 var FACT_STYLES = `
 /* Fact wells, side by side and one width. */
@@ -59214,7 +59410,7 @@ var PRICE_FACT_STYLES = `
 .price-fact-label { font: var(--type-label); color: var(--ink); margin: 0; }
 .price-fact-number { font: 700 3.25rem/1.15 var(--display); color: var(--ink); margin: 0; }
 `;
-var SAMPLE = (file) => ({ imageUrl: `/developer-page/${file}.webp`, widthPx: 1280, heightPx: 720, placeholderDataUrl: null });
+var SAMPLE2 = (file) => ({ imageUrl: `/developer-page/${file}.webp`, widthPx: 1280, heightPx: 720, placeholderDataUrl: null });
 component({
   name: "Showcase words",
   slug: "showcase-words",
@@ -59233,7 +59429,7 @@ component({
   summary: "Games of different kinds in one place: one picture large, every one small under it to switch to. Not a game's own screenshots: that's its Game media.",
   styles: PICTURE_SHELF_STYLES,
   render: pictureShelf,
-  examples: [{ label: "Three games", isWide: true, markup: pictureShelf({ id: "shelf-example", label: "Games", pictures: [{ name: "A coast", shown: SAMPLE("kriminal-coast") }, { name: "An arena", shown: SAMPLE("voltkin-arena") }, { name: "A farm", shown: SAMPLE("marrow-meadow-farm") }] }) }]
+  examples: [{ label: "Three games", isWide: true, markup: pictureShelf({ id: "shelf-example", label: "Games", pictures: [{ name: "A coast", shown: SAMPLE2("kriminal-coast") }, { name: "An arena", shown: SAMPLE2("voltkin-arena") }, { name: "A farm", shown: SAMPLE2("marrow-meadow-farm") }] }) }]
 });
 component({
   name: "Device pictures",
@@ -59243,7 +59439,7 @@ component({
   summary: "One game on a laptop and a phone, the same picture on both: it plays on either.",
   styles: DEVICE_PICTURES_STYLES,
   render: devicePictures,
-  examples: [{ label: "A game on both", isWide: true, markup: devicePictures({ label: "An arena on a laptop and a phone", shown: SAMPLE("voltkin-arena") }) }]
+  examples: [{ label: "A game on both", isWide: true, markup: devicePictures({ label: "An arena on a laptop and a phone", shown: SAMPLE2("voltkin-arena") }) }]
 });
 component({
   name: "Picture cards",
@@ -59253,7 +59449,7 @@ component({
   summary: "Something a game can have, under a game that has it: a picture, a title, a line, and its details folded. Not a game to open: that's a Game card.",
   styles: PICTURE_CARDS_STYLES,
   render: pictureCards,
-  examples: [{ label: "Two", isWide: true, markup: pictureCards([{ title: "Multiplayer rooms", text: "Up to 100 players, run by your game server.", shown: SAMPLE("shieldbreak-forest"), fold: { id: "picture-card-example", title: "How rooms work", body: html`<p>Your game server checks every move.</p>` } }, { title: "Cloud saves", text: "Progress on every device a player signs in on.", shown: SAMPLE("marrow-meadow-farm") }]) }]
+  examples: [{ label: "Two", isWide: true, markup: pictureCards([{ title: "Multiplayer rooms", text: "Up to 100 players, run by your game server.", shown: SAMPLE2("shieldbreak-forest"), fold: { id: "picture-card-example", title: "How rooms work", body: html`<p>Your game server checks every move.</p>` } }, { title: "Cloud saves", text: "Progress on every device a player signs in on.", shown: SAMPLE2("marrow-meadow-farm") }]) }]
 });
 component({
   name: "Even panes",
@@ -65030,6 +65226,8 @@ var CHECKED_PAGE_LIST = [
   { name: "Admin, outreach", area: "Admin", path: "/admin/outreach", mainActionShows: "nowhere" },
   { name: "Admin, outreach routine", area: "Admin", path: "/admin/outreach/routine", mainActionShows: "nowhere" },
   { name: "Admin, replies on X", area: "Admin", path: "/admin/outreach/replies", mainActionShows: "nowhere" },
+  { name: "Admin, clips", area: "Admin", path: "/admin/outreach/clips", mainActionShows: "nowhere" },
+  { name: "Admin, a clip", area: "Admin", path: "/admin/outreach/clips/outreach_clip_preview5", mainActionShows: "nowhere" },
   { name: "Admin, an invite", area: "Admin", path: "/admin/outreach/outreach_person_preview0", mainActionShows: "nowhere" },
   { name: "Admin, reports", area: "Admin", path: "/admin/reports", mainActionShows: "nowhere" },
   { name: "Admin, precedents", area: "Admin", path: "/admin/precedents", mainActionShows: "nowhere" },
@@ -65076,7 +65274,16 @@ var CHECKED_PAGE_LIST = [
   // The developer start, as Preview_Studio, whose games keep its developer home as it is: each question, Claude Code's setup and first
   // prompt, and the steps from the developer home's Got your game?
   { name: "Developer start", area: "Developers", path: "/dashboard/start?step=heard", account: "Preview_Studio", mainActionShows: "desktop" },
-  { name: "Developer start, your game", area: "Developers", path: "/dashboard/start?step=journey", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, what brings you", area: "Developers", path: "/dashboard/start?step=path", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, kind of game", area: "Developers", path: "/dashboard/start?step=quiz_game", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, its world", area: "Developers", path: "/dashboard/start?step=quiz_world", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, its twist", area: "Developers", path: "/dashboard/start?step=quiz_twist", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, how you build", area: "Developers", path: "/dashboard/start?step=build", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, your engine", area: "Developers", path: "/dashboard/start?step=engine", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, upload by hand", area: "Developers", path: "/dashboard/start?step=engine_steps", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, bring it over", area: "Developers", path: "/dashboard/start?step=release", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, list your game", area: "Developers", path: "/dashboard/start?step=listing", account: "Preview_Studio", mainActionShows: "desktop" },
+  { name: "Developer start, assets and tools", area: "Developers", path: "/dashboard/start?step=assets", account: "Preview_Studio", mainActionShows: "desktop" },
   { name: "Developer start, your idea", area: "Developers", path: "/dashboard/start?step=idea", account: "Preview_Studio", mainActionShows: "desktop" },
   { name: "Developer start, alone or with friends", area: "Developers", path: "/dashboard/start?step=players", account: "Preview_Studio", mainActionShows: "desktop" },
   { name: "Developer start, your AI", area: "Developers", path: "/dashboard/start?step=tool", account: "Preview_Studio", mainActionShows: "desktop" },
@@ -95313,6 +95520,35 @@ var OUTREACH_POST = object({
   sent_at: nullable(isoTime2())
 });
 var OUTREACH_POST_CHANGED = object({ post: OUTREACH_POST, next_steps: NEXT });
+var OUTREACH_CLIP = object({
+  id: idOf("outreach_clip"),
+  game_title: text2("What the clip shows, as the desk names it."),
+  video_name: text2("Its files in the zaisma-clips bucket: outreach-clips/<video_name>-wide.mp4 and -vertical.mp4, each with its still (.jpg)."),
+  note: text2("The session's note for the admin; empty when none."),
+  planned_date: date("The weekday it goes out, one clip a weekday, in America/New_York."),
+  clip_status: choice({ drafted: "on the desk", for_gleb: "on Gleb's clips page too", dropped: "dropped" }),
+  has_wide_video: yes("It has a wide video, for X."),
+  has_vertical_video: yes("It has a vertical video, for YouTube Shorts, Instagram and TikTok; it may come from a different recording than the wide one."),
+  zaisma_x_caption: nullable(text2("null without a wide video.")),
+  julius_x_caption: nullable(text2("null without a wide video.")),
+  youtube_shorts_caption: nullable(text2("The Short's title; null without a vertical video.")),
+  instagram_caption: nullable(text2("null without a vertical video.")),
+  tiktok_caption: nullable(text2("null without a vertical video.")),
+  posted_on: list2(choice({ zaisma_x: "Zaisma's X", julius_x: "the admin's X", youtube_shorts: "YouTube Shorts", instagram: "Instagram", tiktok: "TikTok" }), "The platforms it's marked posted on."),
+  created_at: isoTime2()
+});
+var OUTREACH_CLIP_CHANGED = object({ clip: OUTREACH_CLIP, next_steps: NEXT });
+var OUTREACH_SHOT = object({
+  id: idOf("outreach_shot"),
+  game_title: text2("The game or tool to film."),
+  title: text2("What to film, in a line."),
+  device_kind: choice({ phone: "filmed on a phone, for a vertical video", tablet: "filmed on a tablet", computer: "recorded on the Mac" }),
+  note: text2("Why it's worth filming, or how; empty when none."),
+  shot_status: choice({ waiting: "on To film", filmed: "the admin filmed it: its recording waits in game-clips to be cut", dropped: "dropped" }),
+  created_at: isoTime2(),
+  filmed_at: nullable(isoTime2("null until it's filmed."))
+});
+var OUTREACH_SHOT_CHANGED = object({ shot: OUTREACH_SHOT, next_steps: NEXT });
 var OUTREACH_DAY = object({
   day_date: date("Today in the admin's own time zone (America/New_York), YYYY-MM-DD."),
   is_weekday: yes("False on Saturday and Sunday: weekends are off, with no list and nothing missed."),
@@ -95343,6 +95579,8 @@ var OUTREACH_DESK = object({
   reply_rate: object({ sent_count: countOf("Messages sent, ever."), reply_count: countOf("Of them, answered."), is_under_bar: yes("Under 5 replies in every 100 sent, once 100 are out: the message or the targets change.") }),
   circle_usernames: list2(text2(), "The admin's own circle, left out of every developer and buyer count."),
   posts: list2(OUTREACH_POST, "Posts worth the admin's reply from the last 3 days, newest day first, those not replied to before the rest."),
+  clips: list2(OUTREACH_CLIP, "Clips on the desk not dropped, the latest planned first."),
+  shots: list2(OUTREACH_SHOT, "To film: the shots waiting, oldest first, then the last few filmed, newest first."),
   welcomes: list2(object({ username: text2(), game_title: text2(), game_slug: text2(), first_passed_at: isoTime2(), welcome_text: text2("The welcome drafted for them, which the admin changes and sends by hand on /admin/welcomes/<account>."), welcome_url: text2() }), "Developers whose first game passed its checks in the last 60 days, oldest first, not yet welcomed or skipped. Nothing sends itself.")
 });
 var OUTREACH_PERSON_CHANGED = object({ person: OUTREACH_PERSON, next_steps: NEXT });
@@ -104708,6 +104946,105 @@ async function adminNcmecAction(env2, path4, actor) {
 // apps/site/src/access.ts
 var isPersonAdmin = (actor) => !actor.startsWith("service token") && actor !== "access-user";
 
+// apps/site/src/admin-outreach-clips.ts
+var CLIPS_PATH = "/admin/outreach/clips";
+var PLATFORM_NAMES = { zaisma_x: "Zaisma's X", julius_x: "your X", youtube_shorts: "YouTube Shorts", instagram: "Instagram", tiktok: "TikTok" };
+var CLIP_POST_SCRIPT = pageScript(
+  "outreach-clip-post",
+  String.raw`(function () {
+  document.querySelectorAll("a[data-clip-post]").forEach(function (link) {
+    var box = document.getElementById(link.getAttribute("data-caption-box"));
+    if (!box) return;
+    if (link.hasAttribute("data-fills-text")) {
+      box.addEventListener("input", function () {
+        link.setAttribute("href", link.getAttribute("href").replace(/([?&]text=)[^&#]*/, function (_, start) { return start + encodeURIComponent(box.value.trim()); }));
+      });
+    }
+    link.addEventListener("click", function () {
+      if (navigator.clipboard) navigator.clipboard.writeText(box.value.trim()).catch(function () {});
+      var file = document.createElement("a");
+      file.href = link.getAttribute("data-clip-post");
+      file.download = "";
+      document.body.appendChild(file);
+      file.click();
+      file.remove();
+    });
+  });
+})();`
+);
+var clipLeftWords = (clip2) => [
+  ...COUNTED_CLIP_PLATFORMS.filter((platform) => clipPlatformsOf(clip2).includes(platform) && postedAtOf(clip2, platform) === null).map((platform) => PLATFORM_NAMES[platform]),
+  ...clip2.clip_status === "drafted" && hasVideo(clip2, "vertical") ? ["send to Gleb"] : []
+].join(", ");
+var clipPath = (clip2) => `${CLIPS_PATH}/${clip2.id}`;
+var clipsTabPath = (clipsTab) => clipsTab === "clips" ? CLIPS_PATH : `${CLIPS_PATH}?tab=${clipsTab}`;
+async function adminOutreachClipAction(env2, path4, form, actor, nowMs = Date.now()) {
+  const match = path4.match(/^\/admin\/outreach\/clips\/([a-z0-9_]+)\/(posted|not-posted|caption|for-gleb|take-back|drop)$/);
+  if (!match) return null;
+  const clip2 = isIdOf("outreach_clip", match[1]) ? await outreachClipById(env2.DB, match[1]) : null;
+  if (!clip2 || clip2.clip_status === "dropped") return `${CLIPS_PATH}?done=gone`;
+  const verb = match[2];
+  const back = (done) => `${clipPath(clip2)}?done=${done}`;
+  if (verb === "for-gleb" || verb === "take-back" || verb === "drop") {
+    const clipStatus = verb === "for-gleb" ? "for_gleb" : verb === "take-back" ? "drafted" : "dropped";
+    await setOutreachClipStatus(env2.DB, clip2.id, clipStatus);
+    await audit(env2.DB, null, `outreach-clip-${clipStatus}`, clip2.id, actor);
+    return verb === "drop" ? `${CLIPS_PATH}?done=dropped` : back(verb === "for-gleb" ? "for_gleb" : "taken_back");
+  }
+  const platform = String(form.get("platform") ?? "");
+  if (!OUTREACH_CLIP_PLATFORMS.includes(platform)) return back("gone");
+  const typedPlatform = platform;
+  if (!clipPlatformsOf(clip2).includes(typedPlatform)) return back("gone");
+  const typed = form.has("caption") ? String(form.get("caption") ?? "").replace(/\r\n/g, "\n").trim() : captionOf(clip2, typedPlatform) ?? "";
+  if (captionProblem(typedPlatform, typed)) return back("bad_caption");
+  if (verb === "caption") {
+    await setOutreachClipCaption(env2.DB, clip2.id, typedPlatform, typed);
+    return back("caption_saved");
+  }
+  const isPosted = verb === "posted";
+  await markOutreachClip(env2.DB, clip2.id, typedPlatform, isPosted, typed, nowMs);
+  await audit(env2.DB, null, `outreach-clip-${isPosted ? "posted" : "not-posted"}`, `${clip2.id} ${typedPlatform}`, actor);
+  return back(isPosted ? "posted" : "not_posted");
+}
+async function adminOutreachShotAction(env2, path4, actor, nowMs = Date.now()) {
+  const match = path4.match(/^\/admin\/outreach\/shots\/([a-z0-9_]+)\/(filmed|not-filmed|drop)$/);
+  if (!match) return null;
+  const back = (done) => `${CLIPS_PATH}?tab=to-film&done=${done}`;
+  const shot = isIdOf("outreach_shot", match[1]) ? await outreachShotById(env2.DB, match[1]) : null;
+  if (!shot || shot.shot_status === "dropped") return back("shot_gone");
+  const shotStatus = match[2] === "filmed" ? "filmed" : match[2] === "not-filmed" ? "waiting" : "dropped";
+  await setOutreachShotStatus(env2.DB, shot.id, shotStatus, nowMs);
+  await audit(env2.DB, null, `outreach-shot-${shotStatus}`, shot.id, actor);
+  return back(shotStatus === "filmed" ? "filmed" : shotStatus === "waiting" ? "not_filmed" : "shot_dropped");
+}
+var outreachShotAnswer = (shot) => ({
+  id: shot.id,
+  game_title: shot.game_title,
+  title: shot.title,
+  device_kind: shot.device_kind,
+  note: shot.note,
+  shot_status: shot.shot_status,
+  created_at: new Date(shot.created_at_ms).toISOString(),
+  filmed_at: shot.filmed_at_ms === null ? null : new Date(shot.filmed_at_ms).toISOString()
+});
+var outreachClipAnswer = (clip2) => ({
+  id: clip2.id,
+  game_title: clip2.game_title,
+  video_name: clip2.video_name,
+  note: clip2.note,
+  planned_date: clip2.planned_date,
+  clip_status: clip2.clip_status,
+  has_wide_video: hasVideo(clip2, "wide"),
+  has_vertical_video: hasVideo(clip2, "vertical"),
+  zaisma_x_caption: clip2.zaisma_x_caption,
+  julius_x_caption: clip2.julius_x_caption,
+  youtube_shorts_caption: clip2.youtube_shorts_caption,
+  instagram_caption: clip2.instagram_caption,
+  tiktok_caption: clip2.tiktok_caption,
+  posted_on: clipPlatformsOf(clip2).filter((platform) => postedAtOf(clip2, platform) !== null),
+  created_at: new Date(clip2.created_at_ms).toISOString()
+});
+
 // apps/site/src/outreach-drafting.ts
 init_sdk();
 var DRAFT_MODEL = "claude-opus-5-5";
@@ -104831,7 +105168,7 @@ async function outreachDesk(env2, nowMs = Date.now()) {
   const weekStartDate = weekStartDateOf(nowMs);
   const weekStartMs = Date.parse(`${weekStartDate}T00:00:00Z`);
   const lastWeekStartDate = dateOf2(weekStartMs - 7 * DAY_MS22);
-  const [people, thisWeek, lastWeek, developerArrivals, links, scoreThisWeek, scoreLastWeek, replyReading, circle, posts, answeringIds, day2, welcomes] = await Promise.all([
+  const [people, thisWeek, lastWeek, developerArrivals, links, scoreThisWeek, scoreLastWeek, replyReading, circle, posts, answeringIds, day2, welcomes, clips, shots] = await Promise.all([
     outreachPeople(env2.DB),
     outreachReading(env2.DB, weekStartDate, nowMs),
     outreachReading(env2.DB, lastWeekStartDate, nowMs),
@@ -104844,9 +105181,11 @@ async function outreachDesk(env2, nowMs = Date.now()) {
     recentOutreachPosts(env2.DB, nowMs),
     waitingAnswerPersonIds(env2.DB),
     outreachToday(env2.DB, nowMs),
-    welcomeCandidates(env2, nowMs)
+    welcomeCandidates(env2, nowMs),
+    outreachClips(env2.DB),
+    outreachShots(env2.DB)
   ]);
-  return { people, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length, scoreThisWeek, scoreLastWeek, replyRate: replyReading, circle, posts, answeringIds, day: day2, welcomes };
+  return { people, thisWeek, lastWeek, developerArrivals, takenPlaceCount: links.filter((link) => link.used_at_ms !== null).length, scoreThisWeek, scoreLastWeek, replyRate: replyReading, circle, posts, answeringIds, day: day2, welcomes, clips, shots };
 }
 var isStuck = (person2, nowMs) => person2.invite_status === "stuck" || person2.founder_link_used_at_ms !== null && person2.live_game_count === 0 && nowMs - person2.founder_link_used_at_ms > 7 * DAY_MS22;
 function standingFacts(person2, nowMs) {
@@ -105027,6 +105366,7 @@ function dayLineRow(line) {
   const base = { title: line.title, tick: { isDone: line.is_done }, ...clipDetail, ...weekDetail, id: `day-line-${line.id}` };
   if (line.line_kind === "messages_sent") return { ...base, end: countOf2(line), isEndAnAmount: true };
   if (line.line_kind === "platform_check" && line.is_contacted_that_day) return { ...base, detail: "You wrote there today" };
+  if (line.counted_clip_platform) return { ...base, ...line.is_done ? { detail: "Posted from Clips" } : {}, href: CLIPS_PATH };
   if (line.counted_kind === "replies_sent") return { ...base, end: countOf2(line), isEndAnAmount: true, href: REPLIES_PATH };
   if (line.target_count === 1) return { ...base, press: { formId: DAY_FORM_ID, formAction: tickPath(line.done_count >= 1 ? "untick" : "tick") } };
   const button = (verb) => secondaryButton(action(verb === "add" ? "addOne" : "takeOne"), { type: "submit", isSmall: true, isLabelHidden: true, formAction: tickPath(verb), formId: DAY_FORM_ID });
@@ -105052,27 +105392,37 @@ function dayPane(desk) {
   );
 }
 function deskGroups(desk, nowMs) {
-  const today2 = dateOf2(nowMs);
+  const today2 = outreachDateOf(nowMs);
   const answering = desk.people.filter((person2) => desk.answeringIds.has(person2.id));
   const rest = desk.people.filter((person2) => !answering.includes(person2));
   const targetCount = desk.day.today.lines.find((line) => line.line_kind === "messages_sent")?.target_count ?? OUTREACH_LIMITS.dayMessageCount;
-  const sentTodayCount = desk.people.filter((person2) => person2.sent_at_ms !== null && dateOf2(person2.sent_at_ms) === today2).length;
+  const sentTodayCount = desk.people.filter((person2) => person2.sent_at_ms !== null && outreachDateOf(person2.sent_at_ms) === today2).length;
   const todays = dayPeople(rest, targetCount - sentTodayCount);
   const later = rest.filter((person2) => person2.invite_status === "drafted" && !todays.includes(person2));
   const sent = rest.filter((person2) => person2.invite_status !== "drafted").sort((first2, second) => (second.sent_at_ms ?? 0) - (first2.sent_at_ms ?? 0));
   return { answering, todays, later, sent, targetCount, sentTodayCount };
 }
+var CLIPS_AHEAD_WEEKDAY_COUNT = 3;
+var clipsAheadCount = (clips, todayDate) => new Set(clips.filter((clip2) => clip2.planned_date >= todayDate).map((clip2) => clip2.planned_date)).size;
+var clipsDue = (clips, todayDate) => clips.filter((clip2) => clip2.planned_date <= todayDate && clipLeftWords(clip2) !== "");
 function needsYouPane(desk, nowMs) {
   const { answering, todays, targetCount, sentTodayCount } = deskGroups(desk, nowMs);
   const posts = desk.posts.filter((post) => post.reply_status === "drafted");
   const group2 = (title, rows) => rows.length ? [partHeading(title), block2(listRows({ whenEmpty: NO_EMPTY_NOTE, label: title, rows }))] : [];
-  const itemCount = answering.length + posts.length + todays.length + desk.welcomes.length;
+  const clips = clipsDue(desk.clips, outreachDateOf(nowMs));
+  const aheadCount = clipsAheadCount(desk.clips, outreachDateOf(nowMs));
+  const waitingShotCount = desk.shots.filter((shot) => shot.shot_status === "waiting").length;
+  const filmRows = aheadCount < CLIPS_AHEAD_WEEKDAY_COUNT ? [{ title: aheadCount ? `Clips for ${aheadCount} more ${aheadCount === 1 ? "weekday" : "weekdays"}` : "No clips planned", detail: waitingShotCount ? `${waitingShotCount} ${waitingShotCount === 1 ? "shot" : "shots"} on To film` : "To film is empty: a session writes the next shots", href: clipsTabPath("to-film") }] : [];
+  const itemCount = answering.length + posts.length + clips.length + filmRows.length + todays.length + desk.welcomes.length;
   return pane(
     "Needs you",
     [
       ...itemCount ? [] : [block2(emptyNote("Nothing waits on you."))],
       ...group2("Answer", answering.map((person2) => ({ title: `${person2.developer_name}: ${person2.game_title}`, detail: `Wrote back \xB7 ${reachWords(person2)}`, href: personPath(person2) }))),
       ...group2("Reply on X", posts.map((post) => ({ title: `${post.author_name || `@${post.x_handle}`}: ${POST_KIND_WORDS[post.post_kind].toLowerCase()}`, detail: post.why_answer, href: `${REPLIES_PATH}#reply-${post.id}` }))),
+      ...group2("Post a clip", clips.map((clip2) => ({ title: clip2.game_title, detail: clipLeftWords(clip2), href: clipPath(clip2) }))),
+      // Clips running out: the shots to film next, on the clips page.
+      ...group2("Film", filmRows),
       // A developer whose first game just passed: a welcome drafted, sent by hand from Zaisma's account, never by itself.
       ...group2("Welcome", desk.welcomes.map((candidate) => ({ title: `${candidate.username}: ${candidate.game_title}`, detail: `First game passed ${dateOf2(candidate.first_passed_at_ms)} \xB7 a welcome drafted`, href: welcomePath(candidate.account_id) }))),
       ...group2(`Send today, ${sentTodayCount} of ${targetCount} sent`, todays.map((person2) => personRow2(person2, nowMs)))
@@ -107216,7 +107566,7 @@ Not: { "maximum_topic_count": 100 } (up to 30; next_cursor continues)`,
         tab: { enum: FORUM_TABS, description: "latest (the default), top (most votes), unanswered (questions), known (known issues), yours, messages or bookmarks (posts the developer saved)." },
         is_answered: { type: "boolean", description: "true: only questions with a marked answer; false: only questions without one." },
         topic_status: { enum: TOPIC_STATUSES, description: "A status, or a known issue's phase: investigating, known (confirmed), planned, fixing, released (a fix is out, being watched), fixed (resolved), wont (won't fix)." },
-        section: { enum: FORUM_SECTIONS.map((section) => section.id), description: "A section of the forum: every category in it." },
+        section: { enum: FORUM_SECTIONS.map((section2) => section2.id), description: "A section of the forum: every category in it." },
         category: { enum: FORUM_CATEGORIES, description: "One category." },
         kind: { enum: TOPIC_KINDS },
         tag: { enum: Object.keys(FORUM_TAGS) },
@@ -107261,7 +107611,7 @@ Not: { "tags": "godot" } (tags is a list: ["godot"])`,
           kind: { enum: TOPIC_KINDS, description: "bug, gap (a limit or missing piece), feature (an idea), question or talk (a discussion)." },
           title: { type: "string", minLength: 1, maxLength: FORUM_LIMITS.titleCharacterCount, description: 'One line, specific: "upload_files fails with too_big for a 3 MB game".' },
           text_markdown: textMarkdown,
-          category: { enum: FORUM_CATEGORIES, description: `Where it belongs: ${FORUM_SECTIONS.map((section) => `${section.name} (${Object.keys(section.categories).join(", ")})`).join("; ")}. other for anything else.` },
+          category: { enum: FORUM_CATEGORIES, description: `Where it belongs: ${FORUM_SECTIONS.map((section2) => `${section2.name} (${Object.keys(section2.categories).join(", ")})`).join("; ")}. other for anything else.` },
           tags: { type: "array", items: { enum: Object.keys(FORUM_TAGS) }, maxItems: FORUM_LIMITS.tagCountPerTopic },
           debug_context: debugContext,
           images_base64: images("On a public topic everyone sees them once image matching has checked them.")
@@ -109934,6 +110284,8 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
         reply_rate: desk.replyRate,
         circle_usernames: desk.circle,
         posts: desk.posts.map(outreachPostAnswer),
+        clips: desk.clips.map(outreachClipAnswer),
+        shots: desk.shots.map(outreachShotAnswer),
         welcomes: desk.welcomes.map((candidate) => ({ username: candidate.username, game_title: candidate.game_title, game_slug: candidate.game_slug, first_passed_at: new Date(candidate.first_passed_at_ms).toISOString(), welcome_text: welcomeDraft(candidate), welcome_url: `https://zaisma.com${welcomePath(candidate.account_id)}` }))
       };
     }
@@ -110109,6 +110461,76 @@ Not: { "developer_name": "Emma Walker <emma@example.com>" } (only the name the p
     }
   },
   {
+    name: "draft_outreach_clip",
+    reaches: "zaisma_settings",
+    title: "Put a clip on the outreach desk",
+    description: "Put one clip on the outreach desk with a caption for each platform its videos go to, planned for the next weekday free for its shapes. A clip has a wide video (Zaisma's X, the admin's X), a vertical one (YouTube Shorts, Instagram, TikTok) or both, and the two may come from different recordings: a vertical is best filmed on a phone, not cropped from the Mac. Upload them first with ops' clips-page.mjs upload, which answers the video_name; give a caption for exactly the platforms whose video it has. The admin watches it, posts it on his platforms by hand, and sends one with a vertical video to Gleb's clips page for Instagram and TikTok; never post it yourself. Only clips to the bar: action or spectacle, nothing unpolished, the feature at its strongest, and never one showing the admin. Captions are plain, in Zaisma's voice: what's on screen and that it plays in a browser from one link, no hype, no questions, and no web address but zaisma.com, bare. It runs at once.",
+    inputSchema: object3(
+      {
+        video_name: { type: "string", pattern: VIDEO_NAME_PATTERN.source, maxLength: 40, description: "What clips-page.mjs upload answered for this clip." },
+        game_title: { type: "string", minLength: 1, maxLength: OUTREACH_CLIP_LIMITS.maximumGameTitleCharacterCount, description: "The game or tool the clip shows.", examples: ["Elf Workshop Tycoon"] },
+        note: { type: "string", minLength: 0, maxLength: OUTREACH_CLIP_LIMITS.maximumNoteCharacterCount, description: "Anything the admin should know before posting it, in a line or two; empty for nothing." },
+        zaisma_x_caption: { type: "string", minLength: 1, maxLength: 400, description: "For Zaisma's X, at most 280 as X counts: a link is 23. Only with a wide video." },
+        julius_x_caption: { type: "string", minLength: 1, maxLength: 400, description: "For the admin's own X, in his first person, at most 280 as X counts. Only with a wide video." },
+        youtube_shorts_caption: { type: "string", minLength: 1, maxLength: CLIP_CAPTION_LIMITS.youtube_shorts, description: "The Short's title, one line. Only with a vertical video." },
+        instagram_caption: { type: "string", minLength: 1, maxLength: CLIP_CAPTION_LIMITS.instagram, description: "For Zaisma's Instagram, hashtags at the end. Only with a vertical video." },
+        tiktok_caption: { type: "string", minLength: 1, maxLength: CLIP_CAPTION_LIMITS.tiktok, description: "For Zaisma's TikTok, hashtags at the end. Only with a vertical video." }
+      },
+      ["video_name", "game_title", "note"]
+    ),
+    outputSchema: OUTREACH_CLIP_CHANGED,
+    annotations: draft,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const videoName = String(toolArguments.video_name);
+      const uploadFix = "Run node scripts/clips-page.mjs upload in ops, then ask again with the video_name it answers.";
+      const videoShapes = env2.CLIPS ? (await Promise.all(VIDEO_SHAPES.map(async (videoShape) => await env2.CLIPS.head(outreachClipKey(videoName, videoShape)) ? videoShape : null))).filter((videoShape) => videoShape !== null) : [];
+      if (!videoShapes.length) throw new ApiError("outreach_clip_not_uploaded", { message: `Neither video of ${videoName} is in the clips bucket.`, field: "video_name", fix: uploadFix });
+      const captions = {};
+      for (const platform of OUTREACH_CLIP_PLATFORMS) {
+        const field = `${platform}_caption`;
+        const isGoing = videoShapes.includes(VIDEO_SHAPE_OF[platform]);
+        const given = toolArguments[field] === void 0 ? null : String(toolArguments[field]).replace(/\r\n/g, "\n").trim();
+        if (!isGoing && given !== null) throw new ApiError("bad_outreach_caption", { message: `${field}: the clip has no ${VIDEO_SHAPE_OF[platform]} video, so it doesn't go to ${platform}.`, field, fix: `Leave ${field} out, or upload a ${VIDEO_SHAPE_OF[platform]} video with it.` });
+        if (isGoing && given === null) throw new ApiError("bad_outreach_caption", { message: `${field} is missing: the clip has a ${VIDEO_SHAPE_OF[platform]} video, which goes to ${platform}.`, field, fix: `Write ${field} and ask again.` });
+        const problem = given === null ? null : captionProblem(platform, given) ?? aiRivalProblem(given) ?? aiWordsProblem(given, { isZaismaAddressAllowed: true });
+        if (problem) throw new ApiError("bad_outreach_caption", { message: `${field}: ${problem}`, field, fix: "Change the caption and ask again." });
+        captions[platform] = given;
+      }
+      const id = await draftOutreachClip(env2.DB, { gameTitle: oneLine2(toolArguments.game_title, "game_title", "bad_game_title"), videoName, note: String(toolArguments.note).replace(/[\u0000-\u001f\u007f]+/g, " ").trim(), videoShapes, captions });
+      if (!id) throw new ApiError("outreach_clip_already_drafted", { message: "That video_name is on the desk already.", field: "video_name", fix: "list_outreach shows it under clips; upload the clip again for a new video_name." });
+      await audit(env2.DB, null, "outreach-clip-drafted", id, actor);
+      return { clip: outreachClipAnswer(await outreachClipById(env2.DB, id)), next_steps: [{ tool: "list_outreach", arguments: {}, after_sec: null, reason: "Every clip on the desk, and where each is posted." }] };
+    }
+  },
+  {
+    name: "draft_outreach_shot",
+    reaches: "zaisma_settings",
+    title: "Put a shot on the desk's To film list",
+    description: "Put one shot on the outreach desk's To film list, for the admin to film next so clips never run out: one game moment to the clip bar (action or spectacle, nothing unpolished, the feature at its strongest), said in a line he can film from. device_kind phone for a vertical video of a game played in a phone's browser, computer for one recorded on the Mac. He's never on camera. He marks it filmed once its recording is in game-clips; a session cuts it with the next batch. Never film or play it yourself. It runs at once.",
+    inputSchema: object3(
+      {
+        game_title: { type: "string", minLength: 1, maxLength: OUTREACH_CLIP_LIMITS.maximumGameTitleCharacterCount, description: "The game or tool to film.", examples: ["Elf Workshop Tycoon"] },
+        title: { type: "string", minLength: 1, maxLength: OUTREACH_SHOT_LIMITS.maximumTitleCharacterCount, description: "What to film, in a line.", examples: ["The village at night, lights coming on as you build"] },
+        device_kind: { type: "string", enum: [...DEVICE_KINDS], description: "phone or tablet: filmed on it, a vertical video. computer: recorded on the Mac with OBS." },
+        note: { type: "string", minLength: 0, maxLength: OUTREACH_SHOT_LIMITS.maximumNoteCharacterCount, description: "How to film it or why it's worth it, in a line or two; empty for nothing." }
+      },
+      ["game_title", "title", "device_kind", "note"]
+    ),
+    outputSchema: OUTREACH_SHOT_CHANGED,
+    annotations: draft,
+    run: async (toolArguments, { env: env2, actor }) => {
+      const id = await draftOutreachShot(env2.DB, {
+        gameTitle: oneLine2(toolArguments.game_title, "game_title", "bad_game_title"),
+        title: String(toolArguments.title).replace(/[\u0000-\u001f\u007f]+/g, " ").trim(),
+        deviceKind: String(toolArguments.device_kind),
+        note: String(toolArguments.note).replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
+      });
+      if (!id) throw new ApiError("outreach_shots_full", { message: `To film holds ${OUTREACH_SHOT_LIMITS.maximumWaitingShotCount} shots waiting already.`, field: null, fix: "Wait for the admin to film some; list_outreach shows the list under shots." });
+      await audit(env2.DB, null, "outreach-shot-drafted", id, actor);
+      return { shot: outreachShotAnswer(await outreachShotById(env2.DB, id)), next_steps: [{ tool: "list_outreach", arguments: {}, after_sec: null, reason: "Every shot waiting on To film, and the last few filmed." }] };
+    }
+  },
+  {
     name: "revoke_founder_link",
     reaches: "zaisma_settings",
     title: "Take back a founder link",
@@ -110278,6 +110700,10 @@ async function adminForm(env2, path4, form, actor) {
   if (feedback) return feedback;
   const precedents = await precedentAction(env2, path4, form, actor);
   if (precedents) return precedents;
+  const outreachClipDone = await adminOutreachClipAction(env2, path4, form, actor);
+  if (outreachClipDone) return redirect2(outreachClipDone);
+  const outreachShotDone = await adminOutreachShotAction(env2, path4, actor);
+  if (outreachShotDone) return redirect2(outreachShotDone);
   const outreachDone = await adminOutreachAction(env2, path4, form, actor);
   if (outreachDone) return typeof outreachDone === "string" ? redirect2(outreachDone) : outreachDone;
   const profileDone = await adminProfileAction(env2, path4, actor);
@@ -111770,9 +112196,9 @@ function playerPanelHtml(place, input) {
     const choices2 = input.others.filter((other) => !list3.some((each) => each.playerId === other.playerId));
     return choices2.length ? html`<select class="bp-select" aria-label="${label}" data-bench-add="${here}/${kind}/"><option value="">${label}</option>${choices2.map((other) => html`<option value="${other.playerId}">${other.name}</option>`)}</select>` : "";
   };
-  let section;
+  let section2;
   if (input.tab === "profile") {
-    section = html`<div class="bp-section"><input class="bp-input" name="name" value="${player.name}" maxlength="20" aria-label="Name" data-bench-field="${here}">
+    section2 = html`<div class="bp-section"><input class="bp-input" name="name" value="${player.name}" maxlength="20" aria-label="Name" data-bench-field="${here}">
 <div class="bp-pair">${ageSelect(player.ageBand, html` data-bench-field="${here}"`)}${socialSelect(player.socialMode, html` data-bench-field="${here}"`)}</div>
 <p class="bp-error" data-bench-error hidden></p>
 <h3>Friends</h3>
@@ -111786,14 +112212,14 @@ ${pick2(input.blocked, "+ Block a player", "blocks")}
 <div class="bp-line"><span></span><button class="bp-link" type="button" data-bench-delete="${here}" data-player-name="${player.name}">Delete ${player.name}</button></div></div>`;
   } else {
     const purchaseLine = (purchase) => html`<div class="bp-line bp-purchase"><span class="bp-meta">${purchase.detail}</span>${purchase.isRefunded ? "" : html`<button class="bp-link" type="button"${call2("POST", `${here}/purchases/${purchase.purchaseId}/refund`)}>Refund</button>`}</div>`;
-    section = html`<input class="bp-search" type="search" placeholder="Find an item" aria-label="Find an item" value="${input.searchText}" data-bench-search>
+    section2 = html`<input class="bp-search" type="search" placeholder="Find an item" aria-label="Find an item" value="${input.searchText}" data-bench-search>
 ${input.items.length ? input.items.map((gameItem) => html`<div class="bp-item"><div class="bp-line"><span class="bp-who"><b>${gameItem.title}</b><span class="bp-meta">${[gameItem.itemKind, gameItem.priceText, ...gameItem.isOwned ? ["owned"] : []].join(" \xB7 ")}</span></span>${gameItem.isOwned && gameItem.itemKind === "permanent" ? html`<button class="bp-ghost" type="button"${call2("DELETE", `${here}/items/${gameItem.itemName}`)}>Take away</button>` : html`<button class="bp-ghost" type="button"${call2("POST", `${here}/items`, { item_name: gameItem.itemName })}>${gameItem.itemKind === "consumable" ? "Grant 1" : "Grant"}</button>`}</div>${gameItem.purchases.map(purchaseLine)}</div>`) : html`<p class="bp-empty">${input.searchText ? "No item by that name." : "No items: they're set on Zaisma, and the bench brings them in with --game and ZAISMA_KEY."}</p>`}
 <p class="bp-note" style="padding:8px 10px">A grant is a purchase the game gets as Zaisma would send it, and a refund reaches it as Zaisma's would. "Waiting for the game" is one it hasn't handled yet.</p>`;
   }
   return String(html`<div class="bp-head"><button class="bp-link" type="button" data-bench-view="list" aria-label="Back to players">‹</button>${face(player.name)}<b>${player.name}</b>${input.isCurrent ? html`<span class="bp-tag">this tab</span>` : html`<button class="bp-btn" type="button" data-bench-play-as="${player.playerId}">Play as ${player.name}</button>`}</div>
 <p class="bp-note" style="padding:6px 10px 0">${describe2(player)}${player.openPlayerNumbers.length ? ` \xB7 open in ${player.openPlayerNumbers.length === 1 ? "a tab" : `${player.openPlayerNumbers.length} tabs`}` : ""}</p>
 <div class="bp-tabs" role="tablist">${tabButton("profile", "Profile")}${tabButton("items", "Items")}</div>
-${section}`);
+${section2}`);
 }
 async function panelPage(places, place, panelHtml) {
   const body = html`<style>${raw(BENCH_STYLE)}body { background: #120f2e; }</style>

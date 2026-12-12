@@ -832,7 +832,8 @@ export async function addPiece(gameFolder, source, { isDryRun = false, marketpla
   const newStandards = await carryOut(gameFolder, record, plan.added, isDryRun);
   const shown = shownUnits(plan.added);
   // A piece that works with one the game has is connected as it's added, in one line the game can see.
-  const addedNames = plan.added.map((unit) => unit.name);
+  // Adding a piece the game already has names it too: its missing lines are written as if it were new.
+  const addedNames = [...new Set([piece.name, ...plan.added.map((unit) => unit.name)])];
   const { connections: nextConnections, writtenConnections } = withNewConnections(connectablePiecesOf(record), connections, addedNames);
   if (!isDryRun && writtenConnections.length) await writeGameConnections(gameFolder, nextConnections);
   return { is_dry_run: isDryRun, added_pieces: shown.pieces, added_libraries: shown.libraries, kept_names: plan.keptNames, engine_needs: plan.engineNeeds, standards: standardsOf(record), new_standards: newStandards, import_map: importMapOf(record), ...connectionsAnswer(record, nextConnections, addedNames, writtenConnections) };
@@ -992,6 +993,8 @@ const refuseEdited = (name, command) => refuse("piece_edited", { message: `${nam
 export async function updatePiece(gameFolder, name, { versionRange = "*", source = null, isDiscardingEdits = false, isDryRun = false, marketplace = null } = {}) {
   const record = await readRecord(gameFolder);
   const connections = await readGameConnections(gameFolder);
+  const hadConnectionsFile = Boolean(await lstat(join(gameFolder, ...CONNECTIONS_PATH.split("/"))).catch(() => null));
+  const piecesBefore = connectablePiecesOf(record);
   const had = hadOf(record);
   const current = had[name];
   if (!current) noSuchPiece(name);
@@ -1011,7 +1014,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   if (next.name !== name) refuse("bad_piece_source", { message: `That's ${next.name}, not ${name}.`, field: "from", fix: `Give a source of ${name}.` });
   if (!satisfies(next.version, versionRange)) refuse("piece_not_found", { message: `That source holds ${named(next)}, outside ${versionRange}.`, field: "version", fix: "Give a source of the version you want, or leave --version out." });
   const bigUpdates = current.kind === "library" || compareVersions(next.version, current.version) <= 0 ? [] : await bigUpdatesOf(sources, name, current.version, next.version);
-  const answer = (updated, added, plan, newStandards) => {
+  const answer = (updated, added, plan, newStandards, nextConnections = connections, writtenConnections = []) => {
     const shown = shownUnits(added);
     const isLibrary = current.kind === "library";
     return {
@@ -1033,8 +1036,7 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
       earlier_source_kind: current.sourceKind,
       moved_sources: [],
       unmoved_sources: [],
-      // Updating writes no connection: it says where each stands now, and pieces connect writes one in range.
-      ...connectionsAnswer(record, connections, [name, ...added.map((unit) => unit.name)]),
+      ...connectionsAnswer(record, nextConnections, [name, ...added.map((unit) => unit.name)], writtenConnections),
     };
   };
   // The same version from another source (a folder's copy to its marketplace one): the record moves there once the
@@ -1067,7 +1069,17 @@ export async function updatePiece(gameFolder, name, { versionRange = "*", source
   const moves = await moveBroughtSources(gameFolder, record, next, had, sources);
   if (!isDryRun && moves.moved_sources.length) await writeRecord(gameFolder, record);
   if (current.sourceKind !== next.sourceKind) moves.moved_sources.unshift({ name, earlier_source_kind: current.sourceKind, source_kind: next.sourceKind });
-  return { ...answer(next, plan.added.filter((unit) => unit.name !== name), plan, newStandards), earlier_source_kind: current.sourceKind, ...moves };
+  // Updating writes the lines this version makes new: connections the earlier version couldn't make by a line (not
+  // stated, out of range, no connect method), and every one when the game has no connections file yet (a game made
+  // before connections, whose menu settings would otherwise reach nothing). A line the developer deleted stays deleted.
+  const touchedNames = [name, ...plan.added.map((unit) => unit.name)];
+  const isSamePair = (first) => (second) => first.pieceName === second.pieceName && first.otherName === second.otherName;
+  const connectableBefore = withNewConnections(piecesBefore, connections, touchedNames).writtenConnections;
+  const connectableNow = withNewConnections(connectablePiecesOf(record), connections, touchedNames).writtenConnections;
+  const writtenConnections = connectableNow.filter((connection) => !hadConnectionsFile || !connectableBefore.some(isSamePair(connection)));
+  const nextConnections = [...connections, ...writtenConnections];
+  if (!isDryRun && writtenConnections.length) await writeGameConnections(gameFolder, nextConnections);
+  return { ...answer(next, plan.added.filter((unit) => unit.name !== name), plan, newStandards, nextConnections, writtenConnections), earlier_source_kind: current.sourceKind, ...moves };
 }
 
 const MAXIMUM_DIFFED_LINE_COUNT = 6000;

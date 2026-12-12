@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.0
+
+- `zaisma pieces update` writes the connection lines a piece's new version offers that the game hadn't had, and `zaisma pieces add` writes them for a piece the game already has, so a missing line in `pieces/connections.js` no longer leaves two pieces unconnected.
+
 ## 0.182.0
 
 - `play-locally --port` says what the bench does with its ports: given, all four must be free, or the bench stops and

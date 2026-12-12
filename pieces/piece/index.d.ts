@@ -273,6 +273,8 @@ export declare function countWork<Piece extends object>(pieceName: string, piece
 
 /** A piece's work begins, where it isn't one method: every beginWork is ended by one endWork, in a finally where the work between can throw. */
 export declare function beginWork(pieceName: string): void;
+/** The piece whose work is under way now (the one begun last), or null outside any piece's work. */
+export declare function workingPieceName(): string | null;
 
 /** The work begun last is over. */
 export declare function endWork(): void;

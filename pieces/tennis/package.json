@@ -1,0 +1,41 @@
+{
+  "name": "@zaisma/tennis",
+  "version": "1.0.0",
+  "description": "Tennis played with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. A match against one of three rivals, or two phones against each other on one screen, with players who run to the ball, a ball with drag, spin and real bounces, scoring with deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "motion-tracking",
+    "tennis"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "court.js",
+    "index.html",
+    "look/court.js",
+    "look/players.js",
+    "main.js",
+    "piece.json",
+    "play.js",
+    "rally.js",
+    "rules.js",
+    "sound.js",
+    "swing.js",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

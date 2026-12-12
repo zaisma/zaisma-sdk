@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Pickleball</title>
+<style>
+  :root { --ink: #f5f1ea; --dim: rgba(245, 241, 234, 0.62); --line: rgba(245, 241, 234, 0.16); --panel: rgba(10, 14, 26, 0.74); --round: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #0b1020; overflow: hidden; font: 15px/1.4 var(--round); color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #game { position: fixed; inset: 0; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 55%, rgba(11, 16, 32, 0.1), rgba(11, 16, 32, 0.8)); transition: opacity 0.5s; }
+  .screen[hidden] { display: flex; opacity: 0; pointer-events: none; }
+  h1, h2 { font-weight: 800; margin: 0; letter-spacing: -0.01em; text-shadow: 0 3px 24px rgba(0, 0, 0, 0.6); }
+  h1 { font-size: clamp(48px, 11vw, 96px); }
+  h1 em { font-style: normal; color: #d9f23a; }
+  h2 { font-size: clamp(36px, 8vw, 64px); }
+  .line { max-width: 460px; color: var(--dim); font-size: 17px; margin: 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 8px; }
+  button { font: inherit; font-weight: 700; font-size: 17px; color: var(--ink); background: rgba(245, 241, 234, 0.1); border: 1px solid rgba(245, 241, 234, 0.3); border-radius: 999px; padding: 12px 26px; min-height: 48px; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  button:hover { background: rgba(245, 241, 234, 0.18); }
+  button.lead { background: var(--ink); color: #111118; border-color: var(--ink); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  /* Which rival: three choices side by side. */
+  .levels { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: rgba(245, 241, 234, 0.08); border: 1px solid var(--line); }
+  .levels button { min-height: 40px; padding: 8px 18px; font-size: 15px; background: none; border: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--dim); }
+  .levels button.is-chosen { background: var(--ink); color: #111118; }
+  /* The scoreboard: a row a player and their score, a ball beside the server. */
+  #board { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); display: grid; grid-template-columns: auto auto; gap: 4px 10px; align-items: center; padding: 10px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-variant-numeric: tabular-nums; transition: opacity 0.4s; }
+  #board[hidden] { display: grid; opacity: 0; pointer-events: none; }
+  #board .who { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 15px; color: var(--player); white-space: nowrap; }
+  #board .who::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--player); }
+  #board .who.is-serving::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #d9f23a; box-shadow: 0 0 6px #d9f23a; }
+  #board .points { font-weight: 800; font-size: 18px; text-align: center; min-width: 30px; padding: 1px 7px; border-radius: 6px; background: rgba(245, 241, 234, 0.1); }
+  #call { position: fixed; left: 0; right: 0; top: 30%; text-align: center; font-weight: 900; font-size: clamp(40px, 9vw, 88px); letter-spacing: -0.02em; pointer-events: none; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.7); opacity: 0; transform: scale(0.92); transition: opacity 0.22s, transform 0.3s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  #call.shown { opacity: 1; transform: scale(1); }
+  #call small { display: block; font-size: 0.32em; font-weight: 700; letter-spacing: 0; color: var(--dim); }
+  /* How the last miss was missed, under the player. */
+  #timing { position: fixed; left: 0; right: 0; bottom: max(64px, calc(env(safe-area-inset-bottom) + 52px)); text-align: center; font-weight: 800; font-size: 20px; pointer-events: none; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8); opacity: 0; transition: opacity 0.2s; }
+  #timing.shown { opacity: 1; }
+  #hint { position: fixed; bottom: max(18px, env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; color: var(--ink); font-size: 16px; font-weight: 600; pointer-events: none; padding: 0 20px; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9); }
+  /* Who's playing: each phone that joins, and the code for another. */
+  #lineup { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px; box-sizing: border-box; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); text-align: center; max-height: calc(100% - 24px); overflow: auto; }
+  #lineup[hidden] { display: none; }
+  #lineup h2 { font-size: 30px; }
+  #lineup .players { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 34px; }
+  #lineup .players li { padding: 6px 14px; border-radius: 999px; font-weight: 800; color: #111118; background: var(--player); }
+  #lineup .qr { width: 156px; height: 156px; padding: 8px; background: #fff; border-radius: 12px; box-sizing: border-box; }
+  #lineup .qr[hidden] { display: none; }
+  #lineup .qr svg { width: 100%; height: 100%; display: block; }
+  #lineup p { margin: 0; color: var(--dim); font-size: 14px; }
+  #lineup-pointer { background: none; border: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--dim); font-size: 14px; font-weight: 600; min-height: 30px; padding: 4px; text-decoration: underline; }
+  #loading .bar { width: 160px; height: 3px; background: rgba(245, 241, 234, 0.15); overflow: hidden; border-radius: 2px; }
+  #loading .bar i { display: block; height: 100%; width: 40%; background: var(--ink); animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+</style>
+<!-- The pieces find three.js here, as `zaisma pieces` prints it for a page with no bundler. -->
+<script type="importmap">{"imports":{"three":"./pieces/three/build/three.module.js","three/addons/":"./pieces/three/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="board" hidden></div>
+<div id="call"></div>
+<div id="timing"></div>
+<div id="hint"></div>
+<aside id="lineup" hidden>
+  <h2>Who's playing?</h2>
+  <ul class="players"></ul>
+  <div class="qr" hidden></div>
+  <p class="code-line"></p>
+  <div class="levels" id="lineup-levels"></div>
+  <button id="lineup-go" class="lead" type="button" disabled>Waiting for a phone</button>
+  <button id="lineup-pointer" type="button">Play with the mouse instead</button>
+</aside>
+<section id="loading" class="screen"><div class="bar"><i></i></div></section>
+<section id="title" class="screen" hidden>
+  <h1>Pickle<em>ball</em></h1>
+  <p class="line" id="title-line"></p>
+  <div class="levels" id="title-levels"></div>
+  <div class="buttons"><button class="lead" id="start" type="button">Play</button></div>
+</section>
+<section id="result" class="screen" hidden>
+  <h2 id="result-title"></h2>
+  <p class="line" id="result-line"></p>
+  <div class="buttons"><button class="lead" id="result-go" type="button">Again</button><button id="result-lineup" type="button">New game</button></div>
+</section>
+<script src="_zaisma/v1.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

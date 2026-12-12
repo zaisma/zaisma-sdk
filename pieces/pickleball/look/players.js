@@ -1,0 +1,90 @@
+// The look, part two: who plays. Each player is the default body (@zaisma/body), grown to a grown-up's height, in
+// sports clothes from @zaisma/wardrobe, with a paddle in their colours. The near player is the first phone; the far one the second phone
+// or the rival. The rally never sees any of it.
+import * as THREE from "three";
+import { HAIR_PART_URLS, createBody, eyesSettings } from "../pieces/@zaisma/body/index.js";
+
+const wardrobe = (folder) => new URL(`../pieces/@zaisma/wardrobe/parts/${folder}/part.json`, import.meta.url).href;
+
+/** Each player's look, by seat: a name to call them, their colour on the scoreboard, their clothes and paddle. */
+export const PLAYERS = [
+  { title: "Blue", color: "#5b8cff", eyesName: "boy_confident", settings: { hairColor: "#2a211c", mouthName: "side_grin", skinColor: "#e0a982" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#2f6fe0" },
+  { title: "Coral", color: "#ff6f61", eyesName: "heroic", settings: { hairColor: "#5a2a18", mouthName: "smirk", skinColor: "#c98e66", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#d8463b" }, shoes: { mainColor: "#d8463b", accentColor: "#f4f1ea" }, paddle: "#e0453a" },
+];
+
+/** The rivals' looks, by level: each its own player across the net. */
+export const RIVAL_LOOKS = {
+  easy: { title: "Sam", color: "#8fd16a", eyesName: "boy_wary", settings: { hairColor: "#7a4a22", mouthName: "unsure", skinColor: "#f0c4a0" }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#5aa63a" }, shoes: { mainColor: "#5aa63a", accentColor: "#f4f1ea" }, paddle: "#4f9e2e" },
+  club: { title: "Riley", color: "#f2b84b", eyesName: "scheming", settings: { hairColor: "#b8892f", mouthName: "clenched", skinColor: "#d7a07a", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#1d1e26", accentColor: "#f2b84b" }, shoes: { mainColor: "#f2b84b", accentColor: "#1d1e26" }, paddle: "#f2a62b" },
+  pro: { title: "Morgan", color: "#c48bff", eyesName: "heroic", settings: { hairColor: "#16151a", mouthName: "side_grin", skinColor: "#8d5a3c" }, hairName: "fighter_hair", shirt: { mainColor: "#2a1d44", accentColor: "#c48bff" }, shoes: { mainColor: "#f4f4f0", accentColor: "#7d4bd6" }, paddle: "#9b5cff" },
+};
+
+/** How much the default body is grown, to stand a grown-up's height on the court. */
+export const BODY_SCALE = 1.55;
+
+/** A player, dressed: { body, paddle }. The paddle is in no hand yet: play.js holds it where the rally says it is. */
+export async function createPlayerLook(look) {
+  const body = await createBody({
+    settings: { ...eyesSettings(look.eyesName), ...look.settings },
+    hairPartUrl: HAIR_PART_URLS[look.hairName],
+    outfitPartUrls: ["tee-overshirt", "joggers", "running-shoes"].map(wardrobe),
+  });
+  body.setPartColors("tee_overshirt", look.shirt);
+  body.setPartColors("joggers", { mainColor: "#22232a" });
+  body.setPartColors("running_shoes", look.shoes);
+  body.object.scale.setScalar(BODY_SCALE);
+  body.object.traverse((mesh) => {
+    if (mesh.isMesh) mesh.castShadow = true;
+  });
+  return { body, paddle: paddleLook(look.paddle, faceSize) };
+}
+
+/** The paddle's face, metres: set from the rally's paddle (paddle.js) by play.js, so what's drawn is what hits. */
+const faceSize = { lengthM: 0.34, widthM: 0.28 };
+
+/** A rounded rectangle, widthM across and lengthM long, centred on the origin. */
+function roundedShape(widthM, lengthM, cornerM) {
+  const shape = new THREE.Shape();
+  const halfWidth = widthM / 2;
+  const halfLength = lengthM / 2;
+  shape.moveTo(-halfWidth + cornerM, -halfLength);
+  shape.lineTo(halfWidth - cornerM, -halfLength);
+  shape.quadraticCurveTo(halfWidth, -halfLength, halfWidth, -halfLength + cornerM);
+  shape.lineTo(halfWidth, halfLength - cornerM);
+  shape.quadraticCurveTo(halfWidth, halfLength, halfWidth - cornerM, halfLength);
+  shape.lineTo(-halfWidth + cornerM, halfLength);
+  shape.quadraticCurveTo(-halfWidth, halfLength, -halfWidth, halfLength - cornerM);
+  shape.lineTo(-halfWidth, -halfLength + cornerM);
+  shape.quadraticCurveTo(-halfWidth, -halfLength, -halfWidth + cornerM, -halfLength);
+  return shape;
+}
+
+/**
+ * A paddle, its face's middle at the object's origin, the face's length up the object's -z and the handle out the
+ * other end, the face itself looking along the object's x: a coloured face with a dark edge guard and a wrapped grip.
+ */
+export function paddleLook(color, size = faceSize) {
+  const paddle = new THREE.Group();
+  const faceShape = roundedShape(size.widthM, size.lengthM, 0.07);
+  const face = new THREE.ExtrudeGeometry(faceShape, { depth: 0.014, bevelEnabled: false, curveSegments: 6 });
+  face.translate(0, 0, -0.007);
+  // Width along y, length along -z, the face looking along x.
+  face.rotateX(-Math.PI / 2);
+  face.rotateZ(-Math.PI / 2);
+  paddle.add(new THREE.Mesh(face, new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.1 })));
+  const guard = new THREE.ExtrudeGeometry(roundedShape(size.widthM + 0.016, size.lengthM + 0.016, 0.075), { depth: 0.02, bevelEnabled: false, curveSegments: 6 });
+  guard.translate(0, 0, -0.01);
+  guard.rotateX(-Math.PI / 2);
+  guard.rotateZ(-Math.PI / 2);
+  const guardMesh = new THREE.Mesh(guard, new THREE.MeshStandardMaterial({ color: "#16171c", roughness: 0.6 }));
+  guardMesh.scale.set(0.9, 1, 1);
+  paddle.add(guardMesh);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.14, 10), new THREE.MeshStandardMaterial({ color: "#1b1b20", roughness: 0.9 }));
+  grip.rotation.x = Math.PI / 2;
+  grip.position.z = size.lengthM / 2 + 0.065;
+  paddle.add(grip);
+  paddle.traverse((part) => {
+    if (part.isMesh) part.castShadow = true;
+  });
+  return paddle;
+}

@@ -1,0 +1,184 @@
+// The paddle, and the ball meeting it. The paddle is the phone: it's turned exactly as the phone is turned, its tip
+// where the phone's top points and its face the way the screen looks. The arm is worked out to hold it there, out in
+// front of the body at a natural height, the way a player's arm follows the paddle rather than the other way round.
+// The ball has to meet that face to be hit. It then comes off it as a ball comes off a real paddle: the face's own
+// speed, plus the ball's coming back off it, less what the face takes, with the spin of a face brushing past it. A
+// still paddle only blocks; a paddle moving backward sends the ball backward. Either side of the face hits.
+import { BALL } from "./court.js";
+
+export const PADDLE = {
+  /** The face: its length along the paddle and its width, metres; a little over a real one's, as the ball is. */
+  faceLengthM: 0.34,
+  faceWidthM: 0.28,
+  /** From the shoulder to the hand, metres: a grown-up's arm, a little bent. */
+  armM: 0.58,
+  /** From the shoulder to the hand with the arm held straight, metres: a tracked hand's reach is a share of it. */
+  straightArmM: 0.66,
+  /** From the hand to the face's middle, metres: the handle and half the face. */
+  gripToFaceM: 0.24,
+};
+
+/**
+ * How the arm follows the paddle up and down: tipped up, the paddle's held at the chest; level, at the waist; pointed
+ * down, low by the knees. The arm's pitch is this share of the paddle's, less this much, within these bounds.
+ */
+const ARM_PITCH_SHARE = 0.5;
+const ARM_PITCH_DROP_RAD = 0.45;
+const LOWEST_ARM_PITCH_RAD = -1.3;
+const HIGHEST_ARM_PITCH_RAD = 0.4;
+/** How far the arm leans forward of where the paddle points across: a paddle held straight up is still held in front. */
+const ARM_FORWARD_LEAN = 0.35;
+
+/** How much of the ball's speed into the face comes back off it. */
+const FACE_BOUNCE_SHARE = 0.42;
+/** How much of the ball's speed along the face is kept through the hit: the rest is the face's grip, and spin. */
+const FACE_SLIDE_SHARE = 0.75;
+/**
+ * How much of the swing's turn away from straight down the court the face keeps when it sends the ball: a player's
+ * wrist holds the face squarer than the arm through the hitting zone, so the ball goes where the swing aims it a
+ * little early or late, not wherever the arm happened to point.
+ */
+const FACE_TURN_SHARE = 0.3;
+/** How much topspin a face brushing up past the ball gives, per metre a second of brushing. */
+const SPIN_PER_M_PER_SEC = 14;
+/** After a hit, the same paddle can't hit again for this long, seconds: the ball is on its way. */
+const HIT_COOLDOWN_SEC = 0.25;
+
+const plus = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const minus = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const times = (a, scale) => ({ x: a.x * scale, y: a.y * scale, z: a.z * scale });
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+const lengthOf = (a) => Math.hypot(a.x, a.y, a.z);
+const unit = (a, fallback = { x: 0, y: 0, z: -1 }) => {
+  const length = lengthOf(a);
+  return length > 1e-9 ? times(a, 1 / length) : { ...fallback };
+};
+const mix = (a, b, share) => plus(a, times(minus(b, a), share));
+export const vector = { plus, minus, times, dot, cross, lengthOf, unit, mix };
+
+/**
+ * Where the face's middle is, from the shoulder, for a paddle pointing along: the arm out toward where it points (leaned
+ * forward a touch) at a pitch that follows the paddle's, then the handle and half the face along the paddle. forwardWay
+ * is straight down the court, flat; armFlat, the arm's last heading, kept when the paddle gives none.
+ */
+export function reachOf(along, forwardWay, armFlat = forwardWay) {
+  const paddlePitchRad = Math.asin(Math.max(-1, Math.min(1, along.y)));
+  const armPitchRad = Math.max(LOWEST_ARM_PITCH_RAD, Math.min(HIGHEST_ARM_PITCH_RAD, paddlePitchRad * ARM_PITCH_SHARE - ARM_PITCH_DROP_RAD));
+  const flat = { x: along.x + forwardWay.x * ARM_FORWARD_LEAN, y: 0, z: along.z + forwardWay.z * ARM_FORWARD_LEAN };
+  const flatLength = Math.hypot(flat.x, flat.z);
+  const heading = flatLength > 0.15 ? times(flat, 1 / flatLength) : armFlat;
+  const arm = { x: heading.x * Math.cos(armPitchRad), y: Math.sin(armPitchRad), z: heading.z * Math.cos(armPitchRad) };
+  const handM = times(arm, PADDLE.armM);
+  return { handM, centerM: plus(handM, times(along, PADDLE.gripToFaceM)), armFlat: heading };
+}
+
+/** Where the face's middle is, from the shoulder, for a hand the camera tracks: the hand where it is, the face out along the paddle. */
+export function reachOfHand(handShare, along) {
+  const handM = times(handShare, PADDLE.straightArmM);
+  return { handM, centerM: plus(handM, times(along, PADDLE.gripToFaceM)), armFlat: null };
+}
+
+/**
+ * A player's paddle, as it moves: set(shoulderM, along, face, bodyVelocityMPerSec, forwardWay, deltaSec, handShare) once
+ * a frame with where the shoulder is, the way the paddle's tip points and the way its face looks (each of length 1), and
+ * where a tracked hand is from the shoulder (a share of a straight arm, or null to work it out), all in the court's frame. The rally meets the ball against it with meet(); play.js draws it from pose().
+ */
+export function createPaddle() {
+  let before = null;
+  let now = null;
+  let armFlat = { x: 0, y: 0, z: -1 };
+  let cooldownSec = 0;
+
+  /** The paddle's pose: the hand and the face's middle, its face, and the way it sends a ball (its face, turned squarer to forwardWay). */
+  function poseOf(shoulderM, along, face, bodyVelocityMPerSec, forwardWay, handShare) {
+    const reach = handShare ? reachOfHand(handShare, along) : reachOf(along, forwardWay, armFlat);
+    if (reach.armFlat) armFlat = reach.armFlat;
+    // The face kept square to the paddle's length.
+    const normal = unit(minus(face, times(along, dot(face, along))), { x: 0, y: 1, z: 0 });
+    // The side of the face looking down the court, and the way it sends a ball: that side's heading turned toward forwardWay, its rise kept.
+    const forwardNormal = normal.x * forwardWay.x + normal.z * forwardWay.z >= 0 ? normal : times(normal, -1);
+    let sendWay = forwardNormal;
+    const flatLength = Math.hypot(forwardNormal.x, forwardNormal.z);
+    if (flatLength > 0.2) {
+      const angleRad = Math.atan2(forwardWay.x * forwardNormal.z - forwardWay.z * forwardNormal.x, forwardWay.x * forwardNormal.x + forwardWay.z * forwardNormal.z) * FACE_TURN_SHARE;
+      const cosine = Math.cos(angleRad);
+      const sine = Math.sin(angleRad);
+      sendWay = unit({ x: (forwardWay.x * cosine - forwardWay.z * sine) * flatLength, y: forwardNormal.y, z: (forwardWay.z * cosine + forwardWay.x * sine) * flatLength });
+    }
+    return { shoulderM: { ...shoulderM }, handM: plus(shoulderM, reach.handM), along: { ...along }, normal, sendWay, bodyVelocityMPerSec: { ...bodyVelocityMPerSec }, centerM: plus(shoulderM, reach.centerM), velocityMPerSec: { x: 0, y: 0, z: 0 } };
+  }
+
+  /** The pose share of the way from before to now. */
+  function poseAt(share) {
+    if (!before || share >= 1) return now;
+    return { ...now, along: unit(mix(before.along, now.along, share)), normal: unit(mix(before.normal, now.normal, share)), sendWay: unit(mix(before.sendWay, now.sendWay, share)), centerM: mix(before.centerM, now.centerM, share), handM: mix(before.handM, now.handM, share), shoulderM: mix(before.shoulderM, now.shoulderM, share) };
+  }
+
+  return {
+    /** forwardWay: straight down the court for this player, flat and of length 1. */
+    set(shoulderM, along, face, bodyVelocityMPerSec, forwardWay, deltaSec, handShare = null) {
+      before = now;
+      now = poseOf(shoulderM, unit(along), unit(face, { x: 0, y: 1, z: 0 }), bodyVelocityMPerSec, forwardWay, handShare);
+      // How fast the face's middle moves: where it went since the last frame.
+      if (before && deltaSec > 0) now.velocityMPerSec = times(minus(now.centerM, before.centerM), 1 / deltaSec);
+      cooldownSec = Math.max(0, cooldownSec - deltaSec);
+    },
+    /** Where the paddle is now: { centerM, handM, along, normal, shoulderM, velocityMPerSec }, or null before its first frame. */
+    pose: () => now,
+    /** How fast the face's middle moves through the air, apart from the body's run, metres a second. */
+    speedMPerSec: () => (now ? lengthOf(minus(now.velocityMPerSec, now.bodyVelocityMPerSec)) : 0),
+    /**
+     * Meets the ball, moved from fromM to ball.positionM over this step, against the face moving from fromShare to
+     * toShare of the way through this frame. On a hit it turns the ball's velocity and spin as the face sends it, puts
+     * the ball just off the face, and answers { faceSpeedMPerSec, contactM }; otherwise null.
+     */
+    meet(ball, fromM, fromShare, toShare) {
+      if (!now || cooldownSec > 0) return null;
+      const start = poseAt(fromShare);
+      const end = poseAt(toShare);
+      const normal = unit(mix(start.normal, end.normal, 0.5));
+      const distanceBefore = dot(minus(fromM, start.centerM), normal);
+      const distanceAfter = dot(minus(ball.positionM, end.centerM), normal);
+      const isCrossing = Math.sign(distanceBefore) !== Math.sign(distanceAfter);
+      const isTouching = Math.min(Math.abs(distanceBefore), Math.abs(distanceAfter)) < BALL.radiusM;
+      if (!isCrossing && !isTouching) return null;
+      // Where they meet: the crossing, or the nearer end when the ball only grazes the face.
+      const share = isCrossing ? distanceBefore / (distanceBefore - distanceAfter) : Math.abs(distanceBefore) < Math.abs(distanceAfter) ? 0 : 1;
+      const at = poseAt(fromShare + (toShare - fromShare) * share);
+      const ballAtM = mix(fromM, ball.positionM, share);
+      const offset = minus(ballAtM, at.centerM);
+      const sideWay = unit(cross(at.normal, at.along), { x: 1, y: 0, z: 0 });
+      const isOnFace = Math.abs(dot(offset, at.along)) <= PADDLE.faceLengthM / 2 + BALL.radiusM * 0.6 && Math.abs(dot(offset, sideWay)) <= PADDLE.faceWidthM / 2 + BALL.radiusM * 0.6;
+      if (!isOnFace) return null;
+      // The face's own velocity where the ball meets it.
+      const faceVelocity = now.velocityMPerSec;
+      const relative = minus(ball.velocityMPerSec, faceVelocity);
+      const intoFace = dot(relative, normal);
+      // Only a ball coming at the face, from the side it's on, is hit.
+      const sideSign = Math.sign(distanceBefore) || Math.sign(-intoFace) || 1;
+      if (intoFace * sideSign >= 0) return null;
+      const alongFace = minus(relative, times(normal, intoFace));
+      const after = plus(times(alongFace, FACE_SLIDE_SHARE), times(normal, -intoFace * FACE_BOUNCE_SHARE));
+      // The face brushing up past the ball spins it forward; brushing down spins it back.
+      const brushUpMPerSec = -alongFace.y;
+      ball.spinPct = Math.max(-100, Math.min(100, brushUpMPerSec * SPIN_PER_M_PER_SEC));
+      // It leaves as the wrist holds the face: its heading turned by however much squarer the face sends it.
+      let leaving = plus(faceVelocity, after);
+      const outNormal = times(normal, -Math.sign(intoFace));
+      const outSend = dot(at.sendWay, outNormal) > 0 ? at.sendWay : times(at.sendWay, -1);
+      const turnRad = Math.atan2(outSend.x, outSend.z) - Math.atan2(outNormal.x, outNormal.z);
+      if (Math.hypot(outNormal.x, outNormal.z) > 0.2 && Math.abs(Math.atan2(Math.sin(turnRad), Math.cos(turnRad))) < 1.2) {
+        const cosine = Math.cos(turnRad);
+        const sine = Math.sin(turnRad);
+        leaving = { x: leaving.x * cosine + leaving.z * sine, y: leaving.y, z: leaving.z * cosine - leaving.x * sine };
+      }
+      ball.velocityMPerSec = leaving;
+      ball.positionM = plus(ballAtM, times(normal, sideSign * (BALL.radiusM + 0.01)));
+      ball.bounceCount = 0;
+      ball.hasHitNet = false;
+      cooldownSec = HIT_COOLDOWN_SEC;
+      return { faceSpeedMPerSec: lengthOf(faceVelocity), contactM: ballAtM };
+    },
+  };
+}

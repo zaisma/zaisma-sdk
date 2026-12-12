@@ -1,0 +1,66 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/bowling",
+  "title": "Motion starter: bowling",
+  "piece_version": "1.0.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "Ten-pin bowling played with the phone held like the ball: point to pick a spot, tip the phone to pick a curve drawn down the lane, hold the button, swing and let go. Up to four phones on one screen take turns through ten frames, with real pin physics, a scoreboard and sound made as it plays. Mouse and touch stand in. Its look in a folder to swap.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "index.html",
+    "main.js",
+    "play.js",
+    "lane.js",
+    "throw.js",
+    "rules.js",
+    "sound.js",
+    "look/alley.js",
+    "look/bowlers.js",
+    "README.md",
+    "LICENSE.txt"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/physics",
+      "version_range": "^2.15.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/net",
+      "version_range": "^2.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/body",
+      "version_range": "^5.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/wardrobe",
+      "version_range": "^2.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/skeleton",
+      "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

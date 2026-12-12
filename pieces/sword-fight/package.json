@@ -1,0 +1,52 @@
+{
+  "name": "@zaisma/sword-fight",
+  "version": "1.3.0",
+  "description": "A whole sword fight to start a Motion game from: the phone is the sword, and the camera sees the player step in, out and aside. A courtyard to pick a fight in, a ladder of five rivals, duels the game server pairs and a friend's room from a link, with parries, guard breaks and heavy cuts. Mouse, keys and touch stand in. Every Motion piece wired together, its look in one folder to swap.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "motion-tracking",
+    "sword-fight",
+    "multiplayer"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "controls.js",
+    "fight.js",
+    "hud.js",
+    "index.html",
+    "lobby.js",
+    "look/arena.js",
+    "look/clash.js",
+    "look/fighters.js",
+    "main.js",
+    "moving.js",
+    "online.js",
+    "piece.json",
+    "play.js",
+    "pointer.js",
+    "ready.js",
+    "rivals.js",
+    "stance.js",
+    "zaisma-server/fight.js",
+    "zaisma-server/index.js",
+    "zaisma-server/moving.js",
+    "zaisma-server/online.js",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

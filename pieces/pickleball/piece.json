@@ -1,0 +1,63 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/pickleball",
+  "title": "Motion starter: pickleball",
+  "piece_version": "1.0.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "Pickleball with the phone as the paddle: the paddle on the court is turned exactly as the phone is, and the ball is hit only when it meets the face, coming off it as off a real paddle. A drop serve in front of the paddle, the two-bounce rule and the kitchen, side-out scoring to 11, players who run and stoop to the ball, three rivals or two phones on one screen, and a stadium. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "index.html",
+    "main.js",
+    "play.js",
+    "rally.js",
+    "paddle.js",
+    "court.js",
+    "hands.js",
+    "rules.js",
+    "sound.js",
+    "look/court.js",
+    "look/players.js",
+    "README.md",
+    "LICENSE.txt"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/net",
+      "version_range": "^2.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/body",
+      "version_range": "^5.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/wardrobe",
+      "version_range": "^2.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/skeleton",
+      "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

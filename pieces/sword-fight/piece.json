@@ -1,0 +1,98 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/sword-fight",
+  "title": "Motion starter: sword fight",
+  "piece_version": "1.3.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "A whole sword fight to start a Motion game from: the phone is the sword, and the camera sees the player step in, out and aside. A courtyard to pick a fight in, a ladder of five rivals, duels the game server pairs and a friend's room from a link, with parries, guard breaks and heavy cuts. Mouse, keys and touch stand in. Every Motion piece wired together, its look in one folder to swap.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "index.html",
+    "main.js",
+    "lobby.js",
+    "ready.js",
+    "play.js",
+    "fight.js",
+    "online.js",
+    "rivals.js",
+    "stance.js",
+    "controls.js",
+    "pointer.js",
+    "hud.js",
+    "moving.js",
+    "look/arena.js",
+    "look/clash.js",
+    "look/fighters.js",
+    "zaisma-server/index.js",
+    "zaisma-server/fight.js",
+    "zaisma-server/online.js",
+    "zaisma-server/moving.js",
+    "README.md",
+    "LICENSE.txt",
+    "CHANGELOG.md"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.11.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/motion-online",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/net",
+      "version_range": "^2.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/camera",
+      "version_range": "^1.6.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.15.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/lighting",
+      "version_range": "^4.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/effects",
+      "version_range": "^3.1.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/body",
+      "version_range": "^5.7.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/wardrobe",
+      "version_range": "^2.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/skeleton",
+      "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

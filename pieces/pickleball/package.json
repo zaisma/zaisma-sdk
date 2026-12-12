@@ -1,0 +1,42 @@
+{
+  "name": "@zaisma/pickleball",
+  "version": "1.0.0",
+  "description": "Pickleball with the phone as the paddle: the paddle on the court is turned exactly as the phone is, and the ball is hit only when it meets the face, coming off it as off a real paddle. A drop serve in front of the paddle, the two-bounce rule and the kitchen, side-out scoring to 11, players who run and stoop to the ball, three rivals or two phones on one screen, and a stadium. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "license": "MIT",
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "motion-tracking",
+    "pickleball"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "LICENSE.txt",
+    "README.md",
+    "court.js",
+    "hands.js",
+    "index.html",
+    "look/court.js",
+    "look/players.js",
+    "main.js",
+    "paddle.js",
+    "piece.json",
+    "play.js",
+    "rally.js",
+    "rules.js",
+    "sound.js",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

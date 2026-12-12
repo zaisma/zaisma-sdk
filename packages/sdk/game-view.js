@@ -469,7 +469,9 @@
   // calibration_status ("none", "calibrating" until the player has moved the phone, "calibrated"), body (a fitted body, or null), left_hand and
   // right_hand ({ position_m, velocity_m_per_sec, rotation, turn_rate_rad_per_sec, position_confidence_pct, rotation_confidence_pct,
   // source_kind }, or null), remote_hand_side ("left", "right" or null), pointer ({ x, y, is_on_screen, confidence_pct, source_kind } or
-  // null) and remote (the phone's swings and impacts, or null). Metres, in the room's frame: x to the player's right, y up, z toward the player.
+  // null), remote (the phone's swings and impacts, or null) and tool (the phone held as a tracked tool: { position_m (its screen's middle),
+// velocity_m_per_sec, rotation, turn_rate_rad_per_sec, is_seen, is_held_still, calibration_status }, or null without one). Metres, in the room's frame: x to the
+// player's right, y up, z toward the player.
   if (site && !window.zaismaMotion) {
     var motionPlayers = [], motionHeardMs = -Infinity, motionListeners = [], MOTION_STALE_AFTER_MS = 600, MOTION_MAXIMUM_LEAD_MS = 100;
     var setupStatus = null, setupWaiters = [];
@@ -517,15 +519,15 @@
         if (window.zaismaCamera && (!options || options.camera_enabled !== false)) window.zaismaCamera.open({ maximum_person_count: options && options.maximum_person_count ? options.maximum_person_count : 1 });
       },
       close: function () { motionPlayers = []; setupStatus = null; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
-      // Zaisma's setup window over the game: the player is guided through the controls given ("phone_remote", "camera", or both), then
-      // it goes. Answers a promise of { setup_status }: "ready" once everything works, "closed" if the player closed it or chose to play
+      // Zaisma's setup window over the game: the player is guided through the controls given ("phone_remote", "camera", or both; or
+      // "tracked_tool", the phone followed by the camera, which brings both), then it goes. Answers a promise of { setup_status }: "ready" once everything works, "closed" if the player closed it or chose to play
       // another way. Opens right after the player's own press in the game; asked at another moment it waits behind Zaisma's button.
       setUp: function (options) {
-        var controls = options && Array.isArray(options.controls) ? options.controls.filter(function (control) { return control === "phone_remote" || control === "camera"; }) : [];
+        var controls = options && Array.isArray(options.controls) ? options.controls.filter(function (control) { return control === "phone_remote" || control === "camera" || control === "tracked_tool"; }) : [];
         var personCount = options && options.maximum_person_count > 0 ? options.maximum_person_count : 1;
         // The setup first, so the page knows its window asks for the camera before the camera is asked for.
         window.parent.postMessage({ type: "zaisma:motion-setup", controls: controls, maximum_person_count: personCount }, site);
-        window.zaismaMotion.open({ maximum_person_count: personCount, camera_enabled: controls.indexOf("camera") !== -1 });
+        window.zaismaMotion.open({ maximum_person_count: personCount, camera_enabled: controls.indexOf("camera") !== -1 || controls.indexOf("tracked_tool") !== -1 });
         return new Promise(function (resolve) { setupWaiters.push(resolve); });
       },
       // Where the setup stands: null before setUp, then "waiting" (behind Zaisma's button), "setting_up", "ready" or "closed". Once
@@ -541,6 +543,7 @@
           for (var name in player) ahead[name] = player[name];
           ahead.left_hand = handAhead(player.left_hand, leadSec);
           ahead.right_hand = handAhead(player.right_hand, leadSec);
+          ahead.tool = player.tool ? handAhead(player.tool, leadSec) : null;
           return ahead;
         });
       },

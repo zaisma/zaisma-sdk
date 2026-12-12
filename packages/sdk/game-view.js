@@ -478,6 +478,16 @@
   // null) and remote (the phone's swings and impacts, or null). Metres, in the room's frame: x to the player's right, y up, z toward the player.
   if (site && !window.zaismaMotion) {
     var motionPlayers = [], motionHeardMs = -Infinity, motionListeners = [], MOTION_STALE_AFTER_MS = 600, MOTION_MAXIMUM_LEAD_MS = 100;
+    var setupStatus = null, setupWaiters = [];
+    // Where the setup window stands, said by the page at every change: told to the game as a "zaisma:motion-setup" event, and the
+    // promise setUp answered settled at "ready" or "closed".
+    window.addEventListener("message", function (event) {
+      var message = event.data;
+      if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:motion-setup" || typeof message.setup_status !== "string") return;
+      setupStatus = message.setup_status;
+      try { document.dispatchEvent(new CustomEvent("zaisma:motion-setup", { detail: { setup_status: message.setup_status, setup_step: typeof message.setup_step === "string" ? message.setup_step : null } })); } catch (error) {}
+      if (setupStatus === "ready" || setupStatus === "closed") { var waiters = setupWaiters; setupWaiters = []; for (var i = 0; i < waiters.length; i++) waiters[i]({ setup_status: setupStatus }); }
+    });
     window.addEventListener("message", function (event) {
       var message = event.data;
       if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:motion-players" || !Array.isArray(message.players)) return;
@@ -512,7 +522,21 @@
         if (window.zaismaPhoneLink) window.zaismaPhoneLink.seats();
         if (window.zaismaCamera && (!options || options.camera_enabled !== false)) window.zaismaCamera.open({ maximum_person_count: options && options.maximum_person_count ? options.maximum_person_count : 1 });
       },
-      close: function () { motionPlayers = []; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
+      close: function () { motionPlayers = []; setupStatus = null; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
+      // Zaisma's setup window over the game: the player is guided through the controls given ("phone_remote", "camera", or both), then
+      // it goes. Answers a promise of { setup_status }: "ready" once everything works, "closed" if the player closed it or chose to play
+      // another way. Opens right after the player's own press in the game; asked at another moment it waits behind Zaisma's button.
+      setUp: function (options) {
+        var controls = options && Array.isArray(options.controls) ? options.controls.filter(function (control) { return control === "phone_remote" || control === "camera"; }) : [];
+        var personCount = options && options.maximum_person_count > 0 ? options.maximum_person_count : 1;
+        // The setup first, so the page knows its window asks for the camera before the camera is asked for.
+        window.parent.postMessage({ type: "zaisma:motion-setup", controls: controls, maximum_person_count: personCount }, site);
+        window.zaismaMotion.open({ maximum_person_count: personCount, camera_enabled: controls.indexOf("camera") !== -1 });
+        return new Promise(function (resolve) { setupWaiters.push(resolve); });
+      },
+      // Where the setup stands: null before setUp, then "waiting" (behind Zaisma's button), "setting_up", "ready" or "closed". Once
+      // ready, a phone that sleeps or drops, or a camera that stops, brings the window back: "setting_up" again until it's fixed.
+      setupStatus: function () { return setupStatus; },
       // Every player as they are now, plus lead_ms. Nobody once the page has been silent a while: the phones and the camera are away.
       players: function (options) {
         var sinceMs = performance.now() - motionHeardMs;

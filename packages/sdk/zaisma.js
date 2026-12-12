@@ -4719,7 +4719,7 @@
     cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean",
     keyBindings: "key_bindings", toggledActionNames: "action_names", controlSchemeNames: "scheme_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
     touchButtonSizePct: [50, 200], touchSidesSwappedEnabled: "boolean",
-    graphicsMode: ["automatic", "low", "medium", "high"], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
+    graphicsMode: ["automatic", "low", "medium", "high"], resolutionMode: ["automatic", "fixed"], resolutionPct: [50, 100], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
   };
   var PLAYER_SETTING_NAMES = Object.keys(PLAYER_SETTING_RULES);
   var PLAYER_SETTINGS_ERROR_CODES = ["needs_player_tap", "unknown_option", "bad_player_settings", "request_failed"];
@@ -4755,7 +4755,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, hiddenParts: [] };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

@@ -980,6 +980,10 @@ interface PlayerSettings {
   touchSidesSwappedEnabled: boolean;
   /** How the game should draw: "automatic" (as made: the game picks from how the device runs), "low", "medium" or "high". */
   graphicsMode: "automatic" | "low" | "medium" | "high";
+  /** How sharp the game draws: "automatic" (as made: the picture's size follows how busy the device is, so it keeps its frames and stays cool) or "fixed" (always resolutionPct). */
+  resolutionMode: "automatic" | "fixed";
+  /** The picture's size against the screen's with resolutionMode "fixed", from 50 to 100; 100 as made. */
+  resolutionPct: number;
   /** What the player hid from the screen: any of "chat", "player_list", "name_tags" and "bubbles". Empty as made. */
   hiddenParts: ("chat" | "player_list" | "name_tags" | "bubbles")[];
 }

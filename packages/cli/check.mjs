@@ -11,7 +11,7 @@ import { codeParseProblem } from "./piece-version-check.mjs";
 export const GAME_FILE_EXTENSIONS = [
   "html", "htm", "js", "mjs", "css", "json", "map", "txt", "md", "xml", "csv", "wasm", "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp",
   "mp3", "ogg", "oga", "opus", "wav", "m4a", "aac", "flac", "mp4", "webm", "woff", "woff2", "ttf", "otf", "glb", "gltf", "obj", "mtl", "ktx2", "basis", "hdr",
-  "bin", "data", "dat", "pck", "atlas", "fnt", "tmx", "tsx", "tmj", "ldtk",
+  "bin", "data", "dat", "pck", "pak", "ucas", "utoc", "ushaderbytecode", "stinfo", "ini", "atlas", "fnt", "tmx", "tsx", "tmj", "ldtk",
   "glsl", "vert", "frag", "vs", "fs", "comp", "wgsl", "hlsl",
 ];
 
@@ -49,7 +49,7 @@ export const CHECK_PROBLEM_CODES = {
   file_download: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A file download, which the game's frame doesn't allow." },
   outside_link: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A link that opens another site or a new window, which the game's frame doesn't allow." },
   outside_frame: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A frame of another site, which games can't show." },
-  blocked_feature: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "Camera, screen capture, location, payments, USB, serial, Bluetooth or HID, which games on Zaisma can't use." },
+  blocked_feature: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "Camera, screen capture, location, payments, USB, serial, Bluetooth, HID or a service worker, which games on Zaisma can't use." },
   piece_code_unparsed: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A JavaScript file of one of the game's pieces doesn't parse, so the game fails as it loads it." },
   sdk_not_loaded: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "The code calls Zaisma's SDK (Zaisma.…), and no page of the game loads it (_zaisma/v1.js), so those calls fail or do nothing." },
   // Zaisma's fixed checks (fixed-checks.mjs): the scan refuses a version with any of these, the same answer every time.
@@ -102,13 +102,19 @@ const lineAround = (text, index) => {
  */
 export function isEngineOutput(path, lowercasePaths) {
   const lowercasePath = path.toLowerCase();
+  // Unreal's page template: its loader, browser check and player (wasm-*.js) and its data cache (sw.js), at the top.
+  if (/^(wasm-[a-z0-9-]+|sw)\.js$/.test(lowercasePath) && isUnrealExport(lowercasePaths)) return true;
   if (/\.(framework|loader)\.js$/.test(lowercasePath) || /\.min\.m?js$/.test(lowercasePath)) return true;
   if (!/\.m?js$/.test(lowercasePath)) return false;
-  if (lowercasePaths.has(lowercasePath.replace(/\.m?js$/, ".wasm"))) return true;
+  // A .js beside its .wasm, or beside the .wasm's pre-compressed copy (Unreal ships only TPPGame-Wasm-Shipping.wasm.br).
+  if (["", ".br", ".gz"].some((packed) => lowercasePaths.has(lowercasePath.replace(/\.m?js$/, `.wasm${packed}`)))) return true;
   if (lowercasePaths.has(lowercasePath.replace(/\.m?js$/, "_bg.wasm"))) return true;
   const folder = lowercasePath.slice(0, lowercasePath.lastIndexOf("/") + 1);
   return /(^|\/)(mq_js_bundle|gl)\.js$/.test(lowercasePath) && [...lowercasePaths].some((other) => other.startsWith(folder) && !other.slice(folder.length).includes("/") && other.endsWith(".wasm"));
 }
+
+/** An Unreal web build: its page template's manifest and loader at the top, and the game's Wasm binaries under <project>/binaries/wasm/. */
+const isUnrealExport = (lowercasePaths) => lowercasePaths.has("wasm-manifest.json") && lowercasePaths.has("wasm-loader.js") && [...lowercasePaths].some((path) => /^[^/]+\/binaries\/wasm\/[^/]+\.(js|wasm|wasm\.br)$/.test(path));
 
 /** Where the skill's engines guide is, read by people and AIs with no MCP: each engine's part is a heading in it. */
 const ENGINES_GUIDE_URL = "https://github.com/zaisma/zaisma-sdk/blob/main/skills/zaisma/references/engines.md";
@@ -118,6 +124,12 @@ const ENGINES_GUIDE_URL = "https://github.com/zaisma/zaisma-sdk/blob/main/skills
  * which gets every path, and the scan find the same): its name, the guide's part, and what porting it needs.
  */
 export const ENGINE_EXPORTS = {
+  unreal: {
+    engineName: "Unreal Engine",
+    guidePart: "unreal-engine",
+    isExport: (paths) => isUnrealExport(paths),
+    fix: "Unreal's web build (5.9 and newer) runs on Zaisma as it is, in Chrome and Edge: it always shares memory between threads, which Zaisma gives games only there, so the game page tells Safari, Firefox and iPhone players it needs Chrome or Edge. Upload the Wasm folder Unreal packages; zaisma upload unpacks its .br copies and leaves out its FileOpenOrder logs and _headers, which the game never loads. Its data cache (sw.js, a service worker) doesn't run on Zaisma, and the game loads without it. For online play, a web build has no IP net driver yet, so use Zaisma's rooms from JavaScript or WebSockets to a server of your own.",
+  },
   godot: {
     engineName: "Godot",
     guidePart: "godot",
@@ -382,6 +394,7 @@ const FEATURES = [
   { pattern: /\bnavigator\.serial\b/, name: "serial ports (navigator.serial)" },
   { pattern: /\bnavigator\.bluetooth\b/, name: "Bluetooth (navigator.bluetooth)" },
   { pattern: /\bnavigator\.hid\b/, name: "HID devices (navigator.hid)" },
+  { pattern: /\bnavigator\.serviceWorker\.register\s*\(/, name: "a service worker (navigator.serviceWorker.register)" },
 ];
 const DIALOG_PATTERN = /(?<![\w$.])(?<!function\s+)(?:window\.)?(alert|confirm|prompt)\s*\(/;
 /** Only when a load fails, like Unity's page template's .catch((message) => { alert(message); }): the game itself works. */
@@ -465,11 +478,12 @@ export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}
   }
   if (files.length > UPLOAD_LIMITS.maximumFileCount) add("too_many_files", { message: `The game has ${files.length} files; the limit is 20,000.`, fix: "Leave out files the game doesn't load, or pack small ones together (like sprites into an atlas)." });
 
+  const unrealThreadsFix = "Threads run in Chrome and Edge on computers and Android, where this build plays as it is. Unreal's web builds always share memory between threads, even single-threaded (the iOS setting), so Firefox, Safari and every browser on iPhone and iPad can't start it on Zaisma, and the game page tells their players it needs Chrome or Edge.";
   const threadsFix = "Threads run in Chrome and Edge on computers and Android. Firefox, Safari and every browser on iPhone and iPad can't start this build, and the game page tells their players it needs Chrome or Edge. To reach every browser, export without threads: in Godot 4.3 or newer, turn Thread Support off in the Web export preset; in Unity, leave Native C/C++ Multithreading off (the default); in Rust, build without the `atomics` target feature and without wasm-bindgen-rayon.";
   const coiServiceWorkerMessage = (path) => `${path} is there to turn on threads (SharedArrayBuffer). Zaisma doesn't need it: the game is already isolated in Chrome and Edge, and it can't turn threads on in other browsers.`;
   let hasThreadsProblem = false;
   const addThreads = (message, quote, path) => {
-    if (!hasThreadsProblem) add("needs_threads", { message, quote, path, fix: threadsFix });
+    if (!hasThreadsProblem) add("needs_threads", { message, quote, path, fix: isUnrealExport(lowercasePaths) ? unrealThreadsFix : threadsFix });
     hasThreadsProblem = true;
   };
   for (const file of files) {

@@ -1,6 +1,6 @@
 # Engine exports
 
-Open this when the game is a web export from Godot, Unity or another engine. The export runs on Zaisma as it is; what usually needs changing is online play, threads and how a big game loads. `zaisma check` and `check_game` name the engine (`engine_export`) and point at its part here.
+Open this when the game is a web export from Godot, Unity, Unreal or another engine. The export runs on Zaisma as it is; what usually needs changing is online play, threads and how a big game loads. `zaisma check` and `check_game` name the engine (`engine_export`) and point at its part here.
 
 ## What every engine shares
 
@@ -64,6 +64,16 @@ To keep Godot's RPCs and `MultiplayerSynchronizer`, write a `MultiplayerPeerExte
 **Online play.** UDP transports (Unity Transport over UDP, Mirror's KCP, LiteNetLib) don't run in WebGL. Use Unity Transport or Mirror with a WebSocket transport as a client of a server of your own (a Linux server build), or Zaisma's rooms through a `.jslib` plugin that calls `Zaisma.joinRoom()` and passes messages back with `SendMessage` (or a callback set by `[MonoPInvokeCallback]`), as JSON text.
 
 **Loading in pieces.** Addressables (or AssetBundles) loaded from the game's own files, the first scene in the main build.
+
+## Unreal Engine
+
+**Export.** Unreal 5.9 and newer, Platforms > Wasm > Package Project, a Shipping build. Upload the `Wasm` folder it makes (the one with `index.html`); `zaisma upload` unpacks its `.br` copies and leaves out its `FileOpenOrder` logs and `_headers`. Add the SDK in the packaged `index.html`'s `<head>`: `<script src="_zaisma/v1.js"></script>`.
+
+**Browsers.** Unreal's web build draws with WebGPU and always shares memory between threads (SharedArrayBuffer), even single-threaded, so on Zaisma it plays in Chrome and Edge on computers and Android, and the game page tells Safari, Firefox, iPhone and iPad players it needs Chrome or Edge. Its data cache (`sw.js`, a service worker) doesn't run on Zaisma: the game loads without it, and the browser's cache keeps its files for the next visit.
+
+**Online play.** A web build has no IP net driver yet, so Unreal's own replication can't join a server from a browser. Use Zaisma's rooms from JavaScript (a JavaScript library the game calls through `EM_JS`, or the page's own script), or WebSockets to a server of your own.
+
+**Size.** A Shipping build of a small project is about 230 MB unpacked, most of it the game's `.wasm`, which players download compressed (about a fifth of that). Files can be up to 500 MB each.
 
 ## Other engines
 

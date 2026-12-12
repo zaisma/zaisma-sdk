@@ -38,8 +38,8 @@ export function createControls() {
   const input = createInput({
     actions: {
       heavy: { mouseButtons: ["right"], keys: ["ShiftLeft", "ShiftRight"], gamepadButtons: ["face_right", "right_trigger"], touchLabel: "Heavy", hintLabel: "Heavy cut" },
-      // The courtyard's camera (lobby.js) zooms with these.
-      ...cameraActions(),
+      // The courtyard's camera (lobby.js) zooms with these: on a phone by a pinch, and its shoulder lock isn't used.
+      ...Object.fromEntries(Object.entries(cameraActions()).map(([actionName, binding]) => [actionName, { ...binding, touchReachKind: actionName === "shoulderLock" ? "not_needed" : "own_control" }])),
     },
     // In a fight the mouse is the sword (pointer.js), so it never turns a view; the courtyard's camera takes it while
     // the player walks there, and gives it back.

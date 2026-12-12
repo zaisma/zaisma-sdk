@@ -75,7 +75,8 @@ async function newerCliLine(installKind, signal) {
 /** Files bigger than this go in parts; the server says how big each part is. */
 const DIRECT_BYTES = 95 * 1024 * 1024;
 // .zaisma-local held what play-locally keeps (its keys, saves and database) before it moved out of the game's folder: never sent.
-const JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX", ".git", "node_modules", ".zaisma-local"]);
+// _headers is a static host's settings, and FileOpenOrder Unreal's packaging logs: no game loads either.
+const JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX", ".git", "node_modules", ".zaisma-local", "_headers", "FileOpenOrder"]);
 /** How long upload waits for the scan (200 checks, 3 seconds apart) before it says it's still scanning. ZAISMA_SCAN_CHECK_INTERVAL_MS is for tests. */
 const SCAN_CHECK_INTERVAL_MS = Number(process.env.ZAISMA_SCAN_CHECK_INTERVAL_MS) || 3000;
 const SCAN_CHECK_COUNT = 200;

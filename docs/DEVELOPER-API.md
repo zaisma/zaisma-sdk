@@ -888,6 +888,8 @@ A heads-up is never given alongside its own paused or full kind.
   The four about a game server's CPU and memory (these two, `game_server_memory_loop` and `match_ended_over_cpu`) come from `get_stats`' `game_server_errors`, so each reaches your webhooks once a version as `game_server_error_found` (past a day's most errors too) and your inbox, never as `alert_raised`. A new version starts fresh.
 - `saves_over_limit`: players' cloud saves on the live version went past the 5 MB a save holds, so their progress stays only in that browser (see "Limits" under Cloud saves). `message` says how many and the largest; `get_stats`' `over_limit_saves` names what fills them. Raised once per version (an `alert_raised` event and your inbox); after that only the count grows.
 - `reports_open`: player reports from the last 90 days waiting for Zaisma, counted as `GET /games/:slug/reports` counts them.
+- `phone_cant_reach`: the live version's start in Chrome found actions on `@zaisma/input` that nothing on a phone presses: its `performance_check` note of the same code. Zaisma tells this here and on the version, never over the game while it's played.
+- `controller_cant_reach`: the same for a controller.
 
 New kinds can be added, so show the `message` of one you don't know.
 

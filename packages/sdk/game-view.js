@@ -349,12 +349,6 @@
     window.parent.postMessage({ type: "zaisma:pointer-corner", isOver: Boolean(detail.isOver), xPx: isPlace(detail.xPx), yPx: isPlace(detail.yPx) }, site);
   });
   window.addEventListener("zaisma:corner-press", function () { window.parent.postMessage({ type: "zaisma:corner-press" }, site); });
-  // What a phone or a controller can't press in a game on @zaisma/input: the page tells the game's developer in its preview.
-  window.addEventListener("zaisma:input-reach", function (event) {
-    var detail = event.detail || {};
-    var namesOf = function (names) { return Array.isArray(names) ? names.filter(function (name) { return typeof name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name); }).slice(0, 32) : []; };
-    window.parent.postMessage({ type: "zaisma:input-reach", touchActionNames: namesOf(detail.touchActionNames), gamepadActionNames: namesOf(detail.gamepadActionNames) }, site);
-  });
 
   // Phones at the screen (the phone link): the same window.zaismaPhoneLink as on Add a phone's page, which @zaisma/input's couch reads. Zaisma's
   // page holds the link and opens it only when the game first uses this; the game hears the seats, the code and what each phone says, and asks

@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { networkInterfaces } from "node:os";
-import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative as relativePath, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { hasMlDsa } from "./node-parts.js";
@@ -67,6 +67,9 @@ const LOG_LIMITS = { defaultLineCount: 200, maximumLineCount: 1000, maximumSearc
 /** How long the bench waits for the game server's numbers before GET /bench/api answers without them. */
 const NUMBERS_TIMEOUT_MS = 2000;
 const LOCAL_RUNNER_KEY = "zaisma-local-key";
+/** The most a phone link's call may send: its fields are a few keys and a code. */
+const PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES = 1024;
+
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json", ".map": "application/json", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml",
@@ -473,6 +476,8 @@ export async function startLocalPlay(givenOptions) {
   const isGameOrigin = (origin) => typeof origin === "string" && URL.canParse(origin) && new URL(origin).port === String(ports.game) && ["http:", "https:"].includes(new URL(origin).protocol);
   const addresses = isOnNetwork ? networkAddresses() : [];
   const networkOrigin = addresses.length ? `https://${addresses[0]}:${ports.bench}` : null;
+  // Phones join the bench's screen at its network address, the one the codes' QR codes name.
+  const phoneLinks = glass.benchPhoneLinks({ localSiteOrigin: localhostOrigin(ports.bench), gameOrigin: networkOrigin ? networkOrigin.replace(`:${ports.bench}`, `:${ports.game}`) : localhostOrigin(ports.game), roomsOrigin: networkOrigin ? networkOrigin.replace(`:${ports.bench}`, `:${ports.rooms}`) : localhostOrigin(ports.rooms) }, networkOrigin);
 
   // The bench's own certificate, made on this computer for its names and addresses and kept until they change or it nears its end.
   let certificate = null;
@@ -1666,16 +1671,46 @@ export async function startLocalPlay(givenOptions) {
         const rest = new URLSearchParams(url.searchParams);
         for (const name of ["player", "room", "play"]) rest.delete(name);
         const framePath = `/p/${givenNumber}/g/${gameSlug}${room ? `?room=${room}` : "?play"}${rest.size ? `&${rest}` : ""}`;
-        return sendPage(response, await glass.devPage(placesFor(request), devViewFor(givenNumber), { path: framePath, allow: FRAME_ALLOW }));
+        // The player page holds the camera beside the game as zaisma.com's own page does; the game's frame inside it never gets it.
+        return sendPage(response, await glass.devPage(placesFor(request), devViewFor(givenNumber), { path: framePath, allow: `${FRAME_ALLOW}; camera` }));
       }
       if (url.pathname.startsWith("/bench/") && !/^\/bench\/(kept\.js|panel|api)(\/|$)/.test(url.pathname)) return await answerBench(request, response, url);
       const answered = await answerSite(request, response, url);
       if (answered !== null || response.headersSent) return;
+      // A phone as a remote, a controller or a camera: the phone link's pages and calls, as zaisma.com answers them.
+      if (url.pathname === "/phone" || url.pathname.startsWith("/phone/") || url.pathname.startsWith("/api/phone-links")) {
+        const chunks = [];
+        let sizeBytes = 0;
+        if (request.method === "POST") {
+          for await (const chunk of request) {
+            sizeBytes += chunk.length;
+            if (sizeBytes > PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES) return void (response.writeHead(413), response.end());
+            chunks.push(chunk);
+          }
+        }
+        const headers = new Headers();
+        for (const [name, headerValue] of Object.entries(request.headers)) if (typeof headerValue === "string") headers.set(name, headerValue);
+        const asked = new Request(new URL(url.pathname + url.search, originFor(request, ports.bench)), { method: request.method, headers, ...(request.method === "POST" ? { body: Buffer.concat(chunks) } : {}) });
+        const linked = await phoneLinks.answer(asked, url.pathname);
+        if (linked) {
+          const outHeaders = {};
+          for (const [name, headerValue] of linked.headers) outHeaders[name] = name === "set-cookie" ? linked.headers.getSetCookie() : headerValue;
+          response.writeHead(linked.status, outHeaders);
+          return response.end(Buffer.from(await linked.arrayBuffer()));
+        }
+      }
       // Logos, favicons, the loader and the font, from the brand folder as the site serves it.
       const brand = brandFile(url.pathname);
       if (brand) {
         response.writeHead(200, { "Content-Type": TYPES[extname(brand).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
         return response.end(readFileSync(brand));
+      }
+      // The camera's tracker files (its model and runtime), when this install has none: fetched once from Zaisma, where the site serves
+      // them by version, and kept with the bench.
+      const tracker = await trackerFile(url.pathname);
+      if (tracker) {
+        response.writeHead(200, { "Content-Type": TYPES[extname(tracker).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
+        return response.end(readFileSync(tracker));
       }
       // The site's stylesheet and scripts, by the paths its page names.
       const asset = await glass.siteAsset(url.pathname);
@@ -1693,8 +1728,36 @@ export async function startLocalPlay(givenOptions) {
     }
   });
 
+  /** A tracker file by its served path (/tracker/<version>/models/… or runtime/…), from the bench's own copy, fetched from Zaisma first. */
+  async function trackerFile(path) {
+    const match = /^\/tracker\/([0-9a-f]{16})\/((?:models\/[a-z_]+\.tflite)|(?:runtime\/litert\.js)|(?:runtime\/wasm\/[a-z0-9_.-]+\.(?:js|wasm)))$/.exec(path);
+    if (!match) return null;
+    const kept = join(localFolder, "tracker", match[1], match[2]);
+    if (existsSync(kept)) return kept;
+    try {
+      const fetched = await fetch(`https://zaisma.com${path}`);
+      if (!fetched.ok) return null;
+      mkdirSync(dirname(kept), { recursive: true });
+      writeFileSync(kept, Buffer.from(await fetched.arrayBuffer()));
+      return kept;
+    } catch {
+      logOnce("The camera's tracker files couldn't be fetched from Zaisma: the camera works once this computer is online.");
+      return null;
+    }
+  }
+
   // --- The game's site ---
   const connectOriginsFor = (request) => [originFor(request, ports.rooms), originFor(request, ports.rooms).replace(/^http/, "ws"), originFor(request, ports.bench), originFor(request, ports.game), originFor(request, ports.game).replace(/^http/, "ws")];
+  // A page's socket to its phone link: the screen's (the player page) and each phone's.
+  const phoneLinkSockets = new WebSocketServer({ noServer: true, maxPayload: PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES * 16 });
+  benchServer.on("upgrade", (request, socket, head) => {
+    const path = new URL(request.url ?? "/", "http://bench").pathname;
+    if (!/^\/api\/phone-links\/phone_link_[a-z0-9]{1,40}\/socket$/.test(path)) return socket.destroy();
+    phoneLinkSockets.handleUpgrade(request, socket, head, (page) => {
+      if (!phoneLinks.connect(path, page)) page.close();
+    });
+  });
+
   const gameServer = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? "/", "http://game");

@@ -1562,8 +1562,10 @@ export async function checkPiece(pieceFolder, { isFixing = false } = {}) {
         if (!isTemplate && target.startsWith(ownFolder)) {
           const inside = target.slice(ownFolder.length);
           if (inside !== STATEMENT_PATH) for (const side of sides) if (!side.includes(inside)) add("unlisted_import", `${path} imports ${module}, and ${inside} isn't in ${side === statement.file_paths ? "file_paths" : "server_file_paths"}.`, path, `List ${inside} there, so a game gets it.`);
-        } else if (target.startsWith(`${PIECES_FOLDER}/`)) {
-          const neighbour = /^((?:@[^/]+\/)?[^/]+)\//.exec(target.slice(PIECES_FOLDER.length + 1))?.[1];
+        } else if (target.startsWith(`${PIECES_FOLDER}/`) || (isTemplate && target.startsWith(`${SERVER_PIECES_FOLDER}/`))) {
+          // A template's game server finds its pieces beside it, in zaisma-server/pieces/, as the game finds them in pieces/.
+          const piecesFolder = target.startsWith(`${PIECES_FOLDER}/`) ? PIECES_FOLDER : SERVER_PIECES_FOLDER;
+          const neighbour = /^((?:@[^/]+\/)?[^/]+)\//.exec(target.slice(piecesFolder.length + 1))?.[1];
           if (neighbour && worksWithOf(statement).some((entry) => entry.name === neighbour)) add("works_with_imported", `${path} imports ${module}, and ${neighbour} is a piece it works with, not one it needs: in a game without it, the import fails.`, path, `Take the import out: the piece's connect method takes ${neighbour}'s object from the game (connectPieces), and the piece works fully without it.`);
           else if (!neighbour || needKinds[neighbour] !== "piece") add("undeclared_need", `${path} imports ${module}, and ${neighbour ?? "that"} isn't a piece in its needs.`, path, `Add { "name": "${neighbour ?? "<its name>"}", "version_range": "…", "kind": "piece" } to needs: what a piece needs is always stated.`);
         } else if (isTemplate) {

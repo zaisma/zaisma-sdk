@@ -33,7 +33,8 @@ else {
   await buildBenchGlass(join(distDir, "bench/glass.js"));
 }
 // The brand folder the site serves (logos, favicons, the loader, the font with its license), without its design sources.
-cpSync(join(repositoryDir, "brand"), join(distDir, "bench/brand"), { recursive: true, filter: (source) => !/\.afdesign$/.test(source) });
+// The camera's tracker files (brand/tracker) stay out: the bench fetches them from Zaisma the first time a game uses the camera.
+cpSync(join(repositoryDir, "brand"), join(distDir, "bench/brand"), { recursive: true, filter: (source) => !/\.afdesign$/.test(source) && !/[\\/]brand[\\/]tracker([\\/]|$)/.test(source) });
 // play-locally serves the same SDK as Zaisma: its files go beside bin/, where bin/local-play.js looks for them.
 mkdirSync(join(distDir, "sdk"), { recursive: true });
 for (const file of ["zaisma.js", "zaisma.d.ts", "saves.js", "relay.js", "picture.js", "sound.js", "game-view.js"]) copyFileSync(join(repositoryDir, "packages/sdk", file), join(distDir, "sdk", file));

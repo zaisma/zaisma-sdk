@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "description": "Ten-pin bowling played with the phone held like the ball: point to pick a spot, tip the phone to pick a curve drawn down the lane, hold the button, swing and let go. Up to four phones on one screen take turns through ten frames, with real pin physics, a scoreboard and sound made as it plays. Mouse and touch stand in. Its look in a folder to swap.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/bowling"
+  },
   "homepage": "https://zaisma.com",
   "bugs": "https://zaisma.com/forum",
   "keywords": [

@@ -32,7 +32,8 @@ else {
   const { buildBenchGlass } = await import("./bench.mjs");
   await buildBenchGlass(join(distDir, "bench/glass.js"));
 }
-// The brand folder the site serves (logos, favicons, the loader, the font with its license), without its design sources.
+// The brand folder the site serves, without its design sources: in the public repository, the logo files, the loader and the flags
+// (the bench fetches the pictures and font it shows from Zaisma, bin/local-play.js).
 // The camera's tracker files (brand/tracker) stay out: the bench fetches them from Zaisma the first time a game uses the camera.
 cpSync(join(repositoryDir, "brand"), join(distDir, "bench/brand"), { recursive: true, filter: (source) => !/\.afdesign$/.test(source) && !/[\\/]brand[\\/]tracker([\\/]|$)/.test(source) });
 // play-locally serves the same SDK as Zaisma: its files go beside bin/, where bin/local-play.js looks for them.

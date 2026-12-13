@@ -1705,12 +1705,12 @@ export async function startLocalPlay(givenOptions) {
         response.writeHead(200, { "Content-Type": TYPES[extname(brand).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
         return response.end(readFileSync(brand));
       }
-      // The camera's tracker files (its model and runtime), when this install has none: fetched once from Zaisma, where the site serves
-      // them by version, and kept with the bench.
-      const tracker = await trackerFile(url.pathname);
-      if (tracker) {
-        response.writeHead(200, { "Content-Type": TYPES[extname(tracker).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
-        return response.end(readFileSync(tracker));
+      // The camera's tracker files (its model and runtime), and the pictures, clips and font Zaisma's pages show that this install doesn't
+      // carry (the public repository keeps only the logo files): fetched once from Zaisma, where the site serves them, and kept with the bench.
+      const fetched = await fileFromZaisma(url.pathname);
+      if (fetched) {
+        response.writeHead(200, { "Content-Type": TYPES[extname(fetched).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
+        return response.end(readFileSync(fetched));
       }
       // The site's stylesheet and scripts, by the paths its page names.
       const asset = await glass.siteAsset(url.pathname);
@@ -1728,20 +1728,31 @@ export async function startLocalPlay(givenOptions) {
     }
   });
 
-  /** A tracker file by its served path (/tracker/<version>/models/… or runtime/…), from the bench's own copy, fetched from Zaisma first. */
-  async function trackerFile(path) {
-    const match = /^\/tracker\/([0-9a-f]{16})\/((?:models\/[a-z_]+\.tflite)|(?:runtime\/litert\.js)|(?:runtime\/wasm\/[a-z0-9_.-]+\.(?:js|wasm)))$/.exec(path);
-    if (!match) return null;
-    const kept = join(localFolder, "tracker", match[1], match[2]);
+  /** Paths Zaisma gave no file for this run, so a page asking again doesn't wait on Zaisma each time. */
+  const notOnZaisma = new Set();
+
+  /**
+   * A file by its served path, from the bench's own copy, fetched from Zaisma first: a tracker file (/tracker/<version>/models/… or
+   * runtime/…), or a picture, clip or font of Zaisma's pages (/fonts/jost.<hash>.woff2, /design/covers/<name>.webp, /jams/…).
+   */
+  async function fileFromZaisma(path) {
+    const tracker = /^\/tracker\/([0-9a-f]{16})\/((?:models\/[a-z_]+\.tflite)|(?:runtime\/litert\.js)|(?:runtime\/wasm\/[a-z0-9_.-]+\.(?:js|wasm)))$/.exec(path);
+    const isPageFile = /^\/(?:[a-z0-9-]+\/){0,2}[a-z0-9][a-z0-9.-]{0,99}\.(?:webp|png|jpg|svg|ico|woff2|mp4|webm)$/.test(path) && !path.includes("..");
+    if (!tracker && !isPageFile) return null;
+    const kept = tracker ? join(localFolder, "tracker", tracker[1], tracker[2]) : join(localFolder, "zaisma-files", path.slice(1));
     if (existsSync(kept)) return kept;
+    if (notOnZaisma.has(path)) return null;
     try {
       const fetched = await fetch(`https://zaisma.com${path}`);
-      if (!fetched.ok) return null;
+      if (!fetched.ok) {
+        notOnZaisma.add(path);
+        return null;
+      }
       mkdirSync(dirname(kept), { recursive: true });
       writeFileSync(kept, Buffer.from(await fetched.arrayBuffer()));
       return kept;
     } catch {
-      logOnce("The camera's tracker files couldn't be fetched from Zaisma: the camera works once this computer is online.");
+      logOnce(tracker ? "The camera's tracker files couldn't be fetched from Zaisma: the camera works once this computer is online." : "Some of Zaisma's pictures and its font couldn't be fetched: the bench shows them once this computer is online.");
       return null;
     }
   }

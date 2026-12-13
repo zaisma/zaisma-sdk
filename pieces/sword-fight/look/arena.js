@@ -28,7 +28,7 @@ function flagstonePicture() {
   const sizePx = 1024;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = sizePx;
-  const canvasContext = canvas.getContext("2d");
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
   canvasContext.fillStyle = "#24262a";
   canvasContext.fillRect(0, 0, sizePx, sizePx);
   let seedNumber = 7;

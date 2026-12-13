@@ -139,9 +139,8 @@ export function makeStandard(standardData, bones) {
   /** How far a mix's figure moves a bound point: as the spot of skin it's tied to moves. */
   const boundStep = (binding, vertexSteps) => AXES.map((axisIndex) => totalOf(standardData.triangles[binding.triangleIndex].map((vertexIndex, cornerIndex) => binding.shares[cornerIndex] * vertexSteps[vertexIndex][axisIndex])));
 
-  /** Ties points to the skin once, for a figure that changes while playing: answers a call that gives each point's step for the body's own points' steps (a shapeFrame's vertexSteps). */
-  function figureMover(pointsM) {
-    const bindings = pointsM.map(nearestOnBody);
+  /** Ties points to the skin once, for a figure that changes while playing: answers a call that gives each point's step for the body's own points' steps (a shapeFrame's vertexSteps). bindings, when given, are the points' nearestOnBody answers worked out already. */
+  function figureMover(pointsM, bindings = pointsM.map(nearestOnBody)) {
     return (vertexSteps) => bindings.map((binding) => boundStep(binding, vertexSteps));
   }
 

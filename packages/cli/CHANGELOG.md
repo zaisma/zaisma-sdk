@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.7
+
+- A refusal with a link to answer on (a piece waiting for the developer's yes, a passkey to confirm) prints the link on its own line
+
 ## 0.191.6
 
 - pieces add leaves a piece's release notes and their pictures out of the game

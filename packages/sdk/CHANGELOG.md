@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.27.0
+
+- Zaisma.playerSettings has resolutionMode and resolutionPct.
+
 ## 1.25.0
 
 - **A player's avatar, for a game that chooses it.** `Zaisma.player.getAvatar()` gives this tab's player's look, and

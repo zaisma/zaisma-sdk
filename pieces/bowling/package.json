@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/bowling",
   "version": "1.0.0",
-  "description": "Ten-pin bowling played with the phone held like the ball: point to pick a spot, tip the phone to pick a curve drawn down the lane, hold the button, swing and let go. Up to four phones on one screen take turns through ten frames, with real pin physics, a scoreboard and sound made as it plays. Mouse and touch stand in. Its look in a folder to swap.",
+  "description": "Ten-pin bowling with the phone held like the ball: pick a spot, tip the phone to pick a curve, hold the button, swing and let go. Up to four phones on one screen, or up to four friends online from a link, each throw seen live, take turns through ten frames, with real pin physics, a scoreboard and sound. Mouse and touch stand in. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,7 +18,8 @@
     "template",
     "motion",
     "motion-tracking",
-    "bowling"
+    "bowling",
+    "multiplayer"
   ],
   "type": "module",
   "exports": {
@@ -32,11 +33,16 @@
     "look/alley.js",
     "look/bowlers.js",
     "main.js",
+    "online-game.js",
+    "online.js",
     "piece.json",
     "play.js",
     "rules.js",
     "sound.js",
     "throw.js",
+    "zaisma-server/index.js",
+    "zaisma-server/online.js",
+    "zaisma-server/rules.js",
     "CHANGELOG.md"
   ],
   "publishConfig": {

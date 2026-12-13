@@ -239,7 +239,8 @@ export async function startStadium({ mount }) {
   }
 
   function drawBall() {
-    const flying = match?.rally.ball() ?? null;
+    // Online, the ball as it's drawn: eased onto the other player's shot as it arrives (online-game.js).
+    const flying = (match?.rally.drawnBall ?? match?.rally.ball)?.() ?? null;
     ball.visible = Boolean(flying) && flying.positionM.y > -5;
     shadow.visible = ball.visible;
     if (!ball.visible) {

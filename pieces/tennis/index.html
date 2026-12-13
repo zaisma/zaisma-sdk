@@ -22,6 +22,7 @@
   button:disabled { opacity: 0.5; cursor: default; }
   /* Which rival: three choices side by side. */
   .levels { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: rgba(245, 241, 234, 0.08); border: 1px solid var(--line); }
+  .levels[hidden] { display: none; }
   .levels button { min-height: 40px; padding: 8px 18px; font-size: 15px; background: none; border: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--dim); }
   .levels button.is-chosen { background: var(--ink); color: #111118; }
   /* The scoreboard: a row a player, their games and the point's score, a ball beside the server. */
@@ -42,6 +43,14 @@
   /* Who's playing: each phone that joins, and the code for another. */
   #lineup { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px; box-sizing: border-box; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); text-align: center; max-height: calc(100% - 24px); overflow: auto; }
   #lineup[hidden] { display: none; }
+  /* A friend's match: who's in, and the link to send. */
+  #friend { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px; box-sizing: border-box; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); text-align: center; max-height: calc(100% - 24px); overflow: auto; }
+  #friend[hidden] { display: none; }
+  #friend h2 { font-size: 30px; }
+  #friend .players { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 34px; }
+  #friend .players li { padding: 6px 14px; border-radius: 999px; font-weight: 800; color: #111118; background: var(--player); }
+  #friend .players li.is-empty { background: none; color: var(--dim); border: 1px dashed var(--line); }
+  #friend p { margin: 0; color: var(--dim); font-size: 14px; }
   #lineup h2 { font-size: 30px; }
   #lineup .players { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 34px; }
   #lineup .players li { padding: 6px 14px; border-radius: 999px; font-weight: 800; color: #111118; background: var(--player); }
@@ -72,12 +81,19 @@
   <button id="lineup-go" class="lead" type="button" disabled>Waiting for a phone</button>
   <button id="lineup-pointer" type="button">Play with the mouse instead</button>
 </aside>
+<aside id="friend" hidden>
+  <h2 id="friend-title">Play a friend</h2>
+  <ul class="players"></ul>
+  <p id="friend-line"></p>
+  <button id="friend-invite" class="lead" type="button">Send the link</button>
+  <button id="friend-back" type="button">Leave</button>
+</aside>
 <section id="loading" class="screen"><div class="bar"><i></i></div></section>
 <section id="title" class="screen" hidden>
   <h1>Ten<em>nis</em></h1>
   <p class="line" id="title-line"></p>
   <div class="levels" id="title-levels"></div>
-  <div class="buttons"><button class="lead" id="start" type="button">Play</button></div>
+  <div class="buttons"><button class="lead" id="start" type="button">Play</button><button id="start-friend" type="button" hidden>Play a friend</button></div>
 </section>
 <section id="result" class="screen" hidden>
   <h2 id="result-title"></h2>

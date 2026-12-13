@@ -148,7 +148,7 @@ export async function startStadium({ mount }) {
   }
 
   function drawBall(deltaSec) {
-    const flying = match?.rally.ball() ?? null;
+    const flying = (match?.rally.drawnBall ?? match?.rally.ball)?.() ?? null;
     ball.visible = Boolean(flying) && flying.positionM.y > -5;
     shadow.visible = ball.visible;
     if (!ball.visible) {

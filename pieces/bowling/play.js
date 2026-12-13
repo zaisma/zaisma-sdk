@@ -1,7 +1,8 @@
 // The lane, drawn and played: one throw at a time. The bowler stands on their spot, picks the ball up, walks to the
 // foul line with it and swings; their bowling arm points where the phone points (it lies along the fingers, so its
 // way is the arm's), and the ball leaves the hand as the button goes. Then the camera rides behind the ball, holds on the pins
-// as they fall, and the throw ends once they've settled. Turns and the score are main.js's.
+// as they fall, and the throw ends once they've settled. Turns and the score are main.js's. On a friend's lane, another
+// bowler's throw is watched: drawn from how their game says their lane looks.
 import * as THREE from "three";
 import { createEngine } from "./pieces/@zaisma/engine/index.js";
 import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
@@ -59,9 +60,9 @@ function aimLineTo(line, startXM, spinPct) {
     const previous = points[Math.max(0, index - 1)];
     const alongX = next.xM - previous.xM;
     const alongZ = next.zM - previous.zM;
-    const length = Math.hypot(alongX, alongZ) || 1;
-    const sideX = (-alongZ / length) * (AIM_LINE_WIDTH_M / 2);
-    const sideZ = (alongX / length) * (AIM_LINE_WIDTH_M / 2);
+    const lengthNumber = Math.hypot(alongX, alongZ) || 1;
+    const sideX = (-alongZ / lengthNumber) * (AIM_LINE_WIDTH_M / 2);
+    const sideZ = (alongX / lengthNumber) * (AIM_LINE_WIDTH_M / 2);
     positions.setXYZ(index * 2, point.xM - sideX, 0.006, point.zM - sideZ);
     positions.setXYZ(index * 2 + 1, point.xM + sideX, 0.006, point.zM + sideZ);
   });
@@ -178,15 +179,16 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
    * ball sits cradled at the waist; once the swing starts the arm points where the phone does, and the ball is at the
    * end of it.
    */
-  function drawBowler(drawn, reading, deltaSec, walkSpeedMPerSec, isSwinging) {
+  function drawBowler(drawn, reading, deltaSec, walkSpeedMPerSec, isSwinging, heardArmWay = null) {
     drawn.body.object.position.copy(drawn.place);
     drawn.body.writePose(drawn.mover.update(deltaSec, { speedMPerSec: walkSpeedMPerSec, isOnGround: true }));
     drawn.body.update(deltaSec);
     drawn.body.object.updateMatrixWorld(true);
     const { right_upper_arm: upper, right_lower_arm: lower, right_hand: hand } = drawn.bones;
     if (!upper || !lower || !hand) return;
-    const rotation = reading.player?.right_hand?.rotation ?? null;
-    if (isSwinging && rotation) {
+    const rotation = reading?.player?.right_hand?.rotation ?? null;
+    if (heardArmWay) wanted.copy(heardArmWay);
+    else if (isSwinging && rotation) {
       pointingOf(rotation, wanted);
       // An arm never swings across the chest: the way is held to the bowler's own side.
       wanted.x = Math.max(-0.15, wanted.x);
@@ -209,9 +211,12 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     const deltaSec = Math.min(0.05, (nowMs - lastMs) / 1000);
     lastMs = nowMs;
     sound.frame();
-    if (turn) stepTurn(nowMs, deltaSec);
-    else runLane(deltaSec);
-    for (const [pinIndex, pin] of pins.entries()) lane.physics.applyTo(pin, `pin:${pinIndex}`);
+    if (watch) stepWatch(deltaSec);
+    else {
+      if (turn) stepTurn(nowMs, deltaSec);
+      else runLane(deltaSec);
+      for (const [pinIndex, pin] of pins.entries()) lane.physics.applyTo(pin, `pin:${pinIndex}`);
+    }
     // The camera eases toward where the throw wants it.
     const ease = 1 - Math.exp(-deltaSec * (turn?.stage === "rolling" ? 7 : 3));
     camera.position.lerp(look.position, ease);
@@ -273,7 +278,10 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       }
     }
     if (turn.stage === "approach" || turn.stage === "aiming") lane.holdBall({ x: drawn.place.x, y: -2, z: drawn.place.z });
-    drawBowler(drawn, reading, deltaSec, walkSpeed, reading.isGripped || turn.stage === "rolling" || turn.stage === "settling");
+    turn.walkSpeedMPerSec = walkSpeed;
+    turn.isSwinging = Boolean(reading.isGripped) || turn.stage === "rolling" || turn.stage === "settling";
+    turn.curvePct = reading.curvePct ?? 0;
+    drawBowler(drawn, reading, deltaSec, walkSpeed, turn.isSwinging);
     if (drawn.line.visible) aimLineTo(drawn.line, Math.max(-LANE.halfWidthM + BALL.radiusM, Math.min(LANE.halfWidthM - BALL.radiusM, drawn.ball.position.x)), reading.curvePct ?? 0);
     if (turn.stage === "approach" || turn.stage === "aiming") {
       drawn.ball.visible = true;
@@ -318,6 +326,87 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       }
     }
   }
+  /** Another bowler's throw, watched: { drawn, read(), stage, pinPlaces } where read answers their game's look. */
+  let watch = null;
+  const heard = { place: new THREE.Vector3(), later: new THREE.Vector3(), turn: new THREE.Quaternion(), laterTurn: new THREE.Quaternion(), armWay: new THREE.Vector3() };
+  /** Places a mesh between two heard { positionM, turn } by share. */
+  function placeBetween(mesh, earlierPlace, earlierTurn, laterPlace, laterTurn, share) {
+    heard.place.set(earlierPlace.x, earlierPlace.y, earlierPlace.z);
+    heard.later.set(laterPlace.x, laterPlace.y, laterPlace.z);
+    mesh.position.lerpVectors(heard.place, heard.later, share);
+    heard.turn.set(earlierTurn.x, earlierTurn.y, earlierTurn.z, earlierTurn.w);
+    heard.laterTurn.set(laterTurn.x, laterTurn.y, laterTurn.z, laterTurn.w);
+    mesh.quaternion.slerpQuaternions(heard.turn, heard.laterTurn, share);
+  }
+
+  function stepWatch(deltaSec) {
+    const drawn = watch.drawn;
+    const seen = watch.read();
+    if (!seen) {
+      drawBowler(drawn, null, deltaSec, 0, false);
+      return;
+    }
+    const { earlier, later, share } = seen;
+    const mix = (from, to) => ({ x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, z: from.z + (to.z - from.z) * share });
+    const stage = later.stage;
+    if (stage !== watch.stage) {
+      if (stage === "rolling") sound.drop();
+      if (stage === "settling") slowSec = 0;
+      watch.stage = stage;
+    }
+    const bowlerM = mix(earlier.bowlerM, later.bowlerM);
+    drawn.place.set(bowlerM.x, 0, bowlerM.z);
+    heard.armWay.set(later.armWay.x, later.armWay.y, later.armWay.z);
+    drawBowler(drawn, null, deltaSec, later.walkSpeedMPerSec, later.isSwinging, later.isSwinging ? heard.armWay : null);
+    // The ball: in the hand while carried, rolling once it's let go.
+    const ballMesh = later.isBallRolling ? drawn.rolling : drawn.ball;
+    drawn.ball.visible = !later.isBallRolling;
+    drawn.rolling.visible = later.isBallRolling;
+    if (later.isBallRolling) placeBetween(ballMesh, earlier.isBallRolling ? earlier.ballM : later.ballM, earlier.isBallRolling ? earlier.ballTurn : later.ballTurn, later.ballM, later.ballTurn, share);
+    for (const [pinIndex, pin] of pins.entries()) {
+      const before = earlier.pins[pinIndex];
+      const after = later.pins[pinIndex];
+      placeBetween(pin, before.positionM, before.turn, after.positionM, after.turn, share);
+      // A pin that moves fast was knocked: the clatter is made here from how it moved.
+      const movedM = Math.hypot(after.positionM.x - before.positionM.x, after.positionM.y - before.positionM.y, after.positionM.z - before.positionM.z);
+      const gapSec = Math.max(0.03, (later.atMs - earlier.atMs) / 1000);
+      if (later !== watch.knockedLook && movedM / gapSec > 0.6) sound.hit({ speedMPerSec: movedM / gapSec, surfaceName: "pin", otherSurfaceName: pinIndex % 3 === 0 ? "ball" : "pin" });
+    }
+    watch.knockedLook = later;
+    const ballSpeed = later.isBallRolling && earlier.isBallRolling ? Math.hypot(later.ballM.x - earlier.ballM.x, later.ballM.z - earlier.ballM.z) / Math.max(0.03, (later.atMs - earlier.atMs) / 1000) : 0;
+    sound.roll(stage === "rolling" && later.ballM.y > -0.2 ? ballSpeed : 0, later.isInGutter);
+    drawn.line.visible = stage === "aiming";
+    if (drawn.line.visible) aimLineTo(drawn.line, Math.max(-LANE.halfWidthM + BALL.radiusM, Math.min(LANE.halfWidthM - BALL.radiusM, drawn.ball.position.x)), later.curvePct);
+    drawn.spot.visible = stage === "aiming";
+    drawn.spot.position.set(drawn.place.x, 0.004, APPROACH_STOP_M - 0.3);
+    // The camera as the bowler's own: behind them while they aim and walk up, riding the ball, then over the deck.
+    if (stage === "aiming" || stage === "approach") {
+      look.position.set(drawn.place.x + AIM_CAMERA.sideM, AIM_CAMERA.heightM - (stage === "approach" ? 0.1 : 0), drawn.place.z + AIM_CAMERA.behindM);
+      look.target.set(drawn.place.x * 0.3, 0.25, -LANE.lengthM);
+      look.fieldDeg = AIM_CAMERA.fieldDeg;
+    } else if (stage === "rolling") {
+      const ball = drawn.rolling.position;
+      const zM = Math.max(RIDE_CAMERA.nearestZM, ball.z + RIDE_CAMERA.behindM);
+      look.position.set(ball.x * 0.7, RIDE_CAMERA.heightM + Math.max(0, zM - RIDE_CAMERA.nearestZM) * 0.03, zM);
+      look.target.set(ball.x * 0.4, 0.15, Math.min(ball.z - 4, -LANE.lengthM));
+      look.fieldDeg = RIDE_CAMERA.fieldDeg;
+    } else {
+      look.position.set(0, DECK_CAMERA.heightM, DECK_CAMERA.zM);
+      look.target.set(0, 0.15, -LANE.lengthM - 0.5);
+      look.fieldDeg = DECK_CAMERA.fieldDeg;
+    }
+  }
+
+  function showOnly(seatNumber) {
+    for (const [each, drawn] of bowlers) {
+      drawn.body.object.visible = each === seatNumber;
+      drawn.ball.visible = each === seatNumber;
+      drawn.rolling.visible = false;
+      drawn.line.visible = false;
+      drawn.spot.visible = false;
+    }
+  }
+
   requestAnimationFrame(frame);
 
   return {
@@ -326,18 +415,56 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
      * onStage(stageName) hears "approach", "rolling", "settling" and "fumble". Answers { knockedCount, thrown }.
      */
     async throwOne(bowler, onStage = () => {}) {
-      for (const [seatNumber, drawn] of bowlers) {
-        drawn.body.object.visible = seatNumber === bowler.seatNumber;
-        drawn.ball.visible = seatNumber === bowler.seatNumber;
-        drawn.rolling.visible = false;
-      }
+      watch = null;
+      showOnly(bowler.seatNumber);
       const drawn = await bowlerFor(bowler.seatNumber);
       drawn.body.object.visible = true;
       drawn.place.set(drawn.place.x, 0, APPROACH_START_M);
       drawn.rolling.visible = false;
       return new Promise((resolve) => {
-        turn = { bowler, drawn, stage: "aiming", onStage, resolve, settleSec: 0, rumbleSec: 0, thrown: null };
+        turn = { bowler, drawn, stage: "aiming", onStage, resolve, settleSec: 0, rumbleSec: 0, thrown: null, walkSpeedMPerSec: 0, isSwinging: false, curvePct: 0 };
       });
+    },
+    /**
+     * How the lane looks during this game's own throw, for others to watch: the stage, the bowler, the ball and the
+     * pins as they're drawn. null between throws.
+     */
+    lookNow() {
+      if (!turn) return null;
+      const drawn = turn.drawn;
+      const isBallRolling = turn.stage === "rolling" || turn.stage === "settling";
+      const ballMesh = isBallRolling ? drawn.rolling : drawn.ball;
+      const place = (vector) => ({ x: vector.x, y: vector.y, z: vector.z });
+      const turnOf = (quaternion) => ({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w });
+      return {
+        stage: turn.stage,
+        bowlerM: place(drawn.place),
+        armWay: place(drawn.armWay),
+        walkSpeedMPerSec: turn.walkSpeedMPerSec,
+        isSwinging: turn.isSwinging,
+        curvePct: Math.max(-100, Math.min(100, turn.curvePct)),
+        ballM: place(ballMesh.position),
+        ballTurn: turnOf(ballMesh.quaternion),
+        isBallRolling,
+        isInGutter: lane.ball()?.isInGutter ?? false,
+        pins: pins.map((pin) => ({ positionM: place(pin.position), turn: turnOf(pin.quaternion) })),
+      };
+    },
+    /**
+     * Watches another bowler's throw at seatNumber until stopWatching: read() answers how their lane looked a moment ago
+     * ({ earlier, later, share }, online-game.js), or null before it's come.
+     */
+    async watchOne(seatNumber, read) {
+      showOnly(seatNumber);
+      const drawn = await bowlerFor(seatNumber);
+      showOnly(seatNumber);
+      drawn.place.set(drawn.place.x, 0, APPROACH_START_M);
+      watch = { drawn, read, stage: null, knockedLook: null };
+    },
+    stopWatching() {
+      if (!watch) return;
+      sound.roll(0, false);
+      watch = null;
     },
     /** Sets the pins for the next throw: all ten, or the ones left standing. */
     setPins: ({ isFreshRack }) => lane.setPins({ isFreshRack }),

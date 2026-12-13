@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/pickleball",
   "version": "1.0.0",
-  "description": "Pickleball with the phone as the paddle: the paddle on the court turns exactly as the phone does, and the ball comes off its face as off a real paddle. A drop serve, the two-bounce rule and the kitchen, side-out scoring to 11, three rivals or two phones on one screen, and a stadium. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "description": "Pickleball with the phone as the paddle: the paddle on the court turns exactly as the phone does, and the ball comes off its face as off a real paddle. The two-bounce rule and the kitchen, scoring to 11, three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly. Mouse and touch hold the paddle too. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,7 +18,8 @@
     "template",
     "motion",
     "motion-tracking",
-    "pickleball"
+    "pickleball",
+    "multiplayer"
   ],
   "type": "module",
   "exports": {
@@ -33,12 +34,21 @@
     "look/court.js",
     "look/players.js",
     "main.js",
+    "online-game.js",
+    "online.js",
     "paddle.js",
     "piece.json",
     "play.js",
     "rally.js",
     "rules.js",
     "sound.js",
+    "zaisma-server/court.js",
+    "zaisma-server/hands.js",
+    "zaisma-server/index.js",
+    "zaisma-server/online.js",
+    "zaisma-server/paddle.js",
+    "zaisma-server/rally.js",
+    "zaisma-server/rules.js",
     "CHANGELOG.md"
   ],
   "publishConfig": {

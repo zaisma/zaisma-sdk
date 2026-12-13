@@ -1,0 +1,338 @@
+// Who holds the paddle, and how: a phone that is the paddle, or the mouse or a finger standing in. Each hand answers
+// the same few things every frame: which way the paddle points, which way its face looks, how fast it's turning, and
+// whether the ball was just dropped to serve. Whether the paddle meets the ball is the paddle's (paddle.js) and the
+// rally's: the hand never says "hit".
+//
+// A phone is the paddle itself, never the hand holding it: its top is the paddle's tip and its screen is the face. The
+// paddle on the court is turned exactly as the phone is turned, a tilt for a tilt. Where it is comes from the camera
+// when Zaisma tracks the phone (its screen found in the camera's picture): held at the chest or out at arm's length,
+// low or high, tucked in or across the body, the paddle is there. Without the camera the arm is worked out to hold it
+// where it's turned. Held still, the phone's tremble is smoothed away; swung, nothing is held back.
+//
+// Ways are in the player's own frame, as they face the screen: x to their right, y up, z toward them.
+
+/** The buttons that drop the ball to serve. */
+const DROP_BUTTON_NAMES = ["face_bottom", "face_right"];
+/**
+ * The smoothing, a one euro filter on how the paddle is turned: held still it follows slowly enough that a hand's
+ * tremble doesn't reach it, and the faster it turns the faster it follows, until a swing is followed at once.
+ */
+const REST_CUTOFF_PER_SEC = 1.2;
+const CUTOFF_PER_SEC_PER_RAD_PER_SEC = 4;
+
+const quaternionDot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+/** The turn share of the way from a to b, the short way round. */
+function slerp(a, b, share) {
+  let other = b;
+  let cosine = quaternionDot(a, b);
+  if (cosine < 0) {
+    other = { x: -b.x, y: -b.y, z: -b.z, w: -b.w };
+    cosine = -cosine;
+  }
+  if (cosine > 0.9995) {
+    const mixed = { x: a.x + (other.x - a.x) * share, y: a.y + (other.y - a.y) * share, z: a.z + (other.z - a.z) * share, w: a.w + (other.w - a.w) * share };
+    const size = Math.hypot(mixed.x, mixed.y, mixed.z, mixed.w);
+    return { x: mixed.x / size, y: mixed.y / size, z: mixed.z / size, w: mixed.w / size };
+  }
+  const angle = Math.acos(cosine);
+  const first = Math.sin((1 - share) * angle) / Math.sin(angle);
+  const second = Math.sin(share * angle) / Math.sin(angle);
+  return { x: a.x * first + other.x * second, y: a.y * first + other.y * second, z: a.z * first + other.z * second, w: a.w * first + other.w * second };
+}
+
+/** v turned by the rotation q. */
+function rotated(q, v) {
+  const tx = 2 * (q.y * v.z - q.z * v.y);
+  const ty = 2 * (q.z * v.x - q.x * v.z);
+  const tz = 2 * (q.x * v.y - q.y * v.x);
+  return { x: v.x + q.w * tx + (q.y * tz - q.z * ty), y: v.y + q.w * ty + (q.z * tx - q.x * tz), z: v.z + q.w * tz + (q.x * ty - q.y * tx) };
+}
+
+/** Where the motion body keeps each joint in positions_m, three numbers each: Zaisma's joint order. */
+const SHOULDER_INDEX = { left: 4, right: 8 };
+const ELBOW_INDEX = { left: 5, right: 9 };
+const WRIST_INDEX = { left: 6, right: 10 };
+const HAND_INDEX = { left: 7, right: 11 };
+const jointOf = (positions, jointIndex) => ({ x: positions[jointIndex * 3], y: positions[jointIndex * 3 + 1], z: positions[jointIndex * 3 + 2] });
+const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+/** How fast a steadied shoulder follows the camera's, a second; and how slowly the arm's length is learned. */
+const SHOULDER_CUTOFF_PER_SEC = 3;
+const ARM_LEARN_SEC = 3;
+
+/**
+ * Where the hand holding a tracked phone is from its shoulder, as a share of the player's own arm (1 is the arm held
+ * straight out), in the player's frame: or null when the camera isn't tracking the phone. steady (createReachSteadier)
+ * holds the shoulder and the arm's length steady across frames: the camera's shoulder trembles picture to picture and
+ * its bones change length, while the tracked phone itself is smooth, so the hand is the phone and what it's measured
+ * from changes slowly.
+ */
+export function handShareOf(player, handSide, steady = null, deltaSec = 0) {
+  const tool = player?.tool ?? null;
+  const positions = player?.body?.positions_m ?? null;
+  if (!tool || !Array.isArray(positions) || positions.length < 36) return null;
+  // The shoulder on the hand's own side of the body (x is the player's right): the camera now and then takes a person's
+  // left for their right for a picture or two, and a hand measured from the far shoulder reaches out by the chest's width.
+  const left = jointOf(positions, SHOULDER_INDEX.left);
+  const right = jointOf(positions, SHOULDER_INDEX.right);
+  const isSwapped = right.x < left.x;
+  let shoulder = handSide === "right" ? (isSwapped ? left : right) : isSwapped ? right : left;
+  const armSide = isSwapped ? (handSide === "right" ? "left" : "right") : handSide;
+  const elbow = jointOf(positions, ELBOW_INDEX[armSide]);
+  let armM = distanceOf(shoulder, elbow) + distanceOf(elbow, jointOf(positions, WRIST_INDEX[armSide]));
+  if (!(armM > 0.2)) return null;
+  if (steady) ({ shoulder, armM } = steady.take(shoulder, armM, deltaSec));
+  const hand = steady ? tool.position_m : jointOf(positions, HAND_INDEX[handSide]);
+  const share = { x: (hand.x - shoulder.x) / armM, y: (hand.y - shoulder.y) / armM, z: (hand.z - shoulder.z) / armM };
+  if (![share.x, share.y, share.z].every(Number.isFinite)) return null;
+  const size = Math.hypot(share.x, share.y, share.z);
+  return size > 1.1 ? { x: (share.x / size) * 1.1, y: (share.y / size) * 1.1, z: (share.z / size) * 1.1 } : share;
+}
+
+/** A shoulder and an arm's length held steady across frames: take(shoulder, armM, deltaSec) -> the steadied pair. */
+export function createReachSteadier() {
+  let shoulder = null;
+  let armM = null;
+  return {
+    take(cameraShoulder, cameraArmM, deltaSec) {
+      if (!shoulder || !(deltaSec > 0) || deltaSec > 0.5) {
+        shoulder = { ...cameraShoulder };
+        armM = armM ?? cameraArmM;
+        return { shoulder: { ...shoulder }, armM };
+      }
+      const follow = 1 - Math.exp(-2 * Math.PI * SHOULDER_CUTOFF_PER_SEC * deltaSec);
+      shoulder = { x: shoulder.x + (cameraShoulder.x - shoulder.x) * follow, y: shoulder.y + (cameraShoulder.y - shoulder.y) * follow, z: shoulder.z + (cameraShoulder.z - shoulder.z) * follow };
+      armM += (cameraArmM - armM) * (1 - Math.exp(-deltaSec / ARM_LEARN_SEC));
+      return { shoulder: { ...shoulder }, armM };
+    },
+  };
+}
+
+/** How fast the shoulder's height is followed, a second; how slowly a standing height learned too high comes down, metres a second; how sure the feet must be. */
+const DUCK_CUTOFF_PER_SEC = 6;
+const STANDING_SETTLE_M_PER_SEC = 0.01;
+const FEET_MINIMUM_CONFIDENCE_PCT = 40;
+const FEET_INDEXES = [14, 15, 19, 20];
+
+/**
+ * How far the player has ducked: their shoulders' drop from their own standing height, as a share of it (0 standing,
+ * 0.4 down low), or null without a camera body whose feet it sees. take(player, deltaSec) once a frame. The standing
+ * height is the highest they've been lately, so a tall player and a short one both stand at 0.
+ */
+export function createDuckReader() {
+  let heightM = null;
+  let standingM = null;
+  return {
+    take(player, deltaSec) {
+      const positions = player?.body?.positions_m ?? null;
+      const confidences = player?.body?.confidences_pct ?? null;
+      if (!Array.isArray(positions) || positions.length < 66 || !Array.isArray(confidences)) return null;
+      if (Math.max(...FEET_INDEXES.map((index) => confidences[index] ?? 0)) < FEET_MINIMUM_CONFIDENCE_PCT) return null;
+      const floorM = Math.min(...FEET_INDEXES.map((index) => positions[index * 3 + 1]));
+      const shouldersM = (positions[SHOULDER_INDEX.left * 3 + 1] + positions[SHOULDER_INDEX.right * 3 + 1]) / 2 - floorM;
+      if (!(shouldersM > 0.3)) return null;
+      heightM = heightM === null || !(deltaSec > 0) ? shouldersM : heightM + (shouldersM - heightM) * (1 - Math.exp(-2 * Math.PI * DUCK_CUTOFF_PER_SEC * deltaSec));
+      standingM = standingM === null ? heightM : Math.max(heightM, standingM - STANDING_SETTLE_M_PER_SEC * Math.max(0, deltaSec));
+      return Math.max(0, Math.min(0.6, (standingM - heightM) / standingM));
+    },
+  };
+}
+
+/** The way the phone points, in the room: its top. */
+export const pointingOf = (q) => rotated(q, { x: 0, y: 0, z: -1 });
+/** The way the phone's screen faces, in the room: the paddle's face. */
+export const faceOf = (q) => rotated(q, { x: 0, y: 1, z: 0 });
+
+/** q's turn, as a rotation from previous to next, in the room's frame: radians a second about x, y and z. */
+function turnRate(previous, next, deltaSec) {
+  const [ax, ay, az, aw] = [next.x, next.y, next.z, next.w];
+  const [bx, by, bz, bw] = [-previous.x, -previous.y, -previous.z, previous.w];
+  let x = aw * bx + ax * bw + ay * bz - az * by;
+  let y = aw * by - ax * bz + ay * bw + az * bx;
+  let z = aw * bz + ax * by - ay * bx + az * bw;
+  let w = aw * bw - ax * bx - ay * by - az * bz;
+  if (w < 0) [x, y, z, w] = [-x, -y, -z, -w];
+  const sine = Math.hypot(x, y, z);
+  if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
+  const angleRad = 2 * Math.atan2(sine, w);
+  const scale = angleRad / sine / deltaSec;
+  return { x: x * scale, y: y * scale, z: z * scale };
+}
+
+/** The turn from one way to the next, as radians a second about an axis (a vector). */
+function turnBetween(fromWay, toWay, deltaSec) {
+  const axis = { x: fromWay.y * toWay.z - fromWay.z * toWay.y, y: fromWay.z * toWay.x - fromWay.x * toWay.z, z: fromWay.x * toWay.y - fromWay.y * toWay.x };
+  const sine = Math.hypot(axis.x, axis.y, axis.z);
+  if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
+  const angleRad = Math.atan2(sine, fromWay.x * toWay.x + fromWay.y * toWay.y + fromWay.z * toWay.z);
+  const scale = angleRad / sine / deltaSec;
+  return { x: axis.x * scale, y: axis.y * scale, z: axis.z * scale };
+}
+
+/** A paddle's way from a heading and a pitch: heading 0 points right, a quarter turn straight ahead, a half turn left. */
+export function wayOf(headingRad, pitchRad) {
+  return { x: Math.cos(pitchRad) * Math.cos(headingRad), y: Math.sin(pitchRad), z: -Math.cos(pitchRad) * Math.sin(headingRad) };
+}
+
+/** A face for a paddle pointing along way with no phone to say: looking down the court, tilted up a touch. */
+export function faceFacingForward(way) {
+  const forward = { x: 0, y: 0.2, z: -1 };
+  const along = forward.x * way.x + forward.y * way.y + forward.z * way.z;
+  let face = { x: forward.x - way.x * along, y: forward.y - way.y * along, z: forward.z - way.z * along };
+  let size = Math.hypot(face.x, face.y, face.z);
+  if (size < 1e-3) {
+    face = { x: 0, y: 1, z: 0 };
+    size = 1;
+  }
+  return { x: face.x / size, y: face.y / size, z: face.z / size };
+}
+
+/**
+ * One phone's paddle. read(player, heldButtons, deltaSec) once a frame with that phone's motion player and the buttons
+ * it holds; answers { way, face, turnRadPerSec, isDropPressed, handSide, handShare, duckShare }: where the paddle's tip points and
+ * its face looks, how fast it turns, true on the frame the drop button goes down, the hand the phone is in, and where
+ * that hand is (handShareOf) while the camera tracks the phone, else null, and how far the player has ducked
+ * (createDuckReader), or null without a camera body.
+ */
+export function createPhoneHand() {
+  let rotation = null;
+  let previousRaw = null;
+  let turnRadPerSec = { x: 0, y: 0, z: 0 };
+  let wasHeld = false;
+  let handSide = "right";
+  const reach = createReachSteadier();
+  const duck = createDuckReader();
+  return {
+    kind: "phone",
+    read(player, heldButtons, deltaSec) {
+      const hand = player?.right_hand ?? player?.left_hand ?? null;
+      const raw = hand?.rotation ?? null;
+      if (player?.remote_hand_side === "left" || player?.remote_hand_side === "right") handSide = player.remote_hand_side;
+      if (raw) {
+        const given = hand.turn_rate_rad_per_sec;
+        turnRadPerSec = given && Number.isFinite(given.x) ? { ...given } : previousRaw ? turnRate(previousRaw, raw, deltaSec) : { x: 0, y: 0, z: 0 };
+        const speedRadPerSec = Math.hypot(turnRadPerSec.x, turnRadPerSec.y, turnRadPerSec.z);
+        const cutoffPerSec = REST_CUTOFF_PER_SEC + speedRadPerSec * CUTOFF_PER_SEC_PER_RAD_PER_SEC;
+        const share = 1 - Math.exp(-2 * Math.PI * cutoffPerSec * Math.max(deltaSec, 1e-3));
+        rotation = rotation ? slerp(rotation, raw, share) : { ...raw };
+      } else turnRadPerSec = { x: 0, y: 0, z: 0 };
+      previousRaw = raw;
+      const isHeld = DROP_BUTTON_NAMES.some((name) => heldButtons.includes(name));
+      const isDropPressed = isHeld && !wasHeld;
+      wasHeld = isHeld;
+      const way = rotation ? pointingOf(rotation) : wayOf(1.1, 0.5);
+      const face = rotation ? faceOf(rotation) : faceFacingForward(way);
+      return { way, face, turnRadPerSec, isDropPressed, handSide, handShare: handShareOf(player, handSide, reach, deltaSec), duckShare: duck.take(player, deltaSec) };
+    },
+  };
+}
+
+/**
+ * The mouse or a finger in the phone's place: where it is on the screen is where the paddle points. Across is its
+ * heading (the right edge back behind the right side, the middle straight ahead, the left edge round to the left), and
+ * up and down its pitch (the bottom points the paddle at the ground). So a fast sweep across the screen is a swing, at
+ * the sweep's own speed: right to left a forehand, left to right a backhand, and up from the bottom a serve's scoop. A
+ * tap or a click drops the ball to serve. Space drops it too, and swings a forehand for a hand that has no pointer.
+ */
+export function createPointerHand(element) {
+  let share = { x: 0.62, y: 0.42 };
+  let isTapping = false;
+  let downAt = null;
+  let isDropPressed = false;
+  /** A swing Space started: seconds into it, or null. */
+  let keySwingSec = null;
+  let keySwingKind = "forehand";
+  let previousWay = null;
+  let turnRadPerSec = { x: 0, y: 0, z: 0 };
+  const shareOf = (event) => {
+    const box = element.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(1, (event.clientX - box.left) / Math.max(1, box.width))), y: Math.max(0, Math.min(1, (event.clientY - box.top) / Math.max(1, box.height))) };
+  };
+  const onDown = (event) => {
+    if (event.zaismaPhoneSeatIndex !== undefined || event.button > 0) return;
+    isTapping = true;
+    downAt = { x: event.clientX, y: event.clientY, ms: performance.now() };
+    share = shareOf(event);
+  };
+  const onMove = (event) => {
+    if (event.zaismaPhoneSeatIndex !== undefined) return;
+    share = shareOf(event);
+  };
+  const onUp = (event) => {
+    if (event.zaismaPhoneSeatIndex !== undefined || !isTapping) return;
+    isTapping = false;
+    if (downAt && Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y) < 14 && performance.now() - downAt.ms < 350) isDropPressed = true;
+  };
+  const onKey = (event) => {
+    if (event.code !== "Space" || event.repeat) return;
+    event.preventDefault();
+    // Space drops the ball when serving, and swings: the rally takes whichever it's waiting for.
+    isDropPressed = true;
+    if (keySwingSec === null) keySwingSec = -0.08;
+  };
+  element.addEventListener("pointerdown", onDown);
+  addEventListener("pointermove", onMove);
+  addEventListener("pointerup", onUp);
+  addEventListener("pointercancel", onUp);
+  addEventListener("keydown", onKey);
+  return {
+    kind: "pointer",
+    /** isServing: whether this hand's player is about to serve, so Space scoops up instead of swinging across. */
+    read(_player, _heldButtons, deltaSec, isServing = false) {
+      let way = wayOf(-0.5 + (1 - share.x) * 4.1, 0.35 - share.y * 1.55);
+      if (keySwingSec !== null) {
+        if (keySwingSec < 0) keySwingKind = isServing ? "scoop" : "forehand";
+        keySwingSec += deltaSec;
+        const sweepShare = Math.max(0, Math.min(1, keySwingSec / 0.22));
+        way = keySwingKind === "scoop" ? wayOf(1.35, -1.25 + sweepShare * 1.6) : wayOf(-0.5 + sweepShare * 2.7, -0.3 + sweepShare * 0.25);
+        if (keySwingSec > 0.4) keySwingSec = null;
+      }
+      turnRadPerSec = previousWay ? turnBetween(previousWay, way, deltaSec) : { x: 0, y: 0, z: 0 };
+      previousWay = way;
+      const answer = { way, face: faceFacingForward(way), turnRadPerSec, isDropPressed, handSide: "right", handShare: null };
+      isDropPressed = false;
+      return answer;
+    },
+    stop() {
+      element.removeEventListener("pointerdown", onDown);
+      removeEventListener("pointermove", onMove);
+      removeEventListener("pointerup", onUp);
+      removeEventListener("pointercancel", onUp);
+      removeEventListener("keydown", onKey);
+    },
+  };
+}
+
+/**
+ * Every phone's held buttons, from the phone link: { heldButtons(seatIndex), seats(), tellControls(), buzz() }. Each
+ * phone is told its big button drops the ball to serve, and Zaisma's own pointer is hidden.
+ */
+export function listenToPhones() {
+  const link = window.zaismaPhoneLink ?? null;
+  const held = new Map();
+  if (!link) return { heldButtons: () => [], seats: () => [], buzz() {}, tellControls() {} };
+  link.onMessage((seatIndex, channelName, text) => {
+    if (channelName !== "motion" || typeof text !== "string" || !text.includes('"pad"')) return;
+    try {
+      const reading = JSON.parse(text);
+      if (reading.type === "pad" && Array.isArray(reading.held_buttons)) held.set(seatIndex, reading.held_buttons.filter((name) => typeof name === "string"));
+    } catch {
+      // A reading that isn't one is dropped.
+    }
+  });
+  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Drop to serve" }, { button_name: "face_right", label: "Drop to serve" }, { button_name: "start", label: null }], has_look_stick: false });
+  const told = new Set();
+  return {
+    heldButtons: (seatIndex) => held.get(seatIndex) ?? [],
+    seats: () => link.seats().filter((seat) => seat.is_connected),
+    tellControls() {
+      for (const seat of link.seats()) {
+        if (!seat.is_connected || told.has(seat.seat_index)) continue;
+        if (link.send(seat.seat_index, "control", controls)) told.add(seat.seat_index);
+      }
+    },
+    buzz(seatIndex, durationMs, strongPct) {
+      link.send(seatIndex, "control", JSON.stringify({ type: "rumble", duration_ms: Math.round(durationMs), strong_pct: Math.round(strongPct), weak_pct: Math.round(strongPct * 0.6) }));
+    },
+  };
+}

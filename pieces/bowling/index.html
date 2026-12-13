@@ -41,6 +41,14 @@
   /* Who's bowling: each phone that joins, and the code for another. */
   #lineup { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px; box-sizing: border-box; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); text-align: center; max-height: calc(100% - 24px); overflow: auto; }
   #lineup[hidden] { display: none; }
+  /* A friends' lane: who's in, the link to send, and the start for the room's maker. */
+  #friend { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 22px; box-sizing: border-box; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); text-align: center; max-height: calc(100% - 24px); overflow: auto; }
+  #friend[hidden] { display: none; }
+  #friend h2 { font-size: 30px; }
+  #friend .bowlers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 34px; }
+  #friend .bowlers li { padding: 6px 14px; border-radius: 999px; font-weight: 800; color: #111118; background: var(--bowler); }
+  #friend p { margin: 0; color: var(--dim); font-size: 14px; }
+  #friend button[hidden] { display: none; }
   #lineup h2 { font-size: 30px; }
   #lineup .bowlers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 34px; }
   #lineup .bowlers li { padding: 6px 14px; border-radius: 999px; font-weight: 800; color: #111118; background: var(--bowler); }
@@ -69,11 +77,19 @@
   <button id="lineup-go" class="lead" type="button" disabled>Waiting for a phone</button>
   <button id="lineup-pointer" type="button">Bowl with the mouse instead</button>
 </aside>
+<aside id="friend" hidden>
+  <h2>Bowl with friends</h2>
+  <ul class="bowlers"></ul>
+  <p id="friend-line"></p>
+  <button id="friend-start" class="lead" type="button">Start the game</button>
+  <button id="friend-invite" type="button">Send the link</button>
+  <button id="friend-back" type="button">Leave</button>
+</aside>
 <section id="loading" class="screen"><div class="bar"><i></i></div></section>
 <section id="title" class="screen" hidden>
   <h1>Bowl<em>ing</em></h1>
   <p class="line" id="title-line"></p>
-  <div class="buttons"><button class="lead" id="start" type="button">Play</button></div>
+  <div class="buttons"><button class="lead" id="start" type="button">Play</button><button id="start-friend" type="button" hidden>Bowl with friends</button></div>
 </section>
 <section id="result" class="screen" hidden>
   <h2 id="result-title"></h2>

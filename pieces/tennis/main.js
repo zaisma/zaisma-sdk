@@ -1,12 +1,14 @@
-// Tennis on Zaisma: a phone held like the racket's grip plays a rival across the net, or two phones play each other
-// on one screen. Without a phone the mouse or a finger plays. The match is drawn by play.js and played by rally.js;
-// the score is rules.js's; who holds which phone is swing.js's; the look is look/.
+// Tennis on Zaisma: a phone held like the racket's grip plays a rival across the net, two phones play each other on
+// one screen, or a friend plays from their own screen, joined from a link. Without a phone the mouse or a finger plays.
+// The match is drawn by play.js and played by rally.js; a friend's match is online-game.js's, judged by online.js; the
+// score is rules.js's; who holds which phone is swing.js's; the look is look/.
 import { startStadium } from "./play.js";
 import { RIVAL_LEVELS, createRally } from "./rally.js";
 import { advantageSide, scoreMatch } from "./rules.js";
 import { createPhoneHand, createPointerHand, createRivalArm, listenToPhones } from "./swing.js";
 import { PLAYERS, RIVAL_LOOKS } from "./look/players.js";
 import { createSound } from "./sound.js";
+import { openOnlineGame } from "./online-game.js";
 
 const MAXIMUM_PHONE_COUNT = 2;
 const mount = document.getElementById("game");
@@ -19,6 +21,8 @@ const callLine = document.getElementById("call");
 const timingLine = document.getElementById("timing");
 const board = document.getElementById("board");
 const lineup = document.getElementById("lineup");
+const friendPanel = document.getElementById("friend");
+const rooms = window.Zaisma?.rooms ?? null;
 const query = new URLSearchParams(location.search);
 const wait = (durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs));
 
@@ -70,7 +74,8 @@ function drawBoard() {
   const labels = pointLabels(scored);
   board.replaceChildren(...match.sides.flatMap((side, sideIndex) => {
     const who = document.createElement("div");
-    who.className = "who" + (scored.serverSide === sideIndex && scored.winnerSide === null ? " is-serving" : "");
+    // A friend's match serves as its judge says: the room's maker first, whichever side that is here.
+    who.className = "who" + ((match.serverSide ?? scored.serverSide) === sideIndex && scored.winnerSide === null ? " is-serving" : "");
     who.style.setProperty("--player", side.color);
     who.textContent = side.title;
     const games = document.createElement("div");
@@ -183,27 +188,148 @@ function finishMatch() {
   show("result");
 }
 
+/** A player's side as the rally takes it: their hand's reading each frame, from their phone or the mouse. */
+function controllerOf(side) {
+  return {
+    kind: "hand",
+    read: (deltaSec) => {
+      const player = side.phoneSeatIndex === null ? null : (motion?.players({ lead_ms: 40 }) ?? []).find((each) => each.seat_index === side.phoneSeatIndex) ?? null;
+      const heldButtons = side.phoneSeatIndex === null ? [] : phones.heldButtons(side.phoneSeatIndex);
+      return side.hand.read(player, heldButtons, deltaSec);
+    },
+  };
+}
+
 /** Starts a match: sides is two { title, color, phoneSeatIndex, hand, look } where hand is null for the rival. */
 async function startMatch(sides) {
+  leaveFriend();
   show(null);
   clearInterval(lineupTimer);
   lineup.hidden = true;
   if (sides.some((side) => side.phoneSeatIndex !== null)) window.zaismaPhoneLink?.hidePointer?.();
-  const controllers = sides.map((side) => {
-    if (!side.hand) return { kind: "rival", level: levelName, arm: createRivalArm() };
-    return {
-      kind: "hand",
-      read: (deltaSec) => {
-        const player = side.phoneSeatIndex === null ? null : (motion?.players({ lead_ms: 40 }) ?? []).find((each) => each.seat_index === side.phoneSeatIndex) ?? null;
-        const heldButtons = side.phoneSeatIndex === null ? [] : phones.heldButtons(side.phoneSeatIndex);
-        return side.hand.read(player, heldButtons, deltaSec);
-      },
-    };
-  });
+  const controllers = sides.map((side) => (side.hand ? controllerOf(side) : { kind: "rival", level: levelName, arm: createRivalArm() }));
   const rally = createRally({ sides: controllers, onEvent: (kind, details) => onRallyEvent(kind, details) });
   match = { sides, rally, points: [] };
   await stadium.showMatch(rally, sides.map((side) => side.look), sides.every((side) => side.hand) ? "tv" : "near");
   playMatch();
+}
+
+/** A friend's match: the room, this player's side of it, and what this game has shown of the judge's word. */
+let friend = null;
+
+/**
+ * This player's hand for a friend's match: their phone if one has joined, otherwise the mouse or a finger. Any phone
+ * may join from Zaisma's menu first.
+ */
+function handForFriend() {
+  const seat = phones.seats()[0] ?? null;
+  if (seat) return { phoneSeatIndex: seat.seat_index, hand: createPhoneHand() };
+  pointerHand ??= createPointerHand(mount);
+  return { phoneSeatIndex: null, hand: pointerHand };
+}
+
+/**
+ * Makes a room of this player's own and plays whoever comes from its link. A test may give the controller that plays
+ * this side in place of the player's hand (a rival's, to play itself).
+ */
+async function playFriend({ controller = null } = {}) {
+  await openFriendMatch(() => window.Zaisma.joinRoom({ isListed: false, labels: { Room: "Friend" } }), controller);
+}
+
+/** Joins the friend's match this page's link names. */
+async function joinLinkedMatch({ controller = null } = {}) {
+  await openFriendMatch(() => window.Zaisma.joinRoom({ roomCode: rooms.linkedRoomCode }), controller);
+}
+
+async function openFriendMatch(joinRoom, controller) {
+  const { phoneSeatIndex, hand } = handForFriend();
+  show("loading");
+  let room = null;
+  try {
+    room = await joinRoom();
+  } catch (error) {
+    show("title");
+    document.getElementById("title-line").textContent = error.message;
+    return;
+  }
+  clearInterval(lineupTimer);
+  lineup.hidden = true;
+  if (phoneSeatIndex !== null) window.zaismaPhoneLink?.hidePointer?.();
+  const me = { title: "You", color: PLAYERS[0].color, phoneSeatIndex, hand, look: PLAYERS[0] };
+  const them = { title: "Your friend", color: PLAYERS[1].color, phoneSeatIndex: null, hand: null, look: PLAYERS[1] };
+  const online = openOnlineGame({ room, hand: controller ?? controllerOf(me), onRallyEvent: (kind, details) => onRallyEvent(kind, details), onTold: (told, mySeatIndex) => onFriendTold(told, mySeatIndex) });
+  friend = { room, online, shownPointNumber: 0, shownPointCount: 0, isResultShown: false };
+  match = { sides: [me, them], rally: online.rally, points: [] };
+  await stadium.showMatch(online.rally, [me.look, them.look], "near");
+  show(null);
+  drawBoard();
+  board.hidden = false;
+  drawFriendPanel();
+  room.on("players", drawFriendPanel);
+  online.ready();
+}
+
+/** Who's in the friend's match, and the link while a seat is empty. */
+function drawFriendPanel() {
+  if (!friend) return;
+  const otherId = friend.online.otherId() ?? friend.room.players.find((player) => player.id !== friend.room.me.id)?.id ?? null;
+  const otherName = friend.room.players.find((player) => player.id === otherId)?.name ?? null;
+  match.sides[1].title = otherName ?? "Your friend";
+  const list = friendPanel.querySelector(".players");
+  list.replaceChildren(...[{ title: "You", color: PLAYERS[0].color }, otherName ? { title: otherName, color: PLAYERS[1].color } : null].map((each) => {
+    const chip = document.createElement("li");
+    if (each) {
+      chip.style.setProperty("--player", each.color);
+      chip.textContent = each.title;
+    } else {
+      chip.className = "is-empty";
+      chip.textContent = "Waiting";
+    }
+    return chip;
+  }));
+  document.getElementById("friend-line").textContent = otherName ? "" : "Send your friend the link: they join you across the net, on their own screen.";
+  document.getElementById("friend-invite").hidden = Boolean(otherName);
+  friendPanel.hidden = Boolean(otherName) || !screens.result.hidden;
+  if (otherName) drawBoard();
+}
+
+/** The judge's word on the friend's match, as this player sees it: the score, a new serve, a game won, the end. */
+function onFriendTold(told, mySeatIndex) {
+  if (!friend) return;
+  const localSide = (seatIndex) => (mySeatIndex === 1 ? 1 - seatIndex : seatIndex);
+  const before = scoreMatch(match.points);
+  match.points = told.pointWinnerSeats.map(localSide);
+  match.serverSide = localSide(told.serverSeatIndex);
+  drawFriendPanel();
+  drawBoard();
+  const after = scoreMatch(match.points);
+  if (match.points.length > friend.shownPointCount) {
+    friend.shownPointCount = match.points.length;
+    if (after.winnerSide === null && after.games[0] + after.games[1] !== before.games[0] + before.games[1]) {
+      const winner = match.sides[match.points[match.points.length - 1]];
+      showCall(`Game, ${winner.title}`, `${after.games[0]}–${after.games[1]}${after.isTiebreak ? " · Tiebreak" : ""}`, winner.color, 1700);
+    }
+  }
+  if (told.isPointOn && told.pointNumber !== friend.shownPointNumber) {
+    friend.shownPointNumber = told.pointNumber;
+    friend.isResultShown = false;
+    show(null);
+    const isMine = localSide(told.serverSeatIndex) === 0;
+    if (told.isSecondServe) showCall("Second serve", "", "#fff", 1000);
+    hint.textContent = isMine ? serveHint(match.sides[0]) : match.points.length < 3 ? rallyHint(match.sides[0]) : "";
+  }
+  if (told.isMatchOver && !friend.isResultShown) {
+    friend.isResultShown = true;
+    finishMatch();
+  }
+}
+
+function leaveFriend() {
+  if (!friend) return;
+  friend.online.stop();
+  friend.room.leave();
+  friend = null;
+  friendPanel.hidden = true;
 }
 
 function rivalSide() {
@@ -211,8 +337,10 @@ function rivalSide() {
   return { title: look.title, color: look.color, phoneSeatIndex: null, hand: null, look };
 }
 
+let pointerHand = null;
 function playWithPointer() {
-  startMatch([{ title: "You", color: PLAYERS[0].color, phoneSeatIndex: null, hand: createPointerHand(mount), look: PLAYERS[0] }, rivalSide()]);
+  pointerHand ??= createPointerHand(mount);
+  startMatch([{ title: "You", color: PLAYERS[0].color, phoneSeatIndex: null, hand: pointerHand, look: PLAYERS[0] }, rivalSide()]);
 }
 
 function playWithPhones() {
@@ -277,6 +405,12 @@ function openLineup() {
 }
 
 function again() {
+  if (friend) {
+    show(null);
+    friend.online.ready();
+    hint.textContent = `Waiting for ${match.sides[1].title}`;
+    return;
+  }
   startMatch(match.sides.map((side) => (side.hand ? { ...side, hand: side.hand.kind === "phone" ? createPhoneHand() : side.hand } : rivalSide())));
 }
 
@@ -295,8 +429,33 @@ try {
   document.getElementById("lineup-go").onclick = playWithPhones;
   document.getElementById("lineup-pointer").onclick = playWithPointer;
   document.getElementById("result-go").onclick = again;
-  document.getElementById("result-lineup").onclick = () => (hasPhones ? openLineup() : (show("title"), (board.hidden = true)));
-  window.__tennis = { match: () => match, stadium: () => stadium, playWithPointer };
+  document.getElementById("result-lineup").onclick = () => {
+    leaveFriend();
+    if (hasPhones) openLineup();
+    else {
+      show("title");
+      board.hidden = true;
+    }
+  };
+  // A friend's match: from a room of this player's own, or straight into the one a friend's link names.
+  const friendButton = document.getElementById("start-friend");
+  friendButton.hidden = !window.Zaisma?.joinRoom;
+  friendButton.onclick = () => playFriend();
+  document.getElementById("friend-invite").onclick = () => friend && window.Zaisma.invite?.(friend.room);
+  document.getElementById("friend-back").onclick = () => {
+    leaveFriend();
+    board.hidden = true;
+    hint.textContent = "";
+    show("title");
+  };
+  if (rooms?.linkedRoomCode) {
+    document.getElementById("title-line").textContent = "Your friend is waiting for you on court.";
+    titleLevels.hidden = true;
+    friendButton.hidden = true;
+    document.getElementById("start").textContent = "Join your friend";
+    document.getElementById("start").onclick = () => joinLinkedMatch();
+  }
+  window.__tennis = { match: () => match, stadium: () => stadium, playWithPointer, friend: () => friend, playFriend, joinLinkedMatch };
 } catch (error) {
   show("loading");
   screens.loading.textContent = error.message;

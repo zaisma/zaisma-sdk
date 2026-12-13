@@ -15,6 +15,8 @@ export function createPointerSword(element) {
   /** On a touch screen the sword is the finger that landed on the right of the screen: the left is the stick's. */
   let swordPointerId = null;
   const moved = (event) => {
+    // A phone's cursor steers the menus, never the sword: a phone that plays is the sword itself.
+    if (event.zaismaPhoneSeatIndex !== undefined) return;
     const box = element.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return;
     if (event.pointerType === "touch") {

@@ -7,7 +7,9 @@
 // how fast the ball rolls and a sideways sweep pulls its line. The curve is picked while aiming, before the swing:
 // tip the phone left or right, held by its sides like a small wheel, and the lane shows the line the ball will bend
 // along; picking the ball up keeps that curve. A hand at rest holds a phone a little tipped, a right hand one way and a
-// left hand the other, so the tip counts from how the phone rests as each aim starts: at rest, the ball rolls straight. The phone's own turn says all of it, so it needs no camera.
+// left hand the other, so the tip counts from how the phone rests as each aim starts: at rest, the ball rolls straight. The phone's own turn says all of it, so it plays without a camera. Where the camera
+// tracks the phone too, the throw is the arm's: a wrist flicked forward turns the phone as fast as a full swing, but
+// barely moves the hand, so the ball's speed is held to the speed the hand itself let it go at.
 
 /** The buttons that hold the ball: the big one under the thumb, and the trigger. */
 const GRIP_BUTTON_NAMES = ["face_bottom", "face_right"];
@@ -29,6 +31,9 @@ const SWEEP_SHARE = 0.32;
 const WIDEST_LINE_DEG = 4.5;
 /** How long before the release the swing is read over, seconds: the forward swing, and the wrist's last turn. */
 const SWING_WINDOW_SEC = 0.6;
+/** A tracked hand lets the ball go at its own speed, a little more: the fingers' last push. Seen in this share of the swing's frames, it counts. */
+const HAND_SPEED_SHARE_NUMBER = 1.15;
+const SEEN_SHARE_NUMBER = 0.5;
 /** The approach's width the bowler may stand anywhere in, metres either side of the middle. */
 export const WIDEST_SPOT_M = 0.42;
 
@@ -134,7 +139,9 @@ export function createPhoneHand() {
       } else if (isGripped && isHeld) {
         gripSec += deltaSec;
         const pointing = rotation ? pointingOf(rotation) : { x: 0, y: 0, z: -1 };
-        recent.push({ sec: gripSec, rate, pointing });
+        const tool = player?.tool ?? null;
+        const handVelocity = tool?.is_seen && tool.velocity_m_per_sec && Number.isFinite(tool.velocity_m_per_sec.x) ? tool.velocity_m_per_sec : null;
+        recent.push({ sec: gripSec, rate, pointing, handVelocity });
         while (recent.length && recent[0].sec < gripSec - SWING_WINDOW_SEC) recent.shift();
       } else if (isGripped && !isHeld) {
         isGripped = false;
@@ -165,7 +172,13 @@ function releaseOf(recent, gripSec) {
   const swingRadPerSec = Math.max(0, ...recent.map((each) => each.rate.x));
   // The sweep is the turn about the upright that isn't the wrist turning about the arm.
   const sweepRadPerSec = forward.length ? -forward.reduce((sum, each) => sum + (each.rate.y - twistOf(each) * each.pointing.y), 0) / forward.length : 0;
-  const speedMPerSec = swingRadPerSec > 1.5 ? SPEED_START_M_PER_SEC + swingRadPerSec * SPEED_PER_RAD_PER_SEC : 0;
+  let speedMPerSec = swingRadPerSec > 1.5 ? SPEED_START_M_PER_SEC + swingRadPerSec * SPEED_PER_RAD_PER_SEC : 0;
+  const seen = recent.filter((each) => each.handVelocity);
+  if (speedMPerSec > 0 && seen.length >= recent.length * SEEN_SHARE_NUMBER) {
+    const handMPerSec = Math.max(...seen.map((each) => Math.hypot(each.handVelocity.x, each.handVelocity.y, each.handVelocity.z)));
+    speedMPerSec = Math.min(speedMPerSec, handMPerSec * HAND_SPEED_SHARE_NUMBER);
+    if (speedMPerSec < SPEED_START_M_PER_SEC) speedMPerSec = 0;
+  }
   const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, ((Math.atan2(sweepRadPerSec, Math.max(1, swingRadPerSec)) * 180) / Math.PI) * SWEEP_SHARE));
   return { speedMPerSec, angleDeg, isFumble: speedMPerSec === 0 || gripSec < 0.25 };
 }

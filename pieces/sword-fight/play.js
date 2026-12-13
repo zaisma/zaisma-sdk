@@ -199,6 +199,104 @@ function steadyHandPlayer(drawn, player, deltaSec) {
   return { ...player, remote_hand_side: drawn.handSide, [keptKey]: { ...keptHand, source_kind: phoneHand.source_kind, rotation: phoneHand.rotation, turn_rate_rad_per_sec: phoneHand.turn_rate_rad_per_sec, rotation_confidence_pct: phoneHand.rotation_confidence_pct } };
 }
 
+/** How fast the sword's grip moves over to the tracked phone as the camera finds it, and back to the camera's hand as it loses it, a second. */
+const TOOL_BLEND_RATE_PER_SEC = 8;
+/** Zaisma's joint order: each side's shoulder, elbow, wrist and hand in body.positions_m, three numbers each. */
+const ARM_INDEXES = { left: [4, 5, 6, 7], right: [8, 9, 10, 11] };
+/**
+ * The player's own arm: its upper and lower lengths are the longest the camera saw lately, coming down this slowly, metres a
+ * second. An arm pointed at the camera looks short and bent to it, so its lengths are learned while it's across.
+ */
+const ARM_LENGTH_SETTLE_M_PER_SEC = 0.02;
+/** How fast a learned length can grow, metres a second: one picture where the camera got the arm wrong moves it little. */
+const ARM_LENGTH_GROW_M_PER_SEC = 0.3;
+/** Shorter than this, an arm the camera measured is no arm. */
+const LEAST_ARM_PART_M = 0.12;
+
+const jointAt = (positionsM, jointIndex) => ({ x: positionsM[jointIndex * 3], y: positionsM[jointIndex * 3 + 1], z: positionsM[jointIndex * 3 + 2] });
+const setJointAt = (positionsM, jointIndex, point) => {
+  positionsM[jointIndex * 3] = point.x;
+  positionsM[jointIndex * 3 + 1] = point.y;
+  positionsM[jointIndex * 3 + 2] = point.z;
+};
+const vectorOf = (from, to) => ({ x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });
+const lengthOf = (vector) => Math.hypot(vector.x, vector.y, vector.z);
+const scaled = (vector, number) => ({ x: vector.x * number, y: vector.y * number, z: vector.z * number });
+const added = (first, second) => ({ x: first.x + second.x, y: first.y + second.y, z: first.z + second.z });
+
+/**
+ * The arm from shoulder to a wrist at target, on the player's own arm lengths: straight once the target is as far as the
+ * arm reaches (a full stab is a straight arm), else bent the way the camera saw the elbow bend. Answers { elbowM, wristM }.
+ */
+function armTo(shoulderM, cameraElbowM, targetM, upperM, lowerM) {
+  const reachM = upperM + lowerM;
+  const toTarget = vectorOf(shoulderM, targetM);
+  const distanceM = Math.min(Math.max(lengthOf(toTarget), Math.abs(upperM - lowerM) + 0.02), reachM * 0.999);
+  const way = scaled(toTarget, 1 / (lengthOf(toTarget) || 1));
+  // The elbow bends toward where the camera saw it, away from the shoulder-to-wrist line; else down.
+  const toElbow = vectorOf(shoulderM, cameraElbowM);
+  const elbowAlongM = toElbow.x * way.x + toElbow.y * way.y + toElbow.z * way.z;
+  let bend = vectorOf(scaled(way, elbowAlongM), toElbow);
+  if (lengthOf(bend) < 1e-3) bend = { x: 0, y: -1, z: 0 };
+  bend = scaled(bend, 1 / lengthOf(bend));
+  const alongM = (upperM * upperM - lowerM * lowerM + distanceM * distanceM) / (2 * distanceM);
+  const outM = Math.sqrt(Math.max(0, upperM * upperM - alongM * alongM));
+  return { elbowM: added(shoulderM, added(scaled(way, alongM), scaled(bend, outM))), wristM: added(shoulderM, scaled(way, distanceM)) };
+}
+
+/**
+ * The player with the sword arm reaching where the camera sees the phone (setUp's "tracked_tool"): the phone is the
+ * grip, so the hand is at its screen's middle, out at arm's length or tucked in. The fit gives the fighter the
+ * direction of each of the player's bones, so the whole arm is worked out to reach the phone on the player's own arm
+ * lengths, elbow included: a full stab is a straight arm on the fighter too, where the camera alone sees an arm
+ * pointed at it as short and bent. The camera's own hand trembles and lags a swing; the tracked phone doesn't. Found
+ * or lost, the arm glides over in a moment instead of jumping. Without a tracked phone the player is answered as it is.
+ */
+function toolHandPlayer(drawn, player, deltaSec) {
+  const tool = player?.tool ?? null;
+  const isSeen = Boolean(tool?.is_seen && tool.position_m && Number.isFinite(tool.position_m.x));
+  const followShareNumber = 1 - Math.exp(-TOOL_BLEND_RATE_PER_SEC * Math.max(0, deltaSec));
+  drawn.toolShare = (drawn.toolShare ?? 0) + ((isSeen ? 1 : 0) - (drawn.toolShare ?? 0)) * followShareNumber;
+  if (isSeen) drawn.lastToolM = tool.position_m;
+  const side = drawn.handSide;
+  const handKey = `${side}_hand`;
+  const hand = player?.[handKey];
+  const positionsM = player?.body?.positions_m;
+  if (drawn.toolShare < 0.01 || !drawn.lastToolM || !hand || !Array.isArray(positionsM) || positionsM.length < 36) return player;
+  // The arm on the hand's own side of the body (x is the player's right): the camera now and then takes a person's
+  // left for their right for a picture or two.
+  const isSwapped = jointAt(positionsM, ARM_INDEXES.right[0]).x < jointAt(positionsM, ARM_INDEXES.left[0]).x;
+  const armSide = isSwapped ? (side === "right" ? "left" : "right") : side;
+  const [shoulderIndex, elbowIndex, wristIndex, handIndex] = ARM_INDEXES[armSide];
+  const shoulderM = jointAt(positionsM, shoulderIndex);
+  const elbowM = jointAt(positionsM, elbowIndex);
+  const wristM = jointAt(positionsM, wristIndex);
+  const handM = jointAt(positionsM, handIndex);
+  const seenUpperM = lengthOf(vectorOf(shoulderM, elbowM));
+  const seenLowerM = lengthOf(vectorOf(elbowM, wristM));
+  const settleM = ARM_LENGTH_SETTLE_M_PER_SEC * Math.max(0, deltaSec);
+  const growM = ARM_LENGTH_GROW_M_PER_SEC * Math.max(0, deltaSec);
+  const learned = (keptM, seenM) => (keptM === undefined ? seenM : seenM > keptM ? Math.min(seenM, keptM + growM) : Math.max(seenM, keptM - settleM));
+  drawn.upperArmM = learned(drawn.upperArmM, seenUpperM);
+  drawn.lowerArmM = learned(drawn.lowerArmM, seenLowerM);
+  if (!(drawn.upperArmM > LEAST_ARM_PART_M && drawn.lowerArmM > LEAST_ARM_PART_M)) return player;
+  const share = drawn.toolShare;
+  const toolPositionM = drawn.lastToolM;
+  // The wrist sits behind the phone's middle by the hand's own length, along the forearm.
+  const handLengthM = lengthOf(vectorOf(wristM, handM));
+  const forearmWay = scaled(vectorOf(elbowM, wristM), 1 / (seenLowerM || 1));
+  const solved = armTo(shoulderM, elbowM, added(toolPositionM, scaled(forearmWay, -handLengthM)), drawn.upperArmM, drawn.lowerArmM);
+  const solvedForearmWay = scaled(vectorOf(solved.elbowM, solved.wristM), 1 / (drawn.lowerArmM || 1));
+  const solvedHandM = added(solved.wristM, scaled(solvedForearmWay, handLengthM));
+  const mix = (from, to) => added(from, scaled(vectorOf(from, to), share));
+  const movedM = [...positionsM];
+  setJointAt(movedM, elbowIndex, mix(elbowM, solved.elbowM));
+  setJointAt(movedM, wristIndex, mix(wristM, solved.wristM));
+  setJointAt(movedM, handIndex, mix(handM, solvedHandM));
+  const speed = isSeen && tool.velocity_m_per_sec ? tool.velocity_m_per_sec : hand.velocity_m_per_sec;
+  return { ...player, body: { ...player.body, positions_m: movedM }, [handKey]: { ...hand, position_m: mix(hand.position_m, solvedHandM), velocity_m_per_sec: speed } };
+}
+
 /** A body's upper arm, lower arm and hand bones on handSide, or null when it has none. */
 function armBonesOf(object, handSide) {
   const found = {};
@@ -367,6 +465,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
   }
   let sentIntentMs = -Infinity;
   let wasCharging = false;
+  let wasLunging = false;
   let rivalMind = rival ? createRival(rival, { random }) : null;
   let fight = toldFight ? toldFight.fight : createFight(FIGHT_SETTINGS, { damagePcts: [100, rival?.damagePct ?? 100], healthPcts: [FIGHT_SETTINGS.healthPct, rival?.healthPct ?? FIGHT_SETTINGS.healthPct] });
   const settings = fight.settings;
@@ -541,16 +640,18 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       drawn.seatIndex = null;
       return bytes ? drawn.fitter.unpack(bytes) : drawn.fitter.fit(stancePlayer(STANCES.guard_mid), fitOptions);
     }
-    const player = steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, fitOptions.deltaSec), fitOptions.deltaSec), fitOptions.deltaSec);
+    const player = toolHandPlayer(drawn, steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, fitOptions.deltaSec), fitOptions.deltaSec), fitOptions.deltaSec), fitOptions.deltaSec);
     const fit = drawn.fitter.fit(player, { ...fitOptions, holdingHandSides: [drawn.handSide] });
     motion.send(drawn.fitter.pack());
     // What this player wants goes to the word on the fight: a few times a second, and at once when the heavy button changes.
     const nowMs = online.room.serverTimeMs();
-    const told = { wantedPlaceM: intent.wantedPlaceM, isCharging: intent.isCharging, sideM: intent.sideM };
-    const isButtonChanged = intent.isCharging !== wasCharging;
+    const told = { wantedPlaceM: intent.wantedPlaceM, isCharging: intent.isCharging, sideM: intent.sideM, isLunging: intent.isLunging === true };
+    // A lunge starting or ending goes at once too: it's over in a moment.
+    const isButtonChanged = intent.isCharging !== wasCharging || told.isLunging !== wasLunging;
     if (nowMs - sentIntentMs >= INTENT_GAP_MS || isButtonChanged) {
       sentIntentMs = nowMs;
       wasCharging = intent.isCharging;
+      wasLunging = told.isLunging;
       if (judge && net.isAuthority) judge.want(net.myPlayerId, told);
       else words.send(INTENT_EVENT_NAME, told, isButtonChanged ? undefined : { delivery: "latest_only" });
     }
@@ -659,7 +760,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
 
   function runFrame(deltaSec) {
     const feelNow = feel.step(deltaSec);
-    const intent = controls ? controls.read(deltaSec, players()[0] ?? null, fight.phaseName !== "fighting") : { wantedPlaceM: null, isCharging: false, sideM: 0 };
+    const intent = controls ? controls.read(deltaSec, players()[0] ?? null, fight.phaseName !== "fighting") : { wantedPlaceM: null, isCharging: false, sideM: 0, isLunging: false };
     const worldDeltaSec = freezeForSec > 0 ? 0 : perfectSlowForSec > 0 ? (deltaSec * PERFECT_SLOW_PCT) / 100 : feelNow.worldDeltaSec;
     freezeForSec = Math.max(0, freezeForSec - deltaSec);
     perfectSlowForSec = Math.max(0, perfectSlowForSec - deltaSec);
@@ -676,11 +777,15 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       // A rival moves in the world's time (slowed after a hit); a player's own body follows them at once.
       const ownDeltaSec = fighterIndex === 0 && !net ? deltaSec : worldDeltaSec;
       const walkPose = drawn.mover.update(worldDeltaSec, { speedMPerSec: Math.abs(fighter.walkSpeedMPerSec), isBackward: fighter.walkSpeedMPerSec < 0, isOnGround: true });
-      const fitOptions = { walkPose, walkSharePct: fighter.walkSpeedMPerSec !== 0 ? 100 : 0, holdingHandSides: [drawn.handSide], deltaSec: ownDeltaSec };
+      // A player's own fighter goes where the footwork puts it, legs and all: the fit never moves it by the player's steps
+      // in the room too, which footwork already reads (controls.js). Taking turns between the two, it jumped back and
+      // forth with every step. A rival stands on its own legs while it doesn't step.
+      const isOwnFighter = net ? fighterIndex === myFighterIndex : fighterIndex === 0;
+      const fitOptions = { walkPose, walkSharePct: isOwnFighter || fighter.walkSpeedMPerSec !== 0 ? 100 : 0, holdingHandSides: [drawn.handSide], deltaSec: ownDeltaSec };
       let fit;
       if (net) fit = onlineFit(drawn, fighterIndex, fitOptions, intent);
       else if (fighterIndex === 0) {
-        const player = steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, deltaSec), deltaSec), deltaSec);
+        const player = toolHandPlayer(drawn, steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, deltaSec), deltaSec), deltaSec), deltaSec);
         fit = drawn.fitter.fit(player, { ...fitOptions, holdingHandSides: [drawn.handSide] });
       } else {
         drawn.isPlayed = false;

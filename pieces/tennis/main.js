@@ -28,6 +28,18 @@ const wait = (durationMs) => new Promise((resolve) => setTimeout(resolve, durati
 
 const motion = window.zaismaMotion ?? null;
 if (motion) motion.open({ maximum_person_count: MAXIMUM_PHONE_COUNT, camera_enabled: false });
+
+/**
+ * One player: Zaisma's own window joins the phone and has the camera track it, so a swing is the arm's and not only the
+ * wrist's (swing.js), from the player's press. Ready, the match starts; closed (no camera, or the player chose
+ * otherwise), the lineup plays the phones alone, one or two.
+ */
+async function setUpTrackedRacket() {
+  if (!motion?.setUp) return openLineup();
+  const { setup_status } = await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
+  if (setup_status === "ready" && phones.seats().length) playWithPhones();
+  else openLineup();
+}
 const phones = listenToPhones();
 const sound = createSound();
 const isTouch = matchMedia("(pointer: coarse)").matches;
@@ -216,12 +228,15 @@ async function startMatch(sides) {
 
 /** A friend's match: the room, this player's side of it, and what this game has shown of the judge's word. */
 let friend = null;
+/** Whether phones play here: on Zaisma, a phone link is there. */
+let hasPhones = false;
 
 /**
- * This player's hand for a friend's match: their phone if one has joined, otherwise the mouse or a finger. Any phone
- * may join from Zaisma's menu first.
+ * This player's hand for a friend's match: with a phone, Zaisma's window joins it and has the camera follow it, from the
+ * player's press; without one, or if the window is closed with no phone joined, the mouse or a finger.
  */
-function handForFriend() {
+async function handForFriend() {
+  if (hasPhones && motion?.setUp) await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
   const seat = phones.seats()[0] ?? null;
   if (seat) return { phoneSeatIndex: seat.seat_index, hand: createPhoneHand() };
   pointerHand ??= createPointerHand(mount);
@@ -242,7 +257,7 @@ async function joinLinkedMatch({ controller = null } = {}) {
 }
 
 async function openFriendMatch(joinRoom, controller) {
-  const { phoneSeatIndex, hand } = handForFriend();
+  const { phoneSeatIndex, hand } = await handForFriend();
   show("loading");
   let room = null;
   try {
@@ -419,13 +434,13 @@ try {
   for (const look of [PLAYERS[0], RIVAL_LOOKS[levelName]]) await stadium.dress(look);
   await stadium.whenSmooth();
   // On Zaisma a phone link is there; anywhere else the mouse plays (?lineup=1 shows the lineup there, for its look).
-  const hasPhones = Boolean(window.zaismaPhoneLink) || query.has("lineup");
+  hasPhones = Boolean(window.zaismaPhoneLink) || query.has("lineup");
   document.getElementById("title-line").textContent = hasPhones ? "Hold your phone like a racket's grip, and swing." : isTouch ? "Swipe across to swing." : "Swipe the mouse across to swing.";
   const titleLevels = document.getElementById("title-levels");
   titleLevels.hidden = hasPhones;
   drawLevels(titleLevels);
   show("title");
-  document.getElementById("start").onclick = () => (hasPhones ? openLineup() : playWithPointer());
+  document.getElementById("start").onclick = () => (hasPhones ? setUpTrackedRacket() : playWithPointer());
   document.getElementById("lineup-go").onclick = playWithPhones;
   document.getElementById("lineup-pointer").onclick = playWithPointer;
   document.getElementById("result-go").onclick = again;

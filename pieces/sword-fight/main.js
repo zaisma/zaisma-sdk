@@ -58,9 +58,20 @@ let playKind = motion || query.has("guide") ? "motion" : "keys";
 /** The warm-up yard's guide while it's open. */
 let guide = null;
 /** The motion controls this game plays with, as Zaisma's setup window sets them up. */
-const MOTION_CONTROLS = ["phone_remote", "camera"];
+const MOTION_CONTROLS = ["tracked_tool"];
 /** Whether the player may fight now: with motion, only once Zaisma's setup window says the phone and the camera work. */
 const isReady = () => playKind === "keys" || !motion || motion.setupStatus() === "ready";
+
+/**
+ * Zaisma's own cursor for the phone, over the game: shown on every screen with something to press (the title, the guide,
+ * the courtyard, the results), so a phone steers them as it steers Zaisma's page; put away while the phone is the sword
+ * in a fight. With mouse and keys it stays, for a phone that only steers.
+ */
+function setPhoneCursor(isShown) {
+  const link = window.zaismaPhoneLink;
+  if (isShown || playKind !== "motion") link?.showPointer?.();
+  else link?.hidePointer?.();
+}
 
 /** Every event of the fights so far, newest last: for a test to read. */
 const heardEvents = [];
@@ -123,12 +134,14 @@ async function startRival() {
   isInFight = true;
   showSides(fighting.state(), names);
   leaveButton.hidden = false;
+  setPhoneCursor(false);
   fighting.setPaused(false);
   showBanner("Round 1", 1200);
 }
 
 function finishMatch(isWon) {
   isInFight = false;
+  setPhoneCursor(true);
   hideSides();
   showHint("");
   leaveButton.hidden = true;
@@ -207,6 +220,7 @@ async function openWarmUp(then = () => openCourtyard()) {
     then();
     return;
   }
+  setPhoneCursor(true);
   guide = startGuide({
     state: () => fighting.state(),
     onDone: () => {
@@ -229,6 +243,7 @@ async function fightIn(room, waitingLine) {
   await openFight({ online: { room, authorityKind: "server" } });
   isInFight = true;
   leaveButton.hidden = false;
+  setPhoneCursor(false);
   show(null);
   showHint(waitingLine);
   const nameRival = () => {
@@ -251,6 +266,7 @@ async function openCourtyard(givenRoom = null) {
   closeLobby();
   closeGuide();
   courtyardRoom = givenRoom;
+  setPhoneCursor(true);
   if (rooms && !courtyardRoom) {
     try {
       courtyardRoom = await rooms.quickJoin({ labels: COURTYARD_LABELS });
@@ -309,6 +325,7 @@ try {
   hideSides();
   document.getElementById("title-line").textContent = holdLine;
   show("title");
+  setPhoneCursor(true);
   document.getElementById("start").onclick = () => (playKind === "motion" ? openWarmUp() : openCourtyard());
   document.getElementById("result-back").onclick = () => openCourtyard();
   leaveButton.onclick = () => openCourtyard();

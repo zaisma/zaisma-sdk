@@ -6,7 +6,9 @@
 // A phone: hold it like the grip, the top as the racket's head. Swing it as a racket, forehand or backhand; the
 // harder the swing, the faster the ball. When it's met says where it goes: early pulls it across, late pushes it out,
 // in time sends it down the middle. Brushing up the back of the ball (low to high) gives topspin, which dips it into
-// the court; high to low slices it. The phone's own turn says all of it, so it needs no camera.
+// the court; high to low slices it. The phone's own turn says all of it, so it plays without a camera. Where the camera
+// tracks the phone too, the swing is the arm's: a wrist flicked fast turns the phone as fast as a full swing does, but
+// barely moves the hand, so the racket's speed is held to what the hand's own speed can give it, and its rise is the hand's.
 
 /** The buttons that toss the ball to serve. */
 const TOSS_BUTTON_NAMES = ["face_bottom", "face_right"];
@@ -19,6 +21,16 @@ const SWING_END_SHARE = 0.55;
 const SWING_COOLDOWN_SEC = 0.35;
 /** How the racket's head rising through the swing reads as lift: this much a second (of the way it points, rising) is all of it. */
 const FULL_LIFT_PER_SEC = 1.5;
+/**
+ * A tracked hand's speed, metres a second, against the phone's turn: the racket swings at most this many radians a
+ * second for each metre a second the hand moves. A full swing moves the hand about 7 metres a second and turns the
+ * phone about 20 radians a second; a flick of the wrist turns it as fast with the hand under 2.
+ */
+const TURN_PER_HAND_SPEED_RAD_PER_M = 3;
+/** A tracked hand rising this fast, metres a second, is all of the lift. */
+const FULL_HAND_LIFT_M_PER_SEC = 3;
+/** The share of a swing's frames the camera must see the phone in for the hand to count. */
+const SEEN_SHARE_NUMBER = 0.5;
 
 /** q's turn, as a rotation from previous to next, in the room's frame: radians a second about x, y and z. */
 function turnRate(previous, next, deltaSec) {
@@ -51,13 +63,13 @@ function createSwingFinder() {
   let cooldownSec = 0;
   let previousPointingY = null;
   return {
-    feed(rate, pointing, deltaSec) {
+    feed(rate, pointing, deltaSec, handVelocity = null) {
       const speed = Math.hypot(rate.x, rate.y, rate.z);
       const riseMPerSec = previousPointingY === null || deltaSec <= 0 ? 0 : (pointing.y - previousPointingY) / deltaSec;
       previousPointingY = pointing.y;
       cooldownSec = Math.max(0, cooldownSec - deltaSec);
       if (!swing) {
-        if (speed >= SWING_START_RAD_PER_SEC && cooldownSec === 0) swing = { peakRadPerSec: speed, sinceSec: 0, peakAtSec: 0, sweepSum: 0, liftSum: 0, sampleCount: 0, startPointingY: pointing.y };
+        if (speed >= SWING_START_RAD_PER_SEC && cooldownSec === 0) swing = { peakRadPerSec: speed, sinceSec: 0, peakAtSec: 0, sweepSum: 0, liftSum: 0, sampleCount: 0, startPointingY: pointing.y, peakHandMPerSec: 0, handLiftSum: 0, seenCount: 0 };
         else return null;
       }
       swing.sinceSec += deltaSec;
@@ -68,16 +80,22 @@ function createSwingFinder() {
       swing.sweepSum += rate.y;
       swing.liftSum += riseMPerSec;
       swing.sampleCount += 1;
+      if (handVelocity) {
+        swing.peakHandMPerSec = Math.max(swing.peakHandMPerSec, Math.hypot(handVelocity.x, handVelocity.y, handVelocity.z));
+        swing.handLiftSum += handVelocity.y;
+        swing.seenCount += 1;
+      }
       if (speed < swing.peakRadPerSec * SWING_END_SHARE || swing.sinceSec > 0.7) {
         const done = swing;
         swing = null;
         cooldownSec = SWING_COOLDOWN_SEC;
-        const liftMPerSec = done.liftSum / Math.max(1, done.sampleCount);
+        const isArmSeen = done.seenCount >= done.sampleCount * SEEN_SHARE_NUMBER;
+        const liftShareNumber = isArmSeen ? (done.handLiftSum / done.seenCount) / FULL_HAND_LIFT_M_PER_SEC : done.liftSum / Math.max(1, done.sampleCount) / FULL_LIFT_PER_SEC;
         return {
-          peakRadPerSec: done.peakRadPerSec,
+          peakRadPerSec: isArmSeen ? Math.min(done.peakRadPerSec, done.peakHandMPerSec * TURN_PER_HAND_SPEED_RAD_PER_M) : done.peakRadPerSec,
           peakAgoSec: done.sinceSec - done.peakAtSec,
           sweepSign: done.sweepSum >= 0 ? 1 : -1,
-          liftShare: Math.max(-1, Math.min(1, liftMPerSec / FULL_LIFT_PER_SEC)),
+          liftShare: Math.max(-1, Math.min(1, liftShareNumber)),
           // Racket up above the head as it started, and coming down: a serve or a smash.
           isOverhead: done.startPointingY > 0.45,
         };
@@ -104,7 +122,9 @@ export function createPhoneHand() {
       let swing = null;
       if (rotation) {
         pointing = pointingOf(rotation);
-        if (previousRotation) swing = finder.feed(turnRate(previousRotation, rotation, deltaSec), pointing, deltaSec);
+        const tool = player?.tool ?? null;
+        const handVelocity = tool?.is_seen && tool.velocity_m_per_sec && Number.isFinite(tool.velocity_m_per_sec.x) ? tool.velocity_m_per_sec : null;
+        if (previousRotation) swing = finder.feed(turnRate(previousRotation, rotation, deltaSec), pointing, deltaSec, handVelocity);
       }
       previousRotation = rotation;
       const isHeld = TOSS_BUTTON_NAMES.some((name) => heldButtons.includes(name));

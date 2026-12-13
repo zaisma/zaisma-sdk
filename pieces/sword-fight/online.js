@@ -207,7 +207,9 @@ export function createToldFight(settings = FIGHT_SETTINGS) {
 export function readIntent(intent) {
   if (intent === null || typeof intent !== "object" || typeof intent.isCharging !== "boolean" || !isNumber(intent.sideM)) return null;
   if (!(intent.wantedPlaceM === null || isNumber(intent.wantedPlaceM))) return null;
-  return { wantedPlaceM: intent.wantedPlaceM, isCharging: intent.isCharging, sideM: intent.sideM };
+  // isLunging came later: an intent from a game before it has none, and never lunges.
+  if (intent.isLunging !== undefined && typeof intent.isLunging !== "boolean") return null;
+  return { wantedPlaceM: intent.wantedPlaceM, isCharging: intent.isCharging, sideM: intent.sideM, isLunging: intent.isLunging === true };
 }
 
 // The courtyard (lobby.js): a room labelled Room: Lobby where players walk about between fights. Each game tells

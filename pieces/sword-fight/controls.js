@@ -31,6 +31,17 @@ const BODY_MOVING_FOLLOW_PER_M_PER_SEC = 12;
 const BODY_DEAD_ZONE_M = 0.03;
 /** Keys and sticks: how fast a held direction steps, metres a second, and how far a sidestep goes, metres. */
 const KEY_STEP_SPEED_M_PER_SEC = 1.4;
+/**
+ * A lunge: the chest surging toward the screen faster than this is one, and stays one this long after it slows, so
+ * the fighter darts in with the body instead of stepping with its weight (fight.js). While it lasts the chest is read
+ * as it is, unsteadied, and where the player stands easy holds still.
+ */
+const LUNGE_START_M_PER_SEC = 0.9;
+const LUNGE_HOLD_SEC = 0.3;
+/** And it must have carried the chest this far toward the screen within LUNGE_WINDOW_SEC: the camera's sense of depth
+ * trembles a few centimetres picture to picture, fast but never far. */
+const LUNGE_START_DISTANCE_M = 0.1;
+const LUNGE_WINDOW_SEC = 0.25;
 const KEY_SIDESTEP_M = 0.3;
 
 /** Starts the controls on the page. Answers { read(deltaSec, player, isWalkingIn), input, walk(), restart(), stop() }. */
@@ -55,6 +66,8 @@ export function createControls() {
    * says is scaled back by it. */
   let restShoulderM = null;
   const chestFilter = { xM: null, zM: null, lastXM: null, lastZM: null, speedMPerSec: 0 };
+  /** The chest's speed toward the screen, lightly steadied, metres a second; and how long the lunge has left. */
+  const lunge = { lastZM: null, forwardMPerSec: 0, leftSec: 0, clockSec: 0, recentZs: [] };
   const stopMenu = (event) => event.preventDefault();
   document.addEventListener("contextmenu", stopMenu);
 
@@ -62,7 +75,7 @@ export function createControls() {
     /**
      * What the player wants this frame. player is zaismaMotion's player, or null with none. isWalkingIn is true while
      * the fighters walk to their marks, when the body's resting place is found. Answers { wantedPlaceM, sideM,
-     * isCharging }, for the rules (fight.setIntent).
+     * isCharging, isLunging }, for the rules (fight.setIntent).
      */
     read(deltaSec, player, isWalkingIn) {
       input.update(performance.now());
@@ -77,13 +90,26 @@ export function createControls() {
       const [rawChestXM, , rawChestZM] = jointOf(CHEST_INDEX);
       let chestXPositionM = rawChestXM * sizeShareNumber;
       let chestZPositionM = rawChestZM * sizeShareNumber;
+      const unsteadiedChestZPositionM = chestZPositionM;
+      if (isUpperBodySeen && Number.isFinite(unsteadiedChestZPositionM) && deltaSec > 0) {
+        const forwardMPerSec = lunge.lastZM === null ? 0 : (lunge.lastZM - unsteadiedChestZPositionM) / deltaSec;
+        lunge.lastZM = unsteadiedChestZPositionM;
+        lunge.forwardMPerSec += (forwardMPerSec - lunge.forwardMPerSec) * Math.min(1, 25 * deltaSec);
+        lunge.clockSec += deltaSec;
+        lunge.recentZs.push({ atSec: lunge.clockSec, zM: unsteadiedChestZPositionM });
+        while (lunge.recentZs.length && lunge.recentZs[0].atSec < lunge.clockSec - LUNGE_WINDOW_SEC) lunge.recentZs.shift();
+        const surgedM = Math.max(...lunge.recentZs.map((recent) => recent.zM)) - unsteadiedChestZPositionM;
+        const isSurging = !isWalkingIn && lunge.forwardMPerSec >= LUNGE_START_M_PER_SEC && surgedM >= LUNGE_START_DISTANCE_M;
+        lunge.leftSec = isSurging ? LUNGE_HOLD_SEC : Math.max(0, lunge.leftSec - deltaSec);
+      }
+      const isLunging = lunge.leftSec > 0;
       if (isUpperBodySeen && Number.isFinite(chestXPositionM) && Number.isFinite(chestZPositionM)) {
         if (chestFilter.xM === null) Object.assign(chestFilter, { xM: chestXPositionM, zM: chestZPositionM });
         const movedMPerSec = deltaSec > 0 ? Math.hypot(chestXPositionM - chestFilter.xM, chestZPositionM - chestFilter.zM) / deltaSec : 0;
         chestFilter.speedMPerSec += (movedMPerSec - chestFilter.speedMPerSec) * Math.min(1, 8 * deltaSec);
         const followShareNumber = 1 - Math.exp(-(BODY_STILL_FOLLOW_HZ + BODY_MOVING_FOLLOW_PER_M_PER_SEC * chestFilter.speedMPerSec) * deltaSec);
         chestFilter.xM += (chestXPositionM - chestFilter.xM) * followShareNumber;
-        chestFilter.zM += (chestZPositionM - chestFilter.zM) * followShareNumber;
+        chestFilter.zM = isLunging ? chestZPositionM : chestFilter.zM + (chestZPositionM - chestFilter.zM) * followShareNumber;
         [chestXPositionM, chestZPositionM] = [chestFilter.xM, chestFilter.zM];
       }
       if (isUpperBodySeen && Number.isFinite(chestZPositionM) && Number.isFinite(chestXPositionM)) {
@@ -91,18 +117,18 @@ export function createControls() {
         // sidestep. The legs are never read: a laptop's camera seldom sees them.
         const restRatePerSec = isWalkingIn ? BODY_REST_RATE_PER_SEC : BODY_FIGHTING_REST_RATE_PER_SEC;
         const settle = (restM, nowM) => (restM === null ? nowM : restM + (nowM - restM) * Math.min(1, restRatePerSec * deltaSec));
-        bodyRestZM = settle(bodyRestZM, chestZPositionM);
+        if (!isLunging || bodyRestZM === null) bodyRestZM = settle(bodyRestZM, chestZPositionM);
         bodyRestXM = settle(bodyRestXM, chestXPositionM);
         const beyondDeadZone = (shiftM) => Math.sign(shiftM) * Math.max(0, Math.abs(shiftM) - BODY_DEAD_ZONE_M);
         lastBodyIntent = { wantedPlaceM: START_PLACE_M + beyondDeadZone(chestZPositionM - bodyRestZM) * BODY_STEP_GAIN_NUMBER, sideM: beyondDeadZone(chestXPositionM - bodyRestXM) * BODY_SIDESTEP_GAIN_NUMBER };
-        return { ...lastBodyIntent, isCharging };
+        return { ...lastBodyIntent, isCharging, isLunging };
       }
       // The camera lost the player for a moment (too near, a hand over it): the fighter holds where it was.
-      if (lastBodyIntent) return { ...lastBodyIntent, isCharging };
+      if (lastBodyIntent) return { ...lastBodyIntent, isCharging, isLunging: false };
       if (isWalkingIn) keyPlaceM = START_PLACE_M;
       keyPlaceM -= input.move.y * KEY_STEP_SPEED_M_PER_SEC * deltaSec;
       keyPlaceM = Math.min(1, Math.max(0.2, keyPlaceM));
-      return { wantedPlaceM: keyPlaceM, sideM: input.move.x * KEY_SIDESTEP_M, isCharging };
+      return { wantedPlaceM: keyPlaceM, sideM: input.move.x * KEY_SIDESTEP_M, isCharging, isLunging: false };
     },
     /** Starts the footwork over at the marks, for a new fight. */
     restart() {
@@ -112,6 +138,7 @@ export function createControls() {
       lastBodyIntent = null;
       restShoulderM = null;
       Object.assign(chestFilter, { xM: null, zM: null, speedMPerSec: 0 });
+      Object.assign(lunge, { lastZM: null, forwardMPerSec: 0, leftSec: 0, clockSec: 0, recentZs: [] });
     },
     /** The input piece's input, for the courtyard's camera. */
     input,

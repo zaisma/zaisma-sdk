@@ -1,6 +1,6 @@
 # Motion starter: tennis
 
-Tennis played with a phone held like a racket's grip. Swing forehands and backhands as the ball comes; hold the big button to toss and swing to serve. Play a rival across the net, a friend's phone on one screen, or a friend on their own screen from a link. Without a phone, the mouse or a finger swings: swipe across as the ball comes.
+Tennis played with a phone held like a racket's grip. Swing forehands and backhands as the ball comes; hold the big button to toss and swing to serve. Play a rival across the net, a friend's phone on one screen, or a friend on their own screen from a link. With a camera, Zaisma follows the phone's screen too (`zaismaMotion.setUp({ controls: ["tracked_tool"] })`), and a swing is the arm's: a racket goes no faster than the hand moves it, so a flick of the wrist is a soft shot. Without a phone, the mouse or a finger swings: swipe across as the ball comes.
 
 ```
 npx @zaisma/cli pieces add @zaisma/tennis

@@ -58,9 +58,15 @@ const HAND_INDEX = { left: 7, right: 11 };
 const jointOf = (positions, jointIndex) => ({ x: positions[jointIndex * 3], y: positions[jointIndex * 3 + 1], z: positions[jointIndex * 3 + 2] });
 const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** How fast a steadied shoulder follows the camera's, a second; and how slowly the arm's length is learned. */
+/** How fast a steadied shoulder follows the camera's, a second. */
 const SHOULDER_CUTOFF_PER_SEC = 3;
-const ARM_LEARN_SEC = 3;
+/**
+ * The arm's length is the longest the camera saw lately: an arm reaching toward the camera looks short to it, so its
+ * length is learned while it's across. It grows to a longer one at most this fast, metres a second (one picture the
+ * camera got wrong moves it little), and comes down this slowly.
+ */
+const ARM_GROW_M_PER_SEC = 0.3;
+const ARM_SETTLE_M_PER_SEC = 0.02;
 
 /**
  * Where the hand holding a tracked phone is from its shoulder, as a share of the player's own arm (1 is the arm held
@@ -91,6 +97,36 @@ export function handShareOf(player, handSide, steady = null, deltaSec = 0) {
   return size > 1.1 ? { x: (share.x / size) * 1.1, y: (share.y / size) * 1.1, z: (share.z / size) * 1.1 } : share;
 }
 
+/** The other hand must be this much nearer the tracked phone, metres, for this long, seconds, before the phone changes hands. */
+const HAND_SWITCH_MARGIN_M = 0.12;
+const HAND_SWITCH_DURATION_SEC = 0.3;
+
+/**
+ * Which hand holds a tracked phone, by where the camera sees it: the hand nearest it, on that hand's own side of the
+ * body (the camera now and then takes a person's left for their right). take(player, handSide, deltaSec) answers the
+ * hand, or the one given while the camera doesn't see both the phone and the body. Zaisma's own guess (the hand that
+ * moves with the phone) can settle on the wrong hand and stay there; the phone's place can't.
+ */
+export function createHandSideReader() {
+  let nearerSec = 0;
+  return {
+    take(player, handSide, deltaSec) {
+      const tool = player?.tool ?? null;
+      const positions = player?.body?.positions_m ?? null;
+      if (!tool?.is_seen || !tool.position_m || !Array.isArray(positions) || positions.length < 36) return handSide;
+      const isSwapped = jointOf(positions, SHOULDER_INDEX.right).x < jointOf(positions, SHOULDER_INDEX.left).x;
+      const labelOf = (side) => (isSwapped ? (side === "right" ? "left" : "right") : side);
+      const distanceToM = (side) => distanceOf(tool.position_m, jointOf(positions, HAND_INDEX[labelOf(side)]));
+      const other = handSide === "right" ? "left" : "right";
+      const isOtherNearer = distanceToM(other) + HAND_SWITCH_MARGIN_M < distanceToM(handSide);
+      nearerSec = isOtherNearer ? nearerSec + Math.max(0, deltaSec) : 0;
+      if (nearerSec < HAND_SWITCH_DURATION_SEC) return handSide;
+      nearerSec = 0;
+      return other;
+    },
+  };
+}
+
 /** A shoulder and an arm's length held steady across frames: take(shoulder, armM, deltaSec) -> the steadied pair. */
 export function createReachSteadier() {
   let shoulder = null;
@@ -104,7 +140,7 @@ export function createReachSteadier() {
       }
       const follow = 1 - Math.exp(-2 * Math.PI * SHOULDER_CUTOFF_PER_SEC * deltaSec);
       shoulder = { x: shoulder.x + (cameraShoulder.x - shoulder.x) * follow, y: shoulder.y + (cameraShoulder.y - shoulder.y) * follow, z: shoulder.z + (cameraShoulder.z - shoulder.z) * follow };
-      armM += (cameraArmM - armM) * (1 - Math.exp(-deltaSec / ARM_LEARN_SEC));
+      armM = cameraArmM > armM ? Math.min(cameraArmM, armM + ARM_GROW_M_PER_SEC * deltaSec) : Math.max(cameraArmM, armM - ARM_SETTLE_M_PER_SEC * deltaSec);
       return { shoulder: { ...shoulder }, armM };
     },
   };
@@ -203,13 +239,16 @@ export function createPhoneHand() {
   let heldSec = 0;
   let handSide = "right";
   const reach = createReachSteadier();
+  const sideReader = createHandSideReader();
   const duck = createDuckReader();
   return {
     kind: "phone",
     read(player, heldButtons, deltaSec) {
       const hand = player?.right_hand ?? player?.left_hand ?? null;
       const raw = hand?.rotation ?? null;
-      if (player?.remote_hand_side === "left" || player?.remote_hand_side === "right") handSide = player.remote_hand_side;
+      // Where the camera sees the phone, the hand nearest it holds it; else Zaisma's guess.
+      if (player?.tool?.is_seen) handSide = sideReader.take(player, handSide, deltaSec);
+      else if (player?.remote_hand_side === "left" || player?.remote_hand_side === "right") handSide = player.remote_hand_side;
       if (raw) {
         const given = hand.turn_rate_rad_per_sec;
         turnRadPerSec = given && Number.isFinite(given.x) ? { ...given } : previousRaw ? turnRate(previousRaw, raw, deltaSec) : { x: 0, y: 0, z: 0 };

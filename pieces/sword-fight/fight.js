@@ -36,6 +36,12 @@ export const FIGHT_SETTINGS = {
   /** How quickly a fighter's step gathers speed and loses it, metres a second each second: a body has weight, so no
    * one turns from stepping in to stepping out at once. */
   stepAccelerationMPerSecSquared: 5,
+  /** A lunge (the player's body surging in): how fast the fighter darts in with it, how quickly it gets there, and how
+   * near the middle and the other it may come while it lasts. Once it's over the fighter steps back out as usual. */
+  lungeSpeedMPerSec: 4,
+  lungeAccelerationMPerSecSquared: 40,
+  lungeNearestPlaceM: 0.05,
+  lungeClosestGapM: 0.4,
   /** The sidestep: how far to either side a fighter can step out of a cut's line, and how fast. */
   farthestSideM: 0.3,
   sideStepSpeedMPerSec: 3,
@@ -45,6 +51,14 @@ export const FIGHT_SETTINGS = {
   leastCutDamagePct: 1,
   mostCutDamagePct: 12,
   fullHandSwingDistanceM: 0.45,
+  /** A swing builds its power going one way: the hand's distance is counted straight from where the swing began, and
+   * a tip that turns back on its way (the cosine between its way now and the swing's below this) begins a new swing
+   * there. So a wrist wiggled fast from side to side is a string of tiny swings, flicks, never one long cut. How
+   * much of its way now the swing's way takes each step: a cut's arc bends it gently, a wiggle reverses it at once. */
+  reversedSwingCosineNumber: -0.3,
+  /** The hand's first stretch of a swing puts no arm behind it: a short chop back and forth is a flick. */
+  leastHandSwingDistanceM: 0.12,
+  swingWayFollowShareNumber: 0.3,
   heavyExtraDamagePct: 7,
   flickBelowDamagePct: 3,
   /** A block: the share of the cut that gets through, how far the one who held gives ground, how near the back of
@@ -252,8 +266,11 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
     /** Whether its blade is on the other fighter now. */
     /** Whether its blade has hit, or been stopped, and must slow or come away before it can hit again. */
     isBladeSpent: false,
-    /** How far its hand has travelled in this swing: since its tip last slowed to held. */
+    /** How far its hand has gone in this swing, straight from where the swing began: since its tip last slowed to held
+     * or turned back. Where the swing began, and the way its tip goes in it. */
     handSwingDistanceM: 0,
+    swingStartHandM: null,
+    swingTipWay: null,
     /** Where its sword is held while stopped on the other's blade (null while it follows the hand), and how long. */
     stoppedHeld: null,
     /** The way from the other blade to this one, kept while they're apart, so a blade that jumps through between two
@@ -272,6 +289,7 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
     lastBlade: null,
     /** Where its player wants it to stand (null: within reach), and whether the heavy button is held. */
     intendedPlaceM: null,
+    isLunging: false,
     isCharging: false,
     /** How far it has stepped to its right (below zero its left), and how far its player wants. */
     sideM: 0,
@@ -290,9 +308,9 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
   const spendHeavy = (fighter) => {
     Object.assign(fighter, { isHeavySwinging: false, chargedForSec: 0 });
   };
-  /** How much arm is behind a fighter's cut now, from 0 to 1: how far its hand went in the swing, and how fast. */
+  /** How much arm is behind a fighter's cut now, from 0 to 1: how far its hand went in the swing, past its first stretch, and how fast. */
   const powerShareOf = (fighter) => {
-    const handShareNumber = clamp(fighter.handSwingDistanceM / settings.fullHandSwingDistanceM, 0, 1);
+    const handShareNumber = clamp((fighter.handSwingDistanceM - settings.leastHandSwingDistanceM) / (settings.fullHandSwingDistanceM - settings.leastHandSwingDistanceM), 0, 1);
     const speedShareNumber = clamp((fighter.forgivenTipSpeedMPerSec - settings.hitSpeedMPerSec) / (settings.fullCutSpeedMPerSec - settings.hitSpeedMPerSec), 0, 1);
     return handShareNumber * (0.65 + 0.35 * speedShareNumber);
   };
@@ -405,13 +423,14 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
 
     /**
      * What a fighter's player wants: wantedPlaceM where to stand, from the middle (null for within reach), sideM
-     * how far to step to its right out of the line (below zero its left), and isCharging whether the heavy button
-     * is held.
+     * how far to step to its right out of the line (below zero its left), isCharging whether the heavy button
+     * is held, and isLunging whether the player's body is surging in.
      */
-    setIntent(fighterIndex, { wantedPlaceM = null, isCharging = false, sideM = 0 }) {
+    setIntent(fighterIndex, { wantedPlaceM = null, isCharging = false, sideM = 0, isLunging = false }) {
       const fighter = fight.fighters[fighterIndex];
       fighter.intendedSideM = Number.isFinite(sideM) ? clamp(sideM, -settings.farthestSideM, settings.farthestSideM) : 0;
-      fighter.intendedPlaceM = Number.isFinite(wantedPlaceM) ? clamp(wantedPlaceM, settings.nearestPlaceM, settings.farthestPlaceM) : null;
+      fighter.isLunging = isLunging === true;
+      fighter.intendedPlaceM = Number.isFinite(wantedPlaceM) ? clamp(wantedPlaceM, fighter.isLunging ? settings.lungeNearestPlaceM : settings.nearestPlaceM, settings.farthestPlaceM) : null;
       fighter.isCharging = isCharging === true;
     },
 
@@ -430,16 +449,19 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
       fight.fighters.forEach((fighter, fighterIndex) => {
         const other = fight.fighters[1 - fighterIndex];
         if (fight.phaseName === "fighting" && !fighter.isKnockedBack) {
-          fighter.wantedPlaceM = Math.max(fighter.intendedPlaceM ?? settings.engageDistanceM / 2, settings.closestGapM - other.placeM, settings.nearestPlaceM);
+          const [closestGapM, nearestPlaceM] = fighter.isLunging ? [settings.lungeClosestGapM, settings.lungeNearestPlaceM] : [settings.closestGapM, settings.nearestPlaceM];
+          fighter.wantedPlaceM = Math.max(fighter.intendedPlaceM ?? settings.engageDistanceM / 2, closestGapM - other.placeM, nearestPlaceM);
         }
         const leftM = fighter.placeM - fighter.wantedPlaceM;
-        const stepSpeedMPerSec = settings.stepSpeedMPerSec * (fighter.isCharging ? settings.chargingStepSpeedPct / 100 : 1);
+        const isLunging = fighter.isLunging === true && fight.phaseName === "fighting" && !fighter.isKnockedBack;
+        const stepSpeedMPerSec = isLunging ? settings.lungeSpeedMPerSec : settings.stepSpeedMPerSec * (fighter.isCharging ? settings.chargingStepSpeedPct / 100 : 1);
+        const stepChangeMPerSecPerSec = isLunging ? settings.lungeAccelerationMPerSecSquared : settings.stepAccelerationMPerSecSquared;
         const speedMPerSec = fight.phaseName !== "fighting" ? settings.walkSpeedMPerSec : fighter.isKnockedBack ? settings.knockBackSpeedMPerSec : stepSpeedMPerSec;
         // A step gathers speed and slows to arrive, by the body's weight; a knock back is sudden.
         const isSudden = fighter.isKnockedBack || fight.phaseName !== "fighting";
-        const wantedSpeedMPerSec = Math.sign(leftM) * Math.min(speedMPerSec, isSudden ? Infinity : Math.sqrt(2 * settings.stepAccelerationMPerSecSquared * Math.abs(leftM)));
+        const wantedSpeedMPerSec = Math.sign(leftM) * Math.min(speedMPerSec, isSudden ? Infinity : Math.sqrt(2 * stepChangeMPerSecPerSec * Math.abs(leftM)));
         const lastSpeedMPerSec = fighter.walkSpeedMPerSec;
-        const changeMPerSec = settings.stepAccelerationMPerSecSquared * stepSec;
+        const changeMPerSec = stepChangeMPerSecPerSec * stepSec;
         const nowSpeedMPerSec = isSudden ? wantedSpeedMPerSec : lastSpeedMPerSec + clamp(wantedSpeedMPerSec - lastSpeedMPerSec, -changeMPerSec, changeMPerSec);
         const isArriving = Math.abs(leftM) <= Math.abs(nowSpeedMPerSec) * stepSec + 1e-4 && (isSudden || Math.abs(nowSpeedMPerSec) <= changeMPerSec * 2);
         const walkedM = isArriving ? leftM : nowSpeedMPerSec * stepSec;
@@ -459,7 +481,7 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
       if (fight.phaseName === "round_over") {
         fight.pauseForSec -= stepSec;
         if (fight.pauseForSec <= 0) {
-          fight.fighters.forEach((fighter, fighterIndex) => Object.assign(fighter, { healthPct: healthPcts[fighterIndex], wantedPlaceM: settings.engageDistanceM / 2, safeForSec: 0, clashedForSec: 0, staggeredForSec: 0, handSwingDistanceM: 0, stoppedHeld: null, sideWay: null, lastShownHeld: null, disarmedForSec: 0, chargedForSec: 0, isHeavySwinging: false, isKnockedBack: false }));
+          fight.fighters.forEach((fighter, fighterIndex) => Object.assign(fighter, { healthPct: healthPcts[fighterIndex], wantedPlaceM: settings.engageDistanceM / 2, safeForSec: 0, clashedForSec: 0, staggeredForSec: 0, handSwingDistanceM: 0, swingStartHandM: null, swingTipWay: null, stoppedHeld: null, sideWay: null, lastShownHeld: null, disarmedForSec: 0, chargedForSec: 0, isHeavySwinging: false, isKnockedBack: false }));
           Object.assign(fight, { phaseName: "walking_in", roundNumber: fight.roundNumber + 1, winnerFighterIndex: null });
           events.push({ eventKind: "round_started" });
         }
@@ -489,7 +511,15 @@ export function createFight(settings = FIGHT_SETTINGS, { damagePcts = [100, 100]
         const speedMPerSec = tipSpeedsMPerSec[fighterIndex];
         fighter.tipSpeedMPerSec = speedMPerSec;
         fighter.heldForSec = speedMPerSec < settings.heldSpeedMPerSec ? fighter.heldForSec + stepSec : 0;
-        fighter.handSwingDistanceM = speedMPerSec < settings.heldSpeedMPerSec ? 0 : fighter.handSwingDistanceM + Math.hypot(...handMoves[fighterIndex]);
+        const handM = handBlades[fighterIndex]?.held?.positionM ?? null;
+        if (speedMPerSec < settings.heldSpeedMPerSec || !handM) Object.assign(fighter, { handSwingDistanceM: 0, swingStartHandM: null, swingTipWay: null });
+        else {
+          const tipWay = unit(tipMoves[fighterIndex]);
+          const isTurnedBack = fighter.swingTipWay !== null && dot(tipWay, fighter.swingTipWay) < settings.reversedSwingCosineNumber;
+          if (fighter.swingStartHandM === null || isTurnedBack) Object.assign(fighter, { swingStartHandM: minus(handM, handMoves[fighterIndex]), swingTipWay: tipWay });
+          else fighter.swingTipWay = unit(plus(fighter.swingTipWay, times(minus(tipWay, fighter.swingTipWay), settings.swingWayFollowShareNumber)));
+          fighter.handSwingDistanceM = Math.hypot(...minus(handM, fighter.swingStartHandM));
+        }
         fighter.forgivenForSec = Math.max(0, fighter.forgivenForSec - stepSec);
         if (speedMPerSec >= fighter.forgivenTipSpeedMPerSec || fighter.forgivenForSec <= 0) Object.assign(fighter, { forgivenTipSpeedMPerSec: speedMPerSec, forgivenForSec: settings.timingForgivenessSec });
         if (fight.phaseName !== "fighting") return;

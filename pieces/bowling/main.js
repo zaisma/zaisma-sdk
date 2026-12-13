@@ -26,6 +26,15 @@ const wait = (durationMs) => new Promise((resolve) => setTimeout(resolve, durati
 
 const motion = window.zaismaMotion ?? null;
 if (motion) motion.open({ maximum_person_count: MAXIMUM_BOWLER_COUNT, camera_enabled: false });
+
+/**
+ * One bowler: Zaisma's own window joins the phone and has the camera track it, so a throw is the arm's and not only the
+ * wrist's (throw.js), from the player's press. Either way the lineup follows, where more phones may join.
+ */
+async function setUpTrackedBall() {
+  if (motion?.setUp) await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
+  openLineup();
+}
 const phones = listenToPhones();
 const sound = createSound();
 const isTouch = matchMedia("(pointer: coarse)").matches;
@@ -418,7 +427,7 @@ try {
   const hasPhones = Boolean(window.zaismaPhoneLink) || query.has("lineup");
   document.getElementById("title-line").textContent = hasPhones ? "Hold your phone like the ball. Swing it, and let go." : isTouch ? "Flick the ball down the lane." : "Bowl with the mouse: pull back and flick.";
   show("title");
-  document.getElementById("start").onclick = () => (hasPhones ? openLineup() : bowlWithPointer());
+  document.getElementById("start").onclick = () => (hasPhones ? setUpTrackedBall() : bowlWithPointer());
   document.getElementById("lineup-go").onclick = bowlWithPhones;
   document.getElementById("lineup-pointer").onclick = bowlWithPointer;
   document.getElementById("result-go").onclick = again;

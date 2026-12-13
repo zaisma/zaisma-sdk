@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/sword-fight",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "A whole sword fight to start a Motion game from: the phone is the sword, and the camera sees the player step in, out and aside. A courtyard to pick a fight in, a ladder of five rivals, duels the game server pairs and a friend's room from a link, with parries, guard breaks and heavy cuts. Mouse, keys and touch stand in. Every Motion piece wired together, its look in one folder to swap.",
   "license": "MIT",
   "repository": {

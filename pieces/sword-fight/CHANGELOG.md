@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.1
+
+- The courtyard's flagstones are painted in memory, so the first frame no longer waits to read them back where there's no graphics card.
+
 ## 1.4.0
 
 - A cut's power builds going one way, so a wiggled wrist only flicks. A lunge darts the fighter in with the body, online too, and only a real surge is one. With the tracked tool the sword arm reaches the phone on the player's own arm lengths, so a full stab is a straight arm. The player's own fighter stands where the footwork puts it, never moved by room steps too. A phone's cursor steers the screens and is put away in a fight.

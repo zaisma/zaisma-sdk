@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.9
+
+- play-locally: a phone joins the bench through zaisma.com's own phone link, from any network and with iPhone's motion sensors, instead of only over Wi-Fi with --on-network; no game file leaves the computer.
+
 ## 0.191.8
 
 - The skill's references carry the developer API, error and naming docs as they are now.

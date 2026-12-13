@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.47.6
+
+- play-locally: a phone joins the bench through zaisma.com's own phone link, from any network and with iPhone's motion sensors, instead of only over Wi-Fi with --on-network; no game file leaves the computer.
+
 ## 2.43.0
 
 The local bench (`play-locally`):

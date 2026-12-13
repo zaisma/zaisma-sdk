@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/bowling",
   "title": "Motion starter: bowling",
-  "piece_version": "1.0.0",
+  "piece_version": "1.0.1",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "Ten-pin bowling with the phone held like the ball: pick a spot, tip the phone to pick a curve, hold the button, swing and let go. Up to four phones on one screen, or up to four friends online from a link, each throw seen live, take turns through ten frames, with real pin physics, a scoreboard and sound. Mouse and touch stand in. Its look in a folder to swap.",

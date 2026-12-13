@@ -69,6 +69,8 @@ const NUMBERS_TIMEOUT_MS = 2000;
 const LOCAL_RUNNER_KEY = "zaisma-local-key";
 /** The most a phone link's call may send: its fields are a few keys and a code. */
 const PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES = 1024;
+/** How the bench names itself to zaisma.com when it passes a phone link's call on. */
+const BENCH_USER_AGENT = "zaisma-play-locally";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
@@ -476,8 +478,11 @@ export async function startLocalPlay(givenOptions) {
   const isGameOrigin = (origin) => typeof origin === "string" && URL.canParse(origin) && new URL(origin).port === String(ports.game) && ["http:", "https:"].includes(new URL(origin).protocol);
   const addresses = isOnNetwork ? networkAddresses() : [];
   const networkOrigin = addresses.length ? `https://${addresses[0]}:${ports.bench}` : null;
-  // Phones join the bench's screen at its network address, the one the codes' QR codes name.
-  const phoneLinks = glass.benchPhoneLinks({ localSiteOrigin: localhostOrigin(ports.bench), gameOrigin: networkOrigin ? networkOrigin.replace(`:${ports.bench}`, `:${ports.game}`) : localhostOrigin(ports.game), roomsOrigin: networkOrigin ? networkOrigin.replace(`:${ports.bench}`, `:${ports.rooms}`) : localhostOrigin(ports.rooms) }, networkOrigin);
+  // A phone joins the bench's screen through zaisma.com's own phone link: the phone opens zaisma.com (https, which an iPhone's motion
+  // sensors need) and joins by the code the screen shows, from anywhere, with nothing to set up. The bench passes its screen's few calls
+  // (a new link, the relay's servers) and the link's socket on to Zaisma; the two devices then talk to each other directly, over the same
+  // Wi-Fi or through Zaisma's relay. No game file leaves this computer: only what the phone says to the screen travels.
+  const zaismaOrigin = new URL(developerApiUrl).origin;
 
   // The bench's own certificate, made on this computer for its names and addresses and kept until they change or it nears its end.
   let certificate = null;
@@ -1677,27 +1682,22 @@ export async function startLocalPlay(givenOptions) {
       if (url.pathname.startsWith("/bench/") && !/^\/bench\/(kept\.js|panel|api)(\/|$)/.test(url.pathname)) return await answerBench(request, response, url);
       const answered = await answerSite(request, response, url);
       if (answered !== null || response.headersSent) return;
-      // A phone as a remote, a controller or a camera: the phone link's pages and calls, as zaisma.com answers them.
-      if (url.pathname === "/phone" || url.pathname.startsWith("/phone/") || url.pathname.startsWith("/api/phone-links")) {
+      // The screen's calls to its phone link (a new link, the relay's servers), passed on to zaisma.com's. The phone's own pages and
+      // calls are zaisma.com's alone: it never opens the bench.
+      const phoneLinkCall = request.method === "POST" ? /^\/api\/phone-links(?:\/(phone_link_[a-z0-9]{1,40})\/(relay|screen-session))?$/.exec(url.pathname) : null;
+      if (phoneLinkCall) {
         const chunks = [];
         let sizeBytes = 0;
-        if (request.method === "POST") {
-          for await (const chunk of request) {
-            sizeBytes += chunk.length;
-            if (sizeBytes > PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES) return void (response.writeHead(413), response.end());
-            chunks.push(chunk);
-          }
+        for await (const chunk of request) {
+          sizeBytes += chunk.length;
+          if (sizeBytes > PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES) return void (response.writeHead(413), response.end());
+          chunks.push(chunk);
         }
-        const headers = new Headers();
-        for (const [name, headerValue] of Object.entries(request.headers)) if (typeof headerValue === "string") headers.set(name, headerValue);
-        const asked = new Request(new URL(url.pathname + url.search, originFor(request, ports.bench)), { method: request.method, headers, ...(request.method === "POST" ? { body: Buffer.concat(chunks) } : {}) });
-        const linked = await phoneLinks.answer(asked, url.pathname);
-        if (linked) {
-          const outHeaders = {};
-          for (const [name, headerValue] of linked.headers) outHeaders[name] = name === "set-cookie" ? linked.headers.getSetCookie() : headerValue;
-          response.writeHead(linked.status, outHeaders);
-          return response.end(Buffer.from(await linked.arrayBuffer()));
-        }
+        const passed = phoneLinkCall[2] === "screen-session"
+          ? { httpStatus: 404, body: { error: { code: "only_on_zaisma", message: "Signing the screen in from a phone is only on Zaisma.", field: null, fix: "Sign in on the bench itself, from its Players panel." } } }
+          : await passPhoneLinkCall(url.pathname, Buffer.concat(chunks));
+        response.writeHead(passed.httpStatus, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        return response.end(JSON.stringify(passed.body));
       }
       // Logos, favicons, the loader and the font, from the brand folder as the site serves it.
       const brand = brandFile(url.pathname);
@@ -1759,15 +1759,42 @@ export async function startLocalPlay(givenOptions) {
 
   // --- The game's site ---
   const connectOriginsFor = (request) => [originFor(request, ports.rooms), originFor(request, ports.rooms).replace(/^http/, "ws"), originFor(request, ports.bench), originFor(request, ports.game), originFor(request, ports.game).replace(/^http/, "ws")];
-  // A page's socket to its phone link: the screen's (the player page) and each phone's.
+  // The screen's socket to its phone link, passed on to zaisma.com's, both ways as it is: the link's news of the seats, and the
+  // connection's offers and answers. A close the link gives a reason for (4001 to 4004) reaches the page as it is; any other drop lets
+  // the page connect again.
   const phoneLinkSockets = new WebSocketServer({ noServer: true, maxPayload: PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES * 16 });
   benchServer.on("upgrade", (request, socket, head) => {
     const path = new URL(request.url ?? "/", "http://bench").pathname;
     if (!/^\/api\/phone-links\/phone_link_[a-z0-9]{1,40}\/socket$/.test(path)) return socket.destroy();
     phoneLinkSockets.handleUpgrade(request, socket, head, (page) => {
-      if (!phoneLinks.connect(path, page)) page.close();
+      const zaisma = new WebSocket(zaismaOrigin.replace(/^http/, "ws") + path, { headers: { "User-Agent": BENCH_USER_AGENT }, maxPayload: PHONE_LINK_BODY_MAXIMUM_SIZE_BYTES * 16 });
+      const waiting = [];
+      const closeWith = (closing, code) => { if (closing.readyState === WebSocket.OPEN || closing.readyState === WebSocket.CONNECTING) closing.close(code >= 4001 && code <= 4004 ? code : 1000); };
+      page.on("message", (messageBytes, isBinary) => {
+        if (isBinary) return;
+        if (zaisma.readyState === WebSocket.OPEN) zaisma.send(messageBytes.toString("utf8"));
+        else if (waiting.length < 16) waiting.push(messageBytes.toString("utf8"));
+      });
+      zaisma.on("open", () => { for (const text of waiting.splice(0)) zaisma.send(text); });
+      zaisma.on("message", (messageBytes, isBinary) => { if (!isBinary && page.readyState === WebSocket.OPEN) page.send(messageBytes.toString("utf8")); });
+      zaisma.on("close", (code) => closeWith(page, code));
+      zaisma.on("error", () => { logOnce("A phone couldn't join: this computer can't reach zaisma.com, where phones join the bench."); closeWith(page, 1000); });
+      page.on("close", () => closeWith(zaisma, 1000));
+      page.on("error", () => closeWith(zaisma, 1000));
     });
   });
+
+  /** A screen's call to its phone link, passed on to zaisma.com's as the bench's own page would make it there; a structured error when Zaisma can't be reached. */
+  async function passPhoneLinkCall(path, bodyBytes) {
+    try {
+      // Zaisma's phone link takes these from its own pages, and the bench's page is one of them here: it says so as Zaisma's would.
+      const answer = await fetch(zaismaOrigin + path, { method: "POST", headers: { "Content-Type": "application/json", Origin: zaismaOrigin, "User-Agent": BENCH_USER_AGENT }, body: bodyBytes.length ? bodyBytes : "{}", signal: AbortSignal.timeout(10_000) });
+      const body = await answer.json().catch(() => null);
+      if (body && typeof body === "object") return { httpStatus: answer.status, body };
+    } catch {}
+    logOnce("A phone couldn't join: this computer can't reach zaisma.com, where phones join the bench.");
+    return { httpStatus: 503, body: { error: { code: "zaisma_unreachable", message: "Phones join through zaisma.com, and this computer can't reach it.", field: null, fix: "Connect this computer to the internet, then try again." } } };
+  }
 
   const gameServer = createServer(async (request, response) => {
     try {

@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.8
+
+- The skill's references carry the developer API, error and naming docs as they are now.
+
 ## 0.191.7
 
 - A refusal with a link to answer on (a piece waiting for the developer's yes, a passkey to confirm) prints the link on its own line

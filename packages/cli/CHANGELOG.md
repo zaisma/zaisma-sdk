@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.6
+
+- pieces add leaves a piece's release notes and their pictures out of the game
+
 ## 0.191.2
 
 - The skill's references name the player's Resolution settings.

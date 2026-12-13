@@ -557,6 +557,16 @@ The HTTP status goes with the code, as listed. The list lives in `ERROR_CODES` (
 | `bad_version_range` | 400 | version_range isn't a version or a semver range. |
 | `bad_piece_visibility` | 400 | A piece's visibility isn't private, unlisted or listed. |
 | `bad_source_url` | 400 | source_url isn't an https address on a site that hosts source code. |
+| `no_collection` | 404 | There's no collection with that name you can see. |
+| `bad_collection_name` | 400 | collection_name isn't a scoped name a collection can have. |
+| `collection_name_taken` | 409 | Another developer publishes under that collection's scope. |
+| `bad_collection_text` | 400 | A collection's title, summary or a member's when_to_use is empty, too long, or holds an invisible character. |
+| `collection_text_not_allowed` | 400 | A collection's words hold contact details or a link the forum's fixed lines refuse: it shows on the marketplace, and developers can be 13. |
+| `bad_collection_members` | 400 | members isn't a list of 1 to 40 pieces, each named once with piece_name, version_range and when_to_use. |
+| `collection_member_unavailable` | 400 | A member can't be had: it isn't on the marketplace for you, it's private in a collection others see, or no version in its range passed its checks. |
+| `collection_versions_clash` | 400 | Two members' newest versions in the collection's ranges don't accept each other: one needs the other at versions its range leaves out. |
+| `too_many_collections` | 409 | The account keeps 50 collections, the most it can. |
+| `bad_confirm_collection_name` | 400 | confirm_collection_name isn't the collection's name. |
 | `bad_confirm_piece_name` | 400 | confirm_piece_name isn't the piece's name. |
 | `too_many_piece_pictures` | 400 | The piece's listing has 8 gallery pictures already. |
 | `no_piece_image` | 404 | The piece's listing has no picture with that id. |
@@ -2357,6 +2367,21 @@ Zaisma keeps the version of each piece a game's version carries (from its `piece
 
 Nothing changes a game: a piece moves only with `zaisma pieces update <name>` in the game's folder, then an upload.
 
+### Collections
+
+A **collection** is a named set of pieces that work together, kept by its maker (`apps/site/src/collections-api.ts`; its page is zaisma.com/marketplace/collections/&lt;name&gt;): each member with `version_range`, the versions known to work with the others, and `when_to_use`, one line on when a game should take it and when to skip it. A collection holds no files and has no versions: its maker replaces it in place, and every AI reading it sees that at once. It's named under a scope its maker holds, as a piece is (`@zaisma/game-essentials`), and every call takes that as `collection_name`. `visibility` works as a piece's does; a new collection is `private`.
+
+- **Members that fit.** Publishing checks every member: a piece the maker can fetch (not private in a collection others see), with a version in its range that passed its checks (`collection_member_unavailable`), and the members' newest versions in range accepting each other: a member needing another at versions the collection's range for it leaves out is refused (`collection_versions_clash`, naming both). A member is a piece's name, so a member whose piece can't be fetched later answers `is_available` `false`.
+- **Shown words.** `title` (up to 60 characters), `summary` (up to 300) and each `when_to_use` (up to 200) show on the marketplace, so they pass the forum's fixed lines: no contact details, links only to trusted sites (`collection_text_not_allowed`).
+- **Games built with it.** `zaisma pieces add --collection` notes the collection in the game's `pieces/pieces.json` (`collection_names`); each version checked reads it, and `get_collection` answers `built_with_game_count` and up to 10 `built_with_games`, the live games anyone can find.
+
+| Call | What it does |
+| --- | --- |
+| `GET /marketplace/collections` | The listed collections, the latest changed first: `search_text` (in a name, title or summary) and `cursor`. Answers `collections` (each `{ name, title, summary, visibility, is_yours, maker_username, member_count, member_names, collection_url, add_command, created_at, updated_at }`), `collection_count` and `next_cursor` (MCP `search_collections`) |
+| `GET /collections/:collection_name` | One collection in full: what lists answer, with `members` (each `{ piece_name, title, kind, summary, version_range, when_to_use, newest_accepted_piece_version, is_available, listing_url, get_command }`, in its maker's order), `built_with_game_count` and `built_with_games`. Yours, or anyone's that isn't private (MCP `get_collection`) |
+| `PUT /collections/:collection_name` | Make your collection, or replace it whole: `{ "title", "summary", "visibility", "members" }`, `members` 1 to 40 of `{ "piece_name", "version_range", "when_to_use" }`. An account keeps up to 50 (`too_many_collections`). Needs `version_access` `publish` (MCP `publish_collection`) |
+| `DELETE /collections/:collection_name` | Delete your collection: `{ "confirm_collection_name" }`. Games built with it keep their pieces (MCP `delete_collection`) |
+
 A piece's calls belong to your whole account, so a key limited to some games changes no piece and lists none of yours: it reads pieces as anyone may (`GET /marketplace`, and `get_piece`, `get_piece_version` and a version's files for a public piece, your own public ones included), so `pieces add` works with a game's own key; your private pieces answer it `no_piece`. Publishing needs `version_access` `publish`.
 
 ## Uploading versions
@@ -2557,6 +2582,9 @@ The files a version needed before its first frame in its run in Chrome are prelo
 | `zaisma pieces publish <folder> [--visibility private\|unlisted\|listed] [--important-update]` | Publish a new version of a piece to Zaisma's marketplace: its own check first, then `piece.json` and exactly the files it lists, then Zaisma's fixed checks. The first version makes the piece, private until you list it. `--important-update` marks a fix every game on an older version should take. Exit codes as for `upload` | `version_access` `publish` |
 | `zaisma pieces search [<search_text>] [--kind foundation\|extension\|game_system\|template\|pack\|preset\|skill\|tool] [--standard <name>] [--sort quality\|newest]` | Search the marketplace's listed pieces, the best rated first | any key |
 | `zaisma pieces get <source> [--to <folder>] [--dry-run]` | Fetch a piece's files into a folder of its own, running nothing: a skill into this project's AI tools' skills folders (`.claude/skills/<name>` and the rest), anything else into `./<name>`, or `--to`. A copy already there is replaced, and what changed since it is said | `game_access` `read`, and the key's `piece_fetch_mode` |
+| `zaisma pieces collections [<search_text>]` | Search the marketplace's listed collections, the latest changed first | any key |
+| `zaisma pieces collection <collection_name> [--folder <folder>]` | One collection: each member with `when_to_use`, its range, the newest version in it, and the version the game has (`game_piece_version`, `null` when it hasn't) | `game_access` `read` |
+| `zaisma pieces add --collection <collection_name> <member>... [--all] [--folder <folder>] [--dry-run]` | Add the members of a collection the game needs, each named by its full name or its name's last part, at the collection's range, as one add; `--all` adds every member a game holds instead. Notes the collection in `pieces/pieces.json` (`collection_names`) and answers what `pieces add` does, with `collection_name` and `left_out_member_names`. Naming none is refused (`collection_members_not_named`): adding never takes a collection blindly | `game_access` `read` and the key's `piece_fetch_mode` |
 | `zaisma rules new [--folder <folder>]` | Start a game's rules in Rust, for [`@zaisma/engine`](https://www.npmjs.com/package/@zaisma/engine): writes `rules/Cargo.toml` and `rules/src/lib.rs`, a small set of rules that builds and runs as it is (what the game remembers, its settings, what a player presses, and one step). The game needs the engine first (`zaisma pieces add @zaisma/engine`); a game that has a rules folder is left as it is (`rules_exist`) | none, it writes files in the game's folder |
 | `zaisma rules build [--folder <folder>] [--release]` | Build the game's rules into `rules.wasm`, at the top of the game and beside its game server's code, in about half a second after the first time. `play-locally` runs it by itself when it starts and whenever the rules' source is saved, and the running game takes the new rules and keeps its place. `--release` builds the smaller, faster file to upload, which gives the very same answers. Needs Rust with its `wasm32-unknown-unknown` target (`rust_missing`, `rust_target_missing`); source that doesn't build ends with the compiler's own words (`rules_not_built`). `--json` prints `{ is_built, build_duration_ms, size_bytes, written_paths }`. `upload` never sends the rules' source or its build folder: players get `rules.wasm` | none, it builds on this computer |
 
@@ -2634,6 +2662,8 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `piece_not_found` | pieces: there's no such piece or version where it was looked for. |
 | `piece_source_unreachable` | pieces: npm couldn't be reached, so nothing was changed. |
 | `piece_not_addable` | pieces add: the piece is a skill or a tool, which a game never holds: pieces get fetches it. |
+| `collection_members_not_named` | pieces add --collection: no member was named; adding never takes a whole collection blindly: name the ones the game needs, or give --all. |
+| `piece_not_in_collection` | pieces add --collection: a piece named isn't one of the collection's members. |
 | `piece_folder_not_empty` | pieces get: the folder already holds files that aren't a copy of the piece. |
 | `piece_not_ready` | pieces publish: the piece's own check found something that refuses it, so nothing was sent. |
 | `piece_file_changed` | pieces: a file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed. |

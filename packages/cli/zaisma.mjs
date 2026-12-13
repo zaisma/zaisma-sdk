@@ -13,7 +13,7 @@ import { createBrotliDecompress, createGunzip } from "node:zlib";
 import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
-import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
+import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
@@ -177,6 +177,8 @@ const COMMAND_ERROR_CODES = {
   piece_not_found: "pieces: there's no such piece or version where it was looked for.",
   piece_source_unreachable: "pieces: npm couldn't be reached, so nothing was changed.",
   piece_not_addable: "pieces add: the piece is a skill or a tool, which a game never holds: pieces get fetches it.",
+  collection_members_not_named: "pieces add --collection: no member was named; adding never takes a whole collection blindly: name the ones the game needs, or give --all.",
+  piece_not_in_collection: "pieces add --collection: a piece named isn't one of the collection's members.",
   piece_folder_not_empty: "pieces get: the folder already holds files that aren't a copy of the piece.",
   piece_not_ready: "pieces publish: the piece's own check found something that refuses it, so nothing was sent.",
   piece_file_changed: "pieces: a file fetched from Zaisma's marketplace isn't the one its version lists, so nothing was changed.",
@@ -468,8 +470,23 @@ const COMMANDS = {
   },
   "pieces add": {
     about: "Add pieces to a game, one or several at once, with what they need, each shared need brought once: a piece the game already has is left exactly as it is, and a version that doesn't fit, or any piece that can't be added, stops with the reason and nothing added. Each piece is a folder, the .tgz that npm pack makes, or a name on Zaisma's marketplace or npm with an optional range. Adding never runs a piece's code",
-    arguments: [{ name: "source", isList: true }],
-    flags: { folder: GAME_FOLDER, "dry-run": DRY_RUN },
+    arguments: [{ name: "source", isList: true, isOptional: true }],
+    flags: {
+      folder: GAME_FOLDER,
+      collection: { hasValue: true, placeholder: "<name>", about: "Add from a collection on Zaisma's marketplace (pieces collection shows it): name the members the game needs after it, by full name or last part, and each comes at the versions the collection says work together. The game's record notes it's built with the collection" },
+      all: { hasValue: false, about: "With --collection: every member a game holds, not only those named. Read each member's line first: most games need only some" },
+      "dry-run": DRY_RUN,
+    },
+  },
+  "pieces collection": {
+    about: "A collection on Zaisma's marketplace, a set of pieces that work together: each piece with when to use it and when to skip it, the versions known to work with the others, and whether the game has it. Choose the members the game needs, then pieces add --collection",
+    arguments: [{ name: "collection_name" }],
+    flags: { folder: GAME_FOLDER },
+  },
+  "pieces collections": {
+    about: "Search Zaisma's marketplace for collections: sets of pieces that work together, kept by their makers, the latest changed first",
+    arguments: [{ name: "search_text", isOptional: true }],
+    flags: {},
   },
   "pieces update": {
     about: "Move one of a game's pieces to another version: only the one you name, and only when everything else in the game accepts it. With --from at the version it has, move it to that source instead (a folder's copy to Zaisma's marketplace), with what it brought, once their files match",
@@ -550,7 +567,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get"], clip: ["remove"], trailer: ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get", "collection", "collections"], clip: ["remove"], trailer: ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -3046,6 +3063,73 @@ async function searchPieces(values, flags) {
   return EXIT_CODES.done;
 }
 
+/** A collection as the marketplace answers it now. */
+const collectionOf = async (name) => (await api("GET", `/collections/${encodeURIComponent(name)}`)).collection;
+/** Whether a member is fetched for the developer's AI or computer rather than held by a game. */
+const isFetchedMember = (member) => member.kind === "skill" || member.kind === "tool";
+
+/** zaisma pieces collections: the marketplace's listed collections that match. */
+async function searchCollections(values) {
+  const query = new URLSearchParams(values.search_text ? { search_text: values.search_text } : {});
+  const answer = await api("GET", `/marketplace/collections${query.size ? `?${query}` : ""}`);
+  if (isJson) return printAnswer(answer);
+  if (!answer.collections.length) console.log("No collections match.");
+  for (const collection of answer.collections) {
+    console.log(`${collection.name}  ${collection.title}${collection.maker_username ? `, by ${collection.maker_username}` : ""}, ${collection.member_count} ${collection.member_count === 1 ? "piece" : "pieces"}`);
+    console.log(`    ${collection.summary}`);
+    console.log(`    zaisma pieces collection ${collection.name}`);
+  }
+  if (answer.next_cursor) console.log("More match: narrow it with more words.");
+  return EXIT_CODES.done;
+}
+
+/** zaisma pieces collection: one collection's members, each with its line, its versions and whether the game has it. */
+async function showCollection(folder, name) {
+  const [collection, record] = await Promise.all([collectionOf(name), readRecord(folder)]);
+  const had = new Map(record.pieces.map((entry) => [entry.statement.name, entry.statement.piece_version]));
+  const members = collection.members.map((member) => ({ ...member, game_piece_version: had.get(member.piece_name) ?? null }));
+  if (isJson) return printAnswer({ collection: { ...collection, members } });
+  console.log(`${collection.title} (${collection.name})${collection.maker_username ? `, by ${collection.maker_username}` : ""}`);
+  console.log(`${collection.summary}\n`);
+  for (const member of members) {
+    const where = member.game_piece_version ? `in the game at ${member.game_piece_version}` : !member.is_available ? "no version in range can be fetched now" : isFetchedMember(member) ? `a ${member.kind}: zaisma pieces get ${member.piece_name}` : `newest in range ${member.newest_accepted_piece_version}`;
+    console.log(`${member.piece_name} ${member.version_range}  ${member.kind ?? ""}, ${where}`);
+    console.log(`    ${member.when_to_use}`);
+  }
+  console.log(`\nRead each line against the game, then add only the ones it needs: zaisma pieces add --collection ${collection.name} <names>`);
+  return EXIT_CODES.done;
+}
+
+/**
+ * zaisma pieces add --collection: the members named (or every one a game holds, with --all), each at the collection's range, added as one,
+ * and the collection noted in the game's record. Nothing is added when a name isn't a member, or a member can't be had.
+ */
+async function addFromCollection(folder, name, givenNames, { isAll, isDryRun, marketplace }) {
+  const collection = await collectionOf(name);
+  const memberNames = collection.members.map((member) => member.piece_name).join(", ");
+  let chosen;
+  if (isAll) {
+    if (givenNames.length) refuse("unknown_field", { message: "--all adds every member, and members were named too.", field: "--all", fix: "Name the members the game needs, or give --all alone." });
+    chosen = collection.members.filter((member) => !isFetchedMember(member));
+  } else {
+    if (!givenNames.length) refuse("collection_members_not_named", { message: `No member of ${collection.name} was named: adding never takes a whole collection blindly.`, field: "source", fix: `Read each member's line (zaisma pieces collection ${collection.name}), then name the ones the game needs: zaisma pieces add --collection ${collection.name} <names>. --all takes every one.` });
+    chosen = givenNames.map((given) => {
+      const byLastPart = collection.members.filter((member) => member.piece_name.split("/").pop() === given);
+      const member = collection.members.find((each) => each.piece_name === given) ?? (byLastPart.length === 1 ? byLastPart[0] : undefined);
+      if (!member) refuse("piece_not_in_collection", { message: `${given} isn't a member of ${collection.name}.`, field: "source", fix: `Its members: ${memberNames}. A piece outside it is added with zaisma pieces add <name>.` });
+      if (isFetchedMember(member)) refuse("piece_not_addable", { message: `${member.piece_name} is a ${member.kind}: it's for you or your AI, and a game never holds one.`, field: "source", fix: `Nothing was changed. Fetch it with zaisma pieces get ${member.piece_name}, and add the others without it.` });
+      return member;
+    });
+  }
+  const unavailable = chosen.find((member) => !member.is_available);
+  if (unavailable) refuse("piece_not_found", { message: `${unavailable.piece_name} has no version in ${unavailable.version_range}, the collection's range for it, that can be fetched now.`, field: "source", fix: "Nothing was changed. Add the others without it, and tell the collection's maker." });
+  const sources = [...new Set(chosen.map((member) => `${member.piece_name}@${member.version_range}`))];
+  const answer = sources.length === 1 ? await addPiece(folder, sources[0], { isDryRun, marketplace }) : await addPieces(folder, sources, { isDryRun, marketplace });
+  const collectionNames = await recordCollection(folder, collection.name, { isDryRun });
+  const chosenNames = new Set(chosen.map((member) => member.piece_name));
+  return { ...answer, collection_name: collection.name, collection_names: collectionNames, left_out_member_names: collection.members.filter((member) => !chosenNames.has(member.piece_name)).map((member) => member.piece_name) };
+}
+
 /** zaisma pieces get: a piece's files into a folder of its own; a skill into each AI tool's skills folder this project has. */
 async function fetchPiece(values, flags) {
   const isDryRun = Boolean(flags["dry-run"]);
@@ -3082,6 +3166,7 @@ const FEEDBACK_LINE = "When a piece can't do what the game needs and you work ar
 
 async function pieces(command, values, flags) {
   if (command === "pieces search") return searchPieces(values, flags);
+  if (command === "pieces collections") return searchCollections(values);
   if (command === "pieces publish" || command === "pieces get") {
     try {
       if (command === "pieces get") return await fetchPiece(values, flags);
@@ -3101,6 +3186,9 @@ async function pieces(command, values, flags) {
   let answer;
   try {
     if (command === "pieces") answer = await listPieces(folder);
+    else if (command === "pieces collection") return await showCollection(folder, values.collection_name);
+    else if (command === "pieces add" && flags.collection !== undefined) answer = await addFromCollection(folder, flags.collection, values.source ?? [], { isAll: Boolean(flags.all), isDryRun, marketplace });
+    else if (command === "pieces add" && (flags.all || !values.source)) refuse(flags.all ? "unknown_field" : "missing_field", { message: flags.all ? "--all goes with --collection." : "zaisma pieces add needs the pieces to add.", field: flags.all ? "--all" : "source", fix: `Run it as: ${usage(command)}` });
     else if (command === "pieces add") answer = values.source.length === 1 ? await addPiece(folder, values.source[0], { isDryRun, marketplace }) : await addPieces(folder, values.source, { isDryRun, marketplace });
     else if (command === "pieces update") answer = await updatePiece(folder, values.name, { versionRange: flags.version ?? "*", source: flags.from ?? null, isDiscardingEdits, isDryRun, marketplace });
     else if (command === "pieces remove") answer = await removePiece(folder, values.name, { isDiscardingEdits, isDryRun });
@@ -3177,6 +3265,7 @@ async function pieces(command, values, flags) {
     if (!answer.pieces.length && !answer.libraries.length) console.log("This game has no pieces yet. Add one with: zaisma pieces add <a piece's folder, .tgz or npm name>");
     for (const shown of answer.pieces) sayPiece(shown, "");
     for (const shown of answer.libraries) sayLibrary(shown, "");
+    if (answer.collection_names.length) console.log(`Built with ${answer.collection_names.join(" and ")}: zaisma pieces collection <name> shows what else ${answer.collection_names.length === 1 ? "it holds" : "they hold"}.`);
     sayConnections(answer);
     sayImportMap(answer.import_map);
   } else if (command === "pieces connect") {
@@ -3186,6 +3275,10 @@ async function pieces(command, values, flags) {
   } else if (command === "pieces add") {
     if (!answer.added_pieces.length && !answer.added_libraries.length) console.log("The game already has it: nothing to do.");
     sayBrought(answer, isDryRun ? "Would add" : "Added");
+    if (answer.collection_name) {
+      console.log(`${isDryRun ? "Would note" : "Noted"} in ${RECORD_PATH} that the game is built with ${answer.collection_name}.`);
+      if (answer.left_out_member_names.length) console.log(`Left out of ${answer.collection_name}: ${answer.left_out_member_names.join(", ")}. Add one later with zaisma pieces add --collection ${answer.collection_name} <name>.`);
+    }
     sayConnections(answer);
     sayImportMap(answer.import_map);
     console.log(isDryRun ? `\n${dryRunLine}` : `\nEach piece's index.d.ts and README say how to use it. Change a piece through its settings and hooks, never its files.\n${FEEDBACK_LINE}`);

@@ -542,9 +542,22 @@ export async function readRecord(gameFolder) {
     const areSubEntriesRight = Array.isArray(entry.sub_entries) && entry.sub_entries.every((subEntry) => isPlainObject(subEntry) && typeof subEntry.import_name === "string" && subEntry.import_name.startsWith(`${entry.name}/`) && entry.file_paths.includes(subEntry.file_path));
     if (!areSubEntriesRight) bad();
   }
+  // The collections the game was built with came later: a record written before them names none.
+  if ("collection_names" in record && !(Array.isArray(record.collection_names) && record.collection_names.every((name) => typeof name === "string" && NAME_PATTERN.test(name)))) bad();
   const names = [...record.pieces.map((entry) => entry.statement.name), ...record.libraries.map((entry) => entry.name)];
   if (new Set(names).size !== names.length) bad();
   return record;
+}
+
+/**
+ * Notes in the game's record that it was built with a collection (collection_names), so the collection's page counts the game once a version
+ * of it is checked. Kept once, in name order; nothing else in the record changes. Answers every collection the record names.
+ */
+export async function recordCollection(gameFolder, collectionName, { isDryRun = false } = {}) {
+  const record = await readRecord(gameFolder);
+  const collectionNames = [...new Set([...(record.collection_names ?? []), collectionName])].sort();
+  if (!isDryRun && collectionNames.length !== (record.collection_names ?? []).length) await writeRecord(gameFolder, { ...record, collection_names: collectionNames });
+  return collectionNames;
 }
 
 /** What a game has, by name, as units without their files; each unit's recorded is its entry in the record. */
@@ -747,7 +760,7 @@ export async function listPieces(gameFolder) {
   for (const entry of record.pieces) pieces.push(shownPiece(entry, await isEdited(gameFolder, had[entry.statement.name])));
   const libraries = [];
   for (const entry of record.libraries) libraries.push(shownLibrary(entry, await isEdited(gameFolder, had[entry.name])));
-  return { pieces, libraries, standards: standardsOf(record), import_map: importMapOf(record), ...connectionsAnswer(record, await readGameConnections(gameFolder), null) };
+  return { pieces, libraries, collection_names: record.collection_names ?? [], standards: standardsOf(record), import_map: importMapOf(record), ...connectionsAnswer(record, await readGameConnections(gameFolder), null) };
 }
 
 /**

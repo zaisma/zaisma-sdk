@@ -30,6 +30,8 @@ export interface PiecesRecord {
   /** added_files: each file's hash where the game holds it, as it was added (a record from before CLI 0.170 has none). */
   pieces: { statement: PieceStatement; source_kind: SourceKind; files_sha256: string | null; added_files?: { file_path: string; sha256: string }[] }[];
   libraries: RecordedLibrary[];
+  /** The collections the game was built with (zaisma pieces add --collection); a record from before them has none. */
+  collection_names?: string[];
 }
 /** One thing a game can hold in its pieces folder: a piece (with its statement) or a library that isn't one. */
 export interface Unit {
@@ -78,6 +80,8 @@ export interface EngineNeed {
 export interface PiecesList extends ConnectionsAnswer {
   pieces: ShownPiece[];
   libraries: ShownLibrary[];
+  /** The collections the game was built with, from its record. */
+  collection_names: string[];
   standards: string[];
   import_map: ImportMap;
 }
@@ -209,6 +213,8 @@ export declare function readRecord(gameFolder: string): Promise<PiecesRecord>;
 export declare function placesOf(unit: Unit): { path: string; filePath: string; hashKey: string }[];
 export declare function importMapOf(record: PiecesRecord): ImportMap;
 export declare function listPieces(gameFolder: string): Promise<PiecesList>;
+/** Notes in the game's record that it was built with a collection; answers every collection the record names. */
+export declare function recordCollection(gameFolder: string, collectionName: string, options?: { isDryRun?: boolean }): Promise<string[]>;
 export declare function addPiece(gameFolder: string, source: string, options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;
 /** zaisma pieces add with several pieces: planned as one, each shared need brought once, nothing written unless every piece fits. */
 export declare function addPieces(gameFolder: string, sources: string[], options?: { isDryRun?: boolean; marketplace?: MarketplaceReader | null }): Promise<Brought>;

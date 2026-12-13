@@ -55,6 +55,8 @@ npx @zaisma/cli pieces                                # what the game has
 
 Run them in the game's folder (the one with its `index.html`, or its source for a game that's built), or give `--folder`. Each takes `--json`.
 
+**Before writing a system a piece could cover,** once a game is built with pieces: search the marketplace for one (`zaisma pieces search`, or `search_pieces` through the MCP), anyone's, and read its listing before choosing.
+
 **Where a name is looked up.** With `ZAISMA_KEY` set, on [Zaisma's marketplace](#the-marketplace) first, then on npm; with no key, on npm alone. The game's record keeps where each piece came from (`source_kind`), and a later `pieces update` asks the same place. A skill or a tool is never added to a game: `pieces get` fetches it.
 
 A piece's files go in `pieces/<name>/` with its `piece.json`, its game server files (when it has any) in `zaisma-server/pieces/<name>/`, where a game server on Zaisma can import them and players are never served them, and the game's record of its pieces in `pieces/pieces.json`. Commit all three.
@@ -116,6 +118,23 @@ connectPieces({ parts, physics, lighting, gameMenu: menu });
 - **No piece sits between two others** for the glue: the piece that knows both sides holds it (parts makes physics' bodies from a place). A piece of its own comes only when the glue is real work neither side should carry.
 
 `zaisma pieces` lists every connection with where it stands (`connections`, each `connection_status`: `connected`, `not_connected`, `not_in_game`, `version_outside_range`, `connected_another_way`, or `not_stated` for a line neither piece states any more).
+
+## Collections
+
+A collection is a named set of pieces that work together, kept on the marketplace by its maker: each member with the versions known to work with the others, and one line on when to use it and when to skip it. It holds no files and has no versions: its maker changes it in place, and the next AI to read it sees the change. Anyone publishes one under a scope they hold, credited to them as a piece is, and its page shows the games built with it. A collection is for a set no single piece already ties together: a piece that brings what it works with needs none.
+
+```
+npx @zaisma/cli pieces collections                                        # find collections
+npx @zaisma/cli pieces collection @studio/racing-basics                   # each member, when to use it, and which the game has
+npx @zaisma/cli pieces add --collection @studio/racing-basics car-physics drift-camera   # the members the game needs
+npx @zaisma/cli pieces add --collection @studio/racing-basics --all       # every member a game holds
+```
+
+- **Adding names the members.** Nothing adds a whole collection blindly: read each member's line against the game, and name the ones it needs, by full name or its name's last part. `--all` is for a game that truly needs every one.
+- **Each comes at the collection's range,** the newest version in it that passed, and adding works as it always does: needs brought once, a clash stopping everything, connections written.
+- **The game's record notes it** (`collection_names` in `pieces/pieces.json`), so the collection's page counts the game once a version of it is checked, and `zaisma pieces` says what it was built with.
+- **A skill or a tool in a collection** is fetched with `pieces get`, never added.
+- **Publishing one:** `publish_collection` through the MCP ([`docs/DEVELOPER-API.md`](DEVELOPER-API.md#collections)): a title, a summary, its visibility, and each member as `{ piece_name, version_range, when_to_use }`. Zaisma checks that each member can be fetched with a version in its range, and that the members' newest versions in range accept each other (`collection_versions_clash`). A new one is private until you list it.
 
 ## Moving a version
 
@@ -213,6 +232,8 @@ A kept setting is kept only once it differs from what the game made the piece wi
 | [`@zaisma/game-menu`](https://www.npmjs.com/package/@zaisma/game-menu) | `game_system`, `@zaisma/standard` | The pause menu players expect: Escape or a small button opens a side sheet with the game still in view (Resume, Settings, Players, the game's own pages, Reset character when the game turns it on, Leave), opening Settings, Players and each page as a centred panel; on a phone the sheet slides in from the edge and the panel fills the screen. The player's sound, voice, camera, controls, graphics and screen settings follow them across every game that uses it (Zaisma.playerSettings: on the account, or in the browser for a guest). Players has the social kit's Mute, Player card, Block and Report; Leave is Zaisma's own way out. Given a room, the social kit and input, it plays the player's voice choices, hides what they hid and moves keys and look speed itself. Never pauses an online game. The social kit's plain look, every colour and size a setting, every element a CSS part. | `@zaisma/piece` |
 
 Licences: `@zaisma/piece` and `@zaisma/skeleton` are MIT; the others are PolyForm Shield 1.0.0 from net 2.5.0, physics 2.4.0, physics-party 1.1.0, input 1.3.0, save 1.1.0, lighting 1.2.0, lighting-effects 1.1.0, body 4.6.0 (its character standard stays MIT), wardrobe 1.2.0 and character 4.1.0, and MIT before those versions; the camera, the social kit, the game menu, the effects, the effects workbench, the lighting studio, sound, the sound workbench, the bots, the bots workbench, the parts, the parts workbench, the drawn look, the PS1 look, the breaking, the terrain, the tools, the extra moves, the combat and motion online have been PolyForm Shield 1.0.0 from their first versions.
+
+Zaisma keeps two collections of its own pieces, kept like anyone's: Game essentials (`@zaisma/game-essentials`) and Motion games (`@zaisma/motion-games`).
 
 Zaisma's foundations are built on the standard `@zaisma/standard`; the skeleton and its animation names are a small standard of their own, `@zaisma/skeleton`, so another maker's standard can build on just that.
 
@@ -509,6 +530,8 @@ The command's errors, each with a `fix`:
 | `piece_not_found` | There's no such piece or version where it was looked for. |
 | `piece_source_unreachable` | npm couldn't be reached, so nothing was changed. |
 | `piece_not_addable` | `pieces add`: the piece is a skill or a tool, which a game never holds: `pieces get` fetches it. |
+| `collection_members_not_named` | `pieces add --collection`: no member was named; name the ones the game needs, or give `--all`. |
+| `piece_not_in_collection` | `pieces add --collection`: a piece named isn't one of the collection's members. |
 | `piece_folder_not_empty` | `pieces get`: the folder already holds files that aren't a copy of the piece. |
 | `piece_not_ready` | `pieces publish`: the piece's own check found something that refuses it, so nothing was sent. |
 | `piece_version_breaks` | `pieces publish`: the version keeps the first number of the one below it but takes away or changes something games use; the error names what, and the version it should carry. |

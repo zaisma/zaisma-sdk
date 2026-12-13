@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/tennis",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Tennis with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. Three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly; real bounces and spin, deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
@@ -46,6 +46,7 @@
     "zaisma-server/online.js",
     "zaisma-server/rally.js",
     "zaisma-server/rules.js",
+    "CHANGELOG.md",
     "CHANGELOG.md"
   ],
   "publishConfig": {

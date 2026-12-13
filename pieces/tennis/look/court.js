@@ -41,7 +41,7 @@ function courtPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(widthM * pxPerM);
   canvas.height = Math.round(lengthM * pxPerM);
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   context.fillStyle = COURT_COLOR;
   context.fillRect(0, 0, canvas.width, canvas.height);
   // A faint grain, so the paint reads as a surface and not a flat colour.
@@ -82,7 +82,7 @@ function netPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   context.strokeStyle = "rgba(20, 22, 26, 0.95)";
   context.lineWidth = 3;
   for (let index = 0; index <= 64; index += 16) {

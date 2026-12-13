@@ -90,7 +90,7 @@ function drawBoard() {
 
 function serveHint(side) {
   if (!side.hand) return "";
-  if (side.hand.kind === "phone") return "Press the big button to toss. Swing up and over as it comes down.";
+  if (side.hand.kind === "phone") return "Hold your thumb on the big button to toss. Swing up and over as it comes down.";
   return isTouch ? "Tap to toss, then swipe across as it comes down." : "Click or press Space to toss, then swipe across (or Space) as it comes down.";
 }
 

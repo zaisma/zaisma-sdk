@@ -87,7 +87,7 @@ function drawBoard() {
 
 function serveHint(side) {
   if (!side.hand) return "";
-  if (side.hand.kind === "phone") return "Press the big button to drop the ball in front of your paddle, then swing forward through it.";
+  if (side.hand.kind === "phone") return "Hold your thumb on the big button to drop the ball in front of your paddle, then swing forward through it.";
   return isTouch ? "Tap to drop the ball, then sweep up from the bottom through it." : "Click to drop the ball, then sweep the mouse up from the bottom through it.";
 }
 

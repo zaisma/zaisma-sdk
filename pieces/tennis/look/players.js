@@ -40,7 +40,7 @@ function stringPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   context.strokeStyle = "rgba(245, 245, 235, 0.95)";
   context.lineWidth = 2;
   for (let index = 4; index < 128; index += 8) {

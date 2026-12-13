@@ -25,7 +25,7 @@ function lanePicture() {
   const canvas = document.createElement("canvas");
   canvas.width = widthPx;
   canvas.height = heightPx;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   const boardPx = widthPx / 39;
   for (let boardIndex = 0; boardIndex < 39; boardIndex += 1) {
     const shade = 0.85 + random() * 0.15;
@@ -100,7 +100,7 @@ function pinPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 16;
   canvas.height = 512;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   context.fillStyle = "#f6f3ee";
   context.fillRect(0, 0, 16, 512);
   // Two red stripes round the neck: v runs up the pin, the picture's top is v 1.
@@ -123,7 +123,7 @@ function ballPicture(mainColor, swirlColor) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 256;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   context.fillStyle = mainColor;
   context.fillRect(0, 0, 512, 256);
   for (let swirlIndex = 0; swirlIndex < 70; swirlIndex += 1) {

@@ -13,6 +13,8 @@
 
 /** The buttons that drop the ball to serve. */
 const DROP_BUTTON_NAMES = ["face_bottom", "face_right"];
+/** How long a phone's button is held before it drops the ball to serve: a thumb brushing the screen while the hand grips the phone doesn't serve. */
+const HOLD_TO_SERVE_SEC = 0.3;
 /**
  * The smoothing, a one euro filter on how the paddle is turned: held still it follows slowly enough that a hand's
  * tremble doesn't reach it, and the faster it turns the faster it follows, until a swing is followed at once.
@@ -190,7 +192,7 @@ export function faceFacingForward(way) {
 /**
  * One phone's paddle. read(player, heldButtons, deltaSec) once a frame with that phone's motion player and the buttons
  * it holds; answers { way, face, turnRadPerSec, isDropPressed, handSide, handShare, duckShare }: where the paddle's tip points and
- * its face looks, how fast it turns, true on the frame the drop button goes down, the hand the phone is in, and where
+ * its face looks, how fast it turns, true on the frame the drop button has been held long enough (HOLD_TO_SERVE_SEC), the hand the phone is in, and where
  * that hand is (handShareOf) while the camera tracks the phone, else null, and how far the player has ducked
  * (createDuckReader), or null without a camera body.
  */
@@ -198,7 +200,7 @@ export function createPhoneHand() {
   let rotation = null;
   let previousRaw = null;
   let turnRadPerSec = { x: 0, y: 0, z: 0 };
-  let wasHeld = false;
+  let heldSec = 0;
   let handSide = "right";
   const reach = createReachSteadier();
   const duck = createDuckReader();
@@ -218,8 +220,9 @@ export function createPhoneHand() {
       } else turnRadPerSec = { x: 0, y: 0, z: 0 };
       previousRaw = raw;
       const isHeld = DROP_BUTTON_NAMES.some((name) => heldButtons.includes(name));
-      const isDropPressed = isHeld && !wasHeld;
-      wasHeld = isHeld;
+      const wasHeldLongEnough = heldSec >= HOLD_TO_SERVE_SEC;
+      heldSec = isHeld ? heldSec + Math.max(deltaSec, 0) : 0;
+      const isDropPressed = !wasHeldLongEnough && heldSec >= HOLD_TO_SERVE_SEC;
       const way = rotation ? pointingOf(rotation) : wayOf(1.1, 0.5);
       const face = rotation ? faceOf(rotation) : faceFacingForward(way);
       return { way, face, turnRadPerSec, isDropPressed, handSide, handShare: handShareOf(player, handSide, reach, deltaSec), duckShare: duck.take(player, deltaSec) };
@@ -320,7 +323,7 @@ export function listenToPhones() {
       // A reading that isn't one is dropped.
     }
   });
-  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Drop to serve" }, { button_name: "face_right", label: "Drop to serve" }, { button_name: "start", label: null }], has_look_stick: false });
+  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to drop" }, { button_name: "face_right", label: "Hold to drop" }, { button_name: "start", label: null }], has_look_stick: false });
   const told = new Set();
   return {
     heldButtons: (seatIndex) => held.get(seatIndex) ?? [],

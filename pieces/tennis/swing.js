@@ -10,6 +10,8 @@
 
 /** The buttons that toss the ball to serve. */
 const TOSS_BUTTON_NAMES = ["face_bottom", "face_right"];
+/** How long a phone's button is held before it tosses: a thumb brushing the screen while the hand grips the phone doesn't serve. */
+const HOLD_TO_SERVE_SEC = 0.3;
 /** A turn this fast, radians a second, starts a swing; it's over when it slows under the end share of its fastest. */
 const SWING_START_RAD_PER_SEC = 4.5;
 const SWING_END_SHARE = 0.55;
@@ -88,11 +90,11 @@ function createSwingFinder() {
 /**
  * One phone's hand. read(player, heldButtons, deltaSec) once a frame with that phone's motion player and the buttons
  * it holds; answers { pointing, swing, isTossPressed } where swing is a swing that just ended (or null) and
- * isTossPressed is true on the frame the button goes down.
+ * isTossPressed is true on the frame the button has been held long enough (HOLD_TO_SERVE_SEC).
  */
 export function createPhoneHand() {
   let previousRotation = null;
-  let wasHeld = false;
+  let heldSec = 0;
   const finder = createSwingFinder();
   let pointing = { x: 0.3, y: -0.3, z: -0.9 };
   return {
@@ -106,8 +108,9 @@ export function createPhoneHand() {
       }
       previousRotation = rotation;
       const isHeld = TOSS_BUTTON_NAMES.some((name) => heldButtons.includes(name));
-      const isTossPressed = isHeld && !wasHeld;
-      wasHeld = isHeld;
+      const wasHeldLongEnough = heldSec >= HOLD_TO_SERVE_SEC;
+      heldSec = isHeld ? heldSec + Math.max(deltaSec, 0) : 0;
+      const isTossPressed = !wasHeldLongEnough && heldSec >= HOLD_TO_SERVE_SEC;
       return { pointing, swing, isTossPressed };
     },
   };
@@ -255,7 +258,7 @@ export function listenToPhones() {
       // A reading that isn't one is dropped.
     }
   });
-  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Serve" }, { button_name: "face_right", label: "Serve" }, { button_name: "start", label: null }], has_look_stick: false });
+  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to toss" }, { button_name: "face_right", label: "Hold to toss" }, { button_name: "start", label: null }], has_look_stick: false });
   const told = new Set();
   return {
     heldButtons: (seatIndex) => held.get(seatIndex) ?? [],

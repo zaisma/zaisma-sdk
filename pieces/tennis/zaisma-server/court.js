@@ -25,6 +25,8 @@ const GRAVITY_M_PER_SEC_PER_SEC = 9.81;
 /** Full topspin pulls the ball down this much for each metre a second it flies, per second; slice holds it up. */
 const SPIN_PULL_PER_SEC = 0.17;
 /** The court's bounce: how much of the fall comes back up, and of the speed along the court, by spin. */
+/** Slower than this onto the court is a ball at rest settling, not a bounce. */
+const RESTING_FALL_M_PER_SEC = 0.3;
 const BOUNCE_UP_SHARE = 0.74;
 const BOUNCE_ALONG_SHARE = { flat: 0.8, top: 0.9, slice: 0.68 };
 /** A ball steps through the air this often, seconds; small enough that it never steps through the net's tape. */
@@ -99,6 +101,12 @@ export function stepBall(ball, deltaSec) {
         velocity.y = Math.min(velocity.y, 0) * 0.5;
         happened.push({ kind: "net", positionM: { ...place }, isClip: false });
       }
+    }
+    // A ball already resting on the court only rolls: gravity's pull over one step isn't a bounce, so it makes no sound
+    // and doesn't count as one.
+    if (place.y < BALL.radiusM && velocity.y < 0 && velocity.y > -RESTING_FALL_M_PER_SEC) {
+      place.y = BALL.radiusM;
+      velocity.y = 0;
     }
     if (place.y < BALL.radiusM && velocity.y < 0) {
       place.y = BALL.radiusM;

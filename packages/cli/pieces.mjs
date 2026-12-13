@@ -568,16 +568,37 @@ function hadOf(record) {
   return had;
 }
 
+/** A version's release notes: for its page on the marketplace, never a game's to carry. */
+const RELEASE_NOTES_PATH = "RELEASE-NOTES.md";
+
+/**
+ * The files a piece holds only for its release notes: RELEASE-NOTES.md and each picture it shows that no other file of the piece names (its statement's module only lists them).
+ * They're its marketplace page's, so a game it's added to never carries them.
+ */
+function releaseNotesPathsOf(unit) {
+  const notes = unit.files?.[RELEASE_NOTES_PATH];
+  if (!unit.statement.file_paths.includes(RELEASE_NOTES_PATH)) return new Set();
+  const paths = new Set([RELEASE_NOTES_PATH]);
+  if (!notes) return paths;
+  const otherText = unit.statement.file_paths.filter((filePath) => filePath !== RELEASE_NOTES_PATH && filePath !== STATEMENT_MODULE_PATH && /\.(m?js|json|html|css|md)$/.test(filePath) && unit.files[filePath]).map((filePath) => unit.files[filePath].toString("utf8")).join("\n");
+  for (const [, picturePath] of notes.toString("utf8").matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g)) {
+    const filePath = picturePath.replace(/^\.\//, "");
+    if (unit.statement.file_paths.includes(filePath) && !otherText.includes(filePath)) paths.add(filePath);
+  }
+  return paths;
+}
+
 /**
  * Where a unit's files sit in a game: [{ path (in the game's folder), filePath (in the piece), hashKey }]. A
  * template's go in the game's own folder; anything else's in pieces/<name>/, its game server's in zaisma-server/pieces/<name>/.
  */
 export function placesOf(unit) {
   if (unit.kind === "library") return unit.library.file_paths.map((filePath) => ({ path: `${PIECES_FOLDER}/${unit.name}/${filePath}`, filePath, hashKey: filePath }));
-  if (unit.kind === "template") return unit.statement.file_paths.map((filePath) => ({ path: filePath, filePath, hashKey: filePath }));
+  const gameFilePaths = unit.statement.file_paths.filter((filePath) => !releaseNotesPathsOf(unit).has(filePath));
+  if (unit.kind === "template") return gameFilePaths.map((filePath) => ({ path: filePath, filePath, hashKey: filePath }));
   return [
     { path: `${PIECES_FOLDER}/${unit.name}/${STATEMENT_PATH}`, filePath: STATEMENT_PATH, hashKey: STATEMENT_PATH },
-    ...unit.statement.file_paths.map((filePath) => ({ path: `${PIECES_FOLDER}/${unit.name}/${filePath}`, filePath, hashKey: filePath })),
+    ...gameFilePaths.map((filePath) => ({ path: `${PIECES_FOLDER}/${unit.name}/${filePath}`, filePath, hashKey: filePath })),
     ...unit.statement.server_file_paths.map((filePath) => ({ path: `${SERVER_PIECES_FOLDER}/${unit.name}/${filePath}`, filePath, hashKey: `server:${filePath}` })),
   ];
 }

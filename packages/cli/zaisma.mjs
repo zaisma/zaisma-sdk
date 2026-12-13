@@ -2998,6 +2998,8 @@ async function publishPiece(folder, flags) {
   if (version.scan_status === "approved") {
     if (isJson) return EXIT_CODES.done;
     console.log(`Passed: ${name} ${pieceVersion} is its newest version.${version.contents_kind ? ` Marked ${version.contents_kind === "files_only" ? "No code: no scripts or code in it" : "Contains code"}.` : ""}`);
+    // Release notes are the maker's call: a big update without them is only a nudge.
+    if (version.is_big_update && !version.release_notes) console.log(`It's a big update with no release notes, so developers deciding whether to update see only its changelog line. To give them: write RELEASE-NOTES.md (a "# " title, what they'll see, pictures of it running, real numbers, what to change to take it, what breaks) and publish the next fix of ${pieceVersion.split(".").slice(0, 2).join(".")}; this version's page shows them too.`);
     console.log(published.visibility === "private" ? `It's private: only you fetch it. List it with: zaisma pieces publish ${folder} --visibility listed (on its next version), or ask your AI to list it.` : `Its listing: ${published.listing_url}`);
     return EXIT_CODES.done;
   }

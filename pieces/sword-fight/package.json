@@ -49,7 +49,10 @@
     "zaisma-server/index.js",
     "zaisma-server/moving.js",
     "zaisma-server/online.js",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "RELEASE-NOTES.md",
+    "release-notes/courtyard.webp",
+    "release-notes/perfect-parry.webp"
   ],
   "publishConfig": {
     "access": "public"

@@ -135,6 +135,8 @@ npx @zaisma/cli pieces add --collection @studio/racing-basics --all       # ever
 - **The game's record notes it** (`collection_names` in `pieces/pieces.json`), so the collection's page counts the game once a version of it is checked, and `zaisma pieces` says what it was built with.
 - **A skill or a tool in a collection** is fetched with `pieces get`, never added.
 - **Publishing one:** `publish_collection` through the MCP ([`docs/DEVELOPER-API.md`](DEVELOPER-API.md#collections)): a title, a summary, its visibility, and each member as `{ piece_name, version_range, when_to_use }`. Zaisma checks that each member can be fetched with a version in its range, and that the members' newest versions in range accept each other (`collection_versions_clash`). A new one is private until you list it.
+- **Falling behind:** when a member's piece has a newer major version the collection's range leaves out, the collection says so on its page and in `pieces collection` ("2.0 is out; this collection hasn't moved to it yet"), and its maker gets one inbox notice, so new games don't quietly start a major version behind.
+- **Reporting one:** anyone but its maker reports a collection from its page or with `report_collection`, as a piece is reported; a child-safety report, or three developers' reports, hide it until a person at Zaisma looks, and a collection Zaisma takes down shows its maker why.
 
 ## Moving a version
 
@@ -428,6 +430,20 @@ Dash Move 2 takes the dash off the ground: a character can dash in the air, and 
 - **Big and small.** A big update is a new first or second number over the version just below it, or one its maker marks big (`pieces publish --big-update`, `is_big_update` on `publish_piece`). The listing's Versions tab is one log of updates, each version's number and day beside what its changelog says changed; a big update with release notes is the same entry grown, with their title, first picture and Read the release notes.
 - **A page per version.** Each version has a page of its own, `zaisma.com/marketplace/<name>/versions/<version>` (`version_url`), a link to share: its release notes and what changed in it.
 - **Games hear of them.** A game moving across a big update gets its title and page ([Moving a version](#moving-a-version)), and when a major version goes live, its inbox notice opens the release notes.
+- **They can come later.** A big update published without notes gets them from the next fix in its line (the same first and second numbers) that carries a `RELEASE-NOTES.md`: once that fix passes, the big update's page and its Versions entry show them, pictures read from the fix's files (`release_notes.from_piece_version`). A big update's own notes are never replaced.
+- **Yours are your call.** `pieces publish` and `publish_piece` say when a big update goes out without notes, and never refuse it. Zaisma's own pieces can't: their release and `npm run check` refuse a new first or second number whose `RELEASE-NOTES.md` wasn't written for it.
+
+#### Writing release notes
+
+Release notes are for a developer deciding whether to move their game to this version. Write what they'd want to know before spending an afternoon on it:
+
+- **What they'll see.** Open with what's different in a game that takes it, in a sentence or two: what players see, hear or feel, what the developer can do now that they couldn't.
+- **Pictures of it running.** Frames of the piece in a real scene, a workbench or a game, never generated images. Where the change shows, a before and an after side by side, at the same view.
+- **Real numbers.** What was measured, where and on what: "one Mayhem block went from 38 to 59 frames a second on a MacBook Air", "it sends 1.4 KB a second, down from 7.9". No numbers you didn't measure.
+- **What to do to take it.** Each setting renamed, hook moved, need raised or call that now wants something else, with the line to change. "Nothing" is worth saying when it's true.
+- **What breaks.** What a game built on the last version loses or must change, plainly, even when it's little.
+
+Plain words throughout. Code names (a setting, a call, a hook) only where the developer types them, in backticks. The changelog keeps the full list; the notes say what matters. A small fix needs none: its changelog line says it.
 
 ### A listing's pictures
 

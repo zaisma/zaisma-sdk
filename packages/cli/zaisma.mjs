@@ -3095,6 +3095,7 @@ async function showCollection(folder, name) {
     const where = member.game_piece_version ? `in the game at ${member.game_piece_version}` : !member.is_available ? "no version in range can be fetched now" : isFetchedMember(member) ? `a ${member.kind}: zaisma pieces get ${member.piece_name}` : `newest in range ${member.newest_accepted_piece_version}`;
     console.log(`${member.piece_name} ${member.version_range}  ${member.kind ?? ""}, ${where}`);
     console.log(`    ${member.when_to_use}`);
+    if (member.newer_major_piece_version) console.log(`    ${member.newer_major_piece_version.split(".").slice(0, 2).join(".")} is out; this collection hasn't moved to it yet`);
   }
   console.log(`\nRead each line against the game, then add only the ones it needs: zaisma pieces add --collection ${collection.name} <names>`);
   return EXIT_CODES.done;

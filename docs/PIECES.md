@@ -133,6 +133,8 @@ npx @zaisma/cli pieces add --collection @studio/racing-basics --all       # ever
 - **The game's record notes it** (`collection_names` in `pieces/pieces.json`), so the collection's page counts the game once a version of it is checked, and `zaisma pieces` says what it was built with.
 - **A skill or a tool in a collection** is fetched with `pieces get`, never added.
 - **Publishing one:** `publish_collection` through the MCP ([`docs/DEVELOPER-API.md`](DEVELOPER-API.md#collections)): a title, a summary, its visibility, and each member as `{ piece_name, version_range, when_to_use }`. Zaisma checks that each member can be fetched with a version in its range, and that the members' newest versions in range accept each other (`collection_versions_clash`). A new one is private until you list it.
+- **Falling behind:** when a member's piece has a newer major version the collection's range leaves out, the collection says so on its page and in `pieces collection` ("2.0 is out; this collection hasn't moved to it yet"), and its maker gets one inbox notice, so new games don't quietly start a major version behind.
+- **Reporting one:** anyone but its maker reports a collection from its page or with `report_collection`, as a piece is reported; a child-safety report, or three developers' reports, hide it until a person at Zaisma looks, and a collection Zaisma takes down shows its maker why.
 
 ## Moving a version
 

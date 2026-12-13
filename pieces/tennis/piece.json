@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/tennis",
   "title": "Motion starter: tennis",
-  "piece_version": "1.0.2",
+  "piece_version": "1.1.0",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "Tennis with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. Three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly; real bounces and spin, deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",

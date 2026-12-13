@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.0
+
+- A cut's power builds going one way, so a wiggled wrist only flicks. A lunge darts the fighter in with the body, online too, and only a real surge is one. With the tracked tool the sword arm reaches the phone on the player's own arm lengths, so a full stab is a straight arm. The player's own fighter stands where the footwork puts it, never moved by room steps too. A phone's cursor steers the screens and is put away in a fight.
+
 ## 1.3.2
 
 - A phone reaches every action (the courtyard camera's zoom is a pinch), and the page asks for no favicon.

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.2
+
+- Release notes for Sword fight 1.4, with pictures: they show on 1.4.0's page too.
+
 ## 1.4.1
 
 - The courtyard's flagstones are painted in memory, so the first frame no longer waits to read them back where there's no graphics card.

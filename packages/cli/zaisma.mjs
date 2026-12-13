@@ -3499,10 +3499,13 @@ async function playBotMatch(spawn, file, list, { botPlayerCount, matchDurationSe
   return match.is_ok ? EXIT_CODES.done : EXIT_CODES.problems_found;
 }
 
-/** A failure, in the API's shape: with --json the { error } on stdout, otherwise one line on stderr. */
+/** A failure, in the API's shape: with --json the { error } on stdout, otherwise one line on stderr, and the link the developer answers on (confirm_url) on its own line. */
 function printError(error) {
   if (isJson) printJson({ error });
-  else console.error(`zaisma: ${error.message} ${error.fix ?? ""}${error.code ? ` (${error.code})` : ""}`.replace(/ +\(/, " ("));
+  else {
+    console.error(`zaisma: ${error.message} ${error.fix ?? ""}${error.code ? ` (${error.code})` : ""}`.replace(/ +\(/, " ("));
+    if (error.confirm_url) console.error(`Open: ${error.confirm_url}`);
+  }
 }
 
 try {

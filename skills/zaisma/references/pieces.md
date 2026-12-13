@@ -529,7 +529,7 @@ A piece from another developer is a stranger's files, and a skill is a stranger'
 
 | Choice | What it does |
 | --- | --- |
-| Ask me first (`ask`, the default) | It fetches only the pieces you said yes to. A first try stops with `piece_approval_needed` and the piece's listing, where you read what it is and say yes or no. |
+| Ask me first (`ask`, the default) | It fetches only the pieces you said yes to. A first try stops with `piece_approval_needed` and the piece's listing, where you read what it is and say yes or no. A yes covers the pieces it brings too, named on the listing, so a template is one yes. |
 | Download freely (`free`) | It fetches any piece it can see. |
 | Can't download (`none`) | It never fetches another developer's piece, or reads its files. |
 

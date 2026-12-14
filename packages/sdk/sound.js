@@ -17,6 +17,9 @@
   if (!site || window.parent === window || window.__zaismaSoundSet) return;
   window.__zaismaSoundSet = true;
   var sound = { gameVolumePct: 100, isGameSoundOn: true, voiceVolumePct: 100 };
+  // Muffled, the game's sound is heard as through a wall: Web Audio through a lowpass, an audio or video element (which has none) quieter.
+  var OPEN_HZ = 20000, MUFFLED_HZ = 500, MUFFLED_ELEMENT_VOLUME_PCT = 35;
+  var isMuffled = false;
   var levelOf = function (isVoice) { return isVoice ? sound.voiceVolumePct / 100 : sound.isGameSoundOn ? sound.gameVolumePct / 100 : 0; };
 
   /* ---- Web Audio ---- */
@@ -29,7 +32,14 @@
     var gainOf = function (audioContext) {
       if (audioContext.__zaismaGain) return audioContext.__zaismaGain;
       var gain = audioContext.createGain();
-      connect.call(gain, audioContext.destination);
+      // Then a lowpass, open but for while Zaisma's page muffles the game (a player's phone left mid-game: the game waits behind it).
+      var muffle = audioContext.createBiquadFilter();
+      muffle.type = "lowpass";
+      muffle.Q.value = 0.7;
+      muffle.frequency.value = isMuffled ? MUFFLED_HZ : OPEN_HZ;
+      connect.call(gain, muffle);
+      connect.call(muffle, audioContext.destination);
+      audioContext.__zaismaMuffle = muffle;
       gain.gain.value = levelOf(audioContext.__zaismaVoice === true);
       audioContext.__zaismaGain = gain;
       gains.push({ audioContext: audioContext, gain: gain });
@@ -67,7 +77,7 @@
   var volume = Media && Object.getOwnPropertyDescriptor(Media.prototype, "volume");
   if (volume && volume.get && volume.set) {
     var own = function (element) { return typeof element.__zaismaVolume === "number" ? element.__zaismaVolume : 1; };
-    var apply = function (element) { volume.set.call(element, Math.max(0, Math.min(1, own(element) * levelOf(element.__zaismaVoice === true)))); };
+    var apply = function (element) { var isVoice = element.__zaismaVoice === true; volume.set.call(element, Math.max(0, Math.min(1, own(element) * levelOf(isVoice) * (isMuffled && !isVoice ? MUFFLED_ELEMENT_VOLUME_PCT / 100 : 1)))); };
     var keep = function (element) { if (element.__zaismaKept) return; element.__zaismaKept = true; elements.push(new WeakRef(element)); };
     Object.defineProperty(Media.prototype, "volume", {
       configurable: true,
@@ -96,10 +106,22 @@
     });
     elements = elements.filter(function (held) { var element = held.deref(); if (element) apply(element); return Boolean(element); });
   }
+  function applyMuffle() {
+    gains.forEach(function (each) {
+      var muffle = each.audioContext.__zaismaMuffle;
+      // Voices stay clear: the players still talk while they wait.
+      if (!muffle || each.audioContext.__zaismaVoice === true) return;
+      var frequencyHz = isMuffled ? MUFFLED_HZ : OPEN_HZ;
+      try { muffle.frequency.setTargetAtTime(frequencyHz, each.audioContext.currentTime, 0.12); } catch (error) { muffle.frequency.value = frequencyHz; }
+    });
+    applyAll();
+  }
   var pct = function (given, fallback) { return typeof given === "number" && given >= 0 && given <= 100 ? Math.round(given) : fallback; };
   window.addEventListener("message", function (event) {
     var told = event.data;
-    if (event.origin !== site || event.source !== window.parent || !told || told.type !== "zaisma:sound") return;
+    if (event.origin !== site || event.source !== window.parent || !told) return;
+    if (told.type === "zaisma:muffle") { if (isMuffled !== (told.isMuffled === true)) { isMuffled = told.isMuffled === true; applyMuffle(); } return; }
+    if (told.type !== "zaisma:sound") return;
     sound = { gameVolumePct: pct(told.gameVolumePct, 100), isGameSoundOn: told.isGameSoundOn !== false, voiceVolumePct: pct(told.voiceVolumePct, 100) };
     applyAll();
   });

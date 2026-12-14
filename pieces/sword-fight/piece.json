@@ -33,9 +33,7 @@
     "README.md",
     "LICENSE.txt",
     "CHANGELOG.md",
-    "RELEASE-NOTES.md",
-    "release-notes/courtyard.webp",
-    "release-notes/perfect-parry.webp"
+    "RELEASE-NOTES.md", "release-notes/split-duel.webp", "release-notes/disconnected.webp"
   ],
   "server_file_paths": [],
   "needs": [

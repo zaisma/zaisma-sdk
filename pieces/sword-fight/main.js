@@ -3,11 +3,15 @@
 // player walks into a ring to pick a fight: the ladder, five rivals one after another; a duel with whoever else steps
 // in; or a private fight with a friend. Without a phone the mouse, or a finger, holds the sword. Everything the
 // fighters do is in play.js; the courtyard in lobby.js; the rivals in rivals.js; the look in look/.
+//
+// On a couch, a second controller or a phone held as one splits the screen at once: a duel between the two players,
+// each over their own fighter's shoulder, the guest's half holding their card until they press to fight.
 import { CAMERA_PLACE, startFight } from "./play.js";
 import { startLobby } from "./lobby.js";
 import { COURTYARD_LABELS } from "./online.js";
 import { createPointerSword } from "./pointer.js";
-import { createControls } from "./controls.js";
+import { createControls, createGuestControls } from "./controls.js";
+import { createSplitScreen, splitPlaces } from "./pieces/@zaisma/input/index.js";
 import { PRACTICE_PARTNER, RIVALS } from "./rivals.js";
 import { isCameraOn, isPhoneConnected, startGuide } from "./ready.js";
 import { hideSides, showBanner, showCall, showHint, showSides } from "./hud.js";
@@ -27,6 +31,10 @@ const players = () => (motion ? motion.players({ lead_ms: 16 }) : []);
 if (motion) motion.open({ maximum_person_count: 1, camera_enabled: false });
 const pointer = createPointerSword(mount);
 const controls = createControls();
+/** The couch's split screen: the first player's view, and a guest's beside it with their card until they press. */
+const splitScreen = createSplitScreen({ couch: controls.couch, element: mount, joinActionName: "join", hasLeadPlayer: true, leadInput: controls.input, hooks: { seatPlaying: (seat) => guestPressed(seat) } });
+/** The guest's seat while a duel at the screen is on. */
+let versusSeat = null;
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const holdLine = motion
   ? "Hold your phone like a sword's grip and stand where the camera sees you."
@@ -92,7 +100,11 @@ function heard(event) {
     showBanner(`Round ${state.roundNumber}`);
     if (state.isOnline) showHint("");
   }
-  if (event.eventKind === "round_over" && state.phaseName !== "match_over") showBanner(event.winnerFighterIndex === null ? "Both fall" : event.winnerFighterIndex === myIndex ? "Round to you" : `Round to ${names[1 - myIndex]}`, 2400);
+  if (event.eventKind === "round_over" && state.phaseName !== "match_over") showBanner(event.winnerFighterIndex === null ? "Both fall" : versusSeat ? `Round to ${names[event.winnerFighterIndex]}` : event.winnerFighterIndex === myIndex ? "Round to you" : `Round to ${names[1 - myIndex]}`, 2400);
+  if (event.eventKind === "match_over" && versusSeat) {
+    setTimeout(() => finishVersus(event.winnerFighterIndex), 2200);
+    return;
+  }
   if (event.eventKind === "match_over") setTimeout(() => finishMatch(event.winnerFighterIndex === myIndex), 2200);
 }
 
@@ -130,6 +142,8 @@ async function startRival() {
   const dressed = fighting.setRival(RIVALS[rivalIndex]);
   await showRivalCard();
   await dressed;
+  // A guest sat down meanwhile: their duel has the screen now.
+  if (versusSeat) return;
   showHint(rivalIndex === 0 ? `${holdLine} ${moveLine}` : moveLine);
   isInFight = true;
   showSides(fighting.state(), names);
@@ -140,6 +154,7 @@ async function startRival() {
 }
 
 function finishMatch(isWon) {
+  if (versusSeat) return;
   isInFight = false;
   setPhoneCursor(true);
   hideSides();
@@ -164,6 +179,89 @@ function finishMatch(isWon) {
   };
   show("result");
 }
+
+/** Whether a guest's duel may take the screen now: the game is under way, and no fight against another room is on. */
+const canSplit = () => !versusSeat && !guide && !fightRoom && (lobby !== null || isInFight) && screens.loading.hidden;
+
+/** A duel between the two players at the screen: the guest in seat, each over their own fighter's shoulder. */
+async function openVersus(seat) {
+  versusSeat = seat;
+  names = [splitScreen.nameOf(null), splitScreen.nameOf(seat.seatIndex)];
+  // A guest joining never stops the screen for a loading bar: the duel readies behind what's playing, the first player
+  // plays on meanwhile, and it takes the screen in one frame once it runs smoothly.
+  // Until it takes the screen, what it says is kept from the fight on screen, whose sides and calls show.
+  let next = null;
+  next = await startFight({
+    mount,
+    players,
+    pointer,
+    controls,
+    onChange: (state) => next !== null && fighting === next && changed(state),
+    onEvent: (event) => next !== null && fighting === next && heard(event),
+    isBehind: true,
+    versus: { controls: createGuestControls(seat.input), seat, isWaiting: () => splitScreen.isWaiting(seat.seatIndex), isLeadWaiting: () => splitScreen.isWaiting(null) },
+    isPaused: true,
+    views: (widthPx, heightPx) => {
+      splitScreen.setLeadAway(controls.isLeadPadAway());
+      splitScreen.update();
+      // Readying behind, it lays the views out without the cards: the guest's card comes with the split, never before.
+      const placed = next !== null && fighting === next ? splitScreen.places(widthPx, heightPx) : splitPlaces(2, widthPx, heightPx).map((place, viewIndex) => ({ seat: viewIndex === 0 ? null : seat, ...place }));
+      return placed.flatMap((view) => (view.seat === null || view.seat === versusSeat ? [{ fighterIndex: view.seat === null ? 0 : 1, leftPx: view.leftPx, topPx: view.topPx, widthPx: view.widthPx, heightPx: view.heightPx }] : []));
+    },
+  });
+  await next.whenSmooth();
+  if (versusSeat !== seat) {
+    next.stop();
+    return;
+  }
+  closeLobby();
+  fighting?.stop();
+  fighting = next;
+  next.bringForward();
+  show(null);
+  isInFight = true;
+  showSides(fighting.state(), names);
+  leaveButton.hidden = false;
+  showHint("");
+  if (splitScreen.isPlaying(seat.seatIndex)) startVersus();
+}
+
+/** The guest pressed to fight on their card: the duel starts. */
+function guestPressed(seat) {
+  if (seat !== null && seat === versusSeat && fighting) startVersus();
+}
+
+function startVersus() {
+  names = [splitScreen.nameOf(null), splitScreen.nameOf(versusSeat.seatIndex)];
+  showSides(fighting.state(), names);
+  fighting.setPaused(false);
+  showBanner("Round 1", 1200);
+}
+
+function finishVersus(winnerFighterIndex) {
+  isInFight = false;
+  hideSides();
+  leaveButton.hidden = true;
+  const go = document.getElementById("result-go");
+  document.getElementById("result-title").textContent = winnerFighterIndex === null ? "Both fall" : `${names[winnerFighterIndex]} wins`;
+  document.getElementById("result-line").textContent = "Best of three, on one screen.";
+  go.hidden = false;
+  go.textContent = "Again";
+  go.onclick = () => versusSeat && openVersus(versusSeat);
+  show("result");
+}
+
+// The couch, watched every frame: a guest who sits down splits the screen; one who leaves gives it back.
+function watchCouch() {
+  requestAnimationFrame(watchCouch);
+  const guest = controls.couch.seats[0] ?? null;
+  if (guest && canSplit()) openVersus(guest);
+  else if (versusSeat && !controls.couch.seats.includes(versusSeat)) {
+    versusSeat = null;
+    openCourtyard();
+  }
+}
+requestAnimationFrame(watchCouch);
 
 /** Puts a fight on screen in place of whatever was there: the courtyard or the last fight. */
 async function openFight(given) {
@@ -257,6 +355,10 @@ async function fightIn(room, waitingLine) {
 /** The courtyard: everyone walks it together online, or the player alone without rooms. givenRoom is one joined already. */
 async function openCourtyard(givenRoom = null) {
   show("loading");
+  // Back from a duel at the screen, the guest's seat is given up: a new press sits them down again.
+  if (versusSeat && controls.couch.seats.includes(versusSeat)) controls.couch.removeSeat(versusSeat.seatIndex);
+  versusSeat = null;
+  splitScreen.setLeadAway(false);
   isInFight = false;
   hideSides();
   leaveButton.hidden = true;
@@ -340,7 +442,7 @@ try {
     if (isReady()) goLinked();
     else openWarmUp(goLinked);
   } else if (query.has("rival")) startRival();
-  window.__fight = { fighting: () => fighting, lobby: () => lobby, pointer, RIVALS, CAMERA_PLACE, heardEvents, openCourtyard, openWarmUp, pickRing, guide: () => guide };
+  window.__fight = { fighting: () => fighting, lobby: () => lobby, pointer, controls, splitScreen, RIVALS, CAMERA_PLACE, heardEvents, openCourtyard, openWarmUp, pickRing, guide: () => guide };
 } catch (error) {
   show("loading");
   screens.loading.textContent = error.message;

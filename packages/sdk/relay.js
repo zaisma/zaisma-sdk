@@ -3,9 +3,18 @@
  * browsers (WebRTC, what PeerJS and Godot use) would show each the other's internet address, so
  * every one goes through Cloudflare's relay (TURN) instead: players only ever see Cloudflare's
  * address, and connections also get through school and office networks where direct ones fail.
- * The game's own WebRTC code works unchanged: this wraps RTCPeerConnection so each connection uses
- * only the relay, with Zaisma's relay servers, whatever servers the game asks for (the game's own
- * relay stays when it's one of the game's listed servers). Plain JavaScript, no dependencies, MIT licensed.
+ * Two devices on the same Wi-Fi connect straight to each other, by the made-up names a browser
+ * gives itself on its own network (mDNS names, which only devices on that network can look up):
+ * a couch's phones and a laptop beside them play with no trip out and back.
+ *
+ * The game's own WebRTC code works unchanged: this wraps RTCPeerConnection so each connection
+ * uses Zaisma's relay servers, whatever servers the game asks for (the game's own relay stays when
+ * it's one of the game's listed servers), and so that the only places a connection says it can be
+ * reached, and the only ones it tries, are those two: a hidden name on the same network, or the
+ * relay (with where the device reached it from left out). Its public address, and any address a
+ * game passes it, never cross. A connection's own tries at another's relay from its own address
+ * are dropped by that relay, which lets in only the addresses it was told: relays' own.
+ * Plain JavaScript, no dependencies, MIT licensed.
  */
 (function (window) {
   "use strict";
@@ -138,16 +147,88 @@
     return out;
   }
 
-  /** A configuration from base that only relays, through Zaisma's servers and the game's own relay. */
+  /**
+   * A configuration from base that reaches the other device by the relay, through Zaisma's servers and
+   * the game's own relay, or on the same network: every kind of candidate is gathered, and only the
+   * ones that show no address cross (candidateShown, below).
+   */
   function relayedConfiguration(base, asked, servers) {
     var out = {};
     for (var name in base) if (Object.prototype.hasOwnProperty.call(base, name)) out[name] = base[name];
-    out.iceTransportPolicy = "relay";
+    out.iceTransportPolicy = "all";
     out.iceServers = servers.concat(ownRelays(asked.iceServers));
     // Gathering ahead of time waits until there are servers to gather from.
     if (!servers.length) out.iceCandidatePoolSize = 0;
     else if (asked.iceCandidatePoolSize !== undefined) out.iceCandidatePoolSize = asked.iceCandidatePoolSize;
     return out;
+  }
+
+  /**
+   * Whether a connection's servers are only relays (turn: and turns:): a STUN server, the game's own or anyone's, would
+   * learn the device's address from it.
+   */
+  function hasOnlyRelays(configuration) {
+    return (configuration.iceServers || []).every(function (server) {
+      return [].concat(server && server.urls !== undefined ? server.urls : server && server.url !== undefined ? server.url : []).every(function (address) {
+        return /^turns?:/i.test(String(address));
+      });
+    });
+  }
+
+  // ---- Where a connection says it can be reached ----
+
+  /** A made-up name for the same network: what a browser shows in place of the device's address. */
+  var HIDDEN_HOST_NAME = /^[a-z0-9-]{1,63}\.local$/i;
+
+  /**
+   * A candidate as it may cross between players, or null when it may not: one on the same network by a hidden
+   * name, or the relay's, with where the device reached the relay from left out. Its public address (srflx,
+   * prflx) and a host candidate that names an address never cross.
+   */
+  function candidateShown(text) {
+    if (typeof text !== "string") return null;
+    var parts = text.trim().replace(/^a=/, "").split(/\s+/);
+    if (parts[0].indexOf("candidate:") !== 0 || parts.length < 8 || parts[6] !== "typ") return null;
+    if (parts[7] === "host") return HIDDEN_HOST_NAME.test(parts[4]) ? text : null;
+    if (parts[7] !== "relay") return null;
+    var fromIndex = parts.indexOf("raddr");
+    if (fromIndex !== -1 && parts[fromIndex + 1]) parts[fromIndex + 1] = "0.0.0.0";
+    var portIndex = parts.indexOf("rport");
+    if (portIndex !== -1 && parts[portIndex + 1]) parts[portIndex + 1] = "0";
+    return (text.trim().indexOf("a=") === 0 ? "a=" : "") + parts.join(" ");
+  }
+
+  /** A session description with only the candidates that may cross, and no address in its lines. */
+  function descriptionShown(sdp) {
+    if (typeof sdp !== "string") return sdp;
+    var lines = sdp.split(/\r\n|\n/);
+    var out = [];
+    for (var index = 0; index < lines.length; index++) {
+      var line = lines[index];
+      if (line.indexOf("a=candidate:") === 0) {
+        var shown = candidateShown(line);
+        if (shown) out.push(shown);
+        continue;
+      }
+      // A description's default address (c=, a=rtcp:) names one of its candidates: written as the address that says nothing.
+      out.push(line.replace(/(\bIN IP4 )(?!0\.0\.0\.0\b|127\.0\.0\.1\b)\S+/, "$10.0.0.0").replace(/(\bIN IP6 )(?!::\s*$|::1\s*$)\S+/, "$1::"));
+    }
+    return out.join("\r\n");
+  }
+
+  function described(description) {
+    if (!description || typeof description.sdp !== "string") return description;
+    return new window.RTCSessionDescription({ type: description.type, sdp: descriptionShown(description.sdp) });
+  }
+
+  /** An icecandidate event as the game hears it: the same, with the candidate as it may cross; null when it may not. */
+  function eventShown(event) {
+    if (!event || !event.candidate || !event.candidate.candidate) return event; // the end of gathering
+    var shown = candidateShown(event.candidate.candidate);
+    if (shown === null) return null;
+    if (shown === event.candidate.candidate) return event;
+    var candidate = new window.RTCIceCandidate({ candidate: shown, sdpMid: event.candidate.sdpMid, sdpMLineIndex: event.candidate.sdpMLineIndex, usernameFragment: event.candidate.usernameFragment });
+    return new window.RTCPeerConnectionIceEvent("icecandidate", { candidate: candidate, url: event.url });
   }
 
   function define(target, name, method) {
@@ -187,7 +268,7 @@
         var current = nativeGetConfiguration.call(connection);
         // Servers it already has stay when new ones couldn't be had.
         var use = servers.length ? servers : givenServers.get(connection) || [];
-        if (givenServers.get(connection) !== use || current.iceTransportPolicy !== "relay") {
+        if (givenServers.get(connection) !== use || !hasOnlyRelays(current)) {
           try {
             nativeSetConfiguration.call(connection, relayedConfiguration(current, askedConfigurations.get(connection) || current, use));
             givenServers.set(connection, use);
@@ -195,8 +276,8 @@
             /* checked just below */
           }
         }
-        if (nativeGetConfiguration.call(connection).iceTransportPolicy !== "relay") {
-          throw new DOMException("On Zaisma, connections between players go only through Zaisma's relay, and this one couldn't be set to.", "InvalidStateError");
+        if (!hasOnlyRelays(nativeGetConfiguration.call(connection))) {
+          throw new DOMException("On Zaisma, connections between players go only through Zaisma's relay or the same network, and this one couldn't be set to.", "InvalidStateError");
         }
       });
     }
@@ -218,8 +299,86 @@
         return nativeSetConfiguration.call(this, relayedConfiguration(asked, asked, servers));
       });
     }
+    wrapCandidates(proto);
     wrappers.set(Native, RTCPeerConnection);
     return RTCPeerConnection;
+  }
+
+  /**
+   * What a connection tells the game of where it can be reached (its icecandidate events and its own
+   * descriptions) holds only what may cross, and what the game passes it of the other device's places is
+   * taken only when it may: so it never tries an address outright, and never hands its own on.
+   */
+  function wrapCandidates(proto) {
+    var listeners = new WeakMap();
+    var nativeAdd = proto.addEventListener;
+    var nativeRemove = proto.removeEventListener;
+    function filtered(listener) {
+      if (listener === null || (typeof listener !== "function" && typeof listener !== "object")) return listener;
+      var known = listeners.get(listener);
+      if (known) return known;
+      var wrapped = function (event) {
+        var shown = eventShown(event);
+        if (shown === null) return;
+        return typeof listener === "function" ? listener.call(this, shown) : listener.handleEvent(shown);
+      };
+      listeners.set(listener, wrapped);
+      return wrapped;
+    }
+    if (typeof nativeAdd === "function") {
+      define(proto, "addEventListener", function (type, listener, options) {
+        return nativeAdd.call(this, type, type === "icecandidate" ? filtered(listener) : listener, options);
+      });
+    }
+    if (typeof nativeRemove === "function") {
+      define(proto, "removeEventListener", function (type, listener, options) {
+        return nativeRemove.call(this, type, type === "icecandidate" && listener ? listeners.get(listener) || listener : listener, options);
+      });
+    }
+    var handlerDescriptor = Object.getOwnPropertyDescriptor(proto, "onicecandidate");
+    if (handlerDescriptor && handlerDescriptor.set) {
+      var handlers = new WeakMap();
+      Object.defineProperty(proto, "onicecandidate", {
+        configurable: true,
+        enumerable: handlerDescriptor.enumerable,
+        get: function () { return handlers.has(this) ? handlers.get(this) : null; },
+        set: function (handler) {
+          handlers.set(this, typeof handler === "function" ? handler : null);
+          handlerDescriptor.set.call(this, typeof handler === "function" ? filtered(handler) : null);
+        },
+      });
+    }
+    ["localDescription", "currentLocalDescription", "pendingLocalDescription"].forEach(function (name) {
+      var descriptor = Object.getOwnPropertyDescriptor(proto, name);
+      if (!descriptor || !descriptor.get) return;
+      Object.defineProperty(proto, name, { configurable: true, enumerable: descriptor.enumerable, get: function () { return described(descriptor.get.call(this)); } });
+    });
+    ["createOffer", "createAnswer"].forEach(function (name) {
+      var native = proto[name];
+      if (typeof native !== "function") return;
+      define(proto, name, function () {
+        return native.apply(this, arguments).then(function (description) {
+          return description && typeof description.sdp === "string" ? { type: description.type, sdp: descriptionShown(description.sdp) } : description;
+        });
+      });
+    });
+    var nativeAddCandidate = proto.addIceCandidate;
+    if (typeof nativeAddCandidate === "function") {
+      define(proto, "addIceCandidate", function (candidate) {
+        var text = candidate && typeof candidate === "object" ? candidate.candidate : candidate;
+        // The end of the other's candidates, or one that may cross; any other is left out, as if never sent.
+        if (text && candidateShown(text) === null) return Promise.resolve();
+        return nativeAddCandidate.apply(this, arguments);
+      });
+    }
+    var nativeSetRemote = proto.setRemoteDescription;
+    if (typeof nativeSetRemote === "function") {
+      define(proto, "setRemoteDescription", function (description) {
+        var parts = Array.prototype.slice.call(arguments);
+        if (description && typeof description.sdp === "string") parts[0] = { type: description.type, sdp: descriptionShown(description.sdp) };
+        return nativeSetRemote.apply(this, parts);
+      });
+    }
   }
 
   // ---- Every window the game can reach ----

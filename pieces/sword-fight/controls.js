@@ -3,7 +3,11 @@
 // sidestep, and the phone held as a remote has the heavy button on its trigger. Without one, the keys, a gamepad or
 // the touch screen do the same through the input piece: forward and back step, left and right sidestep, and a button
 // charges the heavy cut.
-import { createInput } from "./pieces/@zaisma/input/index.js";
+//
+// On a couch, the keys, the mouse, the touch screen and the first controller pressed are the first player's; each
+// controller pressed after it, and each phone held as one, sits a guest down (the input piece's couch), who fights
+// the first player in split screen (main.js).
+import { createCouch, createInput } from "./pieces/@zaisma/input/index.js";
 import { cameraActions } from "./pieces/@zaisma/camera/index.js";
 
 /** How far from the middle a fighter stands within reach, as the rules start it (fight.js engageDistanceM / 2). */
@@ -44,19 +48,84 @@ const LUNGE_START_DISTANCE_M = 0.1;
 const LUNGE_WINDOW_SEC = 0.25;
 const KEY_SIDESTEP_M = 0.3;
 
-/** Starts the controls on the page. Answers { read(deltaSec, player, isWalkingIn), input, walk(), restart(), stop() }. */
+/** A controller's button pressed this far, percent, claims it for the first player. */
+const CLAIM_PRESS_PCT = 50;
+const pressedPctOf = (button) => 100 * Math.min(1, typeof button === "number" ? button : Math.max(Number(button?.value) || 0, button?.pressed ? 1 : 0));
+const readAllPads = () => (typeof navigator === "object" && typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].filter((pad) => pad && pad.connected !== false) : []);
+
+/**
+ * The footwork from the keys or a stick, for the rules: forward and back step in and out, left and right sidestep.
+ * Answers { read(input, deltaSec, isWalkingIn), restart() }.
+ */
+function createStickFootwork() {
+  let keyPlaceM = START_PLACE_M;
+  return {
+    read(input, deltaSec, isWalkingIn) {
+      if (isWalkingIn) keyPlaceM = START_PLACE_M;
+      keyPlaceM -= input.move.y * KEY_STEP_SPEED_M_PER_SEC * deltaSec;
+      keyPlaceM = Math.min(1, Math.max(0.2, keyPlaceM));
+      return { wantedPlaceM: keyPlaceM, sideM: input.move.x * KEY_SIDESTEP_M, isCharging: input.isHeld("heavy"), isLunging: false };
+    },
+    restart() {
+      keyPlaceM = START_PLACE_M;
+    },
+  };
+}
+
+/** A guest's controls on the couch: their footwork and heavy button from their own controller or phone. */
+export function createGuestControls(input) {
+  const footwork = createStickFootwork();
+  return {
+    input,
+    /** What the guest wants this frame, for the rules (fight.setIntent); their input is updated by the couch. */
+    read: (deltaSec, isWalkingIn) => footwork.read(input, deltaSec, isWalkingIn),
+    restart: () => footwork.restart(),
+  };
+}
+
+/**
+ * Starts the controls on the page. Answers { read(deltaSec, player, isWalkingIn), input, couch, walk(), restart(),
+ * stop() }: couch is the input piece's, where guests sit down.
+ */
 export function createControls() {
-  const input = createInput({
-    actions: {
+  const actions = {
+      // A guest's press to fight, on their half of the screen.
+      join: { keys: ["Enter"], gamepadButtons: ["face_bottom", "start"], touchReachKind: "not_needed", hintLabel: "Play" },
       heavy: { mouseButtons: ["right"], keys: ["ShiftLeft", "ShiftRight"], gamepadButtons: ["face_right", "right_trigger"], touchLabel: "Heavy", hintLabel: "Heavy cut" },
       // The courtyard's camera (lobby.js) zooms with these: on a phone by a pinch, and its shoulder lock isn't used.
       ...Object.fromEntries(Object.entries(cameraActions()).map(([actionName, binding]) => [actionName, { ...binding, touchReachKind: actionName === "shoulderLock" ? "not_needed" : "own_control" }])),
-    },
+  };
+  // The first player's controller: the first pressed, kept by what it is while it's away.
+  let leadPad = null;
+  const isLeadPad = (pad) => leadPad !== null && pad.id === leadPad.id && pad.index === leadPad.index;
+  const input = createInput({
+    actions,
+    readGamepads: () => readAllPads().filter(isLeadPad),
     // In a fight the mouse is the sword (pointer.js), so it never turns a view; the courtyard's camera takes it while
     // the player walks there, and gives it back.
     settings: { mouseLookMode: "off" },
   });
-  let keyPlaceM = START_PLACE_M;
+  const couch = createCouch({ actions, seatDeviceKinds: ["gamepad", "phone"], readGamepads: () => readAllPads().filter((pad) => !isLeadPad(pad)), settings: { maximumSeatCount: 1, phoneRemoteSeatsEnabled: false } });
+  const footwork = createStickFootwork();
+  let updatedMs = -1;
+  /** Once a frame: the first player's input, the first controller claimed, and the couch's guests. */
+  function update() {
+    const nowMs = performance.now();
+    if (nowMs === updatedMs) return;
+    updatedMs = nowMs;
+    const pads = readAllPads();
+    if (leadPad === null) {
+      // The first controller pressed is the first player's, while no guest sits at one: after that, each is a guest's.
+      const pressed = couch.seats.some((seat) => seat.seatDeviceKind === "gamepad") ? null : pads.find((pad) => [...pad.buttons].some((button) => pressedPctOf(button) >= CLAIM_PRESS_PCT));
+      if (pressed) leadPad = { id: pressed.id, index: pressed.index };
+    } else if (!pads.some(isLeadPad)) {
+      // The first player's controller came back in another place: it's found by what it is, before a guest's could be.
+      const again = pads.find((pad) => pad.id === leadPad.id && !pads.some((other) => other.index === leadPad.index));
+      if (again) leadPad = { id: again.id, index: again.index };
+    }
+    input.update(nowMs);
+    couch.update(nowMs);
+  }
   let bodyRestZM = null;
   let bodyRestXM = null;
   /** What the body last said, kept while the camera loses the player for a moment. */
@@ -78,7 +147,7 @@ export function createControls() {
      * isCharging, isLunging }, for the rules (fight.setIntent).
      */
     read(deltaSec, player, isWalkingIn) {
-      input.update(performance.now());
+      update();
       const isCharging = input.isHeld("heavy");
       const body = player?.body ?? null;
       const jointOf = (jointIndex) => [0, 1, 2].map((axisIndex) => body?.positions_m?.[jointIndex * 3 + axisIndex]);
@@ -125,14 +194,11 @@ export function createControls() {
       }
       // The camera lost the player for a moment (too near, a hand over it): the fighter holds where it was.
       if (lastBodyIntent) return { ...lastBodyIntent, isCharging, isLunging: false };
-      if (isWalkingIn) keyPlaceM = START_PLACE_M;
-      keyPlaceM -= input.move.y * KEY_STEP_SPEED_M_PER_SEC * deltaSec;
-      keyPlaceM = Math.min(1, Math.max(0.2, keyPlaceM));
-      return { wantedPlaceM: keyPlaceM, sideM: input.move.x * KEY_SIDESTEP_M, isCharging, isLunging: false };
+      return { ...footwork.read(input, deltaSec, isWalkingIn), isCharging };
     },
     /** Starts the footwork over at the marks, for a new fight. */
     restart() {
-      keyPlaceM = START_PLACE_M;
+      footwork.restart();
       bodyRestZM = null;
       bodyRestXM = null;
       lastBodyIntent = null;
@@ -142,14 +208,22 @@ export function createControls() {
     },
     /** The input piece's input, for the courtyard's camera. */
     input,
+    /** Whether the first player plays on a controller that has gone (switched off, out of battery), until it's back. */
+    isLeadPadAway() {
+      return leadPad !== null && input.deviceKind === "gamepad" && !readAllPads().some(isLeadPad);
+    },
+    couch,
+    /** Brings the first player's input and the couch's guests up to this frame, once a frame however often it's called. */
+    update,
     /** Where the stick or the keys push this frame, for walking about the courtyard: { x, y }, y forward, each -1 to 1. */
     walk() {
-      input.update(performance.now());
+      update();
       return { x: input.move.x, y: input.move.y };
     },
     stop() {
       document.removeEventListener("contextmenu", stopMenu);
       input.dispose();
+      couch.dispose();
     },
   };
 }

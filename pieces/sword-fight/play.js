@@ -18,6 +18,7 @@ import { FIGHT_SETTINGS, bladeOf, bodyParts, createFight, facingYawRad, offLine 
 import { fightMotion } from "./moving.js";
 import { EVENT_NAMES, FIGHT_EVENT_NAME, INTENT_EVENT_NAME, INTENT_GAP_MS, TOLD_GAP_MS, createFightJudge, createToldFight, readIntent, readTold } from "./online.js";
 import { createRival, STANCES } from "./rivals.js";
+import { createStickSword } from "./pointer.js";
 import { createEdgeLeader, stancePlayer } from "./stance.js";
 import { ARENA_LIGHTING, buildArena } from "./look/arena.js";
 import { createFighterLook } from "./look/fighters.js";
@@ -25,6 +26,21 @@ import { CLASH_EFFECTS, CLASH_LIGHTS } from "./look/clash.js";
 
 /** How long a player may be out of sight before their fighter goes back to the mouse, seconds. */
 const PLAYER_GONE_AFTER_SEC = 2;
+
+// Phones whose player left the remote's page (home, a notification, the lock): Zaisma's phone link says so on "motion",
+// as ["away",1], and ["away",0] once it's back. That player's fighter holds a guard meanwhile instead of standing open.
+const awayPhoneSeatIndexes = new Set();
+let isListeningForAway = false;
+function listenForAway() {
+  const phoneLink = globalThis.zaismaPhoneLink;
+  if (isListeningForAway || !phoneLink || typeof phoneLink.onMessage !== "function") return;
+  isListeningForAway = true;
+  phoneLink.onMessage((seatIndex, channelName, text) => {
+    if (channelName !== "motion" || !Number.isInteger(seatIndex)) return;
+    if (text === '["away",1]') awayPhoneSeatIndexes.add(seatIndex);
+    else if (text === '["away",0]') awayPhoneSeatIndexes.delete(seatIndex);
+  });
+}
 /**
  * The camera, close behind the near fighter and swung to its side, looking at the middle of the fight, so both
  * fighters and both blades show: how far behind it, to its right and up, metres; how high it
@@ -435,12 +451,25 @@ function createTrail(scene, color) {
  * fighter where the rules put it.
  *
  * onChange(state) is told whenever the health, the rounds or who holds a sword changes; onEvent(event) every event
- * the rules answer. With isManual a frame runs only when advance(deltaSec) is called: a test's own clock. While
- * isPaused the fighters stand at their marks and the rules wait (setPaused changes it): for a title screen.
+ * the rules answer.
  *
- * Answers { currentFight, state, advance, setRival, camera, lighting, stop, whenSmooth }.
+ * versus is { controls, seat, isWaiting, isLeadWaiting } for a fight between two players at one screen, controls from
+ * createGuestControls, seat the guest's on the couch, and isWaiting() and isLeadWaiting() whether the guest's view or the
+ * near player's has its card up: the far fighter is the guest's, its sword on their controller's look stick, and either
+ * fighter holds a guard while its player waits (their controller gone, or back and not yet pressed). views(widthPx, heightPx) is called once a frame and answers
+ * where each fighter's view sits on the screen, [{ fighterIndex, leftPx, topPx, widthPx, heightPx }], or null for the
+ * near fighter's alone: with two, each fighter is seen over their own shoulder, and the near player's mouse sword
+ * points within their own view.
+ *
+ * With isManual a frame runs only when advance(deltaSec) is called: a test's own clock. While
+ * isPaused the fighters stand at their marks and the rules wait (setPaused changes it): for a title screen. With isBehind
+ * its picture is drawn under what the page shows already, so the next fight readies while the last plays on, until
+ * bringForward().
+ *
+ * Answers { currentFight, state, advance, setRival, camera, lighting, stop, whenSmooth, bringForward }.
  */
-export async function startFight({ mount, players, pointer, controls = null, rival = null, online = null, isManual = false, isPaused = false, onChange = () => {}, onEvent = () => {}, random = Math.random }) {
+export async function startFight({ mount, players, pointer, controls = null, rival = null, versus = null, views = null, online = null, isManual = false, isPaused = false, isBehind = false, onChange = () => {}, onEvent = () => {}, random = Math.random }) {
+  listenForAway();
   const net = online ? createNet(online.room, { authorityKind: online.authorityKind ?? "server" }) : null;
   const motion = net ? net.use(motionKind(fightMotion)) : null;
   const words = net ? net.use(eventsKind({ eventNames: EVENT_NAMES })) : null;
@@ -472,7 +501,8 @@ export async function startFight({ mount, players, pointer, controls = null, riv
   const feel = createFeel(fightMotion);
 
   const canvas = document.createElement("canvas");
-  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+  const CANVAS_STYLE = "display:block;width:100%;height:100%;touch-action:none";
+  canvas.style.cssText = isBehind ? `${CANVAS_STYLE};position:absolute;inset:0;z-index:-1` : CANVAS_STYLE;
   mount.append(canvas);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA_PLACE.fieldDeg, 1, 0.05, 200);
@@ -484,7 +514,13 @@ export async function startFight({ mount, players, pointer, controls = null, riv
   await effects.load(EFFECT_NAMES);
   for (const effectFile of CLASH_EFFECTS) effects.add(effectFile);
 
-  const lookNames = net ? ["hero", "rival_friend"] : ["hero", rival.lookName];
+  const lookNames = net || versus ? ["hero", "rival_friend"] : ["hero", rival.lookName];
+  /** The near player's sword on a controller, and the guest's in a fight at one screen. */
+  const leadStick = controls ? createStickSword(controls.input) : null;
+  const guestStick = versus ? createStickSword(versus.controls.input) : null;
+  /** The far fighter's own camera, for split screen. */
+  const farCamera = new THREE.PerspectiveCamera(CAMERA_PLACE.fieldDeg, 1, 0.05, 200);
+  const cameras = [camera, farCamera];
   async function dressedFighter(lookName, fighterIndex) {
     const { body, sword } = await createFighterLook(lookName, { bladeStartM: settings.bladeStartM });
     body.object.add(sword);
@@ -546,6 +582,8 @@ export async function startFight({ mount, players, pointer, controls = null, riv
   let lastTold = "";
   /** The camera's swing and push as they are, and how long a clash's swing still lasts. */
   const cameraNow = { sideM: CAMERA_PLACE.sideM, pushM: 0, clashForSec: 0, clashSide: 1, shakeM: 0, headM: [0, 0], headRestM: null, clearM: [0, 0], apartBackM: 0 };
+  /** The far fighter's camera's own swing and push; a clash's swing and a hit's kick are cameraNow's, mirrored. */
+  const farCameraNow = { sideM: CAMERA_PLACE.sideM, pushM: 0, headM: [0, 0], headRestM: null, clearM: [0, 0], apartBackM: 0 };
   /** The world stopped after a landed cut, and slowed after a perfect parry. */
   let freezeForSec = 0;
   let perfectSlowForSec = 0;
@@ -570,11 +608,18 @@ export async function startFight({ mount, players, pointer, controls = null, riv
 
   /** The near fighter's own player this frame: a phone and the camera when there are, else the mouse. */
   function myPlayer(drawn, deltaSec) {
+    // The player's phone left its page: their fighter holds a guard until it's back (online too, where the other player fights on).
+    if (drawn.seatIndex !== null && drawn.seatIndex !== undefined && awayPhoneSeatIndexes.has(drawn.seatIndex)) {
+      drawn.isPlayed = true;
+      drawn.isTracked = false;
+      return stancePlayer(STANCES.guard_mid);
+    }
     const real = players()[0] ?? null;
     drawn.goneForSec = real ? 0 : drawn.goneForSec + deltaSec;
     drawn.seatIndex = real ? real.seat_index ?? null : drawn.seatIndex;
     const isPlayed = real !== null || drawn.goneForSec < PLAYER_GONE_AFTER_SEC;
-    const player = real ?? (isPlayed && drawn.lastPlayer ? drawn.lastPlayer : stancePlayer(drawn.leadEdge(pointer.stance(deltaSec), deltaSec)));
+    const handStance = leadStick && controls.input.deviceKind === "gamepad" ? leadStick.stance(deltaSec) : pointer.stance(deltaSec);
+    const player = real ?? (isPlayed && drawn.lastPlayer ? drawn.lastPlayer : stancePlayer(drawn.leadEdge(handStance, deltaSec)));
     if (real) drawn.lastPlayer = real;
     drawn.isPlayed = isPlayed;
     drawn.isTracked = player === real || player === drawn.lastPlayer;
@@ -667,17 +712,29 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     return [positionsM[6], positionsM[7]];
   }
 
-  function placeCamera(feelNow, deltaSec) {
+  /** The canvas's size, kept with the screen's. */
+  function fitSize() {
     const nextWidthPx = mount.clientWidth, nextHeightPx = mount.clientHeight;
     if (nextWidthPx > 0 && nextHeightPx > 0 && (nextWidthPx !== widthPx || nextHeightPx !== heightPx)) {
       widthPx = nextWidthPx;
       heightPx = nextHeightPx;
       lighting.setSize(widthPx, heightPx);
-      camera.aspect = widthPx / heightPx;
-      camera.updateProjectionMatrix();
     }
-    // Over the shoulder of this screen's fighter (the near one, while it watches online).
-    const nearIndex = myFighterIndex === 1 ? 1 : 0;
+  }
+  /** Gives a camera the shape of the view it draws. */
+  function fitCamera(viewCamera, aspectNumber) {
+    if (!(aspectNumber > 0) || viewCamera.aspect === aspectNumber) return;
+    viewCamera.aspect = aspectNumber;
+    viewCamera.updateProjectionMatrix();
+  }
+
+  /**
+   * Puts camera over the shoulder of fighter nearIndex, with its own swing and push in cameraState; the clash's swing
+   * and a hit's kick are cameraNow's, mirrored for the far fighter's camera.
+   */
+  function placeCamera(feelNow, deltaSec, camera = cameras[0], nearIndex = myFighterIndex === 1 ? 1 : 0, cameraState = cameraNow) {
+    const isFarCamera = cameraState !== cameraNow;
+    const seenClashSideNumber = isFarCamera ? -cameraNow.clashSide : cameraNow.clashSide;
     const nearObject = fighters[nearIndex].body.object;
     const nearX = nearObject.position.x;
     const nearZ = nearObject.position.z;
@@ -691,37 +748,35 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     const followNumber = Math.min(1, CAMERA_FOLLOW_RATE_PER_SEC * deltaSec);
     // A cut from one side swings the camera to the other, so the blade comes across the picture; a clash swings it
     // round toward the side for a moment; the near fighter's lean pulls it along.
-    const cutSide = rivalMind && rivalMind.attackName ? CUT_SIDES[rivalMind.attackName] : 0;
-    cameraNow.clashForSec = Math.max(0, cameraNow.clashForSec - deltaSec);
+    const cutSide = rivalMind && rivalMind.attackName && !isFarCamera ? CUT_SIDES[rivalMind.attackName] : 0;
     const clashShareNumber = cameraNow.clashForSec / CAMERA_CLASH_DURATION_SEC;
-    const wantedSideM = CAMERA_PLACE.sideM + cutSide * CAMERA_CUT_SIDE_M + cameraNow.clashSide * CAMERA_CLASH_SIDE_M * Math.sin(Math.PI * Math.min(1, clashShareNumber * 1.2));
-    const wantedPushM = (rivalMind?.windupShare != null ? CAMERA_WINDUP_PUSH_M * rivalMind.windupShare : 0) + CAMERA_CLASH_PULL_M * Math.sin(Math.PI * Math.min(1, clashShareNumber));
+    const wantedSideM = CAMERA_PLACE.sideM + cutSide * CAMERA_CUT_SIDE_M + seenClashSideNumber * CAMERA_CLASH_SIDE_M * Math.sin(Math.PI * Math.min(1, clashShareNumber * 1.2));
+    const wantedPushM = (rivalMind?.windupShare != null && !isFarCamera ? CAMERA_WINDUP_PUSH_M * rivalMind.windupShare : 0) + CAMERA_CLASH_PULL_M * Math.sin(Math.PI * Math.min(1, clashShareNumber));
     // Apart beyond reach, the camera goes back to keep both in the picture; in reach, it comes in again.
     const wantedApartBackM = Math.min(CAMERA_APART_BACK_MOST_M, Math.max(0, apartM - settings.engageDistanceM - 0.15) * CAMERA_APART_BACK_PER_M);
-    cameraNow.apartBackM += (wantedApartBackM - cameraNow.apartBackM) * followNumber;
+    cameraState.apartBackM += (wantedApartBackM - cameraState.apartBackM) * followNumber;
     // The screen as a window into the courtyard: the camera moves as the player's head does, looking at the same place.
-    const headNow = headOf(players()[0] ?? null);
+    const headNow = isFarCamera ? null : headOf(players()[0] ?? null);
     if (headNow && myFighterIndex !== -1) {
-      cameraNow.headRestM ??= headNow;
+      cameraState.headRestM ??= headNow;
       const restShareNumber = Math.min(1, HEAD_REST_RATE_PER_SEC * deltaSec);
-      cameraNow.headRestM = cameraNow.headRestM.map((restM, axisIndex) => restM + (headNow[axisIndex] - restM) * restShareNumber);
+      cameraState.headRestM = cameraState.headRestM.map((restM, axisIndex) => restM + (headNow[axisIndex] - restM) * restShareNumber);
     }
-    const wantedHeadM = headNow && cameraNow.headRestM ? headNow.map((headM, axisIndex) => Math.max(-HEAD_FARTHEST_M, Math.min(HEAD_FARTHEST_M, (headM - cameraNow.headRestM[axisIndex]) * HEAD_GAIN_NUMBER))) : [0, 0];
+    const wantedHeadM = headNow && cameraState.headRestM ? headNow.map((headM, axisIndex) => Math.max(-HEAD_FARTHEST_M, Math.min(HEAD_FARTHEST_M, (headM - cameraState.headRestM[axisIndex]) * HEAD_GAIN_NUMBER))) : [0, 0];
     const headShareNumber = Math.min(1, HEAD_FOLLOW_RATE_PER_SEC * deltaSec);
-    cameraNow.headM = cameraNow.headM.map((headM, axisIndex) => headM + (wantedHeadM[axisIndex] - headM) * headShareNumber);
-    // A landed cut's kick, fading.
-    cameraNow.shakeM *= Math.exp(-SHAKE_FADE_RATE_PER_SEC * deltaSec);
+    cameraState.headM = cameraState.headM.map((headM, axisIndex) => headM + (wantedHeadM[axisIndex] - headM) * headShareNumber);
+    // A landed cut's kick.
     const shakeM = [0, 1, 2].map(() => (Math.random() * 2 - 1) * cameraNow.shakeM);
-    cameraNow.sideM += (wantedSideM - cameraNow.sideM) * followNumber;
-    cameraNow.pushM += (wantedPushM - cameraNow.pushM) * followNumber;
+    cameraState.sideM += (wantedSideM - cameraState.sideM) * followNumber;
+    cameraState.pushM += (wantedPushM - cameraState.pushM) * followNumber;
     // A tall, narrow screen steps back so both fighters and a raised blade stay in the picture.
-    const backM = CAMERA_PLACE.behindM + Math.max(0, 1 - camera.aspect) * 1.1 + cameraNow.apartBackM - cameraNow.pushM - PUNCH_DISTANCE_M * feelNow.punchShare ** 2;
+    const backM = CAMERA_PLACE.behindM + Math.max(0, 1 - camera.aspect) * 1.1 + cameraState.apartBackM - cameraState.pushM - PUNCH_DISTANCE_M * feelNow.punchShare ** 2;
     if (camera.fov !== CAMERA_PLACE.fieldDeg) {
       camera.fov = CAMERA_PLACE.fieldDeg;
       camera.updateProjectionMatrix();
     }
-    const sideM = cameraNow.sideM + cameraNow.headM[0];
-    const upM = CAMERA_PLACE.upM + cameraNow.apartBackM * 0.2 - clashShareNumber * 0.15 + cameraNow.headM[1];
+    const sideM = cameraState.sideM + cameraState.headM[0];
+    const upM = CAMERA_PLACE.upM + cameraState.apartBackM * 0.2 - clashShareNumber * 0.15 + cameraState.headM[1];
     const placeAt = (place, extraSideM, extraUpM) => place.set(nearX + behind[0] * backM + right[0] * (sideM + extraSideM), upM + extraUpM, nearZ + behind[1] * backM + right[1] * (sideM + extraSideM));
     // The head as drawn (its walk included), not as the fit has it.
     const nearDrawn = fighters[nearIndex];
@@ -747,8 +802,8 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       wantedClearM = CLEAR_VIEW_TRIES.find(([extraSideM, extraUpM]) => !isHidden(placeAt(trialPlace, extraSideM, extraUpM))) ?? CLEAR_VIEW_TRIES[CLEAR_VIEW_TRIES.length - 1];
     }
     const clearShareNumber = Math.min(1, CAMERA_CLEAR_RATE_PER_SEC * deltaSec);
-    cameraNow.clearM = cameraNow.clearM.map((clearM, axisIndex) => clearM + (wantedClearM[axisIndex] - clearM) * clearShareNumber);
-    placeAt(camera.position, cameraNow.clearM[0], cameraNow.clearM[1]).add(trialPlace.set(...shakeM));
+    cameraState.clearM = cameraState.clearM.map((clearM, axisIndex) => clearM + (wantedClearM[axisIndex] - clearM) * clearShareNumber);
+    placeAt(camera.position, cameraState.clearM[0], cameraState.clearM[1]).add(trialPlace.set(...shakeM));
     // Never into its own fighter's head: a camera that would come nearer is pushed out from it.
     if (nearDrawn.headBone) {
       awayFromHead.subVectors(camera.position, nearHeadM);
@@ -775,7 +830,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     fighters.forEach((drawn, fighterIndex) => {
       const fighter = fight.fighters[fighterIndex];
       // A rival moves in the world's time (slowed after a hit); a player's own body follows them at once.
-      const ownDeltaSec = fighterIndex === 0 && !net ? deltaSec : worldDeltaSec;
+      const ownDeltaSec = (fighterIndex === 0 || versus) && !net ? deltaSec : worldDeltaSec;
       const walkPose = drawn.mover.update(worldDeltaSec, { speedMPerSec: Math.abs(fighter.walkSpeedMPerSec), isBackward: fighter.walkSpeedMPerSec < 0, isOnGround: true });
       // A player's own fighter goes where the footwork puts it, legs and all: the fit never moves it by the player's steps
       // in the room too, which footwork already reads (controls.js). Taking turns between the two, it jumped back and
@@ -785,8 +840,12 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       let fit;
       if (net) fit = onlineFit(drawn, fighterIndex, fitOptions, intent);
       else if (fighterIndex === 0) {
-        const player = toolHandPlayer(drawn, steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, deltaSec), deltaSec), deltaSec), deltaSec);
+        const player = versus?.isLeadWaiting() ? stancePlayer(STANCES.guard_mid) : toolHandPlayer(drawn, steadyHandPlayer(drawn, steadyArms(drawn, myPlayer(drawn, deltaSec), deltaSec), deltaSec), deltaSec);
         fit = drawn.fitter.fit(player, { ...fitOptions, holdingHandSides: [drawn.handSide] });
+      } else if (versus) {
+        drawn.isPlayed = true;
+        drawn.seatIndex = null;
+        fit = drawn.fitter.fit(versus.isWaiting() ? stancePlayer(STANCES.guard_mid) : stancePlayer(drawn.leadEdge(guestStick.stance(deltaSec), deltaSec)), fitOptions);
       } else {
         drawn.isPlayed = false;
         drawn.seatIndex = null;
@@ -851,7 +910,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     lastShapes = { bodies, blades };
     if (!net) {
       fight.setIntent(0, intent);
-      fight.setIntent(1, { wantedPlaceM: rivalMind.wantedPlaceM, isCharging: rivalMind.isCharging });
+      fight.setIntent(1, versus ? versus.controls.read(deltaSec, fight.phaseName !== "fighting") : { wantedPlaceM: rivalMind.wantedPlaceM, isCharging: rivalMind.isCharging });
     }
     const happened = net ? heardEvents : isPaused ? [] : fight.step(deltaSec, bodies, blades);
     heardEvents = [];
@@ -929,9 +988,29 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       } else edge.emissiveIntensity *= 0.8;
     });
 
-    placeCamera(feelNow, deltaSec);
-    effects.update(camera);
-    lighting.render(camera);
+    fitSize();
+    cameraNow.clashForSec = Math.max(0, cameraNow.clashForSec - deltaSec);
+    cameraNow.shakeM *= Math.exp(-SHAKE_FADE_RATE_PER_SEC * deltaSec);
+    const placed = views && widthPx > 0 ? views(widthPx, heightPx) : null;
+    if (placed && placed.length > 1) {
+      // Split screen: each fighter over their own shoulder, in their own part of the screen, sharing the arena's light.
+      const shown = placed.map(({ fighterIndex, leftPx, topPx, widthPx: viewWidthPx, heightPx: viewHeightPx }) => {
+        const viewCamera = cameras[fighterIndex];
+        fitCamera(viewCamera, viewWidthPx / Math.max(1, viewHeightPx));
+        placeCamera(feelNow, deltaSec, viewCamera, fighterIndex, fighterIndex === 0 ? cameraNow : farCameraNow);
+        return { camera: viewCamera, leftPx, topPx, widthPx: viewWidthPx, heightPx: viewHeightPx };
+      });
+      const nearView = placed.find((view) => view.fighterIndex === 0);
+      pointer.setArea?.(nearView ? { leftPx: nearView.leftPx, topPx: nearView.topPx, widthPx: nearView.widthPx, heightPx: nearView.heightPx } : null);
+      effects.update(shown[0].camera);
+      lighting.renderViews(shown);
+    } else {
+      pointer.setArea?.(null);
+      fitCamera(camera, widthPx / Math.max(1, heightPx));
+      placeCamera(feelNow, deltaSec);
+      effects.update(camera);
+      lighting.render(camera);
+    }
     // A landed cut glows in from the screen's edges for a moment (index.html): the fight in the middle stays clear.
     mount.style.setProperty("--flash-opacity", String(0.55 * feelNow.flashShare));
 
@@ -999,6 +1078,10 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     },
     /** Settles once the frames come evenly: the moment a loading screen can lift. */
     whenSmooth: () => lighting.engine.whenSmooth(),
+    /** Puts a fight readied behind (isBehind) in front, once what was over it has stopped. */
+    bringForward() {
+      canvas.style.cssText = CANVAS_STYLE;
+    },
     /** Stops drawing and takes the picture out of the page, for the next fight to take its place. */
     stop() {
       isStopped = true;

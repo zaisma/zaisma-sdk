@@ -293,7 +293,7 @@ export function listenToPhones() {
       // A reading that isn't one is dropped.
     }
   });
-  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to drop" }, { button_name: "face_right", label: "Hold to drop" }, { button_name: "start", label: null }], has_look_stick: false });
+  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to drop" }, { button_name: "face_right", label: "Hold to drop" }, { button_name: "start", label: null }], has_look_stick: false, grip: "paddle" });
   const told = new Set();
   return {
     heldButtons: (seatIndex) => held.get(seatIndex) ?? [],

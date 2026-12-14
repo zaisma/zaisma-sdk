@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.4
+
+- Takes lighting 6 too, so it sits in a collection beside pieces that need it.
+
 ## 1.2.3
 
 - The toss names the pad's A, which serves through swing, so Zaisma's check no longer says nothing on a controller presses toss.

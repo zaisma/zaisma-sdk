@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.3
+
+- Takes lighting 6 too, so it sits in a collection beside pieces that need it.
+
 ## 1.1.2
 
 - The phone remote is gripped as a paddle (pickleball) or a racket (tennis): its buttons sit low, under the thumb, off the edges the hand wraps round.

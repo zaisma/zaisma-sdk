@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/tennis",
   "title": "Motion starter: tennis",
-  "piece_version": "1.2.3",
+  "piece_version": "1.2.4",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "The Zaisma Open: tennis with the phone as the racket's grip, turning on the court exactly as the phone does, the ball coming off its strings as off a real racket. Forehands, backhands and a toss to serve. Three rivals, two phones on one screen, or a friend online from a link; a stadium crowd, and a camera that keeps the ball in sight all the way to the strings. Its look in a folder to swap.",

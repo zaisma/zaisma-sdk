@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.29.0
+
+- Game voice holds up better: each voice keeps at least 200 ms buffered, so a Wi-Fi stall plays a little late instead of cutting out, and the microphone cancels the echo of everything the computer plays where the browser can (Chrome 141 and newer), the game's sound included.
+
 ## 1.28.0
 
 - Players on the same Wi-Fi connect straight to each other by names their network hides; and Zaisma's page can muffle a game's sound (a lowpass, voices kept clear) while it waits for a player's phone.

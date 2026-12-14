@@ -97,9 +97,12 @@ export function handShareOf(player, handSide, steady = null, deltaSec = 0) {
   return size > 1.1 ? { x: (share.x / size) * 1.1, y: (share.y / size) * 1.1, z: (share.z / size) * 1.1 } : share;
 }
 
-/** The other hand must be this much nearer the tracked phone, metres, for this long, seconds, before the phone changes hands. */
-const HAND_SWITCH_MARGIN_M = 0.12;
-const HAND_SWITCH_DURATION_SEC = 0.3;
+/**
+ * The other hand must be this much nearer the tracked phone, metres, for this long, seconds, before the phone changes
+ * hands: soon enough that passing it across is one move, long enough that a frame the camera got wrong never does.
+ */
+const HAND_SWITCH_MARGIN_M = 0.06;
+const HAND_SWITCH_DURATION_SEC = 0.12;
 
 /**
  * Which hand holds a tracked phone, by where the camera sees it: the hand nearest it, on that hand's own side of the
@@ -198,7 +201,7 @@ function turnRate(previous, next, deltaSec) {
 }
 
 /** The turn from one way to the next, as radians a second about an axis (a vector). */
-function turnBetween(fromWay, toWay, deltaSec) {
+export function turnBetween(fromWay, toWay, deltaSec) {
   const axis = { x: fromWay.y * toWay.z - fromWay.z * toWay.y, y: fromWay.z * toWay.x - fromWay.x * toWay.z, z: fromWay.x * toWay.y - fromWay.y * toWay.x };
   const sine = Math.hypot(axis.x, axis.y, axis.z);
   if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
@@ -241,9 +244,12 @@ export function createPhoneHand() {
   const reach = createReachSteadier();
   const sideReader = createHandSideReader();
   const duck = createDuckReader();
-  return {
+  const phoneHand = {
     kind: "phone",
+    /** The motion player this phone's hand last read: their body as the camera sees it, or null. For drawing them. */
+    lastPlayer: null,
     read(player, heldButtons, deltaSec) {
+      phoneHand.lastPlayer = player;
       const hand = player?.right_hand ?? player?.left_hand ?? null;
       const raw = hand?.rotation ?? null;
       // Where the camera sees the phone, the hand nearest it holds it; else Zaisma's guess.
@@ -267,82 +273,7 @@ export function createPhoneHand() {
       return { way, face, turnRadPerSec, isDropPressed, handSide, handShare: handShareOf(player, handSide, reach, deltaSec), duckShare: duck.take(player, deltaSec) };
     },
   };
-}
-
-/**
- * The mouse or a finger in the phone's place: where it is on the screen is where the paddle points. Across is its
- * heading (the right edge back behind the right side, the middle straight ahead, the left edge round to the left), and
- * up and down its pitch (the bottom points the paddle at the ground). So a fast sweep across the screen is a swing, at
- * the sweep's own speed: right to left a forehand, left to right a backhand, and up from the bottom a serve's scoop. A
- * tap or a click drops the ball to serve. Space drops it too, and swings a forehand for a hand that has no pointer.
- */
-export function createPointerHand(element) {
-  let share = { x: 0.62, y: 0.42 };
-  let isTapping = false;
-  let downAt = null;
-  let isDropPressed = false;
-  /** A swing Space started: seconds into it, or null. */
-  let keySwingSec = null;
-  let keySwingKind = "forehand";
-  let previousWay = null;
-  let turnRadPerSec = { x: 0, y: 0, z: 0 };
-  const shareOf = (event) => {
-    const box = element.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(1, (event.clientX - box.left) / Math.max(1, box.width))), y: Math.max(0, Math.min(1, (event.clientY - box.top) / Math.max(1, box.height))) };
-  };
-  const onDown = (event) => {
-    if (event.zaismaPhoneSeatIndex !== undefined || event.button > 0) return;
-    isTapping = true;
-    downAt = { x: event.clientX, y: event.clientY, ms: performance.now() };
-    share = shareOf(event);
-  };
-  const onMove = (event) => {
-    if (event.zaismaPhoneSeatIndex !== undefined) return;
-    share = shareOf(event);
-  };
-  const onUp = (event) => {
-    if (event.zaismaPhoneSeatIndex !== undefined || !isTapping) return;
-    isTapping = false;
-    if (downAt && Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y) < 14 && performance.now() - downAt.ms < 350) isDropPressed = true;
-  };
-  const onKey = (event) => {
-    if (event.code !== "Space" || event.repeat) return;
-    event.preventDefault();
-    // Space drops the ball when serving, and swings: the rally takes whichever it's waiting for.
-    isDropPressed = true;
-    if (keySwingSec === null) keySwingSec = -0.08;
-  };
-  element.addEventListener("pointerdown", onDown);
-  addEventListener("pointermove", onMove);
-  addEventListener("pointerup", onUp);
-  addEventListener("pointercancel", onUp);
-  addEventListener("keydown", onKey);
-  return {
-    kind: "pointer",
-    /** isServing: whether this hand's player is about to serve, so Space scoops up instead of swinging across. */
-    read(_player, _heldButtons, deltaSec, isServing = false) {
-      let way = wayOf(-0.5 + (1 - share.x) * 4.1, 0.35 - share.y * 1.55);
-      if (keySwingSec !== null) {
-        if (keySwingSec < 0) keySwingKind = isServing ? "scoop" : "forehand";
-        keySwingSec += deltaSec;
-        const sweepShare = Math.max(0, Math.min(1, keySwingSec / 0.22));
-        way = keySwingKind === "scoop" ? wayOf(1.35, -1.25 + sweepShare * 1.6) : wayOf(-0.5 + sweepShare * 2.7, -0.3 + sweepShare * 0.25);
-        if (keySwingSec > 0.4) keySwingSec = null;
-      }
-      turnRadPerSec = previousWay ? turnBetween(previousWay, way, deltaSec) : { x: 0, y: 0, z: 0 };
-      previousWay = way;
-      const answer = { way, face: faceFacingForward(way), turnRadPerSec, isDropPressed, handSide: "right", handShare: null };
-      isDropPressed = false;
-      return answer;
-    },
-    stop() {
-      element.removeEventListener("pointerdown", onDown);
-      removeEventListener("pointermove", onMove);
-      removeEventListener("pointerup", onUp);
-      removeEventListener("pointercancel", onUp);
-      removeEventListener("keydown", onKey);
-    },
-  };
+  return phoneHand;
 }
 
 /**

@@ -3,6 +3,7 @@
 // or the rival. The rally never sees any of it.
 import * as THREE from "three";
 import { HAIR_PART_URLS, createBody, eyesSettings } from "../pieces/@zaisma/body/index.js";
+import { PADDLE } from "../paddle.js";
 
 const wardrobe = (folder) => new URL(`../pieces/@zaisma/wardrobe/parts/${folder}/part.json`, import.meta.url).href;
 
@@ -10,6 +11,9 @@ const wardrobe = (folder) => new URL(`../pieces/@zaisma/wardrobe/parts/${folder}
 export const PLAYERS = [
   { title: "Blue", color: "#5b8cff", eyesName: "boy_confident", settings: { hairColor: "#2a211c", mouthName: "side_grin", skinColor: "#e0a982" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#2f6fe0" },
   { title: "Coral", color: "#ff6f61", eyesName: "heroic", settings: { hairColor: "#5a2a18", mouthName: "smirk", skinColor: "#c98e66", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#d8463b" }, shoes: { mainColor: "#d8463b", accentColor: "#f4f1ea" }, paddle: "#e0453a" },
+  // Online doubles: Blue's partner and Coral's, in their team's colours.
+  { title: "Sky", color: "#8fb6ff", eyesName: "heroic", settings: { hairColor: "#c9a26a", mouthName: "side_grin", skinColor: "#f0c4a0", shapeGirlPct: 100 }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#2f6fe0" },
+  { title: "Rose", color: "#ff9d8f", eyesName: "boy_confident", settings: { hairColor: "#16151a", mouthName: "smirk", skinColor: "#8d5a3c" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#d8463b" }, shoes: { mainColor: "#d8463b", accentColor: "#f4f1ea" }, paddle: "#e0453a" },
 ];
 
 /** The rivals' looks, by level: each its own player across the net. */
@@ -17,6 +21,16 @@ export const RIVAL_LOOKS = {
   easy: { title: "Sam", color: "#8fd16a", eyesName: "boy_wary", settings: { hairColor: "#7a4a22", mouthName: "unsure", skinColor: "#f0c4a0" }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#5aa63a" }, shoes: { mainColor: "#5aa63a", accentColor: "#f4f1ea" }, paddle: "#4f9e2e" },
   club: { title: "Riley", color: "#f2b84b", eyesName: "scheming", settings: { hairColor: "#b8892f", mouthName: "clenched", skinColor: "#d7a07a", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#1d1e26", accentColor: "#f2b84b" }, shoes: { mainColor: "#f2b84b", accentColor: "#1d1e26" }, paddle: "#f2a62b" },
   pro: { title: "Morgan", color: "#c48bff", eyesName: "heroic", settings: { hairColor: "#16151a", mouthName: "side_grin", skinColor: "#8d5a3c" }, hairName: "fighter_hair", shirt: { mainColor: "#2a1d44", accentColor: "#c48bff" }, shoes: { mainColor: "#f4f4f0", accentColor: "#7d4bd6" }, paddle: "#9b5cff" },
+};
+
+/** Your partner in doubles, a computer player on your side of the net. */
+export const PARTNER_LOOK = { title: "Jo", color: "#6fd3c4", eyesName: "heroic", settings: { hairColor: "#3a2516", mouthName: "side_grin", skinColor: "#b9825c", shapeGirlPct: 100 }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2a9d8f" }, shoes: { mainColor: "#2a9d8f", accentColor: "#f4f1ea" }, paddle: "#2a9d8f" };
+
+/** Each rival's partner in doubles, by level, dressed to match them. */
+export const RIVAL_PARTNER_LOOKS = {
+  easy: { title: "Alex", color: "#b7e08f", eyesName: "boy_confident", settings: { hairColor: "#c9a26a", mouthName: "smirk", skinColor: "#e8b48c" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#5aa63a" }, shoes: { mainColor: "#5aa63a", accentColor: "#f4f1ea" }, paddle: "#4f9e2e" },
+  club: { title: "Jamie", color: "#f5cf7d", eyesName: "boy_wary", settings: { hairColor: "#2a211c", mouthName: "side_grin", skinColor: "#a8714f" }, hairName: "crop_hair", shirt: { mainColor: "#1d1e26", accentColor: "#f2b84b" }, shoes: { mainColor: "#f2b84b", accentColor: "#1d1e26" }, paddle: "#f2a62b" },
+  pro: { title: "Taylor", color: "#d9b3ff", eyesName: "scheming", settings: { hairColor: "#5a2a18", mouthName: "clenched", skinColor: "#f0c4a0", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#2a1d44", accentColor: "#c48bff" }, shoes: { mainColor: "#f4f4f0", accentColor: "#7d4bd6" }, paddle: "#9b5cff" },
 };
 
 /** How much the default body is grown, to stand a grown-up's height on the court. */
@@ -39,8 +53,8 @@ export async function createPlayerLook(look) {
   return { body, paddle: paddleLook(look.paddle, faceSize) };
 }
 
-/** The paddle's face, metres: set from the rally's paddle (paddle.js) by play.js, so what's drawn is what hits. */
-const faceSize = { lengthM: 0.34, widthM: 0.28 };
+/** The paddle's face, metres: the rally's own (paddle.js), so what's drawn is what hits. */
+const faceSize = { lengthM: PADDLE.faceLengthM, widthM: PADDLE.faceWidthM };
 
 /** A rounded rectangle, widthM across and lengthM long, centred on the origin. */
 function roundedShape(widthM, lengthM, cornerM) {
@@ -81,7 +95,8 @@ export function paddleLook(color, size = faceSize) {
   paddle.add(guardMesh);
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.14, 10), new THREE.MeshStandardMaterial({ color: "#1b1b20", roughness: 0.9 }));
   grip.rotation.x = Math.PI / 2;
-  grip.position.z = size.lengthM / 2 + 0.065;
+  // The hand holds the grip's middle, gripToFaceM from the face's.
+  grip.position.z = PADDLE.gripToFaceM;
   paddle.add(grip);
   paddle.traverse((part) => {
     if (part.isMesh) part.castShadow = true;

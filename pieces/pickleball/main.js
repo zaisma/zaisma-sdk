@@ -1,14 +1,21 @@
-// Pickleball on Zaisma: a phone that is the paddle plays a rival across the net, two phones play each other on one
-// screen, or a friend plays from their own screen, joined from a link. Without a phone the mouse or a finger holds the
-// paddle. The game is drawn by play.js and played by rally.js; a friend's game is online-game.js's, judged by
-// online.js; the score is rules.js's; who holds which phone is hands.js's; the look is look/.
+// Pickleball on Zaisma, singles or doubles: a phone that is the paddle plays the club's computer players, two phones
+// play each other on one screen, or players online play from their own screens, strangers found by quick join or
+// friends from a room's link. Without a phone the mouse or a finger holds the paddle. The game is drawn by play.js and
+// played by rally.js; a game online is online-game.js's, judged by online.js; the score is rules.js's; who holds which
+// phone is hands.js's; the look is look/. The game menu and, online, the social kit (name tags, chat, the player list)
+// wear the club's colours.
 import { startStadium } from "./play.js";
 import { RIVAL_LEVELS, createRally } from "./rally.js";
-import { scoreGame } from "./rules.js";
-import { createPhoneHand, createPointerHand, listenToPhones } from "./hands.js";
-import { PLAYERS, RIVAL_LOOKS } from "./look/players.js";
+import { scoreDoublesGame, scoreGame } from "./rules.js";
+import { createPhoneHand, listenToPhones } from "./hands.js";
+import { createPointerHand } from "./pointer-hand.js";
+import { PARTNER_LOOK, PLAYERS, RIVAL_LOOKS, RIVAL_PARTNER_LOOKS } from "./look/players.js";
 import { createSound } from "./sound.js";
 import { openOnlineGame } from "./online-game.js";
+import { DOUBLES_SEAT_COUNT, SINGLES_SEAT_COUNT } from "./online.js";
+import { createGameMenu } from "./pieces/@zaisma/game-menu/index.js";
+import { createSocialKit } from "./pieces/@zaisma/social-kit/index.js";
+import { threeTagView } from "./pieces/@zaisma/social-kit/three.js";
 
 const MAXIMUM_PHONE_COUNT = 2;
 const mount = document.getElementById("game");
@@ -21,7 +28,9 @@ const callLine = document.getElementById("call");
 const timingLine = document.getElementById("timing");
 const board = document.getElementById("board");
 const lineup = document.getElementById("lineup");
-const friendPanel = document.getElementById("friend");
+const roomBoard = document.getElementById("room");
+const queueBoard = document.getElementById("queue");
+const menu = document.getElementById("menu");
 const rooms = window.Zaisma?.rooms ?? null;
 const query = new URLSearchParams(location.search);
 const wait = (durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs));
@@ -44,12 +53,54 @@ const sound = createSound();
 const isTouch = matchMedia("(pointer: coarse)").matches;
 
 let levelName = RIVAL_LEVELS[query.get("rival")] ? query.get("rival") : "club";
+/** Singles, or doubles with a computer partner against two rivals. */
+let modeName = query.get("mode") === "doubles" ? "doubles" : "singles";
 /** The game on: each side's { title, color, phoneSeatIndex, hand } (hand null for the rival), its rallies' winners, and who served first. */
 let match = null;
 let stadium = null;
+/** Counts games started: a game that's been replaced stops playing on. */
+let matchNumber = 0;
+
+/** The club's colours and lettering, for the game menu and the social kit. */
+const CLUB_FONT = '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
+const MENU_LOOK = { fontFamily: CLUB_FONT, textColor: "#f3ead6", secondaryTextColor: "#cdbf9f", panelColor: "#143523", panelOpacityPct: 94, accentColor: "#c9a45c", accentTextColor: "#143523", mutedColor: "#e58a6f", cornerRadiusPx: 12 };
+const SOCIAL_LOOK = { fontFamily: CLUB_FONT, textColor: "#f3ead6", secondaryTextColor: "#cdbf9f", textOutlineColor: "#143523", panelColor: "#143523", panelOpacityPct: 70, accentColor: "#c9a45c", mutedColor: "#e58a6f", cornerRadiusPx: 10 };
+/** What a player who can't type says online: a club's manners. */
+const PHRASES = ["Nice shot!", "Good game", "Unlucky", "Ready?", "Yours!", "Mine!", "Great rally", "One more?"];
+const EMOTES = ["👋", "👏", "🔥", "😅", "🎉", "🏓"];
+
+/**
+ * The game menu (its button in a corner during a game, the gear on the title) and, online, the social kit: made again
+ * for each room, since the menu's Players and the kit both live in one.
+ */
+let gameMenu = null;
+let social = null;
+function makeMenus(room) {
+  social?.destroy();
+  gameMenu?.destroy();
+  social = room ? createSocialKit({ room, phrases: PHRASES, emotes: EMOTES, settings: SOCIAL_LOOK }) : null;
+  gameMenu = createGameMenu({
+    ...(room ? { room } : {}),
+    ...(social ? { socialKit: social } : {}),
+    title: "Paddle Up",
+    settings: { ...MENU_LOOK, menuButtonEnabled: Boolean(match), menuButtonPlace: "bottom_right", voiceSettingsEnabled: Boolean(room), cameraSettingsEnabled: false, shiftLockSettingEnabled: false, graphicsSettingsEnabled: false, controlsSettingsEnabled: false },
+    hooks: {
+      opened: ({ isOnline }) => {
+        pointerHand?.input.settings.set({ inputEnabled: false });
+        if (!isOnline) stadium?.setPaused(true);
+      },
+      closed: () => {
+        pointerHand?.input.settings.set({ inputEnabled: true });
+        stadium?.setPaused(false);
+      },
+      leaveChosen: () => openTitle(),
+    },
+  });
+  sound.piece.bind.menu(gameMenu);
+}
 
 let callTimer = 0;
-function showCall(text, smallText = "", color = "#fff", durationMs = 1500) {
+function showCall(text, smallText = "", color = "#f3ead6", durationMs = 1500) {
   callLine.replaceChildren(text);
   if (smallText) {
     const small = document.createElement("small");
@@ -71,8 +122,13 @@ function showTiming(text, color) {
   timingTimer = setTimeout(() => timingLine.classList.remove("shown"), 1000);
 }
 
+/** The game so far, as singles or doubles is scored. */
+const scoreNow = () => (match.isDoubles ? scoreDoublesGame : scoreGame)(match.rallyWinners, match.firstServerSide);
+/** The player who serves next: in doubles one of the serving pair. */
+const serverOf = (scored) => (match.isDoubles ? match.players[scored.serverSide + 2 * scored.serverMemberIndex] : match.sides[scored.serverSide]);
+
 function drawBoard() {
-  const scored = scoreGame(match.rallyWinners, match.firstServerSide);
+  const scored = scoreNow();
   board.replaceChildren(...match.sides.flatMap((side, sideIndex) => {
     const who = document.createElement("div");
     who.className = "who" + (scored.serverSide === sideIndex && scored.winnerSide === null ? " is-serving" : "");
@@ -100,64 +156,68 @@ function rallyHint(side) {
 /** What the rally heard: the sounds, the phone's buzz, the calls, and how a miss was missed. */
 function onRallyEvent(kind, details) {
   stadium.onRallyEvent(kind, details);
-  const side = details.side !== undefined ? match.sides[details.side] : null;
+  const side = details.playerIndex !== undefined ? match.players[details.playerIndex] : details.side !== undefined ? match.sides[details.side] : null;
   if (kind === "hit") {
-    sound.strike(details.paceMPerSec);
+    sound.strike(details.paceMPerSec, details.positionM);
     if (side && side.phoneSeatIndex !== null) phones.buzz(side.phoneSeatIndex, 60, Math.min(100, 45 + details.paceMPerSec * 3));
-    sound.hush(false);
   }
-  if (kind === "bounce") sound.bounce();
-  if (kind === "net") sound.net(details.isClip);
-  if (kind === "drop") sound.hush(true);
+  if (kind === "bounce") sound.bounce(Math.abs(match.rally.ball()?.velocityMPerSec.y ?? 6), details.positionM);
+  if (kind === "net") sound.net(details.isClip, match.rally.ball()?.positionM ?? null);
   if (kind === "swing" && side?.hand && !details.isHit) {
-    sound.whoosh();
+    sound.whoosh(match.rally.players[details.playerIndex ?? details.side]?.positionM ?? null);
     if (match.sides.filter((each) => each.hand).length === 1) {
       const said = { early: "Too early", late: "Too late", off_face: "Off the paddle", no_swing: "Swing through it" }[details.reason];
-      if (said) showTiming(said, "#ff9d8a");
+      if (said) showTiming(said, "#ffd2b8");
     }
   }
   if (kind === "call") {
     const isBig = details.call === "Winner" || details.call === "Ace";
-    const color = isBig ? "#e8f04a" : "#ff8a7a";
+    const color = isBig ? "#f6dc8a" : "#f3ead6";
     showCall(details.call, "", color, 1300);
-    sound.cheer(isBig ? 100 : 45);
   }
 }
 
 /** Plays the game rally by rally until someone wins it. */
 async function playGame() {
+  const playingNumber = matchNumber;
   drawBoard();
   board.hidden = false;
   let rallyCount = 0;
   while (true) {
-    const scored = scoreGame(match.rallyWinners, match.firstServerSide);
+    const scored = scoreNow();
     if (scored.winnerSide !== null) break;
-    const server = match.sides[scored.serverSide];
-    showCall(scored.call, server.hand && match.sides.filter((each) => each.hand).length === 1 ? "Your serve" : `${server.title} to serve`, "#fff", 1100);
+    const server = serverOf(scored);
+    showCall(scored.call, server.hand && match.sides.filter((each) => each.hand).length === 1 ? "Your serve" : `${server.title} to serve`, "#f3ead6", 1100);
     hint.textContent = server.hand ? serveHint(server) : rallyCount < 4 ? rallyHint(match.sides.find((side) => side.hand) ?? server) : "";
-    const outcome = await match.rally.playPoint({ serverSide: scored.serverSide, courtSide: scored.courtSide });
+    const outcome = await match.rally.playPoint({ serverSide: scored.serverSide, courtSide: scored.courtSide, serverMemberIndex: scored.serverMemberIndex ?? 0, courts: scored.courts ?? null });
+    if (playingNumber !== matchNumber) return;
     match.rallyWinners.push(outcome.winnerSide);
     rallyCount += 1;
     hint.textContent = "";
     drawBoard();
-    const after = scoreGame(match.rallyWinners, match.firstServerSide);
+    const after = scoreNow();
     if (after.winnerSide !== null) break;
     if (after.serverSide !== scored.serverSide) {
-      showCall("Side out", `${match.sides[after.serverSide].title} serves`, "#fff", 1100);
+      showCall("Side out", `${serverOf(after).title} serves`, "#f3ead6", 1100);
+      await wait(1000);
+    } else if (match.isDoubles && after.serverNumber !== scored.serverNumber) {
+      showCall("Second server", `${serverOf(after).title} serves`, "#f3ead6", 1100);
       await wait(1000);
     } else await wait(500);
+    if (playingNumber !== matchNumber) return;
   }
-  finishGame();
+  // A warm-up while looking for players just goes on.
+  if (match.isWarmUp) startWarmUp();
+  else finishGame();
 }
 
 function finishGame() {
   hint.textContent = "";
-  const scored = scoreGame(match.rallyWinners, match.firstServerSide);
+  const scored = scoreNow();
   const winner = match.sides[scored.winnerSide];
   const humans = match.sides.filter((side) => side.hand);
   document.getElementById("result-title").textContent = humans.length === 1 ? (winner.hand ? "You win" : `${winner.title} wins`) : `${winner.title} wins`;
   document.getElementById("result-line").textContent = `${scored.scores[scored.winnerSide]}–${scored.scores[1 - scored.winnerSide]}`;
-  sound.cheer(100);
   if (winner.phoneSeatIndex !== null) phones.buzz(winner.phoneSeatIndex, 500, 100);
   window.zaismaPhoneLink?.showPointer?.();
   show("result");
@@ -175,28 +235,52 @@ function controllerOf(side) {
   };
 }
 
-/** Starts a game: sides is two { title, color, phoneSeatIndex, hand, look } where hand is null for the rival. */
-async function startGame(sides) {
-  leaveFriend();
+/**
+ * Starts a game: sides is two { title, color, phoneSeatIndex, hand, look } where hand is null for a computer player,
+ * near then far; partners, for doubles, is each side's partner the same way. isWarmUp plays while looking for players
+ * online, on and on.
+ */
+async function startGame(sides, partners = null, { isWarmUp = false } = {}) {
+  leaveOnline();
+  if (!isWarmUp) leaveQueue();
+  matchNumber += 1;
+  closeMenu();
   show(null);
   clearInterval(lineupTimer);
   lineup.hidden = true;
-  if (sides.some((side) => side.phoneSeatIndex !== null)) window.zaismaPhoneLink?.hidePointer?.();
-  const controllers = sides.map((side) => (side.hand ? controllerOf(side) : { kind: "rival", level: levelName }));
-  const rally = createRally({ sides: controllers, onEvent: (kind, details) => onRallyEvent(kind, details) });
-  match = { sides, rally, rallyWinners: [], firstServerSide: 0 };
-  await stadium.showMatch(rally, sides.map((side) => side.look), sides.every((side) => side.hand) ? "tv" : "near");
+  // The rally's players, in its order: each side's first, then each side's partner.
+  const players = partners ? [...sides, ...partners] : sides;
+  if (players.some((player) => player.phoneSeatIndex !== null)) window.zaismaPhoneLink?.hidePointer?.();
+  // A computer partner on your side plays as well as a club player; the rivals at the level chosen.
+  const controllerFor = (player, index) => (player.hand ? controllerOf(player) : { kind: "rival", level: partners && index % 2 === 0 ? "club" : levelName });
+  const rally = createRally({ sides: sides.map(controllerFor), partners: partners ? partners.map((partner, sideIndex) => controllerFor(partner, sideIndex)) : null, onEvent: (kind, details) => onRallyEvent(kind, details) });
+  // Each side as the board and the calls name it: a pair in doubles, with the hand of whoever plays it.
+  const teams = partners
+    ? sides.map((side, sideIndex) => {
+        const partner = partners[sideIndex];
+        return { title: `${side.title} & ${partner.title}`, color: side.color, phoneSeatIndex: side.phoneSeatIndex ?? partner.phoneSeatIndex, hand: side.hand ?? partner.hand, look: side.look };
+      })
+    : sides;
+  match = { sides: teams, players, entry: { sides, partners }, isDoubles: Boolean(partners), isWarmUp, rally, rallyWinners: [], firstServerSide: 0 };
+  const isTv = sides.every((side) => side.hand);
+  await stadium.showMatch(rally, players.map((player) => player.look), isTv ? "tv" : "near", players.map((player) => () => player.hand?.lastPlayer ?? null));
+  gameMenu.settings.set({ menuButtonEnabled: true });
   playGame();
 }
 
-/** A friend's game: the room, this player's side of it, and the friend's name as the room has it. */
-let friend = null;
+/**
+ * A game online: the room, this player's part in it (online-game.js), and what's shown of it. isFound says strangers
+ * found each other; otherwise it's friends, from a room's link.
+ */
+let onlineMatch = null;
+/** Looking for strangers: the room quick join found, warming up against the computer until it fills. */
+let queue = null;
 
 /**
- * This player's hand for a friend's game: with a phone, Zaisma's window joins it and has the camera follow it, from the
- * player's press; without one, or if the window is closed with no phone joined, the mouse or a finger.
+ * This player's hand online: with a phone, Zaisma's window joins it and has the camera follow it, from the player's
+ * press; without one, or if the window is closed with no phone joined, the mouse or a finger.
  */
-async function handForFriend() {
+async function handForOnline() {
   if (hasPhones && motion?.setUp) await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
   const seat = phones.seats()[0] ?? null;
   if (seat) return { phoneSeatIndex: seat.seat_index, hand: createPhoneHand() };
@@ -204,106 +288,205 @@ async function handForFriend() {
   return { phoneSeatIndex: null, hand: pointerHand };
 }
 
+const seatCountOfMode = () => (modeName === "doubles" ? DOUBLES_SEAT_COUNT : SINGLES_SEAT_COUNT);
+const modeLabel = () => (modeName === "doubles" ? "Doubles" : "Singles");
+
 /**
- * Makes a room of this player's own and plays whoever comes from its link. A test may give the controller that plays
- * this side in place of the player's hand (a rival's, to play itself).
+ * Makes a room of this player's own, singles or doubles as chosen, and plays whoever comes from its link. A test may
+ * give the controller that plays this side in place of the player's hand (a rival's, to play itself).
  */
-async function playFriend({ controller = null } = {}) {
-  const { phoneSeatIndex, hand } = await handForFriend();
-  show("loading");
-  try {
-    const room = await window.Zaisma.joinRoom({ isListed: false, labels: { Room: "Friend" } });
-    await openFriendGame(room, { phoneSeatIndex, hand, controller });
-  } catch (error) {
-    show("title");
-    document.getElementById("title-line").textContent = error.message;
-  }
+async function playFriends({ controller = null } = {}) {
+  const held = controller ? { phoneSeatIndex: null, hand: null } : await handForOnline();
+  const seatCount = seatCountOfMode();
+  await openOnline(() => window.Zaisma.joinRoom({ isListed: false, labels: { Room: "Friends", Mode: modeLabel() }, joinData: { seatCount } }), { ...held, seatCount, controller });
 }
 
-/** Joins the friend's game this page's link names. */
+/** Joins the friends' game this page's link names, singles or doubles as its room plays. */
 async function joinLinkedGame({ controller = null } = {}) {
-  const { phoneSeatIndex, hand } = await handForFriend();
-  show("loading");
-  try {
-    const room = await window.Zaisma.joinRoom({ roomCode: rooms.linkedRoomCode });
-    await openFriendGame(room, { phoneSeatIndex, hand, controller });
-  } catch (error) {
-    show("title");
-    document.getElementById("title-line").textContent = error.message;
-  }
+  const held = controller ? { phoneSeatIndex: null, hand: null } : await handForOnline();
+  await openOnline(() => window.Zaisma.joinRoom({ roomCode: rooms.linkedRoomCode }), { ...held, seatCount: null, controller });
 }
 
-async function openFriendGame(room, { phoneSeatIndex, hand, controller = null }) {
+/**
+ * Online with whoever's waiting: Zaisma's quick join puts this player in a listed room of the mode chosen with a
+ * seat free, or opens one. Until it's full, a warm-up against the computer plays, with a board saying who's come; full,
+ * the warm-up stops and the game starts. Cancel leaves the room. A test may give the controller, as playFriends takes.
+ */
+async function findMatch({ controller = null } = {}) {
+  if (!rooms?.quickJoin) return;
+  const held = controller ? { phoneSeatIndex: null, hand: null } : await handForOnline();
+  const seatCount = seatCountOfMode();
+  closeMenu();
+  show("loading");
+  let room = null;
+  try {
+    room = await rooms.quickJoin({ labels: { Room: "Match", Mode: modeLabel() }, isListed: true, joinData: { seatCount } });
+  } catch (error) {
+    openMenu(error.message);
+    return;
+  }
+  const isFull = () => room.players.length >= seatCount;
+  if (isFull()) return openOnline(async () => room, { ...held, seatCount, controller, isFound: true });
+  queue = { room, seatCount, ...held };
+  drawQueue();
+  room.on("players", () => {
+    if (!queue || queue.room !== room) return;
+    drawQueue();
+    if (!isFull()) return;
+    queue = null;
+    queueBoard.hidden = true;
+    showCall(seatCount === DOUBLES_SEAT_COUNT ? "Players found" : "Player found", "", "#f6dc8a", 1400);
+    openOnline(async () => room, { ...held, seatCount, controller, isFound: true });
+  });
+  startWarmUp();
+}
+
+/** Who's come so far, while looking. */
+function drawQueue() {
+  if (!queue) return;
+  queueBoard.hidden = false;
+  document.getElementById("queue-line").textContent = `Looking for players · ${queue.room.players.length} of ${queue.seatCount}`;
+}
+
+function startWarmUp() {
+  if (!queue) return;
+  const me = { title: "You", color: PLAYERS[0].color, phoneSeatIndex: queue.phoneSeatIndex, hand: queue.hand, look: PLAYERS[0] };
+  startGame([me, rivalSide()], queue.seatCount === DOUBLES_SEAT_COUNT ? partnerSides() : null, { isWarmUp: true });
+}
+
+/** Out of the queue: its room left, its board gone. */
+function leaveQueue() {
+  if (!queue) return;
+  queue.room.leave();
+  queue = null;
+  queueBoard.hidden = true;
+}
+
+/** Names a seat's player as the room has them: "You" for this player, a waiting seat by its look. */
+function seatTitle(seatIndex) {
+  const playerId = onlineMatch?.game.seatIds()[seatIndex] ?? null;
+  if (playerId === null) return null;
+  if (playerId === onlineMatch.room.me.id) return "You";
+  return onlineMatch.room.players.find((player) => player.id === playerId)?.name ?? PLAYERS[seatIndex].title;
+}
+
+/** Opens the game in the room joinRoom answers, with this player's hand. */
+async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controller = null, isFound = false }) {
+  closeMenu();
+  show("loading");
+  let room = null;
+  let game = null;
+  try {
+    room = await joinRoom();
+    game = await openOnlineGame({ room, seatCount, hand: controller ?? controllerOf({ phoneSeatIndex, hand }), onRallyEvent: (kind, details) => onRallyEvent(kind, details), onTold: (told, mySeatIndex) => onOnlineTold(told, mySeatIndex) });
+  } catch (error) {
+    room?.leave();
+    openMenu(error.message);
+    return;
+  }
+  leaveQueue();
+  matchNumber += 1;
   clearInterval(lineupTimer);
   lineup.hidden = true;
   if (phoneSeatIndex !== null) window.zaismaPhoneLink?.hidePointer?.();
-  const me = { title: "You", color: PLAYERS[0].color, phoneSeatIndex, hand, look: PLAYERS[0] };
-  const them = { title: "Your friend", color: PLAYERS[1].color, phoneSeatIndex: null, hand: null, look: PLAYERS[1] };
-  const online = openOnlineGame({ room, hand: controller ?? controllerOf(me), onRallyEvent: (kind, details) => onRallyEvent(kind, details), onTold: (told, mySeatIndex) => onFriendTold(told, mySeatIndex) });
-  friend = { room, online, shownPointNumber: 0, isResultShown: false };
-  match = { sides: [me, them], rally: online.rally, rallyWinners: [], firstServerSide: 0 };
-  await stadium.showMatch(online.rally, [me.look, them.look], "near");
+  // The rally's players in this game's order, each in their seat's look: this player first.
+  const seatIds = game.seatIds();
+  const players = [];
+  seatIds.forEach((playerId, seatIndex) => {
+    const isMine = playerId === room.me.id;
+    players[game.localIndexOf(seatIndex)] = { title: PLAYERS[seatIndex].title, color: PLAYERS[seatIndex].color, phoneSeatIndex: isMine ? phoneSeatIndex : null, hand: isMine ? hand : null, look: PLAYERS[seatIndex], seatIndex };
+  });
+  const teams = game.isDoubles ? [0, 1].map((side) => ({ title: "", color: players[side].color, phoneSeatIndex: side === 0 ? phoneSeatIndex : null, hand: side === 0 ? hand : null })) : players;
+  onlineMatch = { room, game, isFound, shownPointNumber: 0, isResultShown: false };
+  match = { sides: teams, players, isDoubles: game.isDoubles, rally: game.rally, rallyWinners: [], firstServerSide: 0 };
+  nameOnlinePlayers();
+  await stadium.showMatch(game.rally, players.map((player) => player.look), "near", players.map((player, index) => (index === 0 ? () => hand?.lastPlayer ?? null : () => null)), { canBendTime: false });
+  makeMenus(room);
   show(null);
   drawBoard();
   board.hidden = false;
-  drawFriendPanel();
-  room.on("players", drawFriendPanel);
-  online.ready();
+  drawRoomBoard();
+  room.on("players", drawRoomBoard);
+  game.ready();
 }
 
-/** Who's in the friend's game, and the link while a seat is empty. */
-function drawFriendPanel() {
-  if (!friend) return;
-  const otherId = friend.online.otherId() ?? friend.room.players.find((player) => player.id !== friend.room.me.id)?.id ?? null;
-  const otherName = friend.room.players.find((player) => player.id === otherId)?.name ?? null;
-  match.sides[1].title = otherName ?? "Your friend";
-  const list = friendPanel.querySelector(".players");
-  list.replaceChildren(...[{ title: "You", color: PLAYERS[0].color }, otherName ? { title: otherName, color: PLAYERS[1].color } : null].map((each) => {
+/** Each player and team named as the room has them. */
+function nameOnlinePlayers() {
+  if (!onlineMatch) return;
+  for (const player of match.players) player.title = seatTitle(player.seatIndex) ?? "Waiting";
+  if (match.isDoubles) for (const side of [0, 1]) match.sides[side].title = side === 0 ? `You & ${match.players[2].title}` : `${match.players[1].title} & ${match.players[3].title}`;
+}
+
+/** Who's in the room, and its link while a seat is empty: two rows in doubles, a team each. */
+function drawRoomBoard() {
+  if (!onlineMatch) return;
+  nameOnlinePlayers();
+  const seatIds = onlineMatch.game.seatIds();
+  const chipOf = (seatIndex) => {
     const chip = document.createElement("li");
-    if (each) {
-      chip.style.setProperty("--player", each.color);
-      chip.textContent = each.title;
+    const title = seatTitle(seatIndex);
+    if (title) {
+      chip.style.setProperty("--player", PLAYERS[seatIndex].color);
+      chip.textContent = title;
     } else {
       chip.className = "is-empty";
       chip.textContent = "Waiting";
     }
     return chip;
+  };
+  const mySeatIndex = onlineMatch.game.seatIndex();
+  const myTeam = Math.max(0, mySeatIndex) % 2;
+  const teamSeats = (team) => seatIds.map((playerId, seatIndex) => seatIndex).filter((seatIndex) => seatIndex % 2 === team);
+  const rows = [teamSeats(myTeam), teamSeats(1 - myTeam)];
+  roomBoard.querySelector(".players").replaceChildren(...rows.map((seats, rowIndex) => {
+    const row = document.createElement("li");
+    row.className = "team";
+    const named = document.createElement("span");
+    named.textContent = rowIndex === 0 ? "Your side" : "Across the net";
+    const chips = document.createElement("ul");
+    chips.replaceChildren(...seats.map(chipOf));
+    row.append(named, chips);
+    return row;
   }));
-  document.getElementById("friend-line").textContent = otherName ? "" : "Send your friend the link: they join you across the net, on their own screen.";
-  document.getElementById("friend-invite").hidden = Boolean(otherName);
-  friendPanel.hidden = Boolean(otherName) || !screens.result.hidden;
-  if (otherName) drawBoard();
+  const isFull = seatIds.every((playerId) => playerId !== null);
+  document.getElementById("room-title").textContent = onlineMatch.game.isDoubles ? "Doubles with friends" : "Play a friend";
+  document.getElementById("room-line").textContent = isFull ? "" : "Send the link: friends join you on court, each on their own screen.";
+  document.getElementById("room-invite").hidden = isFull || onlineMatch.isFound;
+  roomBoard.hidden = isFull || !screens.result.hidden;
+  drawBoard();
 }
 
-/** The judge's word on the friend's game, as this player sees it: the score, a new point, the end. */
-function onFriendTold(told, mySeatIndex) {
-  if (!friend) return;
-  const localSide = (seatIndex) => (mySeatIndex === 1 ? 1 - seatIndex : seatIndex);
-  match.rallyWinners = told.rallyWinnerSeats.map(localSide);
+/** The judge's word on the game online, as this player sees it: the score, a new point, the end. */
+function onOnlineTold(told, mySeatIndex) {
+  if (!onlineMatch) return;
+  const myTeam = Math.max(0, mySeatIndex) % 2;
+  const localSide = (side) => (side - myTeam + 2) % 2;
+  match.rallyWinners = told.rallyWinnerSides.map(localSide);
   match.firstServerSide = localSide(0);
-  drawFriendPanel();
-  drawBoard();
-  if (told.isPointOn && told.pointNumber !== friend.shownPointNumber) {
-    friend.shownPointNumber = told.pointNumber;
-    friend.isResultShown = false;
+  drawRoomBoard();
+  if (told.isPointOn && told.pointNumber !== onlineMatch.shownPointNumber) {
+    onlineMatch.shownPointNumber = told.pointNumber;
+    onlineMatch.isResultShown = false;
     show(null);
-    const scored = scoreGame(match.rallyWinners, match.firstServerSide);
-    const isMine = localSide(told.serverSeatIndex) === 0;
-    showCall(scored.call, isMine ? "Your serve" : `${match.sides[1].title} to serve`, "#fff", 1100);
-    hint.textContent = isMine ? serveHint(match.sides[0]) : told.pointNumber < 5 ? rallyHint(match.sides[0]) : "";
+    const scored = scoreNow();
+    const server = match.players[onlineMatch.game.localIndexOf(told.serverSeatIndex)];
+    const isMine = server === match.players[0];
+    showCall(scored.call, isMine ? "Your serve" : `${server.title} to serve`, "#f3ead6", 1100);
+    hint.textContent = isMine ? serveHint(match.players[0]) : told.pointNumber < 5 ? rallyHint(match.players[0]) : "";
   }
-  if (told.isMatchOver && !friend.isResultShown) {
-    friend.isResultShown = true;
+  if (told.isMatchOver && !onlineMatch.isResultShown) {
+    onlineMatch.isResultShown = true;
     finishGame();
   }
 }
 
-function leaveFriend() {
-  if (!friend) return;
-  friend.online.stop();
-  friend.room.leave();
-  friend = null;
-  friendPanel.hidden = true;
+function leaveOnline() {
+  if (!onlineMatch) return;
+  onlineMatch.game.stop();
+  onlineMatch.room.leave();
+  onlineMatch = null;
+  roomBoard.hidden = true;
+  makeMenus(null);
 }
 
 function rivalSide() {
@@ -311,18 +494,43 @@ function rivalSide() {
   return { title: look.title, color: look.color, phoneSeatIndex: null, hand: null, look };
 }
 
+/** In doubles, your computer partner and the rival's: [near's, far's]. */
+function partnerSides() {
+  const rivalPartner = RIVAL_PARTNER_LOOKS[levelName];
+  return [
+    { title: PARTNER_LOOK.title, color: PARTNER_LOOK.color, phoneSeatIndex: null, hand: null, look: PARTNER_LOOK },
+    { title: rivalPartner.title, color: rivalPartner.color, phoneSeatIndex: null, hand: null, look: rivalPartner },
+  ];
+}
+
 let pointerHand = null;
 /** Whether a phone can be the paddle here: on Zaisma, where its phone link is. */
 let hasPhones = false;
 function playWithPointer() {
   pointerHand ??= createPointerHand(mount);
-  startGame([{ title: "You", color: PLAYERS[0].color, phoneSeatIndex: null, hand: pointerHand, look: PLAYERS[0] }, rivalSide()]);
+  startGame([{ title: "You", color: PLAYERS[0].color, phoneSeatIndex: null, hand: pointerHand, look: PLAYERS[0] }, rivalSide()], modeName === "doubles" ? partnerSides() : null);
 }
 
 function playWithPhones() {
   const seats = phones.seats().slice(0, MAXIMUM_PHONE_COUNT);
   const humans = seats.map((seat, seatNumber) => ({ title: PLAYERS[seatNumber].title, color: PLAYERS[seatNumber].color, phoneSeatIndex: seat.seat_index, hand: createPhoneHand(), look: PLAYERS[seatNumber] }));
-  startGame(humans.length === 1 ? [humans[0], rivalSide()] : humans);
+  startGame(humans.length === 1 ? [humans[0], rivalSide()] : humans, modeName === "doubles" ? partnerSides() : null);
+}
+
+/** Singles or doubles, on the Play board. */
+function drawModes(container) {
+  container.replaceChildren(...[["singles", "Singles"], ["doubles", "Doubles"]].map(([name, title]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = title;
+    button.className = name === modeName ? "is-chosen" : "";
+    button.onclick = () => {
+      modeName = name;
+      if (menu.hidden) drawModes(container);
+      else drawMenu();
+    };
+    return button;
+  }));
 }
 
 /** The rival choices, in each place they're offered. */
@@ -334,7 +542,7 @@ function drawLevels(container) {
     button.className = name === levelName ? "is-chosen" : "";
     button.onclick = () => {
       levelName = name;
-      for (const each of document.querySelectorAll(".levels")) drawLevels(each);
+      for (const id of ["menu-levels", "lineup-levels"]) drawLevels(document.getElementById(id));
       if (!lineup.hidden) drawLineup();
     };
     return button;
@@ -381,59 +589,111 @@ function openLineup() {
 }
 
 function again() {
-  if (friend) {
+  if (onlineMatch) {
     show(null);
-    friend.online.ready();
-    hint.textContent = `Waiting for ${match.sides[1].title}`;
+    onlineMatch.game.ready();
+    hint.textContent = match.isDoubles ? "Waiting for the others" : `Waiting for ${match.players[1].title}`;
     return;
   }
-  startGame(match.sides.map((side) => (side.hand ? { ...side, hand: side.hand.kind === "phone" ? createPhoneHand() : side.hand } : rivalSide())));
+  const fresh = (entry) => (entry.hand?.kind === "phone" ? { ...entry, hand: createPhoneHand() } : entry);
+  const { sides, partners } = match.entry;
+  startGame(sides.map(fresh), partners ? partners.map(fresh) : null);
+}
+
+/** The Play board over the title: singles or doubles, then the club's computer players or online. message says why it's back. */
+function openMenu(message = "") {
+  show("title");
+  screens.title.classList.add("is-under");
+  menu.hidden = false;
+  drawMenu();
+  document.getElementById("menu-line").textContent = message;
+  document.getElementById("menu-line").hidden = !message;
+  window.zaismaPhoneLink?.showPointer?.();
+}
+
+function closeMenu() {
+  menu.hidden = true;
+  screens.title.classList.remove("is-under");
+}
+
+/** What the Play board offers for the mode chosen. */
+function drawMenu() {
+  drawModes(document.getElementById("menu-modes"));
+  drawLevels(document.getElementById("menu-levels"));
+  const isOnline = Boolean(window.Zaisma?.joinRoom);
+  document.getElementById("menu-online").hidden = !isOnline;
+  document.getElementById("menu-find").hidden = !rooms?.quickJoin;
+  document.getElementById("menu-friend").textContent = modeName === "doubles" ? "Play friends" : "Play a friend";
+}
+
+/** Back to the title: no game, nobody online. */
+function openTitle() {
+  leaveQueue();
+  leaveOnline();
+  matchNumber += 1;
+  gameMenu.settings.set({ menuButtonEnabled: false });
+  closeMenu();
+  lineup.hidden = true;
+  clearInterval(lineupTimer);
+  board.hidden = true;
+  hint.textContent = "";
+  show("title");
 }
 
 try {
-  stadium = await startStadium({ mount });
+  stadium = await startStadium({
+    mount,
+    onFrame: (deltaSec, camera) => {
+      sound.update(deltaSec, camera);
+      // Online, each other player's name over their head.
+      if (social && onlineMatch) {
+        social.tags.update(threeTagView(camera, (playerId) => {
+          const seatIndex = onlineMatch.game.seatIds().indexOf(playerId);
+          return seatIndex === -1 || playerId === onlineMatch.room.me.id ? null : stadium.headOf(onlineMatch.game.localIndexOf(seatIndex));
+        }, { headHeightM: 0.32 }));
+      }
+    },
+  });
+  makeMenus(null);
   for (const look of [PLAYERS[0], RIVAL_LOOKS[levelName]]) await stadium.dress(look);
   await stadium.whenSmooth();
   // On Zaisma a phone link is there; anywhere else the mouse plays (?lineup=1 shows the lineup there, for its look).
   hasPhones = Boolean(window.zaismaPhoneLink) || query.has("lineup");
   document.getElementById("title-line").textContent = hasPhones ? "Your phone is the paddle: hold it by the bottom, the screen as its face, and swing it through the ball." : isTouch ? "Your finger is the paddle: sweep it through the ball." : "The mouse is your paddle: sweep it through the ball.";
-  const titleLevels = document.getElementById("title-levels");
-  titleLevels.hidden = hasPhones;
-  drawLevels(titleLevels);
   show("title");
-  document.getElementById("start").onclick = () => (hasPhones ? setUpTrackedPaddle() : playWithPointer());
+  document.getElementById("start").onclick = () => openMenu();
+  document.getElementById("settings-open").onclick = () => gameMenu.open("settings");
+  document.getElementById("menu-back").onclick = closeMenu;
+  document.getElementById("menu-solo").onclick = () => (hasPhones ? setUpTrackedPaddle() : playWithPointer());
+  document.getElementById("menu-find").onclick = () => findMatch().catch((error) => openMenu(error.message));
+  document.getElementById("menu-friend").onclick = () => playFriends().catch((error) => openMenu(error.message));
+  document.getElementById("queue-cancel").onclick = openTitle;
   document.getElementById("lineup-go").onclick = playWithPhones;
   document.getElementById("lineup-pointer").onclick = playWithPointer;
   document.getElementById("result-go").onclick = again;
   document.getElementById("result-lineup").onclick = () => {
-    leaveFriend();
-    if (hasPhones) openLineup();
-    else {
-      show("title");
-      board.hidden = true;
+    if (hasPhones && !onlineMatch) {
+      leaveOnline();
+      openLineup();
+    } else {
+      openTitle();
+      openMenu();
     }
   };
-  // A friend's game: from a room of this player's own, or straight into the one a friend's link names.
-  const friendButton = document.getElementById("start-friend");
-  friendButton.hidden = !window.Zaisma?.joinRoom;
-  friendButton.onclick = () => playFriend();
-  document.getElementById("friend-invite").onclick = () => friend && window.Zaisma.invite?.(friend.room);
-  document.getElementById("friend-back").onclick = () => {
-    leaveFriend();
-    board.hidden = true;
-    hint.textContent = "";
-    show("title");
-  };
+  document.getElementById("room-invite").onclick = () => onlineMatch && window.Zaisma.invite?.(onlineMatch.room);
+  document.getElementById("room-back").onclick = openTitle;
+  // A friend's link: straight into their room, singles or doubles as it plays.
   if (rooms?.linkedRoomCode) {
-    document.getElementById("title-line").textContent = "Your friend is waiting for you on court.";
-    titleLevels.hidden = true;
-    friendButton.hidden = true;
-    document.getElementById("start").textContent = "Join your friend";
-    document.getElementById("start").onclick = () => joinLinkedGame();
+    document.getElementById("title-line").textContent = "Your friends are waiting for you on court.";
+    document.getElementById("start").textContent = "Join them";
+    document.getElementById("start").onclick = () => joinLinkedGame().catch((error) => openMenu(error.message));
   }
-  window.__pickleball = { match: () => match, stadium: () => stadium, playWithPointer, friend: () => friend, playFriend, joinLinkedGame };
+  window.__pickleball = { match: () => match, stadium: () => stadium, sound: () => sound, playWithPointer, onlineMatch: () => onlineMatch, playFriends, findMatch, joinLinkedGame, openMenu, setMode: (name) => (modeName = name) };
 } catch (error) {
   show("loading");
-  screens.loading.textContent = error.message;
+  const said = document.createElement("p");
+  said.className = "error";
+  said.textContent = error.message;
+  screens.loading.replaceChildren(said);
   throw error;
 }

@@ -1,0 +1,163 @@
+{
+  "name": "ball_bounce",
+  "family_name": "ball",
+  "moment": "A plastic pickleball bounces on a hard court",
+  "stages": [
+    {
+      "name": "bounce",
+      "start_sec": 0,
+      "duration_sec": 0.08,
+      "what": "a light hollow tock on the court",
+      "expect": {
+        "audible_by_sec": 0.006,
+        "is_falling": true
+      }
+    }
+  ],
+  "intent": {
+    "is": [
+      "a hollow plastic ball bouncing on an acrylic court",
+      "light and short"
+    ],
+    "is_not": [
+      "a basketball",
+      "a tennis ball's thud",
+      "a ping-pong ball"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 0.12,
+    "loudness_db": -22,
+    "variant_count": 4,
+    "maximum_voice_count": 4,
+    "priority_level": 6,
+    "reference_distance_m": 2,
+    "maximum_distance_m": 50,
+    "echo_send_pct": 12,
+    "pitch_variation_pct": 5,
+    "volume_variation_pct": 8
+  },
+  "inputs": {
+    "speed_m_per_sec": {
+      "what": "how fast the ball comes down onto the court",
+      "default_number": 6,
+      "minimum_number": 0,
+      "maximum_number": 25
+    }
+  },
+  "live": {
+    "volume_pct": {
+      "follow_input": "speed_m_per_sec",
+      "points": [
+        [
+          0,
+          25
+        ],
+        [
+          3,
+          55
+        ],
+        [
+          12,
+          100
+        ]
+      ]
+    }
+  },
+  "variations": {
+    "p": [
+      0.94,
+      1.06
+    ]
+  },
+  "knobs": {
+    "weight_db": {
+      "what": "how much low end it carries: under 0 lighter, over 0 heavier",
+      "default_number": 0,
+      "minimum_number": -12,
+      "maximum_number": 9
+    },
+    "brightness_db": {
+      "what": "how bright it is: under 0 darker and softer, over 0 brighter and sharper",
+      "default_number": 0,
+      "minimum_number": -15,
+      "maximum_number": 9
+    }
+  },
+  "buses": {
+    "tone": {
+      "processors": [
+        {
+          "chain": {
+            "low_shelf": {
+              "frequency_hz": 180,
+              "gain_db": "$weight_db"
+            },
+            "high_shelf": {
+              "frequency_hz": 3200,
+              "gain_db": "$brightness_db"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "tock",
+      "role_kind": "attack",
+      "block_kind": "thump",
+      "bus_name": "tone",
+      "start_frequency_hz": "520 * $p",
+      "end_frequency_hz": "240 * $p",
+      "drop_sec": 0.015,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.0005,
+          "decay_sec": 0.03,
+          "peak": 70
+        }
+      }
+    },
+    {
+      "name": "hollow",
+      "role_kind": "body",
+      "block_kind": "modes",
+      "bus_name": "tone",
+      "frequency_hz": "(1650 + 25 * $speed_m_per_sec) * $p",
+      "ratios": [
+        1,
+        1.93,
+        2.71
+      ],
+      "volumes_pct": [
+        100,
+        45,
+        20
+      ],
+      "decay_sec": [
+        0.035,
+        0.022,
+        0.014
+      ],
+      "volume_pct": 48
+    },
+    {
+      "name": "tick",
+      "role_kind": "texture",
+      "block_kind": "noise",
+      "bus_name": "tone",
+      "color_kind": "white",
+      "filter_kind": "highpass",
+      "frequency_hz": 3500,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.0003,
+          "decay_sec": 0.006,
+          "peak": "10 + 2 * $speed_m_per_sec"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "swing_whoosh",
+  "family_name": "paddle",
+  "moment": "A paddle swung through the air and missing the ball",
+  "stages": [
+    { "name": "swing", "start_sec": 0, "duration_sec": 0.22, "what": "a short rush of air that rises and falls", "expect": { "audible_by_sec": 0.06 } }
+  ],
+  "intent": { "is": ["a paddle swung fast past the ear", "airy, quick"], "is_not": ["wind", "a sword", "a hiss"] },
+  "play": { "group_name": "world", "duration_sec": 0.26, "loudness_db": -27, "variant_count": 3, "maximum_voice_count": 2, "priority_level": 3, "reference_distance_m": 2, "maximum_distance_m": 20, "pitch_variation_pct": 6, "volume_variation_pct": 8 },
+  "variations": { "p": [0.9, 1.1] },
+  "knobs": {
+    "weight_db": { "what": "how much low end it carries: under 0 lighter, over 0 heavier", "default_number": 0, "minimum_number": -12, "maximum_number": 9 },
+    "brightness_db": { "what": "how bright it is: under 0 darker and softer, over 0 brighter and sharper", "default_number": 0, "minimum_number": -15, "maximum_number": 9 }
+  },
+  "buses": { "tone": { "processors": [{ "chain": { "low_shelf": { "frequency_hz": 180, "gain_db": "$weight_db" }, "high_shelf": { "frequency_hz": 3200, "gain_db": "$brightness_db" } } }] } },
+  "layers": [
+    { "name": "air", "role_kind": "body", "block_kind": "noise", "bus_name": "tone", "color_kind": "pink", "filter_kind": "bandpass", "frequency_hz": { "sweep": { "from": "600 * $p", "to": "2100 * $p", "duration_sec": 0.12 } }, "q": 1.4, "envelope_pct": [[0, 0], [0.09, 100], [0.24, 0]] }
+  ]
+}

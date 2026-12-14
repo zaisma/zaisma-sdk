@@ -1,11 +1,11 @@
 {
   "statement_version_number": 3,
   "name": "@zaisma/pickleball",
-  "title": "Motion starter: pickleball",
+  "title": "Motion starter: Paddle Up",
   "piece_version": "1.0.3",
   "kind": "template",
   "standard": "@zaisma/standard",
-  "summary": "Pickleball with the phone as the paddle: the paddle on the court turns exactly as the phone does, and the ball comes off its face as off a real paddle. The two-bounce rule and the kitchen, scoring to 11, three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "summary": "Paddle Up: pickleball at a club at golden hour with the phone as the paddle, which turns on the court exactly as the phone does. Singles, or doubles with a computer partner; the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link with the game server judging fairly. Your body moves your player while the game walks them to the ball. Its own club, light, sound and look, each in a folder to swap.",
   "license": "MIT",
   "entry_path": "index.html",
   "server_entry_path": null,
@@ -21,6 +21,8 @@
     "sound.js",
     "look/court.js",
     "look/players.js",
+    "look/club.json",
+    "look/logo.png",
     "online.js",
     "online-game.js",
     "zaisma-server/index.js",
@@ -32,13 +34,43 @@
     "zaisma-server/rules.js",
     "README.md",
     "LICENSE.txt",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "sounds/library.json",
+    "sounds/library.js",
+    "sounds/sounds/ball/ball_bounce.json",
+    "sounds/sounds/ball/ball_net.json",
+    "sounds/sounds/paddle/paddle_hit.json",
+    "sounds/sounds/paddle/swing_whoosh.json",
+    "pointer-hand.js",
+    "RELEASE-NOTES.md",
+    "release-notes/before.webp",
+    "release-notes/doubles.webp"
   ],
   "server_file_paths": [],
   "needs": [
     {
       "name": "@zaisma/engine",
-      "version_range": "^1.13.0",
+      "version_range": "^1.14.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/lighting",
+      "version_range": "^5.0.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/parts",
+      "version_range": "^3.7.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.16.0",
       "kind": "piece"
     },
     {
@@ -59,6 +91,16 @@
     {
       "name": "@zaisma/skeleton",
       "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/game-menu",
+      "version_range": "^1.5.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/social-kit",
+      "version_range": "^1.2.1",
       "kind": "piece"
     },
     {

@@ -1,121 +1,48 @@
-// The stadium's sound, made as it plays from a few tones and noise (no recordings): the hollow pock of the paddle,
-// harder the harder the swing; the plastic ball's bounce on the court; the dull thud of the net; the crowd's murmur between
-// points, a gasp at a long rally and applause for a point, bigger for a winner. Muted under ?mute=1 or a scripted
-// browser unless ?sound=1.
+// The club's sound, through @zaisma/sound with the game's own library (sounds/): the paddle's hollow pock from a soft
+// dink to a cracking smash, the plastic ball on the court and into the net, and a whoosh for a miss. Each sound is
+// placed where it happened and heard from the camera, so the far side's shots come from across the net. The park's
+// birds and insects sit under it all. The club's members make no sound: a made crowd doesn't sound like people, and the
+// club waits for recorded ones. Muted under ?mute=1 or a scripted browser unless ?sound=1.
+import { createSound as createSoundPiece } from "./pieces/@zaisma/sound/index.js";
 
 const query = new URLSearchParams(location.search);
 const isMuted = !query.has("sound") && (query.has("mute") || navigator.webdriver === true);
+const LIBRARY_URL = new URL("./sounds/library.js", import.meta.url).href;
 
-/** Starts the sound once the page has been pressed (browsers wait for that). Answers its calls; all quiet when muted. */
+/** Where a sound happens, with a height: a player's place on the court has none, so it's heard at waist height. */
+const placed = (positionM) => (positionM ? { x: positionM.x, y: positionM.y ?? 1, z: positionM.z } : null);
+
+/** Starts the club's sound. Answers its calls; all quiet when muted. update(deltaSec, camera) each frame. */
 export function createSound() {
-  let context = null;
-  let master = null;
-  let noise = null;
-  let murmur = null;
-  const start = () => {
-    if (context || isMuted) return;
-    context = new AudioContext();
-    master = context.createGain();
-    master.gain.value = 0.85;
-    const compressor = context.createDynamicsCompressor();
-    master.connect(compressor).connect(context.destination);
-    noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
-    const samples = noise.getChannelData(0);
-    for (let index = 0; index < samples.length; index += 1) samples[index] = Math.random() * 2 - 1;
-    // The crowd's murmur runs all the time: noise through a voice-like band, gently rising and falling.
-    const source = context.createBufferSource();
-    source.buffer = noise;
-    source.loop = true;
-    const band = context.createBiquadFilter();
-    band.type = "bandpass";
-    band.frequency.value = 520;
-    band.Q.value = 0.8;
-    const gain = context.createGain();
-    gain.gain.value = 0.05;
-    source.connect(band).connect(gain).connect(master);
-    source.start();
-    murmur = { gain };
-  };
-  addEventListener("pointerdown", start);
-  addEventListener("keydown", start);
-
-  /** A short burst of filtered noise with a tone under it: every knock in the game is one. */
-  function knock({ frequencyHz, volume, durationSec, q = 4, toneShare = 0.5, toneHz = frequencyHz * 0.5 }) {
-    if (!context) return;
-    const now = context.currentTime;
-    const source = context.createBufferSource();
-    source.buffer = noise;
-    const band = context.createBiquadFilter();
-    band.type = "bandpass";
-    band.frequency.value = frequencyHz;
-    band.Q.value = q;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-    source.connect(band).connect(gain).connect(master);
-    source.start(now, Math.random() * 1.5, durationSec + 0.02);
-    const tone = context.createOscillator();
-    tone.frequency.setValueAtTime(toneHz, now);
-    tone.frequency.exponentialRampToValueAtTime(toneHz * 0.7, now + durationSec);
-    const toneGain = context.createGain();
-    toneGain.gain.setValueAtTime(volume * toneShare, now);
-    toneGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec * 0.8);
-    tone.connect(toneGain).connect(master);
-    tone.start(now);
-    tone.stop(now + durationSec);
-  }
-
-  /** Clapping: many short claps, scattered, swelling and fading over durationSec. */
-  function applause(sizePct, durationSec) {
-    if (!context) return;
-    const clapCount = Math.round(40 + sizePct * 2.2);
-    for (let index = 0; index < clapCount; index += 1) {
-      const at = context.currentTime + Math.random() ** 1.6 * durationSec;
-      const source = context.createBufferSource();
-      source.buffer = noise;
-      const band = context.createBiquadFilter();
-      band.type = "bandpass";
-      band.frequency.value = 1100 + Math.random() * 1500;
-      band.Q.value = 1.2;
-      const gain = context.createGain();
-      const volume = 0.05 + Math.random() * 0.08 * (sizePct / 100 + 0.4);
-      gain.gain.setValueAtTime(volume, at);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
-      source.connect(band).connect(gain).connect(master);
-      source.start(at, Math.random() * 1.5, 0.07);
-    }
-  }
+  const piece = createSoundPiece({ libraries: ["starter", LIBRARY_URL], settings: { soundEnabled: !isMuted } });
+  piece.prepare(["paddle_hit", "ball_bounce", "ball_net", "swing_whoosh"]);
+  piece.ambience.use("meadow");
 
   return {
-    /** The paddle meeting the ball, at paceMPerSec: the hollow pock pickleball is known by. */
-    strike(paceMPerSec) {
-      const share = Math.min(1, paceMPerSec / 22);
-      knock({ frequencyHz: 1050 + share * 500, volume: 0.5 + share * 0.45, durationSec: 0.07, q: 5, toneShare: 0.9, toneHz: 620 + share * 160 });
+    /** The paddle meeting the ball at positionM, at paceMPerSec: the pock pickleball is known by. */
+    strike(paceMPerSec, positionM = null) {
+      piece.play("paddle_hit", { positionM: placed(positionM), inputs: { pace_m_per_sec: Math.max(1, Math.min(30, paceMPerSec)) } });
     },
-    /** The ball on the court; quieter the slower it lands. */
-    bounce(speedMPerSec = 10) {
-      knock({ frequencyHz: 900, volume: Math.min(0.45, 0.1 + speedMPerSec / 40), durationSec: 0.06, q: 3, toneShare: 0.5, toneHz: 300 });
+    /** The ball on the court at positionM; quieter the slower it lands. */
+    bounce(speedMPerSec = 6, positionM = null) {
+      piece.play("ball_bounce", { positionM: placed(positionM), inputs: { speed_m_per_sec: Math.max(0, Math.min(25, speedMPerSec)) } });
     },
-    /** The net taking the ball: a dull thud, or a tick off the tape. */
-    net(isClip) {
-      if (isClip) knock({ frequencyHz: 2400, volume: 0.35, durationSec: 0.05, q: 6, toneShare: 0.2 });
-      else knock({ frequencyHz: 260, volume: 0.5, durationSec: 0.18, q: 1.2, toneShare: 0.6, toneHz: 110 });
+    /** The net taking the ball, or the tape ticking it over. */
+    net(isClip, positionM = null) {
+      piece.play(isClip ? "ball_bounce" : "ball_net", { positionM: placed(positionM), inputs: isClip ? { speed_m_per_sec: 3 } : undefined });
     },
-    /** The crowd at the end of a point: sizePct from a polite few to a roar. */
-    cheer(sizePct) {
-      applause(sizePct, 1.2 + sizePct / 60);
-      if (murmur) {
-        murmur.gain.gain.setTargetAtTime(0.05 + sizePct / 600, context.currentTime, 0.1);
-        murmur.gain.gain.setTargetAtTime(0.05, context.currentTime + 1.5, 0.8);
-      }
+    /** A paddle swung through nothing, at positionM. */
+    whoosh(positionM = null) {
+      piece.play("swing_whoosh", { positionM: placed(positionM) });
     },
-    /** A paddle swung through nothing: a soft whoosh, as a miss is heard. */
-    whoosh() {
-      knock({ frequencyHz: 600, volume: 0.18, durationSec: 0.2, q: 0.8, toneShare: 0 });
-    },
-    /** A hush as a serve is about to go. */
-    hush(isHushed) {
-      if (murmur) murmur.gain.gain.setTargetAtTime(isHushed ? 0.012 : 0.05, context.currentTime, 0.5);
+    /** The sound piece itself, for the game menu's volumes to bind to. */
+    piece,
+    /** What was asked for, played and dropped, and why: the sound piece's report, for a test or an AI with no ears. */
+    report: () => piece.report(),
+    /** Each frame: where the player hears from (the camera), and the sound's own work. */
+    update(deltaSec, camera) {
+      if (camera) piece.setListenerMatrix(camera.matrixWorld.elements);
+      piece.update(deltaSec);
     },
   };
 }

@@ -1,23 +1,25 @@
-// A game between two rooms: each player's own game plays their side, and one judge rules on the whole game for both.
+// A game across rooms, singles or doubles: each player's own game plays their part, and one judge rules on the whole
+// game for everyone.
 // The judge is the game server (zaisma-server/index.js), or with no server code the host's game. Nothing here draws
 // or imports a piece, so the game and its game server share this file as it is.
 //
 // Each player's game runs the rally with its own player on the near side: its paddle meets the ball at once, the shot
-// goes to the judge, and the judge passes it on to the other game, which flies the ball from where it was hit, on the
+// goes to the judge, and the judge passes it on to the other games, which fly the ball from where it was hit, on the
 // room's clock, so both see it in the same place. The judge runs the same rally a quarter of a second behind the room's
 // clock, so a shot that is on its way still arrives in time: it takes a shot only if the ball was there to be hit, by
 // the side it was coming to, and calls every bounce, net and fault from its own run. The score is the judge's.
 //
-// What's sent is in the first player's (seat 0's) court: the other player's game turns it round, so each sees the
-// court from their own end.
+// Seats: a room plays singles (two seats) or doubles (four). Seat s plays for team s % 2 as its player s / 2 (rounded
+// down), which is the rally's own order [near, far, near's partner, far's partner] as seat 0 sees it. What's sent is in
+// seat 0's court: a game whose player is on team 1 turns it round, so each sees the court from their own end.
 import { createRally } from "./rally.js";
-import { scoreGame } from "./rules.js";
+import { scoreDoublesGame, scoreGame } from "./rules.js";
 
 /** A shot: a player tells the judge the shot it hit, and the judge tells everyone the shots it passes on. */
 export const SHOT_EVENT_NAME = "shot";
 /** A serve's drop, the same way. */
 export const DROP_EVENT_NAME = "drop";
-/** Where a player is and how they hold their paddle, from their game to the other's, latest only. */
+/** Where a player is and how they hold their paddle, from their game to the others', latest only. */
 export const BODY_EVENT_NAME = "body";
 /** A player is ready to play: on the court, or pressing Again after a game. */
 export const READY_EVENT_NAME = "ready";
@@ -25,12 +27,17 @@ export const READY_EVENT_NAME = "ready";
 export const MATCH_EVENT_NAME = "match";
 /** Every event a room of this game carries. */
 export const EVENT_NAMES = [SHOT_EVENT_NAME, DROP_EVENT_NAME, BODY_EVENT_NAME, READY_EVENT_NAME, MATCH_EVENT_NAME];
-/** A player's game says where they are this often, milliseconds: 20 a second, out of the 30 messages a room takes. */
+/** A player's game says where they are this often, milliseconds: 20 a second, out of the 30 messages a player sends a room. */
 export const BODY_GAP_MS = 50;
 /** Where the game stands is told this often with nothing new, milliseconds, for a game that missed a word. */
 export const TOLD_GAP_MS = 2000;
-/** Two players play; a room takes no one else. */
-export const SEAT_COUNT = 2;
+/** A room seats two players for singles or four for doubles, and no one else. */
+export const SINGLES_SEAT_COUNT = 2;
+export const DOUBLES_SEAT_COUNT = 4;
+/** A seat count a room may have, or null for anything else. */
+export const readSeatCount = (given) => (given === SINGLES_SEAT_COUNT || given === DOUBLES_SEAT_COUNT ? given : null);
+const isSeatIndex = (given) => Number.isInteger(given) && given >= 0 && given < DOUBLES_SEAT_COUNT;
+const isCourtSide = (given) => given === "right" || given === "left";
 
 /** One step of the judge's rally, milliseconds: the ball's own step. */
 const STEP_MS = 1000 / 240;
@@ -78,7 +85,7 @@ export function readShot(shot) {
 /** A shot the judge passed on: a shot and the seat that hit it, or null. */
 export function readTakenShot(taken) {
   const shot = readShot(taken);
-  return shot && (taken.seatIndex === 0 || taken.seatIndex === 1) ? { ...shot, seatIndex: taken.seatIndex } : null;
+  return shot && isSeatIndex(taken.seatIndex) ? { ...shot, seatIndex: taken.seatIndex } : null;
 }
 
 /** A serve's drop as a player sends it, or null. */
@@ -91,7 +98,7 @@ export function readDrop(drop) {
 /** A drop the judge passed on, or null. */
 export function readTakenDrop(taken) {
   const drop = readDrop(taken);
-  return drop && (taken.seatIndex === 0 || taken.seatIndex === 1) ? { ...drop, seatIndex: taken.seatIndex } : null;
+  return drop && isSeatIndex(taken.seatIndex) ? { ...drop, seatIndex: taken.seatIndex } : null;
 }
 
 /** Where a player is, as their game sends it, or null. */
@@ -113,48 +120,56 @@ export const wire = {
   body: (body) => ({ atMs: Math.round(body.atMs), positionM: shortVector(body.positionM), velocityMPerSec: shortVector(body.velocityMPerSec), shoulderHeightM: short(body.shoulderHeightM), handSide: body.handSide, way: shortVector(body.way), face: shortVector(body.face), handShare: body.handShare ? shortVector(body.handShare) : null }),
 };
 
-/** Turns a place or speed in one seat's court into the other's: half a turn round the middle of the net. */
+/** Turns a place or speed in one team's court into the other's: half a turn round the middle of the net. */
 export function turnRound(vector) {
   return vector.y === undefined ? { x: -vector.x, z: -vector.z } : { x: -vector.x, y: vector.y, z: -vector.z };
 }
 
 /** What the judge told, as it came over the room, or null for anything else: a game draws only what's exactly this. */
 export function readTold(told) {
-  if (told === null || typeof told !== "object" || !Array.isArray(told.seatIds) || told.seatIds.length !== SEAT_COUNT) return null;
+  if (told === null || typeof told !== "object" || !Array.isArray(told.seatIds) || readSeatCount(told.seatIds.length) === null) return null;
   if (!told.seatIds.every((playerId) => playerId === null || typeof playerId === "string")) return null;
-  if (!isNumber(told.pointNumber) || !(told.serverSeatIndex === 0 || told.serverSeatIndex === 1) || (told.courtSide !== "right" && told.courtSide !== "left")) return null;
-  if (!Array.isArray(told.rallyWinnerSeats) || told.rallyWinnerSeats.length > 200 || !told.rallyWinnerSeats.every((seatIndex) => seatIndex === 0 || seatIndex === 1)) return null;
+  if (!isNumber(told.pointNumber) || !isSeatIndex(told.serverSeatIndex) || told.serverSeatIndex >= told.seatIds.length || !isCourtSide(told.courtSide)) return null;
+  // Doubles: the court each seat stands in to start the point, by seat; null in singles.
+  const isDoubles = told.seatIds.length === DOUBLES_SEAT_COUNT;
+  if (isDoubles ? !Array.isArray(told.seatCourtSides) || told.seatCourtSides.length !== DOUBLES_SEAT_COUNT || !told.seatCourtSides.every(isCourtSide) : told.seatCourtSides !== null) return null;
+  if (!Array.isArray(told.rallyWinnerSides) || told.rallyWinnerSides.length > 200 || !told.rallyWinnerSides.every((side) => side === 0 || side === 1)) return null;
   if (typeof told.isPointOn !== "boolean" || typeof told.isMatchOver !== "boolean" || !Array.isArray(told.readyIds)) return null;
   let call = null;
   if (told.call !== null) {
-    if (typeof told.call !== "object" || typeof told.call.call !== "string" || told.call.call.length > 40 || !(told.call.winnerSeatIndex === 0 || told.call.winnerSeatIndex === 1) || !isNumber(told.call.pointNumber)) return null;
-    call = { call: told.call.call, winnerSeatIndex: told.call.winnerSeatIndex, pointNumber: told.call.pointNumber };
+    if (typeof told.call !== "object" || typeof told.call.call !== "string" || told.call.call.length > 40 || !(told.call.winnerSide === 0 || told.call.winnerSide === 1) || !isNumber(told.call.pointNumber)) return null;
+    call = { call: told.call.call, winnerSide: told.call.winnerSide, pointNumber: told.call.pointNumber };
   }
-  return { seatIds: [...told.seatIds], pointNumber: told.pointNumber, isPointOn: told.isPointOn, serverSeatIndex: told.serverSeatIndex, courtSide: told.courtSide, rallyWinnerSeats: [...told.rallyWinnerSeats], call, isMatchOver: told.isMatchOver, readyIds: told.readyIds.filter((playerId) => typeof playerId === "string").slice(0, SEAT_COUNT) };
+  return { seatIds: [...told.seatIds], pointNumber: told.pointNumber, isPointOn: told.isPointOn, serverSeatIndex: told.serverSeatIndex, courtSide: told.courtSide, seatCourtSides: isDoubles ? [...told.seatCourtSides] : null, rallyWinnerSides: [...told.rallyWinnerSides], call, isMatchOver: told.isMatchOver, readyIds: told.readyIds.filter((playerId) => typeof playerId === "string").slice(0, told.seatIds.length) };
 }
 
 /**
  * The judge. Answers:
  *
- * - seat(playerIds): who is in the room, in the order they joined. The first two play, the room's maker on seat 0;
- *   a seat that empties goes to whoever is next, and the game starts again whenever the two change.
+ * - seat(playerIds): who is in the room, in the order they joined. The first seatCount play, the room's maker on seat
+ *   0 and the next across the net; a seat that empties goes to whoever is next, and the game starts again whenever the
+ *   players change.
  * - hear(playerId, eventName, payload, nowMs): a word from a player (a shot, a drop, ready). Answers what to pass on
  *   to everyone at once ({ eventName, payload }) or null: shots and drops go on as they come, and are judged as the
  *   judge's run reaches them.
  * - run(nowMs): runs the game up to a quarter second behind nowMs. Answers whether where the game stands changed.
  * - told(): where the game stands, for every game to draw: plain JSON.
  * - kept() and restore(kept): the game's score as plain JSON, for a game server's state.
+ *
+ * seatCount is SINGLES_SEAT_COUNT or DOUBLES_SEAT_COUNT.
  */
-export function createMatchJudge() {
+export function createMatchJudge({ seatCount = SINGLES_SEAT_COUNT } = {}) {
+  const isDoubles = seatCount === DOUBLES_SEAT_COUNT;
   const remote = { kind: "remote", read: () => null };
-  let seatIds = [null, null];
+  let seatIds = Array(seatCount).fill(null);
   let readyIds = [];
   let rally = null;
   let judgedMs = null;
   let pointNumber = 0;
   let isPointOn = false;
-  let serve = { serverSide: 0, courtSide: "right" };
-  let rallyWinnerSeats = [];
+  let serve = { serverSide: 0, serverMemberIndex: 0, courtSide: "right", courts: isDoubles ? scoreDoublesGame([], 0).courts : null };
+  /** Which team won each rally: 0 is seat 0's team. */
+  let rallyWinnerSides = [];
   let isMatchOver = false;
   let isMatchOn = false;
   let call = null;
@@ -165,10 +180,11 @@ export function createMatchJudge() {
   function startRally() {
     rally = createRally({
       sides: [remote, remote],
+      partners: isDoubles ? [remote, remote] : null,
       isCalling: true,
       onEvent: (kind, details) => {
         if (kind !== "call" || details.winnerSide === undefined) return;
-        call = { call: details.call, winnerSeatIndex: details.winnerSide, pointNumber };
+        call = { call: details.call, winnerSide: details.winnerSide, pointNumber };
         isChanged = true;
       },
     });
@@ -178,7 +194,7 @@ export function createMatchJudge() {
   function resetMatch() {
     startRally();
     isPointOn = false;
-    rallyWinnerSeats = [];
+    rallyWinnerSides = [];
     isMatchOver = false;
     isMatchOn = false;
     call = null;
@@ -188,6 +204,9 @@ export function createMatchJudge() {
     isChanged = true;
   }
 
+  /** The game so far, as singles or doubles is scored. */
+  const scored = () => (isDoubles ? scoreDoublesGame : scoreGame)(rallyWinnerSides, 0);
+
   /** One step of the judge's run: the words due, the rally, and the points that start and end. */
   function step() {
     judgedMs += STEP_MS;
@@ -195,22 +214,22 @@ export function createMatchJudge() {
     while (waiting.length && waiting[0].atMs <= judgedMs) {
       const word = waiting.shift();
       const agoSec = Math.max(0, (judgedMs - word.atMs) / 1000);
-      if (word.eventName === DROP_EVENT_NAME) rally.takeDrop({ side: word.seatIndex, positionM: word.positionM }, agoSec);
-      else rally.takeShot({ side: word.seatIndex, ...word }, agoSec);
+      if (word.eventName === DROP_EVENT_NAME) rally.takeDrop({ side: word.seatIndex % 2, playerIndex: word.seatIndex, positionM: word.positionM }, agoSec);
+      else rally.takeShot({ ...word, side: word.seatIndex % 2, playerIndex: word.seatIndex }, agoSec);
     }
     rally.update(STEP_MS / 1000);
     if (isPointOn && rally.stage() === null) {
       isPointOn = false;
       const outcome = rally.lastOutcome();
       const isSideOut = outcome.winnerSide !== serve.serverSide;
-      rallyWinnerSeats.push(outcome.winnerSide);
-      isMatchOver = scoreGame(rallyWinnerSeats, 0).winnerSide !== null;
+      rallyWinnerSides.push(outcome.winnerSide);
+      isMatchOver = scored().winnerSide !== null;
       nextServeAtMs = judgedMs + (isSideOut ? SIDE_OUT_DELAY_MS : BETWEEN_POINTS_DELAY_MS);
       isChanged = true;
     }
     if (isMatchOn && !isPointOn && !isMatchOver && nextServeAtMs !== null && judgedMs >= nextServeAtMs) {
-      const scored = scoreGame(rallyWinnerSeats, 0);
-      serve = { serverSide: scored.serverSide, courtSide: scored.courtSide };
+      const now = scored();
+      serve = { serverSide: now.serverSide, serverMemberIndex: now.serverMemberIndex ?? 0, courtSide: now.courtSide, courts: now.courts ?? null };
       pointNumber += 1;
       isPointOn = true;
       call = null;
@@ -221,14 +240,15 @@ export function createMatchJudge() {
   }
 
   return {
+    seatCount,
     get seatIds() {
       return seatIds;
     },
     seat(presentIds) {
       const seated = seatIds.map((playerId) => (playerId !== null && presentIds.includes(playerId) ? playerId : null));
       const others = presentIds.filter((playerId) => !seated.includes(playerId));
-      for (let seatIndex = 0; seatIndex < SEAT_COUNT; seatIndex += 1) if (seated[seatIndex] === null && others.length > 0) seated[seatIndex] = others.shift();
-      if (seated[0] === seatIds[0] && seated[1] === seatIds[1]) return false;
+      for (let seatIndex = 0; seatIndex < seatCount; seatIndex += 1) if (seated[seatIndex] === null && others.length > 0) seated[seatIndex] = others.shift();
+      if (seated.every((playerId, seatIndex) => playerId === seatIds[seatIndex])) return false;
       seatIds = seated;
       resetMatch();
       return true;
@@ -266,15 +286,16 @@ export function createMatchJudge() {
       return wasChanged;
     },
     told() {
-      return { seatIds: [...seatIds], pointNumber, isPointOn, serverSeatIndex: serve.serverSide, courtSide: serve.courtSide, rallyWinnerSeats: [...rallyWinnerSeats], call, isMatchOver, readyIds: [...readyIds] };
+      const seatCourtSides = serve.courts ? seatIds.map((playerId, seatIndex) => serve.courts[seatIndex % 2][Math.floor(seatIndex / 2)]) : null;
+      return { seatIds: [...seatIds], pointNumber, isPointOn, serverSeatIndex: serve.serverSide + 2 * serve.serverMemberIndex, courtSide: serve.courtSide, seatCourtSides, rallyWinnerSides: [...rallyWinnerSides], call, isMatchOver, readyIds: [...readyIds] };
     },
     kept() {
-      return { seatIds: [...seatIds], rallyWinnerSeats: [...rallyWinnerSeats], isMatchOn, isMatchOver, pointNumber };
+      return { seatIds: [...seatIds], rallyWinnerSides: [...rallyWinnerSides], isMatchOn, isMatchOver, pointNumber };
     },
     restore(kept) {
-      if (kept === null || typeof kept !== "object" || !Array.isArray(kept.seatIds) || kept.seatIds.length !== SEAT_COUNT || !Array.isArray(kept.rallyWinnerSeats)) return false;
+      if (kept === null || typeof kept !== "object" || !Array.isArray(kept.seatIds) || kept.seatIds.length !== seatCount || !Array.isArray(kept.rallyWinnerSides)) return false;
       seatIds = kept.seatIds.map((playerId) => (typeof playerId === "string" ? playerId : null));
-      rallyWinnerSeats = kept.rallyWinnerSeats.filter((seatIndex) => seatIndex === 0 || seatIndex === 1);
+      rallyWinnerSides = kept.rallyWinnerSides.filter((side) => side === 0 || side === 1);
       isMatchOn = kept.isMatchOn === true;
       isMatchOver = kept.isMatchOver === true;
       pointNumber = isNumber(kept.pointNumber) ? kept.pointNumber : 0;

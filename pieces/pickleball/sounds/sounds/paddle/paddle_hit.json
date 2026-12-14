@@ -1,0 +1,28 @@
+{
+  "name": "paddle_hit",
+  "family_name": "paddle",
+  "moment": "A pickleball paddle strikes the ball: a soft dink, a drive, a smash",
+  "stages": [
+    { "name": "strike", "start_sec": 0, "duration_sec": 0.02, "what": "the paddle's face meets the hollow ball", "expect": { "audible_by_sec": 0.005 } },
+    { "name": "ring", "start_sec": 0.02, "duration_sec": 0.16, "what": "the ball and the paddle's shell ring briefly and die", "expect": { "is_falling": true } }
+  ],
+  "intent": { "is": ["a pickleball paddle hitting a plastic ball", "a hollow, dry pock"], "is_not": ["a tennis racket's twang", "a gunshot", "a wood block", "a ping-pong click"] },
+  "play": { "group_name": "world", "duration_sec": 0.22, "loudness_db": -15, "variant_count": 4, "maximum_voice_count": 6, "priority_level": 8, "reference_distance_m": 3, "maximum_distance_m": 70, "echo_send_pct": 18, "pitch_variation_pct": 4, "volume_variation_pct": 6 },
+  "inputs": {
+    "pace_m_per_sec": { "what": "how fast the ball leaves the paddle: a dink is 4, a drive 13, a smash 22", "default_number": 12, "minimum_number": 1, "maximum_number": 30 }
+  },
+  "tiers": { "input_name": "pace_m_per_sec", "values": [4, 12, 22] },
+  "live": { "volume_pct": { "follow_input": "pace_m_per_sec", "points": [[1, 30], [4, 48], [12, 78], [22, 100]] } },
+  "variations": { "p": [0.95, 1.05] },
+  "knobs": {
+    "weight_db": { "what": "how much low end it carries: under 0 lighter, over 0 heavier", "default_number": 0, "minimum_number": -12, "maximum_number": 9 },
+    "brightness_db": { "what": "how bright it is: under 0 darker and softer, over 0 brighter and sharper", "default_number": 0, "minimum_number": -15, "maximum_number": 9 }
+  },
+  "buses": { "tone": { "processors": [{ "chain": { "low_shelf": { "frequency_hz": 180, "gain_db": "$weight_db" }, "high_shelf": { "frequency_hz": 3200, "gain_db": "$brightness_db" } } }] } },
+  "layers": [
+    { "name": "knock", "role_kind": "attack", "block_kind": "thump", "bus_name": "tone", "start_frequency_hz": "(700 + 14 * $pace_m_per_sec) * $p", "end_frequency_hz": "380 * $p", "drop_sec": 0.012, "envelope_pct": { "strike": { "attack_sec": 0.0005, "decay_sec": 0.035, "peak": 70 } } },
+    { "name": "shell", "role_kind": "body", "block_kind": "modes", "bus_name": "tone", "frequency_hz": "(1150 + 9 * $pace_m_per_sec) * $p", "ratios": [1, 1.58, 2.31, 3.4], "volumes_pct": [100, 55, 30, 14], "decay_sec": [0.07, 0.05, 0.032, 0.02], "volume_pct": 62 },
+    { "name": "ball", "role_kind": "body", "block_kind": "modes", "bus_name": "tone", "frequency_hz": "2150 * $p", "ratios": [1, 2.08], "volumes_pct": [100, 40], "decay_sec": [0.025, 0.015], "volume_pct": 34 },
+    { "name": "crack", "role_kind": "texture", "block_kind": "noise", "bus_name": "tone", "color_kind": "white", "filter_kind": "bandpass", "frequency_hz": "2400 + 110 * $pace_m_per_sec", "q": 1.1, "envelope_pct": { "strike": { "attack_sec": 0.0004, "decay_sec": "0.006 + 0.0007 * $pace_m_per_sec", "peak": "min(80, 8 + 3 * $pace_m_per_sec)" } } }
+  ]
+}

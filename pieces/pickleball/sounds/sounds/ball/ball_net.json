@@ -1,0 +1,22 @@
+{
+  "name": "ball_net",
+  "family_name": "ball",
+  "moment": "The ball runs into the net, or clips the tape and rolls over",
+  "stages": [
+    { "name": "hit", "start_sec": 0, "duration_sec": 0.04, "what": "a dull soft thud into mesh", "expect": { "audible_by_sec": 0.01 } },
+    { "name": "rattle", "start_sec": 0.04, "duration_sec": 0.3, "what": "the net shivers and the cord rattles", "expect": { "is_falling": true } }
+  ],
+  "intent": { "is": ["a light ball into a tennis-style net", "soft and dull, a little rattle"], "is_not": ["a drum", "a door knock", "a slap"] },
+  "play": { "group_name": "world", "duration_sec": 0.4, "loudness_db": -21, "variant_count": 3, "maximum_voice_count": 2, "priority_level": 7, "reference_distance_m": 3, "maximum_distance_m": 50, "echo_send_pct": 10, "pitch_variation_pct": 5, "volume_variation_pct": 8 },
+  "variations": { "p": [0.92, 1.08] },
+  "knobs": {
+    "weight_db": { "what": "how much low end it carries: under 0 lighter, over 0 heavier", "default_number": 0, "minimum_number": -12, "maximum_number": 9 },
+    "brightness_db": { "what": "how bright it is: under 0 darker and softer, over 0 brighter and sharper", "default_number": 0, "minimum_number": -15, "maximum_number": 9 }
+  },
+  "buses": { "tone": { "processors": [{ "chain": { "low_shelf": { "frequency_hz": 180, "gain_db": "$weight_db" }, "high_shelf": { "frequency_hz": 3200, "gain_db": "$brightness_db" } } }] } },
+  "layers": [
+    { "name": "thud", "role_kind": "attack", "block_kind": "thump", "bus_name": "tone", "start_frequency_hz": "190 * $p", "end_frequency_hz": "80 * $p", "drop_sec": 0.05, "envelope_pct": { "strike": { "attack_sec": 0.002, "decay_sec": 0.1, "peak": 80 } } },
+    { "name": "mesh", "role_kind": "body", "block_kind": "noise", "bus_name": "tone", "color_kind": "pink", "filter_kind": "lowpass", "frequency_hz": { "sweep": { "from": 1600, "to": 500, "duration_sec": 0.15 } }, "envelope_pct": { "strike": { "attack_sec": 0.003, "decay_sec": 0.14, "peak": 55 } } },
+    { "name": "rattle", "role_kind": "tail", "block_kind": "crackle", "bus_name": "tone", "start_sec": 0.02, "duration_sec": 0.3, "clicks_per_sec": [140, 20], "decay_sec": 0.2, "grain_sec": 0.002, "filter_kind": "bandpass", "frequency_hz": 1800, "q": 1.2, "volume_pct": 22 }
+  ]
+}

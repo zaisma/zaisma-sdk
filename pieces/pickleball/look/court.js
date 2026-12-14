@@ -1,6 +1,7 @@
-// The look, part one: the court. A pickleball court in a small stadium on a bright afternoon: a blue court with its
-// kitchen a shade lighter, crisp lines, a net with its white tape, a grass-green surround, stands of a waiting crowd,
-// floodlight towers, a clear blue sky and a high warm sun. Everything
+// The look, part one: the club. Paddle Up's club at golden hour (club.json, a place for the parts piece): the match
+// court and two neighbours, each in a tall fence hung with black windscreens, strings of warm bulbs round the match
+// court, a clubhouse with a raised terrace where members sit and watch, a hedge and trees with the sun low through
+// them. Here: the courts' paint and lines, the nets, the members, the ball and its marks, and the light. Everything
 // about how the game looks is in this folder; the rally and the rules never read it, so a game made from this template
 // swaps the folder for its own.
 //
@@ -8,58 +9,68 @@
 import * as THREE from "three";
 import { BALL, COURT, netHeightAt } from "../court.js";
 
-/** How the picture's finished, given to the engine once. */
-export const COURT_LOOK = {
-  toneKind: "neutral",
-  exposurePct: 105,
-  saturationPct: 125,
-  bloomLevel: "low",
-  skyStyle: "gradient",
-  zenithColor: "#2f7fe6",
-  horizonColor: "#bfe4ff",
-  shadowFarReachM: 70,
+/**
+ * The light at the club: late on a summer afternoon, the sun about 16 degrees up on the left and a little ahead, so it
+ * rakes across the court and the players with long shadows rather than lighting it flat from behind the camera; warm
+ * sunlight, a golden haze in the distance, the bulbs and the sun glowing.
+ */
+export const CLUB_LIGHTING = {
+  timeOfDayHours: 16.8,
+  dayLengthMin: 0,
+  sunPeakElevationDeg: 62,
+  sunPathTurnDeg: 345,
+  weather: "clear",
+  weatherChangeDurationSec: 0,
+  season: "summer",
+  cloudsPct: 22,
+  windStrengthPct: 20,
+  sunTintColor: "#ffdcae",
+  sunStrengthPct: 125,
+  skyTintColor: "#fff1df",
+  airThicknessPct: 170,
+  airTintColor: "#ffd9ae",
+  shadeFloorPct: 24,
+  shadowSoftnessPct: 30,
+  exposurePct: 108,
+  saturationPct: 114,
+  contrastPct: 108,
+  warmthPct: 16,
+  vignettePct: 10,
+  bloomLevel: "auto",
+  bloomStrengthPct: 90,
+  bloomThresholdPct: 170,
+  lightShaftsLevel: "auto",
+  lightShaftsStrengthPct: 80,
+  eyeAdaptationEnabled: false,
 };
-/** The court's colours: the playing surface, its kitchen, the surround and the lines. */
-const COURT_COLOR = "#2467d8";
-const KITCHEN_COLOR = "#3f8ff0";
-const RUN_OFF_COLOR = "#2f9a5a";
-const SURROUND_COLOR = "#4cb84a";
+/** The courts' colours: the playing surface, its kitchen, the surround and the lines. */
+const COURT_COLOR = "#2a62c9";
+const KITCHEN_COLOR = "#3a7fe0";
+const SURROUND_COLOR = "#2f7a57";
 const LINE_COLOR = "#f6f6f2";
-/** How far the court's surface runs past the lines, metres: behind the baselines and beside the sidelines. */
-const RUN_BACK_M = 3.4;
-const RUN_SIDE_M = 2.2;
-/** The stadium: the wall round the court, and the stands' rows. */
-const WALL_HEIGHT_M = 1.1;
-const STAND_ROW_COUNT = 7;
-const STAND_ROW_DEPTH_M = 0.85;
-const STAND_ROW_RISE_M = 0.5;
-/** Where the wall behind each baseline stands, metres from the net: the stands rise behind it. */
-export const BACK_WALL_M = COURT.halfLengthM + RUN_BACK_M + 0.4;
-/** How tall a seated person is, from the seat to the top of the head, metres. */
-const SEATED_HEIGHT_M = 1.05;
-
-/** How high the crowd's heads reach at this far from the net behind a baseline, metres; 0 on the court. */
-export function crowdTopAt(distanceM) {
-  const outM = distanceM - BACK_WALL_M;
-  if (outM < 0) return 0;
-  if (outM < 0.6 - STAND_ROW_DEPTH_M / 2) return WALL_HEIGHT_M;
-  const rowIndex = Math.min(STAND_ROW_COUNT - 1, Math.floor((outM - 0.6 + STAND_ROW_DEPTH_M / 2) / STAND_ROW_DEPTH_M));
-  return WALL_HEIGHT_M + rowIndex * STAND_ROW_RISE_M + 0.12 + SEATED_HEIGHT_M;
-}
+/** Each court's fence, from its middle, metres: the camera stays inside the match court's. */
+export const FENCE_HALF_WIDTH_M = 4.6;
+export const FENCE_HALF_LENGTH_M = 10.5;
+/** Where each court's middle is across, metres: the match court, then its two neighbours. */
+export const COURT_XS_M = [0, -9.2, -18.4];
+/** The terrace the members watch from: its benches' rows across, their seat height, and where along each bench sits. */
+const BENCH_XS_M = [6.6, 8.3];
+const BENCH_SEAT_Y_M = 1.94;
+const BENCH_ZS_M = [-6, -3.5, -1, 1.5, 4, 6.5];
 
 let seed = 23;
 const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
 /** The court drawn once: the blue playing surface with every line, on the green surround. */
 function courtPicture() {
-  const widthM = 2 * (COURT.halfWidthM + RUN_SIDE_M);
-  const lengthM = 2 * (COURT.halfLengthM + RUN_BACK_M);
+  const widthM = 2 * FENCE_HALF_WIDTH_M;
+  const lengthM = 2 * FENCE_HALF_LENGTH_M;
   const pxPerM = 48;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(widthM * pxPerM);
   canvas.height = Math.round(lengthM * pxPerM);
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.fillStyle = RUN_OFF_COLOR;
+  context.fillStyle = SURROUND_COLOR;
   context.fillRect(0, 0, canvas.width, canvas.height);
   // A faint grain, so the paint reads as a surface and not a flat colour.
   for (let index = 0; index < 9000; index += 1) {
@@ -124,7 +135,10 @@ function netPicture() {
 }
 
 /** The net: posts, the weave hanging in its sag, the white tape along the top, and the centre strap. */
-function buildNet(scene) {
+function buildNet(scene, offsetXM) {
+  const group = new THREE.Group();
+  group.position.x = offsetXM;
+  scene.add(group);
   const halfM = COURT.netPostXM;
   const segmentCount = 24;
   const weave = new THREE.PlaneGeometry(halfM * 2, 1, segmentCount, 1);
@@ -138,7 +152,7 @@ function buildNet(scene) {
   const netTexture = netPicture();
   netTexture.repeat.set((halfM * 2) / 0.045, 1 / 0.045);
   const net = new THREE.Mesh(weave, new THREE.MeshStandardMaterial({ map: netTexture, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.9 }));
-  scene.add(net);
+  group.add(net);
   // The tape: a white band following the cord's sag.
   const tapePoints = [];
   for (let index = 0; index <= segmentCount; index += 1) {
@@ -147,73 +161,37 @@ function buildNet(scene) {
   }
   const tape = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(tapePoints), 48, 0.03, 6), new THREE.MeshStandardMaterial({ color: "#f4f4ef", roughness: 0.6 }));
   tape.castShadow = true;
-  scene.add(tape);
+  group.add(tape);
   const strap = new THREE.Mesh(new THREE.BoxGeometry(0.05, COURT.netMiddleHeightM, 0.012), new THREE.MeshStandardMaterial({ color: "#f4f4ef", roughness: 0.6 }));
   strap.position.set(0, COURT.netMiddleHeightM / 2, 0);
-  scene.add(strap);
+  group.add(strap);
   const postMaterial = new THREE.MeshStandardMaterial({ color: "#1f3b2e", roughness: 0.4, metalness: 0.5 });
   for (const side of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, COURT.netPostHeightM + 0.06, 12), postMaterial);
     post.position.set(side * halfM, (COURT.netPostHeightM + 0.06) / 2, 0);
     post.castShadow = true;
-    scene.add(post);
+    group.add(post);
   }
 }
 
-/** The stands: rows rising behind the wall on all four sides, and a crowd in them, one shape for every person. */
-function buildStands(scene) {
-  const innerHalfWidthM = COURT.halfWidthM + RUN_SIDE_M + 0.4;
-  const innerHalfLengthM = BACK_WALL_M;
-  const standMaterial = new THREE.MeshStandardMaterial({ color: "#dcd6c8", roughness: 0.85 });
-  const seatMaterial = new THREE.MeshStandardMaterial({ color: "#1f7fd6", roughness: 0.7 });
-  const wallMaterial = new THREE.MeshStandardMaterial({ color: "#1f8a4c", roughness: 0.8 });
-  const stands = new THREE.Group();
+/** The members on the terrace: most bench places taken, each a body and a head, one instanced shape for all, facing the court. */
+function buildMembers(scene) {
   const people = [];
-  const sides = [
-    { alongM: innerHalfLengthM * 2 + 4, place: (along, out) => [innerHalfWidthM + out, along], turn: -Math.PI / 2 },
-    { alongM: innerHalfLengthM * 2 + 4, place: (along, out) => [-innerHalfWidthM - out, along], turn: Math.PI / 2 },
-    { alongM: innerHalfWidthM * 2, place: (along, out) => [along, -innerHalfLengthM - out], turn: 0 },
-    { alongM: innerHalfWidthM * 2, place: (along, out) => [along, innerHalfLengthM + out], turn: Math.PI },
-  ];
-  for (const side of sides) {
-    // The wall round the court, at the foot of the stands.
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(side.alongM, WALL_HEIGHT_M, 0.2), wallMaterial);
-    const [wallX, wallZ] = side.place(0, 0);
-    wall.position.set(wallX, WALL_HEIGHT_M / 2, wallZ);
-    wall.rotation.y = side.turn;
-    stands.add(wall);
-    for (let rowIndex = 0; rowIndex < STAND_ROW_COUNT; rowIndex += 1) {
-      const outM = 0.6 + rowIndex * STAND_ROW_DEPTH_M;
-      const heightM = WALL_HEIGHT_M + rowIndex * STAND_ROW_RISE_M;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(side.alongM + rowIndex * 2 * STAND_ROW_DEPTH_M, heightM, STAND_ROW_DEPTH_M), standMaterial);
-      const [stepX, stepZ] = side.place(0, outM);
-      step.position.set(stepX, heightM / 2, stepZ);
-      step.rotation.y = side.turn;
-      stands.add(step);
-      const seats = new THREE.Mesh(new THREE.BoxGeometry(side.alongM + rowIndex * 2 * STAND_ROW_DEPTH_M, 0.12, STAND_ROW_DEPTH_M * 0.5), seatMaterial);
-      seats.position.set(stepX, heightM + 0.06, stepZ);
-      seats.rotation.y = side.turn;
-      stands.add(seats);
-      // A seated crowd, most seats taken.
-      const seatCount = Math.floor((side.alongM + rowIndex * 2 * STAND_ROW_DEPTH_M) / 0.55);
-      for (let seatIndex = 0; seatIndex < seatCount; seatIndex += 1) {
-        if (random() < 0.22) continue;
-        const along = -((seatCount - 1) * 0.55) / 2 + seatIndex * 0.55 + (random() - 0.5) * 0.1;
-        const [personX, personZ] = side.place(along, outM);
-        people.push({ x: personX, y: heightM + 0.12, z: personZ, turn: side.turn });
+  for (const benchX of BENCH_XS_M) {
+    for (const benchZ of BENCH_ZS_M) {
+      for (const alongM of [-0.65, 0, 0.65]) {
+        if (random() < 0.25) continue;
+        people.push({ x: benchX, y: BENCH_SEAT_Y_M, z: benchZ + alongM + (random() - 0.5) * 0.1, turn: -Math.PI / 2 });
       }
     }
   }
-  stands.traverse((part) => {
-    if (part.isMesh) part.receiveShadow = true;
-  });
-  scene.add(stands);
-  // Each person: a body and a head, coloured as a crowd dresses, one instanced shape for all.
+  // A few standing at the rail.
+  for (let index = 0; index < 5; index += 1) people.push({ x: 5.9, y: 1.5, z: -7 + random() * 14, turn: -Math.PI / 2, isStanding: true });
   const personShape = new THREE.CapsuleGeometry(0.17, 0.38, 3, 8);
   personShape.translate(0, 0.36, 0);
   const headShape = new THREE.SphereGeometry(0.11, 10, 8);
   headShape.translate(0, 0.82, 0);
-  const shirtColors = ["#f2f2ee", "#e14b4b", "#2b2f3a", "#3f7fd9", "#f5c445", "#5bbf8a", "#9a5ad6", "#ef8a3c", "#d9d9d9", "#1c3f6e"];
+  const shirtColors = ["#f2f2ee", "#e86a5a", "#2b2f3a", "#3f7fd9", "#f5c445", "#5bbf8a", "#f29bb2", "#ef8a3c", "#d9d9d9", "#9fd7e8"];
   const skinColors = ["#f0c4a0", "#d7a07a", "#a8714f", "#7a4b30", "#e8b48c"];
   const crowdBodies = new THREE.InstancedMesh(personShape, new THREE.MeshStandardMaterial({ roughness: 0.9 }), people.length);
   const crowdHeads = new THREE.InstancedMesh(headShape, new THREE.MeshStandardMaterial({ roughness: 0.8 }), people.length);
@@ -223,7 +201,7 @@ function buildStands(scene) {
   const color = new THREE.Color();
   people.forEach((person, index) => {
     turning.setFromAxisAngle(new THREE.Vector3(0, 1, 0), person.turn);
-    const size = 0.92 + random() * 0.16;
+    const size = (person.isStanding ? 1.25 : 0.92) + random() * 0.16;
     scaling.set(size, size, size);
     placing.compose(new THREE.Vector3(person.x, person.y, person.z), turning, scaling);
     crowdBodies.setMatrixAt(index, placing);
@@ -235,104 +213,47 @@ function buildStands(scene) {
   return { people, crowdBodies, crowdHeads };
 }
 
-/** The floodlight towers at the corners, their lamps lit, and the umpire's chair at the net. */
-function buildFurniture(scene) {
-  const towerMaterial = new THREE.MeshStandardMaterial({ color: "#3b4252", roughness: 0.5, metalness: 0.6 });
-  const lampMaterial = new THREE.MeshStandardMaterial({ color: "#fff6dd", emissive: "#fff1c8", emissiveIntensity: 6 });
-  const cornerX = COURT.halfWidthM + RUN_SIDE_M + 9;
-  const cornerZ = COURT.halfLengthM + RUN_BACK_M + 8;
-  for (const sideX of [-1, 1]) {
-    for (const sideZ of [-1, 1]) {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 22, 8), towerMaterial);
-      tower.position.set(sideX * cornerX, 11, sideZ * cornerZ);
-      scene.add(tower);
-      const bank = new THREE.Group();
-      for (let row = 0; row < 3; row += 1) {
-        for (let column = 0; column < 4; column += 1) {
-          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.2), lampMaterial);
-          lamp.position.set((column - 1.5) * 0.65, row * 0.55, 0);
-          bank.add(lamp);
-        }
-      }
-      bank.position.set(sideX * cornerX, 22.4, sideZ * cornerZ);
-      bank.lookAt(0, 0, 0);
-      scene.add(bank);
-    }
-  }
-  // The umpire's chair, at the net post on the right.
-  const chairMaterial = new THREE.MeshStandardMaterial({ color: "#1d3b2c", roughness: 0.6 });
-  const chair = new THREE.Group();
-  for (const [legX, legZ] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.1, 6), chairMaterial);
-    leg.position.set(legX, 1.05, legZ);
-    chair.add(leg);
-  }
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.9), chairMaterial);
-  seat.position.y = 2.1;
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.1), chairMaterial);
-  back.position.set(0.45, 2.5, 0);
-  back.rotation.y = Math.PI / 2;
-  const shade = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 1.1), new THREE.MeshStandardMaterial({ color: "#f4f4ef", roughness: 0.7 }));
-  shade.position.y = 3.2;
-  chair.add(seat, back, shade);
-  chair.position.set(COURT.netPostXM + 1.1, 0, 0);
-  chair.traverse((part) => {
-    if (part.isMesh) part.castShadow = true;
-  });
-  scene.add(chair);
-}
-
-/** Builds the stadium into scene. Answers the crowd, to cheer: { cheer(sizePct) , update(deltaSec) }. */
-export function buildCourt({ scene }) {
+/**
+ * Builds the club into scene with the parts piece (parts): the place, each court's paint and net, and the members.
+ * Answers the members, to cheer: { cheer(sizePct), update(deltaSec, nowSec), place }.
+ */
+export async function buildCourt({ scene, parts }) {
+  const placeFile = await fetch(new URL("./club.json", import.meta.url)).then((answer) => answer.json());
+  const place = parts.load(placeFile);
   const picture = courtPicture();
-  const court = new THREE.Mesh(new THREE.PlaneGeometry(picture.widthM, picture.lengthM), new THREE.MeshStandardMaterial({ map: picture.texture, roughness: 0.62 }));
-  court.rotation.x = -Math.PI / 2;
-  court.receiveShadow = true;
-  scene.add(court);
-  const surround = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ color: SURROUND_COLOR, roughness: 0.9 }));
-  surround.rotation.x = -Math.PI / 2;
-  surround.position.y = -0.01;
-  surround.receiveShadow = true;
-  scene.add(surround);
-  buildNet(scene);
-  const crowd = buildStands(scene);
-  buildFurniture(scene);
-
-  // The light: a high warm sun from the side for crisp short shadows, a bright blue sky above and grass bouncing below,
-  // and the floodlights' white wash.
-  scene.add(new THREE.HemisphereLight("#bfe0ff", "#6fae4a", 1.5));
-  const sun = new THREE.DirectionalLight("#fff1d6", 3.2);
-  sun.position.set(-18, 30, -10);
-  sun.castShadow = true;
-  scene.add(sun, sun.target);
-  for (const sideZ of [-1, 1]) {
-    const flood = new THREE.SpotLight("#fff4e0", 60, 70, 0.75, 0.6, 1.2);
-    flood.position.set(0, 22, sideZ * (COURT.halfLengthM + RUN_BACK_M + 8));
-    flood.target.position.set(0, 0, sideZ * 2);
-    scene.add(flood, flood.target);
+  const courtMaterial = new THREE.MeshStandardMaterial({ map: picture.texture, roughness: 0.62 });
+  for (const courtXM of COURT_XS_M) {
+    const court = new THREE.Mesh(new THREE.PlaneGeometry(picture.widthM, picture.lengthM), courtMaterial);
+    court.rotation.x = -Math.PI / 2;
+    court.position.set(courtXM, 0.012, 0);
+    court.receiveShadow = true;
+    scene.add(court);
+    buildNet(scene, courtXM);
   }
-  scene.fog = new THREE.Fog("#cfe8ff", 80, 180);
+  const crowd = buildMembers(scene);
 
-  // The crowd stirs: on a cheer, each head bobs for a moment, some more than others.
+  // The members stir: on a cheer, each head bobs for a moment, some more than others.
   const bob = new Float32Array(crowd.people.length);
   const placing = new THREE.Matrix4();
   const turning = new THREE.Quaternion();
   const scaling = new THREE.Vector3(1, 1, 1);
-  const place = new THREE.Vector3();
+  const spot = new THREE.Vector3();
   let cheerSec = 0;
   return {
+    place,
     cheer(sizePct) {
       cheerSec = 0.4 + (sizePct / 100) * 1.4;
       for (let index = 0; index < bob.length; index += 1) bob[index] = random() < 0.3 + sizePct / 140 ? 0.05 + random() * 0.12 : 0;
     },
     update(deltaSec, nowSec) {
+      place.update?.(nowSec * 1000);
       if (cheerSec <= 0) return;
       cheerSec -= deltaSec;
       crowd.people.forEach((person, index) => {
         const liftM = cheerSec > 0 ? Math.abs(Math.sin(nowSec * 11 + index)) * bob[index] : 0;
         turning.setFromAxisAngle(new THREE.Vector3(0, 1, 0), person.turn);
-        place.set(person.x, person.y + liftM, person.z);
-        placing.compose(place, turning, scaling);
+        spot.set(person.x, person.y + liftM, person.z);
+        placing.compose(spot, turning, scaling);
         crowd.crowdBodies.setMatrixAt(index, placing);
         crowd.crowdHeads.setMatrixAt(index, placing);
       });
@@ -342,35 +263,29 @@ export function buildCourt({ scene }) {
   };
 }
 
-/** The ball's holes: a ring of round dark holes on bright plastic, drawn once. */
-function ballPicture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 128;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.fillStyle = "#f2e33a";
-  context.fillRect(0, 0, 256, 128);
-  context.fillStyle = "#9c8a14";
-  for (const [rowY, count] of [[22, 6], [64, 10], [106, 6]]) {
-    for (let index = 0; index < count; index += 1) {
-      context.beginPath();
-      context.arc(((index + (rowY === 64 ? 0.5 : 0)) / count) * 256, rowY, 7, 0, Math.PI * 2);
-      context.fill();
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/** The ball: bright holed plastic, with its shadow on the court below it. */
+/**
+ * The ball: plain bright plastic that glows a little on its own, with its shadow on the court below it, and a thin dark
+ * rim that play.js turns to the camera each frame: the ball's outline, so it stands out against the sky, the wall and
+ * the court alike.
+ */
 export function ballLook() {
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.radiusM, 20, 14), new THREE.MeshStandardMaterial({ map: ballPicture(), emissive: "#5e5508", emissiveIntensity: 0.5, roughness: 0.55 }));
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL.radiusM, 20, 14), new THREE.MeshStandardMaterial({ color: "#f2ea2c", emissive: "#a89c10", emissiveIntensity: 0.45, roughness: 0.6 }));
   ball.castShadow = true;
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(BALL.radiusM * 1.3, 16), new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.35, depthWrite: false }));
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(BALL.radiusM * 1.3, 16), new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.5, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.006;
-  return { ball, shadow };
+  const rimCanvas = document.createElement("canvas");
+  rimCanvas.width = rimCanvas.height = 64;
+  const paint = rimCanvas.getContext("2d");
+  paint.beginPath();
+  paint.arc(32, 32, 27, 0, Math.PI * 2);
+  paint.lineWidth = 6;
+  paint.strokeStyle = "rgba(12, 20, 40, 0.75)";
+  paint.stroke();
+  const rimTexture = new THREE.CanvasTexture(rimCanvas);
+  rimTexture.colorSpace = THREE.SRGBColorSpace;
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(BALL.radiusM * 2, BALL.radiusM * 2), new THREE.MeshBasicMaterial({ map: rimTexture, transparent: true, depthWrite: false, toneMapped: false }));
+  return { ball, shadow, rim };
 }
 
 /** Where the ball landed, shown for a moment: a ring on the court, white when in, red when out. */
@@ -380,4 +295,19 @@ export function markLook() {
   mark.position.y = 0.007;
   mark.visible = false;
   return mark;
+}
+
+/**
+ * The game's hints on the court: each side's kitchen line, which glows warm while a player stands in the kitchen with a
+ * ball coming that mustn't be volleyed.
+ */
+export function hintLooks() {
+  const kitchenLines = [1, -1].map((sign) => {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(COURT.halfWidthM * 2 + 0.1, 0.16), new THREE.MeshBasicMaterial({ color: "#ffa04a", transparent: true, opacity: 0, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }));
+    line.rotation.x = -Math.PI / 2;
+    line.position.set(0, 0.016, sign * COURT.kitchenM);
+    line.visible = false;
+    return line;
+  });
+  return { kitchenLines };
 }

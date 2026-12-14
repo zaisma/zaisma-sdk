@@ -7,15 +7,15 @@
 import { BALL } from "./court.js";
 
 export const PADDLE = {
-  /** The face: its length along the paddle and its width, metres; a little over a real one's, as the ball is. */
-  faceLengthM: 0.34,
+  /** The face: its length along the paddle and its width, metres; about a fifth over a real one's, so a swing lands. */
+  faceLengthM: 0.36,
   faceWidthM: 0.28,
   /** From the shoulder to the hand, metres: a grown-up's arm, a little bent. */
   armM: 0.58,
   /** From the shoulder to the hand with the arm held straight, metres: a tracked hand's reach is a share of it. */
   straightArmM: 0.66,
   /** From the hand to the face's middle, metres: the handle and half the face. */
-  gripToFaceM: 0.24,
+  gripToFaceM: 0.26,
 };
 
 /**
@@ -41,6 +41,13 @@ const FACE_SLIDE_SHARE = 0.75;
 const FACE_TURN_SHARE = 0.3;
 /** How much topspin a face brushing up past the ball gives, per metre a second of brushing. */
 const SPIN_PER_M_PER_SEC = 14;
+/**
+ * A swing's speed at the face is never less than the paddle's own turn carries it: the arm swinging from the shoulder
+ * with the paddle, its turn read from the phone, which knows it at every frame. A camera that tracks the hand sees it
+ * far less often, and smoothed, so a fast swing would lose most of its speed to it. For a player's own swing, the arm's
+ * reach counts this many times over, for what the body's turn and the wrist add in a real swing.
+ */
+const OWN_SWING_LEVER_SHARE = 1.3;
 /** After a hit, the same paddle can't hit again for this long, seconds: the ball is on its way. */
 const HIT_COOLDOWN_SEC = 0.25;
 
@@ -115,13 +122,32 @@ export function createPaddle() {
     return { ...now, along: unit(mix(before.along, now.along, share)), normal: unit(mix(before.normal, now.normal, share)), sendWay: unit(mix(before.sendWay, now.sendWay, share)), centerM: mix(before.centerM, now.centerM, share), handM: mix(before.handM, now.handM, share), shoulderM: mix(before.shoulderM, now.shoulderM, share) };
   }
 
+  /** The paddle's turn from one way along it to the next, as radians a second about an axis. */
+  function turnOf(fromWay, toWay, deltaSec) {
+    const axis = cross(fromWay, toWay);
+    const sine = lengthOf(axis);
+    if (sine < 1e-9) return { x: 0, y: 0, z: 0 };
+    return times(axis, Math.atan2(sine, dot(fromWay, toWay)) / sine / deltaSec);
+  }
+
   return {
-    /** forwardWay: straight down the court for this player, flat and of length 1. */
-    set(shoulderM, along, face, bodyVelocityMPerSec, forwardWay, deltaSec, handShare = null) {
+    /**
+     * forwardWay: straight down the court for this player, flat and of length 1. isOwnSwing: a person swings it (a
+     * phone, a mouse), so the swing's turn carries the face as a real arm's would (OWN_SWING_LEVER_SHARE).
+     */
+    set(shoulderM, along, face, bodyVelocityMPerSec, forwardWay, deltaSec, handShare = null, isOwnSwing = false) {
       before = now;
       now = poseOf(shoulderM, unit(along), unit(face, { x: 0, y: 1, z: 0 }), bodyVelocityMPerSec, forwardWay, handShare);
-      // How fast the face's middle moves: where it went since the last frame.
-      if (before && deltaSec > 0) now.velocityMPerSec = times(minus(now.centerM, before.centerM), 1 / deltaSec);
+      // How fast the face's middle moves: where it went since the last frame, or as fast as the paddle's turn swings it
+      // round the shoulder, whichever is faster.
+      if (before && deltaSec > 0) {
+        const moved = times(minus(now.centerM, before.centerM), 1 / deltaSec);
+        now.velocityMPerSec = moved;
+        if (isOwnSwing) {
+          const swung = plus(times(cross(turnOf(before.along, now.along, deltaSec), minus(now.centerM, now.shoulderM)), OWN_SWING_LEVER_SHARE), now.bodyVelocityMPerSec);
+          if (lengthOf(minus(swung, now.bodyVelocityMPerSec)) > lengthOf(minus(moved, now.bodyVelocityMPerSec))) now.velocityMPerSec = swung;
+        }
+      }
       cooldownSec = Math.max(0, cooldownSec - deltaSec);
     },
     /** Where the paddle is now: { centerM, handM, along, normal, shoulderM, velocityMPerSec }, or null before its first frame. */

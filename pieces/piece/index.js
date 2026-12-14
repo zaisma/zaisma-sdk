@@ -374,17 +374,31 @@ export function countWork(pieceName, piece, methodNames) {
   return piece;
 }
 
+// The answer of takeWork and its entries are made once and written over at each take: it runs every frame.
+const takenWork = { started_ms: null, pieces: [] };
+const spareTakenPieces = [];
+function takePieceWork(workDurationMs, pieceName) {
+  const takenIndex = takenWork.pieces.length;
+  const taken = (spareTakenPieces[takenIndex] ??= { piece_name: "", work_duration_ms: 0 });
+  taken.piece_name = pieceName;
+  taken.work_duration_ms = workDurationMs;
+  takenWork.pieces.push(taken);
+}
+
 /**
  * Takes what was counted since the last take, for whoever keeps the page's frames (Zaisma's engine, once a frame):
  * { started_ms, pieces: [{ piece_name, work_duration_ms }] }. started_ms is when the first of that work began, on
- * performance.now()'s clock, or null with no work counted.
+ * performance.now()'s clock, or null with no work counted. The answer is the same object at every take, written
+ * over by the next: read it before taking again.
  */
 export function takeWork() {
   const ledger = workLedger();
-  const taken = { started_ms: ledger.startedMs, pieces: [...ledger.workDurationsMs].map(([pieceName, workDurationMs]) => ({ piece_name: pieceName, work_duration_ms: workDurationMs })) };
+  takenWork.started_ms = ledger.startedMs;
+  takenWork.pieces.length = 0;
+  ledger.workDurationsMs.forEach(takePieceWork);
   ledger.workDurationsMs.clear();
   ledger.startedMs = null;
-  return taken;
+  return takenWork;
 }
 
 // ---- What the cameras see ----
@@ -407,7 +421,18 @@ function views() {
  * is zero or more, with (x, y, z) of length 1. eyeM is where the camera is, { x, y, z }.
  */
 export function showView(viewKey, planes, eyeM) {
-  views().set(viewKey, { planes, eyeM: { x: eyeM.x, y: eyeM.y, z: eyeM.z }, drawnMs: nowMs() });
+  const known = views();
+  const view = known.get(viewKey);
+  // A view shown before keeps its record: this runs at every draw.
+  if (view === undefined) {
+    known.set(viewKey, { planes, eyeM: { x: eyeM.x, y: eyeM.y, z: eyeM.z }, drawnMs: nowMs() });
+    return;
+  }
+  view.planes = planes;
+  view.eyeM.x = eyeM.x;
+  view.eyeM.y = eyeM.y;
+  view.eyeM.z = eyeM.z;
+  view.drawnMs = nowMs();
 }
 
 /**

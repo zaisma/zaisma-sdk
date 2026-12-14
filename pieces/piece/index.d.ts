@@ -286,7 +286,7 @@ export interface TakenWork {
   pieces: { piece_name: string; work_duration_ms: number }[];
 }
 
-/** Takes what was counted since the last take, for whoever keeps the page's frames: Zaisma's engine does, once a frame, and answers it in engine.measure(). */
+/** Takes what was counted since the last take, for whoever keeps the page's frames: Zaisma's engine does, once a frame, and answers it in engine.measure(). The answer is the same object at every take, written over by the next. */
 export declare function takeWork(): TakenWork;
 
 /**

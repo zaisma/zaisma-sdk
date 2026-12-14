@@ -5,21 +5,39 @@
 import * as THREE from "three";
 import { createLighting } from "./pieces/@zaisma/lighting/index.js";
 import { createEffects } from "./pieces/@zaisma/effects/index.js";
-import { CUT_DIRECTIONS, RULES } from "./game.js";
+import { APPROACH_BY_DIFFICULTY, CUT_DIRECTIONS, RULES, targetPlaceAt, targetSizeShareAt } from "./game.js";
 import { buildCavern } from "./worlds/cavern.js";
 
 const WORLD_BUILDERS = { cavern: buildCavern };
 /** The worlds built so far: their songs show on the title. */
 export const WORLD_NAMES = Object.keys(WORLD_BUILDERS);
-/** How long a target is seen coming before its moment, and from how far. */
-const APPROACH_SEC = 2;
-const APPROACH_DISTANCE_M = 36;
+/** How long a target is in sight and how fast it comes, by the run's difficulty (game.js). */
+const approachOf = (run) => APPROACH_BY_DIFFICULTY[run?.difficulty] ?? APPROACH_BY_DIFFICULTY.normal;
+/** How much bigger than itself a target is drawn far off: 1 + this x the square root of its share of the way still to come. */
+
+
 const PLANE_Z_M = -RULES.cutPlaneDistanceM;
-/** Where the hands are: below and a little ahead of the eyes. */
-const EYE_M = { x: 0, y: 1.62, z: 0.15 };
+/** The eyes, and where the blades rest before a hand is seen. */
+const EYE_M = RULES.eyeM;
 const HAND_M = { left: { x: -0.26, y: 1.2, z: -0.55 }, right: { x: 0.26, y: 1.2, z: -0.55 } };
+/** How far in front of the eyes a hilt is held, metres, and the longest a blade is drawn to its tip. */
+const HILT_DEPTH_M = 0.8;
+const MAXIMUM_BLADE_M = 1.2;
+/** How far a resting blade is tipped off the eyes' line to its tip: in toward the middle (x, for the left hand) and up. */
+const BLADE_REST_WAY = { x: 0.1, y: 0.28 };
+/** How far a hand driven toward the screen carries the hilt with it, for each metre it reaches past REST_REACH_M. */
+const STAB_CARRY_SHARE = 1.6;
 /** How far a blade reaches from its hand: just past the plane, toward its tip. */
-const BLADE_PAST_PLANE_M = 0.12;
+const BLADE_PAST_PLANE_M = 0.45;
+/** How far in front of the chest a hand rests: reaching past it drives the blade toward the plane (a stab). */
+const REST_REACH_M = 0.3;
+/**
+ * A swung blade tilts with the swing, its tip trailing the hand: radians for each metre a second the tip moves, at most
+ * MAXIMUM_LEAN_RAD, closing on it at LEAN_FOLLOW_PER_SEC.
+ */
+const SWING_LEAN_RAD_PER_M_PER_SEC = 0.05;
+const MAXIMUM_LEAN_RAD = (28 * Math.PI) / 180;
+const LEAN_FOLLOW_PER_SEC = 14;
 const TRAIL_POINT_COUNT = 14;
 const HALF_LIFE_SEC = 0.75;
 
@@ -102,48 +120,102 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const trail = new THREE.Mesh(trailGeometry, trailMaterial);
     trail.frustumCulled = false;
     scene.add(trail);
-    blades[hand] = { object, bladeHolder, blade, ring, trail, trailPositions, trailColors, trailColor: new THREE.Color(color), history: [], tip: { x: HAND_M[hand].x * 1.4, y: RULES.middleHeightM - 0.3 }, isOut: false, glowSec: 0, shudderSec: 0, speedShare: 0 };
+    blades[hand] = { object, bladeHolder, blade, ring, trail, trailPositions, trailColors, trailColor: new THREE.Color(color), history: [], tip: { x: HAND_M[hand].x * 1.4, y: RULES.middleHeightM - 0.3 }, handM: null, handPlace: null, leanWay: null, isOut: false, glowSec: 0, shudderSec: 0, speedShare: 0 };
   }
 
   const target = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  const eye = new THREE.Vector3(EYE_M.x, EYE_M.y, EYE_M.z);
   function drawBlade(hand, deltaSec) {
     const each = blades[hand];
     each.object.visible = each.isOut;
-    each.ring.visible = each.isOut;
+    each.ring.visible = each.isOut && !each.sword;
     each.trail.visible = each.isOut;
     if (!each.isOut) return;
-    const hold = HAND_M[hand];
-    // A wrong-way hit jars the blade: it shakes for a moment.
+    if (each.sword) return drawSword(each, deltaSec);
+    // The blade is a sword held in front of the eyes: it ends at its tip on the plane (where it cuts), its hilt is where the
+    // player's hand shows on the screen, and it points ahead, a little up and in, tilting with the swing. Raising the
+    // hand raises the whole sword.
+    const handM = each.handM;
     each.shudderSec = Math.max(0, each.shudderSec - deltaSec);
     const shudderM = each.shudderSec * 0.12;
     target.set(each.tip.x + (Math.random() - 0.5) * shudderM, each.tip.y + (Math.random() - 0.5) * shudderM, PLANE_Z_M);
-    // The hand follows its blade a little, as an arm would.
-    const handPlace = new THREE.Vector3(hold.x + each.tip.x * 0.18, hold.y + (each.tip.y - RULES.middleHeightM) * 0.22, hold.z);
+    // At rest it points along the eyes' line to its tip, tipped up and in a little, so its hilt shows just below and
+    // beside where it cuts.
+    const restWay = target.clone().sub(eye).normalize().add(new THREE.Vector3(hand === "left" ? BLADE_REST_WAY.x : -BLADE_REST_WAY.x, BLADE_REST_WAY.y, 0)).normalize();
+    // The tip's speed across the plane, from the last frame: the blade's top trails it.
+    const lastPoint = each.history[0];
+    const speed = lastPoint && deltaSec > 0 ? { x: (each.tip.x - lastPoint.x) / deltaSec, y: (each.tip.y - lastPoint.y) / deltaSec } : { x: 0, y: 0 };
+    const speedMPerSec = Math.hypot(speed.x, speed.y);
+    const leanGoal = restWay.clone();
+    if (speedMPerSec > 0.05) {
+      const leanRad = Math.min(MAXIMUM_LEAN_RAD, speedMPerSec * SWING_LEAN_RAD_PER_M_PER_SEC);
+      // Tilting about the axis across the swing turns the blade's top back along the way it came.
+      const axis = new THREE.Vector3(speed.y, -speed.x, 0).normalize();
+      leanGoal.applyAxisAngle(axis, -leanRad);
+    }
+    if (!each.leanWay) each.leanWay = leanGoal.clone();
+    else each.leanWay.lerp(leanGoal, Math.min(1, deltaSec * LEAN_FOLLOW_PER_SEC)).normalize();
+    // A hand driven toward the screen past its rest carries the hilt forward with it: a stab drives the blade through.
+    const forwardM = handM ? Math.max(0, -handM.z - REST_REACH_M) * STAB_CARRY_SHARE : 0;
+    const hiltZ = Math.max(PLANE_Z_M + 0.3, EYE_M.z - HILT_DEPTH_M - forwardM);
+    const reachM = Math.min(MAXIMUM_BLADE_M, (hiltZ - PLANE_Z_M) / Math.max(0.3, -each.leanWay.z));
+    const handPlace = target.clone().addScaledVector(each.leanWay, -reachM);
+    each.handPlace = handPlace;
     each.object.position.copy(handPlace);
-    const along = target.clone().sub(handPlace);
-    const lengthM = along.length() + BLADE_PAST_PLANE_M;
-    each.object.quaternion.setFromUnitVectors(up, along.normalize());
+    each.object.quaternion.setFromUnitVectors(up, each.leanWay);
+    const lengthM = reachM + BLADE_PAST_PLANE_M + forwardM;
     each.bladeHolder.scale.set(1, lengthM, 1);
     each.glowSec = Math.max(0, each.glowSec - deltaSec);
     each.blade.material.emissiveIntensity = 0.1 + each.glowSec * 1.5;
     each.ring.position.set(each.tip.x, each.tip.y, PLANE_Z_M + 0.01);
     // The trail: where the tip has been, a ribbon from the plane to a little short of it.
     // A jump too far for a swing (a phone waking, the mouse leaving) starts the trail again.
-    const lastPoint = each.history[0];
+
     const movedM = lastPoint ? Math.hypot(each.tip.x - lastPoint.x, each.tip.y - lastPoint.y) : 0;
     if (movedM > 0.4) each.history.length = 0;
     // The faster the swing, the brighter and wider its trail.
     const speedGoal = Math.min(1, movedM / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
     each.speedShare += (speedGoal - each.speedShare) * Math.min(1, deltaSec * (speedGoal > each.speedShare ? 30 : 8));
-    each.history.unshift({ x: each.tip.x, y: each.tip.y, handX: handPlace.x, handY: handPlace.y });
+    each.history.unshift({ x: each.tip.x, y: each.tip.y, handX: handPlace.x, handY: handPlace.y, handZ: handPlace.z });
     each.history.length = Math.min(each.history.length, TRAIL_POINT_COUNT);
     for (let i = 0; i < TRAIL_POINT_COUNT; i += 1) {
       const point = each.history[Math.min(i, each.history.length - 1)];
       const inner = 0.78 - each.speedShare * 0.12;
       const innerX = point.handX + (point.x - point.handX) * inner;
       const innerY = point.handY + (point.y - point.handY) * inner;
-      each.trailPositions.set([point.x, point.y, PLANE_Z_M + 0.02, innerX, innerY, hold.z + (PLANE_Z_M - hold.z) * inner], i * 6);
+      each.trailPositions.set([point.x, point.y, PLANE_Z_M + 0.02, innerX, innerY, point.handZ + (PLANE_Z_M - point.handZ) * inner], i * 6);
+      const fade = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
+      const strength = (0.14 + each.speedShare * 0.3) * fade;
+      each.trailColors.set([each.trailColor.r * strength, each.trailColor.g * strength, each.trailColor.b * strength, 0, 0, 0], i * 6);
+    }
+    each.trail.geometry.attributes.position.needsUpdate = true;
+    each.trail.geometry.attributes.color.needsUpdate = true;
+  }
+
+  /** A hand's sword in front of the camera, from its hilt along its way, and its trail between its tip and its middle. */
+  const swordWay = new THREE.Vector3();
+  function drawSword(each, deltaSec) {
+    const { hilt, tip, way } = each.sword;
+    each.shudderSec = Math.max(0, each.shudderSec - deltaSec);
+    const shudderM = each.shudderSec * 0.06;
+    each.object.position.set(hilt.x + (Math.random() - 0.5) * shudderM, hilt.y + (Math.random() - 0.5) * shudderM, hilt.z);
+    each.object.quaternion.setFromUnitVectors(up, swordWay.set(way.x, way.y, way.z));
+    each.bladeHolder.scale.set(1, RULES.swordLengthM, 1);
+    each.handPlace = each.object.position;
+    each.glowSec = Math.max(0, each.glowSec - deltaSec);
+    each.blade.material.emissiveIntensity = 0.1 + each.glowSec * 1.5;
+    const lastPoint = each.history[0];
+    const movedM = lastPoint ? Math.hypot(tip.x - lastPoint.x, tip.y - lastPoint.y, tip.z - lastPoint.z) : 0;
+    if (movedM > 0.4) each.history.length = 0;
+    const speedGoal = Math.min(1, (movedM * 2.4) / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
+    each.speedShare += (speedGoal - each.speedShare) * Math.min(1, deltaSec * (speedGoal > each.speedShare ? 30 : 8));
+    each.history.unshift({ x: tip.x, y: tip.y, z: tip.z, handX: hilt.x, handY: hilt.y, handZ: hilt.z });
+    each.history.length = Math.min(each.history.length, TRAIL_POINT_COUNT);
+    for (let i = 0; i < TRAIL_POINT_COUNT; i += 1) {
+      const point = each.history[Math.min(i, each.history.length - 1)];
+      const inner = 0.45 - each.speedShare * 0.2;
+      each.trailPositions.set([point.x, point.y, point.z, point.x + (point.handX - point.x) * (1 - inner), point.y + (point.handY - point.y) * (1 - inner), point.z + (point.handZ - point.z) * (1 - inner)], i * 6);
       const fade = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
       const strength = (0.14 + each.speedShare * 0.3) * fade;
       each.trailColors.set([each.trailColor.r * strength, each.trailColor.g * strength, each.trailColor.b * strength, 0, 0, 0], i * 6);
@@ -165,7 +237,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
     if (!drawn.object.parent) scene.add(drawn.object);
     drawn.object.visible = true;
     drawn.sizeShare = sizeShare;
-    drawn.object.scale.setScalar(world.targetSizeM * sizeShare);
+    drawn.object.scale.setScalar((typeof key === "string" ? world.choiceSizeM : world.targetSizeM) * sizeShare);
     for (const half of drawn.halves) {
       half.position.set(0, 0, 0);
       half.quaternion.identity();
@@ -188,26 +260,14 @@ export async function startStage({ mount, worldName = "cavern" }) {
     drawnByKey.delete(key);
     idle[drawn.hand].push(drawn);
   }
-  /** Where a target is, songSec into the song. */
-  function placeOf(note, songSec) {
-    const leftSec = note.time_sec - songSec;
-    const share = Math.max(0, leftSec / APPROACH_SEC);
-    // In from the middle of the tunnel, out to its own place as it comes.
-    const spread = 1 - share ** 2 * 0.65;
-    return {
-      x: note.place.x * spread,
-      y: RULES.middleHeightM + (note.place.y - RULES.middleHeightM) * spread,
-      z: PLANE_Z_M - leftSec * (APPROACH_DISTANCE_M / APPROACH_SEC),
-      share,
-    };
-  }
+  const placeOf = (note, songSec) => targetPlaceAt(note, songSec, run?.difficulty);
   function drawTargets(songSec, deltaSec) {
     drawFlying(deltaSec);
     drawRings(deltaSec);
     drawChoices(deltaSec);
     if (!run) return;
     for (const note of run.notes) {
-      if (note.time_sec - songSec > APPROACH_SEC) break;
+      if (note.time_sec - songSec > approachOf(run).sec) break;
       if (note.status !== "coming") continue;
       if (songSec - note.time_sec > 0.6) {
         letGo(note.index);
@@ -215,17 +275,20 @@ export async function startStage({ mount, worldName = "cavern" }) {
       }
       // One blade cuts every target, so every target wears its colour.
       const drawn = lookFor(note.index, run.isOneBlade ? "right" : note.hand);
-      drawn.setMark(run.isAnyWay ? "dot" : "arrow");
+      const isStab = note.cut_direction === "stab";
+      drawn.setMark(isStab ? "stab" : run.isAnyWay ? "dot" : "arrow");
       const place = placeOf(note, songSec);
       drawn.object.position.set(place.x, place.y, place.z);
-      const way = CUT_DIRECTIONS[note.cut_direction];
+      const way = CUT_DIRECTIONS[note.cut_direction] ?? { x: 0, y: 1 };
       // It tumbles out of the dark and settles early, its arrow showing the way to cut for most of its way in.
       const settledRad = Math.atan2(-way.x, way.y);
       const tumbleShare = Math.max(0, (place.share - 0.6) / 0.4) ** 2;
       drawn.object.rotation.set(tumbleShare * 1.2, tumbleShare * drawn.spinRad, settledRad + tumbleShare * drawn.spinRad);
-      // Its glow swells as its moment comes.
+      // Its glow swells as its moment comes. Far off it's drawn bigger than it is, so its mark reads early from a couple of
+      // metres back on a laptop; within a sword's reach of the plane it's its own size, so what's seen is what's cut.
+      // Its size is game.js's, so a sword cuts it just where it shows.
       const nearShare = Math.max(0, 1 - Math.abs(note.time_sec - songSec) / 0.5);
-      drawn.object.scale.setScalar(world.targetSizeM * (1 + nearShare * 0.08));
+      drawn.object.scale.setScalar(world.targetSizeM * targetSizeShareAt(note, songSec, run.difficulty));
       // Its cracks stay low until its moment, so the arrow on its face reads from far off.
       drawn.glow({ stoneShare: 0.5 + nearShare * 1.3, insideShare: 1 });
     }
@@ -237,6 +300,8 @@ export async function startStage({ mount, worldName = "cavern" }) {
         if (!drawn.isDead) {
           drawn.isDead = true;
           drawn.glow({ isDead: true });
+          drawn.arrow.visible = false;
+          drawn.ring.visible = false;
         }
         const place = placeOf(note, songSec);
         drawn.object.position.set(place.x, place.y, place.z);
@@ -302,7 +367,8 @@ export async function startStage({ mount, worldName = "cavern" }) {
    * A geode cut: it holds for a blink as the blade goes through (longer the harder the hit), its open face flares, then
    * its halves part along the swing's line and fly on with it. cut: { impactShare 0 to 1, centerShare 0 to 1,
    * sideSign, isPerfect }. A light cut parts gently; a hard one flies, rings out and kicks the view; off-centre, one
-   * half is a sliver that flies faster.
+   * half is a sliver that flies faster. A stab (cut.isStab) drives it back the way it came: its halves burst apart and
+   * away into the dark, and the shards follow.
    */
   function split(key, swingDirection, cut) {
     const drawn = drawnByKey.get(key);
@@ -341,6 +407,11 @@ export async function startStage({ mount, worldName = "cavern" }) {
       velocity.y += 0.4 + impact * 0.8;
       // A target keeps coming as it splits; a title geode just floats, so its halves leave sideways.
       velocity.z = isChoice ? 0.2 + impact * 0.3 : 1 + impact * 1.5;
+      if (cut.isStab) {
+        velocity.copy(across).multiplyScalar(side * (1.2 + impact * 2.4));
+        velocity.y += 0.3;
+        velocity.z = -(4 + impact * 6);
+      }
       flying.push({
         object,
         velocity,
@@ -372,7 +443,8 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const color = world.bladeColors[hand];
     // A big title geode bursts bigger, but not as much bigger as it is.
     const sizeShare = Math.sqrt(drawn.sizeShare ?? 1);
-    effects.play(shardNames[hand], { positionM: at, direction: { x: swingDirection.x, y: swingDirection.y, z: 0.4 }, scalePct: Math.round((50 + impact * 75 + (cut.isPerfect ? 20 : 0)) * sizeShare) });
+    effects.play(shardNames[hand], { positionM: at, direction: cut.isStab ? { x: 0, y: 0.2, z: -1 } : { x: swingDirection.x, y: swingDirection.y, z: 0.4 }, scalePct: Math.round((50 + impact * 75 + (cut.isPerfect ? 20 : 0) + (cut.isStab ? 25 : 0)) * sizeShare) });
+    if (cut.isStab) shockwave(at, color, (0.3 + impact * 0.3) * sizeShare, 0.24);
     lighting.lights.flash({ positionM: at, color, strengthLux: 20 + impact * 40 + (cut.isPerfect ? 20 : 0), rangeM: 1.5 + impact * 1.5, durationSec: 0.16 + impact * 0.14 });
     if (cut.isPerfect) {
       effects.play("sparks_burst", { positionM: at, direction: { x: swingDirection.x, y: swingDirection.y, z: 0.3 }, scalePct: 45 });
@@ -456,7 +528,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
       const grow = appear < 1 ? 1 - (1 - appear) ** 3 * 1 : 1;
       drawn.object.position.set(choice.place.x, choice.place.y + Math.sin(choiceClockSec * 1.6 + choice.phaseRad) * 0.025, PLANE_Z_M);
       drawn.object.rotation.set(Math.sin(choiceClockSec * 0.7 + choice.phaseRad) * 0.25, choiceClockSec * 0.5 + choice.phaseRad, Math.sin(choiceClockSec * 0.9) * 0.1);
-      drawn.object.scale.setScalar(world.targetSizeM * choice.sizeShare * grow * (1 + throb * 0.035 + (choice.isPointed ? 0.08 : 0)));
+      drawn.object.scale.setScalar(world.choiceSizeM * choice.sizeShare * grow * (1 + throb * 0.035 + (choice.isPointed ? 0.08 : 0)));
       drawn.glow({ stoneShare: 1.1 + throb * 0.7 + (choice.isPointed ? 1.1 : 0), insideShare: 1 });
     }
   }
@@ -523,6 +595,8 @@ export async function startStage({ mount, worldName = "cavern" }) {
     /** The run to show (createRun's), or null. */
     showRun(given) {
       run = given;
+      // The run judges a sword's cut against each target as it's drawn here.
+      if (given) given.targetSizeM = world.targetSizeM;
       if (!given) for (const hand of ["left", "right"]) this.setBlade(hand, blades[hand].tip, false);
       for (const key of [...drawnByKey.keys()]) if (typeof key === "number") letGo(key);
     },
@@ -543,10 +617,15 @@ export async function startStage({ mount, worldName = "cavern" }) {
       songSec = givenSongSec;
       music = givenMusic;
     },
-    /** Each blade's tip on the plane, and whether it's out. */
-    setBlade(hand, tip, isOut) {
+    /** Each blade's tip on the plane, whether it's out, and where its hand is from the chest (hands.js's handM, or null for a blade without depth). */
+    setBlade(hand, tip, isOut, handM = null, sword = null) {
+      // sword: a hand's sword in front of the camera (game.js swordOf), drawn just where it's judged; null for a phone's or the pointer's blade.
+      // A blade turning from a pointer's to a sword or back starts its trail again.
+      if (Boolean(sword) !== Boolean(blades[hand].sword)) blades[hand].history.length = 0;
       blades[hand].tip = tip;
       blades[hand].isOut = isOut;
+      blades[hand].handM = handM;
+      blades[hand].sword = sword;
       if (!isOut) blades[hand].history.length = 0;
     },
     onEvent(event) {

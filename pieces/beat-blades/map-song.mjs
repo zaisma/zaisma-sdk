@@ -1,12 +1,14 @@
-// Maps a song for Beat Blades: finds its tempo and beat, its quiet and loud parts and its drops, and places the targets on
-// its strongest hits, for three difficulties.
+// Maps a song for Beat Blades: finds its tempo and beat, its quiet and loud parts and its drops, and lays its targets
+// out in phrases on its beat, for three difficulties: a steady pulse, the drums' strongest off-beats, and patterns that
+// come back when the music does.
 //
 //   node map-song.mjs <audio file> [--out charts/<name>.json] [--beats-per-min <n>] [--seed <n>]
 //
 // It needs ffmpeg. The chart says, for each target, when it's cut (time_sec), by which blade (hand: left or right), which
-// way (cut_direction: up, down, left, right, up_left, up_right, down_left, down_right) and where (x and y, each -1 to 1); and the
-// song's sections (energy_level 0 to 3, is_drop) for the world to follow. A cut flows like a real swing: a blade that cut
-// down comes back up next. The last line is PASS or FAIL.
+// way (cut_direction: up, down, left, right, up_left, up_right, down_left, down_right, or stab: driven straight at the
+// screen) and where (x and y, each -1 to 1); and the song's sections (energy_level 0 to 3, is_drop) for the world to
+// follow. A cut flows like a real swing: a blade that cut down comes back up next, and the hands take turns. Every drop lands with both blades
+// stabbing; on normal and hard, a target alone after a rest is now and then a stab. The last line is PASS or FAIL.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -153,70 +155,219 @@ for (const [index, bar] of bars.entries()) {
 }
 
 // ---- The targets ----
+// Laid out in phrases, so the song's targets rhyme: a steady pulse for each part of the song (thicker the louder it
+// is), the off-beats the drums really hit added on top, hands taking turns, and a pattern of cuts that comes back
+// whenever the music does. A phrase is four bars; one that sounds like an earlier phrase (its kick and snare in the
+// same places) and is about as loud gets that phrase's targets again.
+const STEPS_PER_BEAT = 4;
+const lowOnset = new Float32Array(frameCount);
+const highOnset = new Float32Array(frameCount);
+for (let frame = 2; frame < frameCount; frame += 1) {
+  lowOnset[frame] = Math.max(0, logOf(low[frame]) - logOf(low[frame - 2]));
+  highOnset[frame] = Math.max(0, logOf(high[frame]) - logOf(high[frame - 2]));
+}
+const peakAt = (array, timeSec) => {
+  const frame = timeSec * framesPerSec;
+  let strongest = 0;
+  for (let offset = -4; offset <= 4; offset += 1) strongest = Math.max(strongest, valueAt(array, frame + offset));
+  return strongest;
+};
+// Each bar's rhythm: its kick and snare at every sixteenth, to tell when the music repeats.
+for (const bar of bars) {
+  const steps = BEATS_PER_BAR * STEPS_PER_BEAT;
+  bar.rhythm = [];
+  for (let step = 0; step < steps; step += 1) bar.rhythm.push(peakAt(lowOnset, bar.startSec + (step * beatSec) / STEPS_PER_BEAT));
+  for (let step = 0; step < steps; step += 1) bar.rhythm.push(peakAt(highOnset, bar.startSec + (step * beatSec) / STEPS_PER_BEAT));
+}
+const similarityOf = (first, second) => {
+  let dot = 0, firstSum = 0, secondSum = 0;
+  for (let i = 0; i < first.length; i += 1) {
+    dot += first[i] * second[i];
+    firstSum += first[i] * first[i];
+    secondSum += second[i] * second[i];
+  }
+  return dot / Math.sqrt(firstSum * secondSum + 1e-12);
+};
+/** How alike two phrases must sound for the second to repeat the first's targets. */
+const REPEAT_SIMILARITY = 0.88;
+/** How far apart two phrases' energy may be, on average over their bars, for one to repeat the other. */
+const REPEAT_ENERGY_LEVELS = 0.5;
+const BARS_PER_PHRASE = 4;
+// The phrases: four bars at a time from each part of the song's start, a drop always starting one.
+const phrases = [];
+{
+  const sectionStartIndexes = new Set(sections.map((section) => bars.findIndex((bar) => Math.abs(bar.startSec - section.start_sec) < 0.01)));
+  let current = null;
+  for (const [index, bar] of bars.entries()) {
+    if (!current || sectionStartIndexes.has(index) || current.bars.length === BARS_PER_PHRASE) {
+      current = { bars: [] };
+      phrases.push(current);
+    }
+    current.bars.push(bar);
+  }
+  for (const [index, phrase] of phrases.entries()) {
+    phrase.rhythm = phrase.bars.flatMap((bar) => bar.rhythm);
+    phrase.energy = phrase.bars.reduce((sum, bar) => sum + bar.energyLevel, 0) / phrase.bars.length;
+    // The likest earlier phrase as long, if it's alike enough; a phrase that repeats another passes on the one it repeats.
+    let likest = null;
+    for (const earlier of phrases.slice(0, index)) {
+      if (earlier.bars.length !== phrase.bars.length || Math.abs(earlier.energy - phrase.energy) > REPEAT_ENERGY_LEVELS) continue;
+      const similarity = similarityOf(earlier.rhythm, phrase.rhythm);
+      if (similarity >= REPEAT_SIMILARITY && (!likest || similarity > likest.similarity)) likest = { earlier, similarity };
+    }
+    phrase.repeats = likest ? (likest.earlier.repeats ?? likest.earlier) : null;
+  }
+}
+/**
+ * Each difficulty: the pulse at each energy level, as the beats of a bar it lands on (easy's quietest bars get one target
+ * every other bar); how many off-beats the drums hit hardest join it; how often a bar's first beat is both hands at
+ * once; and the shortest gap between two targets, seconds (a fast song's pulse thins to fit it).
+ */
 const DIFFICULTIES = {
-  easy: { slotsPerBeat: 1, perBarByLevel: [0, 1, 2, 3], minimumGapSec: 0.55, doubleShare: 0 },
-  normal: { slotsPerBeat: 2, perBarByLevel: [1, 2, 4, 5], minimumGapSec: 0.34, doubleShare: 0.12 },
-  hard: { slotsPerBeat: 2, perBarByLevel: [1, 3, 6, 8], minimumGapSec: 0.22, doubleShare: 0.22 },
+  easy: { pulseByLevel: [[0], [0, 2], [0, 2], [0, 1, 2, 3]], offBeatsByLevel: [0, 0, 0, 0], doubleByLevel: [0, 0, 0, 0.5], minimumGapSec: 0.5 },
+  normal: { pulseByLevel: [[0, 2], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]], offBeatsByLevel: [0, 0, 1, 2], doubleByLevel: [0, 0, 0.25, 0.5], minimumGapSec: 0.27 },
+  hard: { pulseByLevel: [[0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3], [0, 1, 2, 3]], offBeatsByLevel: [0, 1, 2, 4], doubleByLevel: [0, 0.25, 0.5, 0.5], minimumGapSec: 0.17 },
 };
 const LEAD_IN_SEC = 2.5;
-// Which way a blade cuts next, after its last: a swing flows back the way it came.
+// The ways a phrase's bars cut, each a pair a blade swings back and forth through (the right hand's; the left mirrors).
+const CUT_PAIRS = [["down", "up"], ["down_left", "up_right"], ["down_right", "up_left"], ["left", "right"]];
+// Which way a blade may cut next, after its last: a swing flows back the way it came.
 const FLOW = {
-  down: ["up", "up", "up_left", "up_right"],
-  up: ["down", "down", "down_left", "down_right"],
-  left: ["right", "right", "up_right", "down_right"],
-  right: ["left", "left", "up_left", "down_left"],
+  down: ["up", "up_left", "up_right"],
+  up: ["down", "down_left", "down_right"],
+  left: ["right", "up_right", "down_right"],
+  right: ["left", "up_left", "down_left"],
   up_left: ["down_right", "down", "right"],
   up_right: ["down_left", "down", "left"],
   down_left: ["up_right", "up", "right"],
   down_right: ["up_left", "up", "left"],
 };
+const OPPOSITE = { down: "up", up: "down", left: "right", right: "left", up_left: "down_right", down_right: "up_left", up_right: "down_left", down_left: "up_right" };
 // Where a target sits for its cut: a down cut is met high, an up cut low.
 const heightOf = { down: 0.45, up: -0.35, left: 0.05, right: 0.05, up_left: -0.3, up_right: -0.3, down_left: 0.4, down_right: 0.4 };
+// Two places across for each blade's targets, near the middle and out wide (as a share of the plane's half-width).
+const LANE_X = [0.3, 0.68];
 const pick = (list) => list[Math.floor(random() * list.length)];
-
-function strengthAt(timeSec) {
-  const frame = timeSec * framesPerSec;
-  let strongest = 0;
-  for (let offset = -6; offset <= 6; offset += 1) strongest = Math.max(strongest, valueAt(onset, frame + offset));
-  return strongest;
+// How high the music sits at a moment: the bright share of its sound, for a little lift to targets on high notes.
+function brightnessAt(timeSec) {
+  const frame = Math.floor(timeSec * framesPerSec);
+  let highSum = 0, fullSum = 0;
+  for (let offset = 0; offset < 20; offset += 1) {
+    highSum += high[frame + offset] ?? 0;
+    fullSum += full[frame + offset] ?? 0;
+  }
+  return highSum / (fullSum + 1e-12);
 }
-
 function mapDifficulty(settings) {
+  // A phrase's pattern: its targets as beats from the phrase's start, each { beat, hands, cutOf: { hand: cut }, lane }.
+  const patternOf = new Map();
   const notes = [];
   const lastOf = { left: { timeSec: -9, cut: "up" }, right: { timeSec: -9, cut: "up" } };
-  let nextHand = "right";
-  for (const bar of bars) {
-    if (bar.startSec < LEAD_IN_SEC) continue;
-    const wanted = settings.perBarByLevel[bar.energyLevel];
-    if (!wanted) continue;
-    const slots = [];
-    for (let slot = 0; slot < BEATS_PER_BAR * settings.slotsPerBeat; slot += 1) {
-      const timeSec = bar.startSec + (slot * beatSec) / settings.slotsPerBeat;
-      if (timeSec > durationSec - 1.5) continue;
-      const isOnBeat = slot % settings.slotsPerBeat === 0;
-      slots.push({ timeSec, score: strengthAt(timeSec) * (isOnBeat ? 1.25 : 1) * (slot === 0 ? 1.2 : 1) });
+  const brightnesses = [];
+  for (const phrase of phrases) {
+    const startSec = phrase.bars[0].startSec;
+    let pattern = phrase.repeats ? patternOf.get(phrase.repeats) : null;
+    if (!pattern) {
+      pattern = [];
+      // Each bar's way of cutting: the phrase's first two bars set it, the last two answer (AABA or ABAB).
+      const pairA = random() < 0.55 ? CUT_PAIRS[0] : pick(CUT_PAIRS);
+      const pairB = pick(CUT_PAIRS.filter((pair) => pair !== pairA));
+      const pairs = random() < 0.5 ? [pairA, pairA, pairB, pairA] : [pairA, pairB, pairA, pairB];
+      const laneA = random() < 0.5 ? 0 : 1;
+      let hand = "right";
+      for (const [barIndex, bar] of phrase.bars.entries()) {
+        const level = bar.energyLevel;
+        if (bar.startSec < LEAD_IN_SEC) continue;
+        let beats = settings.pulseByLevel[level];
+        if (settings === DIFFICULTIES.easy && level === 0 && barIndex % 2 === 1) beats = [];
+        // A pulse too quick for this difficulty halves.
+        while (beats.length > 1 && (beatSec * BEATS_PER_BAR) / beats.length < settings.minimumGapSec) beats = beats.filter((beat, index) => index % 2 === 0);
+        const placed = beats.map((beat) => barIndex * BEATS_PER_BAR + beat);
+        // The off-beats the drums hit hardest, where there's room.
+        const offBeats = [];
+        for (let half = 0; half < BEATS_PER_BAR; half += 1) offBeats.push({ beat: half + 0.5, strength: strengthAt(bar.startSec + (half + 0.5) * beatSec) });
+        for (const offBeat of offBeats.sort((first, second) => second.strength - first.strength).slice(0, settings.offBeatsByLevel[level])) {
+          if (beatSec / 2 < settings.minimumGapSec) break;
+          placed.push(barIndex * BEATS_PER_BAR + offBeat.beat);
+        }
+        placed.sort((first, second) => first - second);
+        for (const beat of placed) {
+          const isDownbeat = beat === barIndex * BEATS_PER_BAR;
+          const isDouble = isDownbeat && (bar.isDrop || random() < settings.doubleByLevel[level]) && (barIndex % 2 === 0 || bar.isDrop);
+          const hands = isDouble ? ["right", "left"] : [hand];
+          pattern.push({ beat, hands, pair: pairs[barIndex], lane: barIndex % 2 === 0 ? laneA : 1 - laneA });
+          hand = isDouble ? "right" : hand === "right" ? "left" : "right";
+        }
+      }
+      patternOf.set(phrase, pattern);
     }
-    const chosen = slots.sort((first, second) => second.score - first.score).slice(0, wanted).sort((first, second) => first.timeSec - second.timeSec);
-    for (const slot of chosen) {
-      const isDouble = bar.energyLevel >= 2 && random() < settings.doubleShare * (bar.isDrop ? 2 : 1);
-      const hands = isDouble ? ["left", "right"] : [nextHand];
-      if (!isDouble && slot.timeSec - lastOf[nextHand].timeSec < settings.minimumGapSec * 2) {
-        const other = nextHand === "left" ? "right" : "left";
-        if (slot.timeSec - lastOf[other].timeSec < settings.minimumGapSec * 2) continue;
-        hands[0] = other;
-      }
-      if (isDouble && hands.some((hand) => slot.timeSec - lastOf[hand].timeSec < settings.minimumGapSec * 1.5)) continue;
-      // Two at once mirror each other, so both arms swing the same way outward or inward.
-      const firstCut = pick(FLOW[lastOf[hands[0]].cut]);
+    // Lay the pattern down: each hand's cut swings back from its last one, so a repeated pattern may start the other
+    // way round.
+    for (const step of pattern) {
+      const timeSec = startSec + step.beat * beatSec;
+      if (timeSec < LEAD_IN_SEC || timeSec > durationSec - 1.5) continue;
+      const hands = step.hands.filter((hand) => timeSec - lastOf[hand].timeSec >= settings.minimumGapSec * 1.5);
+      if (!hands.length) continue;
+      const lift = brightnessAt(timeSec);
       for (const hand of hands) {
-        const cut = hand === hands[0] ? firstCut : mirror(firstCut);
+        const [first, second] = hand === "right" ? step.pair : step.pair.map(mirror);
+        const flowing = FLOW[lastOf[hand].cut];
+        const cut = flowing.includes(first) ? first : flowing.includes(second) ? second : flowing[0];
         const side = hand === "left" ? -1 : 1;
-        const x = side * (0.25 + random() * 0.55);
-        const y = heightOf[cut] + (random() - 0.5) * 0.25;
-        notes.push({ time_sec: +slot.timeSec.toFixed(3), hand, cut_direction: cut, x: +x.toFixed(2), y: +y.toFixed(2) });
-        lastOf[hand] = { timeSec: slot.timeSec, cut };
+        const note = { time_sec: +timeSec.toFixed(3), hand, cut_direction: cut, x: +(side * LANE_X[step.lane]).toFixed(2), y: heightOf[cut] };
+        brightnesses.push({ note, lift });
+        notes.push(note);
+        lastOf[hand] = { timeSec, cut };
       }
-      nextHand = hands.at(-1) === "left" ? "right" : "left";
+    }
+  }
+  // Targets on the song's highest notes sit a little higher, on its lowest a little lower: three rows.
+  const lifts = brightnesses.map((each) => each.lift).sort((first, second) => first - second);
+  const lowCut = lifts[Math.floor(lifts.length / 3)];
+  const highCut = lifts[Math.floor((lifts.length * 2) / 3)];
+  for (const { note, lift } of brightnesses) note.y = +(note.y + (lift >= highCut ? 0.15 : lift < lowCut ? -0.15 : 0)).toFixed(2);
+  return notes.sort((first, second) => first.time_sec - second.time_sec);
+}
+function strengthAt(timeSec) {
+  return peakAt(onset, timeSec);
+}
+// Stabs: where a target is met by driving the blade straight at the screen, in front of its hand.
+const STAB_PLACE = { x: 0.35, y: 0 };
+/** How long a hand rests before a lone stab and after it, in beats; and the fewest beats between two lone stabs. */
+const STAB_REST_BEATS = 2;
+const STAB_AFTER_BEATS = 1;
+const STAB_SPACING_BEATS = 16;
+/** Turns some targets into stabs, after they're placed, so the rest of the chart stays as it was. */
+function placeStabs(notes, difficultyName) {
+  const stabOf = (hand, timeSec) => ({ time_sec: timeSec, hand, cut_direction: "stab", x: hand === "left" ? -STAB_PLACE.x : STAB_PLACE.x, y: STAB_PLACE.y });
+  const gapOf = (hand, index, step) => {
+    for (let other = index + step; other >= 0 && other < notes.length; other += step) if (notes[other].hand === hand) return Math.abs(notes[other].time_sec - notes[index].time_sec);
+    return Infinity;
+  };
+  // A drop lands with both blades: its first target, and the other hand's beside it where that hand is free.
+  for (const section of sections.filter((each) => each.is_drop)) {
+    const first = notes.find((note) => note.time_sec >= section.start_sec - 0.01);
+    const timeSec = first && first.time_sec <= section.start_sec + beatSec ? first.time_sec : +section.start_sec.toFixed(3);
+    for (const hand of ["left", "right"]) {
+      const at = notes.findIndex((note) => note.hand === hand && Math.abs(note.time_sec - timeSec) < 0.01);
+      if (at !== -1) notes[at] = stabOf(hand, timeSec);
+      else if (notes.every((note) => note.hand !== hand || Math.abs(note.time_sec - timeSec) > beatSec)) notes.push(stabOf(hand, timeSec));
+    }
+    notes.sort((first, second) => first.time_sec - second.time_sec);
+  }
+  if (difficultyName === "easy") return notes;
+  // Now and then a lone target after a rest: nothing near it for either hand.
+  let lastStabSec = -Infinity;
+  for (const [index, note] of notes.entries()) {
+    if (note.cut_direction === "stab") {
+      lastStabSec = note.time_sec;
+      continue;
+    }
+    const other = note.hand === "left" ? "right" : "left";
+    const isAlone = gapOf(note.hand, index, -1) >= STAB_REST_BEATS * beatSec && gapOf(note.hand, index, 1) >= STAB_AFTER_BEATS * beatSec && gapOf(other, index, -1) >= beatSec && gapOf(other, index, 1) >= beatSec;
+    if (isAlone && note.time_sec - lastStabSec >= STAB_SPACING_BEATS * beatSec) {
+      notes[index] = stabOf(note.hand, note.time_sec);
+      lastStabSec = note.time_sec;
     }
   }
   return notes;
@@ -232,9 +383,9 @@ const chart = {
   beats_per_min: +bpm.toFixed(2),
   first_beat_sec: +firstBeatSec.toFixed(3),
   sections,
-  notes_by_difficulty: Object.fromEntries(Object.entries(DIFFICULTIES).map(([name, settings]) => [name, mapDifficulty(settings)])),
+  notes_by_difficulty: Object.fromEntries(Object.entries(DIFFICULTIES).map(([name, settings]) => [name, placeStabs(mapDifficulty(settings), name)])),
 };
 writeFileSync(outPath, JSON.stringify(chart));
 const counts = Object.entries(chart.notes_by_difficulty).map(([name, notes]) => `${name} ${notes.length}`).join(", ");
-console.log(`${basename(audioPath)}: ${chart.beats_per_min} beats a minute, first beat ${chart.first_beat_sec} s, ${sections.length} sections (${sections.filter((section) => section.is_drop).length} drops), ${counts} targets -> ${outPath}`);
+console.log(`${basename(audioPath)}: ${chart.beats_per_min} beats a minute, first beat ${chart.first_beat_sec} s, ${sections.length} sections (${sections.filter((section) => section.is_drop).length} drops), ${phrases.filter((phrase) => phrase.repeats).length} of ${phrases.length} phrases repeating an earlier one, ${counts} targets -> ${outPath}`);
 console.log("PASS");

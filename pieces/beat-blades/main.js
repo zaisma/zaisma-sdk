@@ -4,9 +4,9 @@
 // map-song.mjs), the blades' hands hands.js's; it's drawn by stage.js with each world in worlds/, and heard through
 // sound.js.
 import { startStage, WORLD_NAMES } from "./stage.js";
-import { RULES, createRun, distanceToSegment, impactShareOf, musicAt, rankOf } from "./game.js";
+import { RULES, createRun, swordOf, distanceToSegment, impactShareOf, musicAt, rankOf } from "./game.js";
 import { SONGS, WORLDS, chartUrlOf, songUrlOf } from "./songs.js";
-import { createMotionBlade, createPhoneBlade, createPointerBlade, listenToPhones } from "./hands.js";
+import { HAND_REACH_SHARE, createMotionBlade, createPhoneBlade, createPointerBlade, listenToPhones } from "./hands.js";
 import { createSound } from "./sound.js";
 import { createInput } from "./pieces/@zaisma/input/index.js";
 import { createGameMenu } from "./pieces/@zaisma/game-menu/index.js";
@@ -31,8 +31,13 @@ const popLayer = document.getElementById("pops");
 const hint = document.getElementById("hint");
 /** Two phones at most: one in each hand, or one each for two players. */
 const MAXIMUM_PHONE_COUNT = 2;
-/** How far ahead to read the phones: what the picture takes to reach the eye. The camera's hands come steadied and aren't carried ahead. */
+/** How far ahead to read the phones: what the picture takes to reach the eye. */
 const PHONE_LEAD_MS = 24;
+/**
+ * How far ahead to read the camera's hands: the swords are drawn where the hands are about to be, so they trail the
+ * player's real hands less (the webcam, the tracker and the steadying take their time). Still hands stay still.
+ */
+const CAMERA_LEAD_MS = 100;
 /** How long before the song starts that the run does: the first targets come out of the dark. */
 const LEAD_IN_SEC = 1.4;
 /** One loop of the loading animation, milliseconds: a quick load still shows it whole. */
@@ -134,32 +139,45 @@ function stepTitle(deltaSec) {
     // A phone pointing away, or the mouse's button up, isn't slashing: it rests the blade's stroke and arms it again.
     const isOnScreen = blade.kind === "phone" ? blade.isOnScreenOf(players.find((each) => each.seat_index === blade.seatIndex)) : read.isOut;
     // A hand or a phone held still is the player waiting; a slash on the title is what moves.
-    stage.setBlade(read.hand, read.tip, isOnScreen);
+    stage.setBlade(read.hand, read.tip, isOnScreen, read.handM, read.sword);
     titleTips[read.hand] = { ...read, isOut: isOnScreen };
     if (!isOnScreen) {
       stroke.armedAtMs = nowMs + TITLE_ARM_MS;
       stroke.samples.length = 0;
       continue;
     }
-    for (const each of places) if (Math.hypot(read.tip.x - each.place.x, read.tip.y - each.place.y) < each.radiusM) pointed = each.name;
+    // The geodes sit on the plane; a sword cuts one where its whole length shows over it, as in a song, a point where it shows.
+    const points = read.edge ?? [read.tip];
+    const placeOf = (each) => each.place;
+    const distanceOf = (point, each) => Math.hypot(point.x - each.place.x, point.y - each.place.y);
+    for (const each of places) if (points.some((point) => distanceOf(point, each) < each.radiusM)) pointed = each.name;
     const isSlashing = blade.kind === "pointer" ? blade.isPressed : true;
     const last = stroke.samples.at(-1);
-    // A jump (the mouse coming into the window, a phone waking) starts the stroke again.
-    if (!isSlashing || (last && Math.hypot(read.tip.x - last.tip.x, read.tip.y - last.tip.y) > 0.6)) stroke.samples.length = 0;
+    // A jump (the mouse coming into the window, a phone waking, a hand turning into a sword) starts the stroke again.
+    if (!isSlashing || (last && (last.points.length !== points.length || Math.hypot(points[0].x - last.points[0].x, points[0].y - last.points[0].y) > 0.6))) stroke.samples.length = 0;
     if (!isSlashing) continue;
-    stroke.samples.push({ tip: read.tip, atMs: nowMs });
+    stroke.samples.push({ points, atMs: nowMs });
     while (stroke.samples.length > 2 && nowMs - stroke.samples[1].atMs > TITLE_STROKE_MS) stroke.samples.shift();
     if (nowMs < stroke.armedAtMs || stroke.samples.length < 2) continue;
     const from = stroke.samples[0];
-    const dx = read.tip.x - from.tip.x;
-    const dy = read.tip.y - from.tip.y;
-    const lengthM = Math.hypot(dx, dy);
-    const speedMPerSec = lengthM / Math.max(0.001, (nowMs - from.atMs) / 1000);
-    if (speedMPerSec < TITLE_SLASH_MPER_SEC) continue;
-    const slashed = places.find((each) => Math.hypot(from.tip.x - each.place.x, from.tip.y - each.place.y) > each.radiusM && Math.hypot(read.tip.x - each.place.x, read.tip.y - each.place.y) > each.radiusM && distanceToSegment(each.place, from.tip, read.tip) < each.radiusM * TITLE_MIDDLE_SHARE);
-    if (!slashed) continue;
+    const strokeSec = Math.max(0.001, (nowMs - from.atMs) / 1000);
+    // Any place along the blade that went right through a geode, in one side and out the other, near its middle and fast.
+    let slash = null;
+    // A sword swung fast enough at its fastest place slashes with its whole length.
+    const fastestMPerSec = Math.max(...points.map((to, pointIndex) => Math.hypot(to.x - from.points[pointIndex].x, to.y - from.points[pointIndex].y))) / strokeSec;
+    if (fastestMPerSec < TITLE_SLASH_MPER_SEC) continue;
+    for (const [pointIndex, to] of points.entries()) {
+      const start = from.points[pointIndex];
+      const speedMPerSec = fastestMPerSec;
+      const each = places.find((one) => distanceOf(start, one) > one.radiusM && distanceOf(to, one) > one.radiusM && distanceToSegment(placeOf(one), start, to) < one.radiusM * TITLE_MIDDLE_SHARE);
+      if (each) slash = { each, start, to, speedMPerSec };
+    }
+    if (!slash) continue;
     stroke.samples.length = 0;
-    chooseByCut(slashed.name, { x: dx / lengthM, y: dy / lengthM }, impactShareOf(speedMPerSec), blade.seatIndex ?? null);
+    const dx = slash.to.x - slash.start.x;
+    const dy = slash.to.y - slash.start.y;
+    const lengthM = Math.max(1e-6, Math.hypot(dx, dy));
+    chooseByCut(slash.each.name, { x: dx / lengthM, y: dy / lengthM }, impactShareOf(slash.speedMPerSec), blade.seatIndex ?? null);
     return;
   }
   for (const hand of ["left", "right"]) if (!reads.some((read) => read.hand === hand)) stage.setBlade(hand, { x: 0, y: 0 }, false);
@@ -300,7 +318,8 @@ async function playSong(song, blades, options = {}) {
   show("loading");
   const [chart] = await Promise.all([fetch(chartUrlOf(song)).then((response) => response.json()), sound.load(songUrlOf(song)), wait(500)]);
   const run = createRun({ chart, difficulty, isOneBlade: blades.length === 1 });
-  current = { song, chart, run, blades, mode, seatsKey: phones.seats().map((seat) => seat.seat_index).join(","), lastTips: {}, lastSectionIndex: -1, isPaused: false, autopilot: options.autopilot ?? null, startedMs: performance.now() };
+  run.judgeLateSec = judgeLateSecOf(blades, options.autopilot);
+  current = { song, chart, run, blades, mode, seatsKey: phones.seats().map((seat) => seat.seat_index).join(","), lastTips: {}, lastSectionIndex: -1, isPaused: false, autopilot: options.autopilot ?? null, startedMs: performance.now(), hasStabHint: false };
   stage.showRun(run);
   document.getElementById("song-title").textContent = song.title;
   document.getElementById("song-artist").textContent = song.artist;
@@ -330,16 +349,30 @@ function resume() {
 }
 
 /** Where each blade is this frame, from its phone, the mouse or the autopilot. */
+/**
+ * The players with the camera's hands read CAMERA_LEAD_MS ahead, each keeping the confidence it has now: the steadying
+ * counts time past its latest picture as unseen, and a slow camera's hands would drop out for being asked ahead.
+ */
+function aheadOf(players) {
+  return (motion?.players({ lead_ms: CAMERA_LEAD_MS }) ?? []).map((ahead) => {
+    const now = players.find((each) => each.person_index === ahead.person_index);
+    if (!now) return ahead;
+    const handOf = (side) => (ahead[side] && now[side] ? { ...ahead[side], position_confidence_pct: now[side].position_confidence_pct } : now[side] ?? ahead[side]);
+    return { ...ahead, left_hand: handOf("left_hand"), right_hand: handOf("right_hand") };
+  });
+}
+
 function readBlades(blades, autopilot, songSec) {
   const players = motion?.players({ lead_ms: PHONE_LEAD_MS }) ?? [];
+  const playersAhead = blades.some((blade) => blade.kind === "motion") ? aheadOf(players) : [];
   return blades.map((blade) => {
-    if (autopilot) return { hand: blade.hand, tip: autopilot(blade.hand, songSec), isOut: true };
-    if (blade.kind === "motion") return { hand: blade.hand, ...blade.read(players) };
+    if (autopilot) return { hand: blade.hand, ...autopilot(blade.hand, songSec), isOut: true };
+    if (blade.kind === "motion") return { hand: blade.hand, ...blade.read(playersAhead), lateSec: RULES.cameraLateSec };
     if (blade.kind === "phone") {
       const player = players.find((each) => each.seat_index === blade.seatIndex) ?? null;
-      return { hand: blade.hand, tip: blade.tipOf(player), isOut: true };
+      return { hand: blade.hand, tip: blade.tipOf(player), isOut: true, handM: null, thrust: null };
     }
-    return { hand: blade.hand, tip: blade.tipOf(), isOut: blade.isOut };
+    return { hand: blade.hand, tip: blade.tipOf(), isOut: blade.isOut, handM: null, thrust: null };
   });
 }
 
@@ -351,7 +384,10 @@ function listenForWhooshes(reads, lastTips, deltaSec) {
   for (const read of reads) {
     const last = lastTips[read.hand];
     const each = whooshByHand[read.hand];
-    const speedMPerSec = last && last.isOut && read.isOut ? Math.hypot(read.tip.x - last.tip.x, read.tip.y - last.tip.y) / Math.max(0.001, deltaSec) : 0;
+    // The fastest place along the blade, as it shows: a sword whips fastest at its tip, a point is its tip.
+    const fromEdge = last?.edge ?? [last?.tip];
+    const toEdge = read.edge ?? [read.tip];
+    const speedMPerSec = last && last.isOut && read.isOut && fromEdge.length === toEdge.length ? Math.max(...toEdge.map((point, index) => Math.hypot(point.x - fromEdge[index].x, point.y - fromEdge[index].y))) / Math.max(0.001, deltaSec) : 0;
     if (speedMPerSec > WHOOSH_MPER_SEC && each.speedMPerSec <= WHOOSH_MPER_SEC && nowMs - each.atMs > 180) {
       each.atMs = nowMs;
       sound.whoosh(Math.min(1, (speedMPerSec - WHOOSH_MPER_SEC) / 8), read.tip.x / RULES.halfWidthM);
@@ -376,19 +412,32 @@ function stepSong(deltaSec) {
   const songSec = sound.songSec();
   const music = musicAt(chart, Math.max(0, songSec));
   stage.setMusic(songSec, songSec >= 0 ? music : null);
-  if (!current.autopilot) followPhones();
+  if (!current.autopilot) followPlayers();
   const reads = readBlades(current.blades, current.autopilot, songSec);
   if (!current.autopilot) listenForWhooshes(reads, current.lastTips, deltaSec);
   const swings = [];
   for (const read of reads) {
-    stage.setBlade(read.hand, read.tip, read.isOut);
+    stage.setBlade(read.hand, read.tip, read.isOut, read.handM, read.sword);
     const last = current.lastTips[read.hand];
-    if (last && read.isOut && last.isOut && !current.isPaused) swings.push({ hand: read.hand, from: last.tip, to: read.tip, durationSec: deltaSec });
+    // Each place along the blade from where it was to where it is: a sword's whole length, or a pointer's one tip.
+    const fromEdge = last?.edge ?? [last?.tip];
+    const toEdge = read.edge ?? [read.tip];
+    // A sword in both frames is judged as a sword: its whole length, as it's drawn.
+    const isSword = Boolean(last?.sword && read.sword);
+    if (last && read.isOut && last.isOut && !current.isPaused && fromEdge.length === toEdge.length) swings.push({ hand: read.hand, fromEdge, toEdge, isSword, durationSec: deltaSec, thrust: read.thrust, lateSec: read.lateSec ?? 0 });
     current.lastTips[read.hand] = read;
   }
   // A blade not in play hides.
   for (const hand of ["left", "right"]) if (!reads.some((read) => read.hand === hand)) stage.setBlade(hand, { x: 0, y: 0 }, false);
   if (current.isPaused) return;
+  // The first stab target coming, for hands in front of the camera: once a song.
+  if (!current.hasStabHint && !current.autopilot && current.blades.some((blade) => blade.kind === "motion")) {
+    const nextStab = run.notes.find((note) => note.cut_direction === "stab" && note.status === "coming");
+    if (nextStab && nextStab.time_sec - songSec < 1.6) {
+      current.hasStabHint = true;
+      setHint("Stab straight into the rings", 2400);
+    }
+  }
   run.step(songSec, swings);
   // A drop lands: the world turns over.
   const sectionIndex = chart.sections.findLastIndex((section) => section.start_sec <= songSec);
@@ -495,7 +544,7 @@ async function finishSong(isFinished) {
   if (finished.mode === "together" && finished.blades.length === 2) rows.push(["Amber", String(run.cutCountByHand.right), "right"], ["Teal", String(run.cutCountByHand.left), "left"]);
   document.getElementById("result-numbers").innerHTML = rows.map(([label, value, hand], index) => `<div style="--row-index:${index}"${hand ? ` class="is-${hand}"` : ""}><small>${label}</small><b>${value}</b></div>`).join("");
   document.getElementById("result-credit").textContent = `${song.title} by ${song.artist}, ${song.license}`;
-  lastPlay = { song, blades: finished.blades };
+  lastPlay = { song };
   show("result");
 }
 
@@ -539,20 +588,25 @@ function bladesForMotion() {
   }
   return blades;
 }
+/** How late the blades' swings arrive at the latest: the camera's lateness while it holds one (the robot is never late). */
+const judgeLateSecOf = (blades, autopilot) => (!autopilot && blades.some((blade) => blade.kind === "motion") ? RULES.cameraLateSec : 0);
 /** What holds each blade, as one line: changes when a phone joins or leaves. */
 const holdersOf = (blades) => blades.map((blade) => `${blade.kind}:${blade.hand}:${blade.seatIndex ?? ""}`).join(",");
 /**
- * Mid-song, the blades follow the phones: one that joins takes its hand's blade from the camera or the mouse, one that
- * leaves hands it back. Only when a phone comes or goes, so a moment the camera loses the player never swaps the blades.
+ * Mid-song, the blades follow the players: a phone that joins takes its hand's blade from the camera or the mouse, one that
+ * leaves hands it back, and a body the camera finds takes the blades from the mouse (a camera still starting, or turned on
+ * mid-song). Never the other way: a moment the camera loses the player never hands the blades to the mouse.
  */
-function followPhones() {
+function followPlayers() {
   const seatsKey = phones.seats().map((seat) => seat.seat_index).join(",");
-  if (seatsKey === current.seatsKey) return;
+  const isBodyFound = current.blades[0].kind === "pointer" && (motion?.players({ lead_ms: PHONE_LEAD_MS }) ?? []).some((player) => player.body);
+  if (seatsKey === current.seatsKey && !isBodyFound) return;
   current.seatsKey = seatsKey;
   const blades = bladesForMotion() ?? bladesForPointer();
   if (holdersOf(blades) === holdersOf(current.blades)) return;
   current.blades = blades;
   current.run.isOneBlade = blades.length === 1;
+  current.run.judgeLateSec = judgeLateSecOf(blades, null);
   current.lastTips = {};
   document.body.classList.toggle("is-pointer", blades[0].kind === "pointer");
   if (blades[0].kind !== "pointer") {
@@ -576,8 +630,7 @@ async function start() {
 }
 function playAgain() {
   if (!lastPlay) return openSongs();
-  const isMotion = lastPlay.blades[0].kind !== "pointer";
-  playSong(lastPlay.song, isMotion ? (bladesForMotion() ?? bladesForPointer()) : bladesForPointer());
+  playSong(lastPlay.song, bladesForMotion() ?? bladesForPointer());
 }
 function openTitle() {
   current = null;
@@ -597,7 +650,8 @@ function openTitle() {
 
 /**
  * A robot player for pictures and checks: each blade waits beside its next target and swings through it the right
- * way on its moment; skillShare from 0 to 1 is how often it's on time.
+ * way on its moment, or drives into a stab target; skillShare from 0 to 1 is how often it's on time. It answers
+ * { tip, handM, thrust } as a hand in front of the camera would.
  */
 function createAutopilot({ skillShare = 0.95 } = {}) {
   const misses = new Set();
@@ -606,19 +660,37 @@ function createAutopilot({ skillShare = 0.95 } = {}) {
     const { run } = current;
     const next = run.notes.find((note) => note.status === "coming" && (run.notes.length && (current.blades.length === 1 || note.hand === hand)) && note.time_sec > songSec - 0.15);
     const rest = { x: hand === "left" ? -0.5 : 0.5, y: 1.1 };
-    if (!next) return rest;
+    const restReachM = 0.3;
+    // Where a hand would be for this tip: the inverse of hands.js's reach onto the plane, at this reach.
+    const handFor = (tip, reachM) => ({ x: tip.x / HAND_REACH_SHARE.x, y: (tip.y - RULES.middleHeightM) / HAND_REACH_SHARE.y, z: -reachM });
+    // Its sword shows where the hand does and points ahead, a little up: its hilt swings through the target.
+    const answer = (tip, reachM, thrust) => {
+      // Its hilt shows on the place it aims at, the blade pointing from the eyes through it, so it meets a target there.
+      const eye = RULES.eyeM;
+      const away = { x: tip.x - eye.x, y: tip.y - eye.y, z: -RULES.cutPlaneDistanceM - eye.z };
+      const awayM = Math.hypot(away.x, away.y, away.z);
+      const sword = swordOf(tip, { x: away.x / awayM, y: away.y / awayM, z: away.z / awayM }, Math.max(0, reachM - 0.3));
+      return { tip: sword.edge.at(-1), edge: sword.edge, sword, handM: handFor(tip, reachM), thrust };
+    };
+    if (!next) return answer(rest, restReachM, null);
     if (!decided.has(next.index)) {
       decided.add(next.index);
       if (Math.random() > skillShare) misses.add(next.index);
     }
-    const way = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0], up_left: [-0.71, 0.71], up_right: [0.71, 0.71], down_left: [-0.71, -0.71], down_right: [0.71, -0.71] }[next.cut_direction];
     const leftSec = next.time_sec - songSec;
+    if (next.cut_direction === "stab") {
+      // Drawn back in front of it, then driven in over the last fifth of a second.
+      const share = Math.max(0, Math.min(1, 1 - leftSec / 0.2));
+      const thrust = misses.has(next.index) ? null : { forwardM: share * 0.4, sideM: 0 };
+      return answer({ x: next.place.x, y: next.place.y }, restReachM + share * 0.3, thrust);
+    }
+    const way = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0], up_left: [-0.71, 0.71], up_right: [0.71, 0.71], down_left: [-0.71, -0.71], down_right: [0.71, -0.71] }[next.cut_direction];
     const swingSec = 0.14;
-    if (misses.has(next.index)) return { x: next.place.x + way[1] * 0.6, y: next.place.y - way[0] * 0.6 };
+    if (misses.has(next.index)) return answer({ x: next.place.x + way[1] * 0.6, y: next.place.y - way[0] * 0.6 }, restReachM, null);
     // Wound up behind the target, then through it, centred on its moment.
     const share = Math.max(-1, Math.min(1, -leftSec / swingSec));
     const reachM = 0.55;
-    return { x: next.place.x + way[0] * reachM * share, y: next.place.y + way[1] * reachM * share };
+    return answer({ x: next.place.x + way[0] * reachM * share, y: next.place.y + way[1] * reachM * share }, restReachM + 0.15 * (1 - Math.abs(share)), null);
   };
 }
 

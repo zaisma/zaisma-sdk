@@ -1736,7 +1736,7 @@ export async function startLocalPlay(givenOptions) {
    * runtime/…), or a picture, clip or font of Zaisma's pages (/fonts/jost.<hash>.woff2, /design/covers/<name>.webp, /jams/…).
    */
   async function fileFromZaisma(path) {
-    const tracker = /^\/tracker\/([0-9a-f]{16})\/((?:models\/[a-z_]+\.tflite)|(?:runtime\/litert\.js)|(?:runtime\/wasm\/[a-z0-9_.-]+\.(?:js|wasm)))$/.exec(path);
+    const tracker = /^\/tracker\/([0-9a-f]{16})\/((?:models\/[a-z_]+\.tflite(?:\.part_[0-9])?)|(?:runtime\/litert\.js)|(?:runtime\/wasm\/[a-z0-9_.-]+\.(?:js|wasm)))$/.exec(path);
     const isPageFile = /^\/(?:[a-z0-9-]+\/){0,2}[a-z0-9][a-z0-9.-]{0,99}\.(?:webp|png|jpg|svg|ico|woff2|mp4|webm)$/.test(path) && !path.includes("..");
     if (!tracker && !isPageFile) return null;
     const kept = tracker ? join(localFolder, "tracker", tracker[1], tracker[2]) : join(localFolder, "zaisma-files", path.slice(1));

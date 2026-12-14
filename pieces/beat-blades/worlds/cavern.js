@@ -209,16 +209,22 @@ export function buildCavern({ scene, lighting }) {
   }
   // The arrow on a geode's face: which way to cut, a bright chevron of crystal.
   const arrowShape = new THREE.Shape();
-  arrowShape.moveTo(0, 0.42);
-  arrowShape.lineTo(0.42, -0.02);
-  arrowShape.lineTo(0.24, -0.02);
-  arrowShape.lineTo(0, 0.22);
-  arrowShape.lineTo(-0.24, -0.02);
-  arrowShape.lineTo(-0.42, -0.02);
+  // Broad and thick, so it reads from a couple of metres back on a laptop's screen.
+  arrowShape.moveTo(0, 0.5);
+  arrowShape.lineTo(0.54, -0.08);
+  arrowShape.lineTo(0.22, -0.08);
+  arrowShape.lineTo(0, 0.16);
+  arrowShape.lineTo(-0.22, -0.08);
+  arrowShape.lineTo(-0.54, -0.08);
   arrowShape.closePath();
   const arrowGeometry = new THREE.ShapeGeometry(arrowShape);
   // Where any way cuts (easy): a round mark in place of the arrow.
   const dotGeometry = new THREE.CircleGeometry(0.2, 24);
+  // Where a stab goes in: a bullseye, a bright point inside a ring.
+  const stabRing = new THREE.Shape().absarc(0, 0, 0.42, 0, Math.PI * 2, false);
+  stabRing.holes.push(new THREE.Path().absarc(0, 0, 0.32, 0, Math.PI * 2, true));
+  const stabPoint = new THREE.Shape().absarc(0, 0, 0.13, 0, Math.PI * 2, false);
+  const stabGeometry = new THREE.ShapeGeometry([stabRing, stabPoint], 24);
   const ringGeometry = new THREE.RingGeometry(1.12, 1.2, 40);
   // A seam down the middle, where it splits.
   const seamGeometry = new THREE.PlaneGeometry(0.06, 1.7);
@@ -253,13 +259,13 @@ export function buildCavern({ scene, lighting }) {
     }
     const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
     arrow.position.z = 1.04;
-    arrow.scale.setScalar(1.6);
+    arrow.scale.setScalar(1.75);
     object.add(arrow);
     // A thin ring round it in the blade's colour.
     const ring = new THREE.Mesh(ringGeometry, ringMaterial);
     ring.position.z = 0.2;
     arrow.add(ring);
-    ring.scale.setScalar(1 / 1.6);
+    ring.scale.setScalar(1 / 1.75);
     const seam = new THREE.Mesh(seamGeometry, arrowMaterial);
     seam.position.z = 0.99;
     object.add(seam);
@@ -271,10 +277,10 @@ export function buildCavern({ scene, lighting }) {
       arrowMaterial.transparent = isDead;
       ringMaterial.opacity = isDead ? 0.1 : 0.9;
     }
-    /** The mark on its face: "arrow" for the way to cut, "dot" where any way cuts. */
+    /** The mark on its face: "arrow" for the way to cut, "dot" where any way cuts, "stab" where a stab goes in. */
     function setMark(markKind) {
-      arrow.geometry = markKind === "dot" ? dotGeometry : arrowGeometry;
-      seam.visible = markKind !== "dot";
+      arrow.geometry = markKind === "dot" ? dotGeometry : markKind === "stab" ? stabGeometry : arrowGeometry;
+      seam.visible = markKind === "arrow";
     }
     return { object, halves: parts, arrow, ring, seam, glow, setMark };
   }
@@ -326,7 +332,9 @@ export function buildCavern({ scene, lighting }) {
     name: "cavern",
     lighting: LIGHTING,
     bladeColors: BLADE_COLORS,
-    targetSizeM: 0.2,
+    // A target is drawn as big as the reach that cuts it (game.js's targetRadiusM); the title's geodes keep their own size.
+    targetSizeM: 0.19,
+    choiceSizeM: 0.2,
     shardEffects,
     makeTarget,
     /** Each frame: music is musicAt's answer (or null on the title, when the cavern idles on its own). */

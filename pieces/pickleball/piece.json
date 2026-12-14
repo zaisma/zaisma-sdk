@@ -5,7 +5,7 @@
   "piece_version": "1.0.3",
   "kind": "template",
   "standard": "@zaisma/standard",
-  "summary": "Paddle Up: pickleball at a club at golden hour with the phone as the paddle, which turns on the court exactly as the phone does. Singles, or doubles with a computer partner; the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link with the game server judging fairly. Your body moves your player while the game walks them to the ball. Its own club, light, sound and look, each in a folder to swap.",
+  "summary": "Paddle Up: pickleball at a golden-hour club with the phone as the paddle, turning on the court as the phone does. Singles, or doubles with a computer partner: the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link, the game server judging. Your body moves your player; the game walks them to the ball. Club, light, sound and look swap by folder.",
   "license": "MIT",
   "entry_path": "index.html",
   "server_entry_path": null,

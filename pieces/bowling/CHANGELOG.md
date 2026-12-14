@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.1
+
+- The result screen says "You win" when you come first, and the ball rolls smoothly through the slow motion at the pins.
+
 ## 1.2.0
 
 - Strike Night: a lit 1980s alley with league night and a cosmic session, new cameras, the whole body through the camera, Dana and Mike to bowl against, menus from the phone, an interface on the alley's own hardware, and music, stings and interface sounds.

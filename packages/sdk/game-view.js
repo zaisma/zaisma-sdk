@@ -464,7 +464,7 @@
   // the game from what the game may already have (the camera's fitted bodies after the player's yes, the remotes' readings) and sends the
   // players; this carries each hand on over the last few milliseconds, so a game draws where the hand is now.
   //   window.zaismaMotion.open({ maximum_person_count: 2, camera_enabled: true });   camera_enabled false: phones only, the player is never asked
-  //   var players = window.zaismaMotion.players({ lead_ms: 16 });                    each frame; lead_ms is what the picture takes to reach the eye
+  //   var players = window.zaismaMotion.players({ lead_ms: 16 });                    each frame; lead_ms is what the picture takes to reach the eye (not for a hand the camera alone sees: it comes steadied)
   // A player: seat_index (the phone's seat, or null), person_index (the camera's person, or null), source_kind ("phone", "camera", "both"),
   // calibration_status ("none", "calibrating" until the player has moved the phone, "calibrated"), body (a fitted body, or null), left_hand and
   // right_hand ({ position_m, velocity_m_per_sec, rotation, turn_rate_rad_per_sec, position_confidence_pct, rotation_confidence_pct,
@@ -538,11 +538,14 @@
         var sinceMs = performance.now() - motionHeardMs;
         if (sinceMs > MOTION_STALE_AFTER_MS) return [];
         var leadSec = Math.max(0, Math.min(MOTION_MAXIMUM_LEAD_MS, sinceMs + (options && options.lead_ms > 0 ? options.lead_ms : 0))) / 1000;
+        // A hand the camera alone sees comes steadied every screen frame: carried on only for the time since, since a guess
+        // ahead by its speed overshoots every turn of a fast swing.
+        var cameraLeadSec = function (hand) { return hand && hand.source_kind === "camera" ? Math.max(0, Math.min(MOTION_MAXIMUM_LEAD_MS, sinceMs)) / 1000 : leadSec; };
         return motionPlayers.map(function (player) {
           var ahead = {};
           for (var name in player) ahead[name] = player[name];
-          ahead.left_hand = handAhead(player.left_hand, leadSec);
-          ahead.right_hand = handAhead(player.right_hand, leadSec);
+          ahead.left_hand = handAhead(player.left_hand, cameraLeadSec(player.left_hand));
+          ahead.right_hand = handAhead(player.right_hand, cameraLeadSec(player.right_hand));
           ahead.tool = player.tool ? handAhead(player.tool, leadSec) : null;
           return ahead;
         });

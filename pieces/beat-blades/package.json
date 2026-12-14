@@ -1,0 +1,58 @@
+{
+  "name": "@zaisma/beat-blades",
+  "version": "1.0.0",
+  "description": "Zaisma Beat Blades: cut targets to real songs, a phone in each hand, or a phone each for two. Cut a geode to choose. The Crystal Cavern for dubstep throbs on the beat, holds its breath through a build and wakes at the drop. Every cut answers its swing: soft, hard, off-centre or perfect. Combos, three difficulties, a song mapper; the mouse or a finger stands in.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/beat-blades"
+  },
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "rhythm",
+    "music",
+    "slicing"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "LICENSE.txt",
+    "README.md",
+    "brand/zaisma-wordmark.svg",
+    "charts/dead_space.json",
+    "charts/fighting_back.json",
+    "charts/ninth_circle.json",
+    "fonts/unbounded-OFL.txt",
+    "fonts/unbounded.woff2",
+    "game.js",
+    "hands.js",
+    "index.html",
+    "main.js",
+    "map-song.mjs",
+    "piece.json",
+    "songs.js",
+    "songs/dead_space.license.txt",
+    "songs/dead_space.m4a",
+    "songs/fighting_back.license.txt",
+    "songs/fighting_back.m4a",
+    "songs/ninth_circle.license.txt",
+    "songs/ninth_circle.m4a",
+    "sound.js",
+    "stage.js",
+    "worlds/cavern.js"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

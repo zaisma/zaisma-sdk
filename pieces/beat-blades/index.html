@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Zaisma Beat Blades</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Unbounded for everything: wide and solid, bundled in fonts/ under its open licence. */
+  @font-face { font-family: "Unbounded"; src: url("fonts/unbounded.woff2") format("woff2"); font-weight: 400 800; font-display: block; }
+  :root { --ink: #f3eeff; --dim: rgba(243, 238, 255, 0.62); --panel: rgba(22, 14, 38, 0.72); --edge: rgba(200, 170, 255, 0.2); --left: #3ff5d8; --right: #ffb43a; --violet: #9a5cff; --deep: #0b0714; --type: "Unbounded", system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--deep); overflow: hidden; font: 400 15px/1.35 var(--type); color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #game { position: fixed; inset: 0; }
+  body.is-pointer #game { cursor: none; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 18px; padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 55%, rgba(11, 7, 20, 0.1), rgba(11, 7, 20, 0.78)); transition: opacity 0.5s; z-index: 3; overflow: auto; }
+  .screen[hidden] { display: flex; opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.35s, visibility 0s 0.35s; }
+  .screen > * { transition: transform 0.6s cubic-bezier(0.2, 1.1, 0.3, 1), opacity 0.5s; }
+  .screen[hidden] > * { transform: translateY(14px) scale(0.97); opacity: 0; transition-duration: 0.3s; }
+  .screen:not([hidden]) > :nth-child(2) { transition-delay: 0.07s; }
+  .screen:not([hidden]) > :nth-child(3) { transition-delay: 0.14s; }
+  .screen:not([hidden]) > :nth-child(4) { transition-delay: 0.21s; }
+
+  /* The logo: two blades crossing over a cut crystal, the name beside them. */
+  .logo { display: flex; align-items: center; gap: 0.28em; margin: 0; font-size: clamp(22px, 3vw, 34px); line-height: 0.95; text-align: left; }
+  .logo .mark { width: 1.5em; height: 1.5em; flex: none; overflow: visible; filter: drop-shadow(0 0 18px rgba(154, 92, 255, 0.5)); }
+  .logo .mark .blade-left { transform-origin: 50px 50px; animation: blade-left-in 0.8s cubic-bezier(0.2, 1.3, 0.4, 1) both 0.15s; }
+  .logo .mark .blade-right { transform-origin: 50px 50px; animation: blade-right-in 0.8s cubic-bezier(0.2, 1.3, 0.4, 1) both 0.25s; }
+  .logo .mark .gem { transform-origin: 50px 50px; animation: gem-beat 0.92s ease-out infinite; }
+  @keyframes blade-left-in { from { opacity: 0; transform: rotate(-50deg) translate(-12px, 10px); } }
+  @keyframes blade-right-in { from { opacity: 0; transform: rotate(50deg) translate(12px, 10px); } }
+  @keyframes gem-beat { 0% { transform: scale(1.12); } 30%, 100% { transform: scale(1); } }
+  .logo .words { display: flex; flex-direction: column; font-weight: 800; letter-spacing: -0.01em; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.6); }
+  .logo .words .wordmark { height: max(0.36em, 14px); width: auto; align-self: flex-start; margin: 0 0 0.16em 0.04em; animation: name-in 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) both 0.15s; }
+  .logo .words span { white-space: nowrap; animation: name-in 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) both 0.25s; }
+  .logo .words span i { font-style: normal; background: linear-gradient(90deg, var(--left), #c7b3ff 50%, var(--right)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  @keyframes name-in { from { opacity: 0; transform: translateY(0.2em); } }
+
+  button { font: 600 14px/1 var(--type); color: var(--ink); background: rgba(243, 238, 255, 0.07); border: 1px solid var(--edge); border-radius: 10px; padding: 14px 22px; min-height: 46px; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: transform 0.18s cubic-bezier(0.2, 1.4, 0.4, 1), background 0.2s, border-color 0.2s, box-shadow 0.2s; }
+  button:hover { background: rgba(243, 238, 255, 0.13); transform: translateY(-2px); }
+  button:active { transform: translateY(1px) scale(0.97); transition-duration: 0.06s; }
+  button.lead { background: linear-gradient(100deg, var(--left), #b9a3ff 55%, var(--right)); color: #120a1e; border-color: transparent; font-weight: 800; box-shadow: 0 6px 30px rgba(154, 92, 255, 0.4); }
+  button.big { font-size: 20px; padding: 17px 52px; }
+  button.round { width: 50px; height: 50px; min-height: 50px; padding: 0; display: grid; place-items: center; }
+  button.round svg { width: 22px; height: 22px; }
+  .buttons { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+
+  /* The title: the cavern open, two geodes to cut, the name small in its corner. */
+  #title { background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(11, 7, 20, 0.55)); pointer-events: none; }
+  #title > * { pointer-events: auto; }
+  body.is-title #game { cursor: none; }
+  #title .brand { position: absolute; left: max(22px, env(safe-area-inset-left)); top: max(18px, env(safe-area-inset-top)); }
+  #title .corner { position: absolute; right: max(18px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); }
+  #choice-labels { position: absolute; inset: 0; pointer-events: none; }
+  .choice { position: absolute; transform: translate(-50%, 0); pointer-events: auto; background: none; border: none; backdrop-filter: none; -webkit-backdrop-filter: none; min-height: 0; padding: 8px 14px; font-size: clamp(22px, 3.2vw, 34px); font-weight: 800; letter-spacing: -0.01em; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .choice small { font-size: 11px; font-weight: 400; color: var(--dim); }
+  .choice:hover { background: none; transform: translate(-50%, -2px); }
+  .choice:active { transform: translate(-50%, 1px) scale(0.97); }
+  .choice[data-choice="solo"] { color: #ffe2b0; }
+  .choice[data-choice="together"] { color: #c4fff5; }
+
+  /* Songs: the tracklist on the left, the chosen song big on the right. */
+  #songs { background: linear-gradient(90deg, rgba(11, 7, 20, 0.86), rgba(11, 7, 20, 0.6) 55%, rgba(11, 7, 20, 0.35)); }
+  .songs-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(16px, 3vw, 40px); width: min(1100px, 100%); align-items: center; text-align: left; }
+  .tracklist header { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .tracklist header b { font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--edge); color: var(--dim); }
+  .world { display: flex; flex-direction: column; gap: 2px; }
+  .world h3 { margin: 0 0 10px 2px; font-size: clamp(20px, 2.4vw, 28px); font-weight: 800; }
+  .world h3 small { display: block; margin-top: 5px; font-size: 11px; font-weight: 400; color: var(--dim); }
+  .track { display: grid; grid-template-columns: 26px minmax(0, 1fr) 96px 104px 22px; align-items: center; gap: 14px; text-align: left; padding: 12px 14px; border-radius: 10px; background: transparent; border: 1px solid transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .track:hover { transform: none; background: rgba(243, 238, 255, 0.06); }
+  .track .number { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .track .names b { display: block; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track .names small { display: block; margin-top: 4px; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track .shape svg { display: block; width: 96px; height: 24px; }
+  .track .facts { font-size: 10px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  .track .best { font-size: 13px; font-weight: 800; color: #c7b3ff; text-align: center; }
+  .track .best[data-rank="S"] { color: var(--right); }
+  .track.is-chosen { background: rgba(154, 92, 255, 0.18); border-color: rgba(185, 150, 255, 0.4); }
+  .track.is-chosen .number { color: var(--ink); }
+  svg path { fill: rgba(154, 92, 255, 0.35); }
+  .track.is-chosen svg path, #chosen-shape svg path { fill: url(#shape-fill); }
+  svg .drops line { stroke: var(--right); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .chosen { display: flex; flex-direction: column; gap: 14px; padding: clamp(18px, 2.4vw, 28px); border-radius: 18px; background: var(--panel); border: 1px solid var(--edge); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+  #chosen-title { margin: 0; font-size: clamp(26px, 3.6vw, 44px); font-weight: 800; line-height: 1; letter-spacing: -0.01em; }
+  #chosen-artist { margin-top: -6px; font-size: 13px; color: var(--dim); }
+  #chosen-facts { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #chosen-shape svg { display: block; width: 100%; height: 64px; }
+  #chosen-best { font-size: 12px; font-weight: 600; color: #c7b3ff; min-height: 1em; }
+  #chosen-credit { font-size: 10px; color: var(--dim); }
+  .chosen .buttons { justify-content: flex-start; }
+  #difficulty { display: flex; padding: 4px; gap: 4px; border-radius: 12px; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--edge); align-self: flex-start; }
+  #difficulty button { border-color: transparent; background: transparent; min-height: 40px; padding: 10px 18px; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  #difficulty button.is-chosen { background: rgba(243, 238, 255, 0.92); color: #160e24; }
+  #difficulty button:hover { transform: none; }
+  @media (max-width: 760px) {
+    #songs { background: rgba(11, 7, 20, 0.8); }
+    .songs-layout { grid-template-columns: minmax(0, 1fr); align-items: start; }
+    .track { grid-template-columns: 22px minmax(0, 1fr) 18px; gap: 10px; padding: 10px; }
+    .track .shape, .track .facts { display: none; }
+    #difficulty { align-self: stretch; }
+    #difficulty button { flex: 1; padding: 10px 6px; }
+  }
+
+  /* Loading: a crystal spinning over its own reflection. */
+  #loading { background: radial-gradient(110% 90% at 50% 110%, #3a1d66 0%, #170d29 55%, #0b0714 100%); }
+  #loading .loader { position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); width: 54px; height: 80px; }
+  #loading .loader i { position: absolute; left: 13px; top: 6px; width: 28px; height: 40px; background: linear-gradient(135deg, #e7dcff, var(--violet) 55%, #4a2390); clip-path: polygon(50% 0, 100% 35%, 50% 100%, 0 35%); animation: crystal-turn 1.2s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+  #loading .loader i + i { top: 50px; height: 26px; opacity: 0.25; transform-origin: top; clip-path: polygon(0 0, 100% 0, 50% 100%); -webkit-mask: linear-gradient(#000, transparent); mask: linear-gradient(#000, transparent); }
+  @keyframes crystal-turn { 0% { transform: scaleX(1); } 50% { transform: scaleX(0.15); filter: brightness(1.6); } 100% { transform: scaleX(1); } }
+
+  /* Playing: score top left, the multiplier ring under it, the song top right, health along the bottom. */
+  #hud { position: fixed; inset: 0; z-index: 2; pointer-events: none; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7); transition: opacity 0.35s, transform 0.5s cubic-bezier(0.2, 1.2, 0.4, 1), visibility 0s; }
+  #hud[hidden] { display: block; opacity: 0; transform: scale(1.04); visibility: hidden; transition: opacity 0.3s, transform 0.3s ease-in, visibility 0s 0.3s; }
+  #tally { position: absolute; left: max(18px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 14px; }
+  #multiplier { position: relative; width: 62px; height: 62px; display: grid; place-items: center; }
+  #multiplier::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--violet) calc(var(--fill, 0) * 360deg), rgba(243, 238, 255, 0.14) 0); -webkit-mask: radial-gradient(circle, transparent 24px, #000 25px); mask: radial-gradient(circle, transparent 24px, #000 25px); transition: --fill 0.2s; }
+  #multiplier b { font-size: 18px; font-weight: 800; }
+  #multiplier.is-up b { animation: multiplier-up 0.5s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  @keyframes multiplier-up { 40% { transform: scale(1.5); color: #fff; text-shadow: 0 0 20px var(--violet); } }
+  #score { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  #combo { display: block; margin-top: 4px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; min-height: 1em; }
+  #combo:not(:empty)::after { content: " combo"; }
+  #now-playing { position: absolute; right: max(18px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); text-align: right; max-width: 40vw; }
+  #song-title { font-weight: 800; font-size: 15px; }
+  #song-artist { display: block; font-size: 11px; color: var(--dim); margin-top: 3px; }
+  #progress { margin-top: 8px; height: 3px; border-radius: 2px; background: rgba(243, 238, 255, 0.15); overflow: hidden; }
+  #progress::after { content: ""; display: block; height: 100%; width: calc(var(--progress, 0) * 100%); background: var(--ink); }
+  #health { position: absolute; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); width: min(360px, 60vw); height: 6px; transform: translateX(-50%); border-radius: 4px; background: rgba(243, 238, 255, 0.14); overflow: hidden; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3); }
+  #health::after { content: ""; display: block; height: 100%; width: calc(var(--health, 0.6) * 100%); background: linear-gradient(90deg, var(--left), var(--violet) 50%, var(--right)); transition: width 0.25s; }
+  #health.is-low::after { background: #ff5a6e; animation: low 0.5s ease-in-out infinite alternate; }
+  @keyframes low { to { opacity: 0.45; } }
+  #hud.is-hurt::before { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 120px rgba(255, 60, 90, 0.45); animation: hurt 0.45s ease-out both; }
+  @keyframes hurt { to { opacity: 0; } }
+  /* Points off a cut target. */
+  #pops { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+  .pop { position: absolute; transform: translate(-50%, -50%); font-size: 17px; font-weight: 800; text-shadow: 0 0 12px currentColor, 0 2px 8px rgba(0, 0, 0, 0.9); animation: pop-rise 0.9s ease-out both; white-space: nowrap; }
+  .pop.is-big { font-size: 24px; }
+  @keyframes pop-rise { from { opacity: 0; transform: translate(-50%, -30%) scale(0.5); } 18% { opacity: 1; transform: translate(-50%, -70%) scale(1.12); } to { opacity: 0; transform: translate(-50%, -220%) scale(0.95); } }
+  #hint { position: fixed; left: 50%; bottom: max(42px, calc(env(safe-area-inset-bottom) + 30px)); transform: translateX(-50%); z-index: 2; width: min(560px, 88vw); text-align: center; font-size: 14px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9); pointer-events: none; transition: opacity 0.6s; }
+  #hint:not(:empty) { animation: hint-in 0.5s ease-out both 0.4s; }
+  #hint.is-leaving { opacity: 0; }
+  @keyframes hint-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+  /* The result: the rank big, the numbers, the song's credit. */
+  #result-rank { margin: 0; font-size: clamp(90px, 22vw, 180px); font-weight: 800; line-height: 0.9; background: linear-gradient(160deg, #fff, #c7b3ff 45%, var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 40px rgba(154, 92, 255, 0.55)); }
+  #result-rank[data-rank="S"] { background-image: linear-gradient(160deg, #fff, var(--right) 50%, #ff7a3a); filter: drop-shadow(0 0 40px rgba(255, 180, 58, 0.55)); }
+  #result-rank[data-rank="out"] { font-size: clamp(60px, 14vw, 110px); background-image: linear-gradient(160deg, #fff, #ff8a9a 60%, #ff4a6a); filter: drop-shadow(0 0 30px rgba(255, 74, 106, 0.45)); }
+  #result:not([hidden]) #result-rank { animation: rank-in 0.7s cubic-bezier(0.2, 1.4, 0.4, 1) both 0.1s; }
+  @keyframes rank-in { from { opacity: 0; transform: scale(1.8); filter: blur(10px); } }
+  #result-song { font-size: 14px; color: var(--dim); margin-top: -6px; }
+  #result-numbers { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  #result-numbers div { padding: 12px 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--edge); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); min-width: 92px; }
+  #result:not([hidden]) #result-numbers div { animation: number-in 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both calc(0.3s + var(--row-index) * 0.07s); }
+  @keyframes number-in { from { opacity: 0; transform: translateY(12px); } }
+  #result-numbers small { display: block; font-size: 10px; color: var(--dim); }
+  #result-numbers .is-right b { color: var(--right); }
+  #result-numbers .is-left b { color: var(--left); }
+  #result-numbers b { display: block; margin-top: 5px; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #result-credit { font-size: 10px; color: var(--dim); }
+  #title-credit { position: fixed; left: 0; right: 0; bottom: max(12px, env(safe-area-inset-bottom)); font-size: 10px; color: var(--dim); }
+  @media (max-height: 560px) { .logo { font-size: 30px; } .screen { gap: 10px; justify-content: flex-start; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01s !important; transition-duration: 0.01s !important; } }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud" hidden>
+  <div id="tally"><div id="multiplier"><b>×1</b></div><div><div id="score">0</div><span id="combo"></span></div></div>
+  <div id="now-playing"><span id="song-title"></span><span id="song-artist"></span><div id="progress"></div></div>
+  <div id="health"></div>
+</div>
+<div id="pops"></div>
+<div id="hint"></div>
+
+<div id="loading" class="screen"><div class="loader"><i></i><i></i></div></div>
+
+<div id="title" class="screen" hidden>
+  <div class="brand">
+  <h1 class="logo">
+    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+      <g class="blade-left"><path d="M14 86 L80 14 L84 18 L20 90 Z" fill="#3ff5d8"/><path d="M80 14 L90 6 L84 18 Z" fill="#c9fff6"/><rect x="8" y="84" width="16" height="6" rx="2" transform="rotate(-47 16 87)" fill="#1d1820"/></g>
+      <g class="blade-right"><path d="M86 86 L20 14 L16 18 L80 90 Z" fill="#ffb43a"/><path d="M20 14 L10 6 L16 18 Z" fill="#ffe7bd"/><rect x="76" y="84" width="16" height="6" rx="2" transform="rotate(47 84 87)" fill="#1d1820"/></g>
+      <g class="gem"><path d="M50 30 L66 46 L50 70 L34 46 Z" fill="#9a5cff"/><path d="M50 30 L66 46 L50 50 Z" fill="#d6c4ff"/><path d="M34 46 L50 50 L50 70 Z" fill="#5b2aa8"/></g>
+    </svg>
+    <span class="words"><img class="wordmark" src="brand/zaisma-wordmark.svg" alt="Zaisma"><span>Beat <i>Blades</i></span></span>
+  </h1>
+  </div>
+  <div id="choice-labels"><button class="choice" data-choice="solo">Solo</button><button class="choice" data-choice="together">Together<small>A phone each</small></button></div>
+  <button class="round corner settings-open" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+</div>
+
+<div id="songs" class="screen" hidden>
+  <svg width="0" height="0" style="position:absolute"><defs><linearGradient id="shape-fill" x1="0" x2="1"><stop offset="0" stop-color="#3ff5d8" stop-opacity="0.7"/><stop offset="0.5" stop-color="#9a5cff" stop-opacity="0.75"/><stop offset="1" stop-color="#ffb43a" stop-opacity="0.7"/></linearGradient></defs></svg>
+  <div class="songs-layout">
+    <div class="tracklist">
+      <header><button id="songs-back" class="round" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><b id="songs-mode">Solo</b></header>
+      <div id="tracks"></div>
+    </div>
+    <div class="chosen">
+      <h2 id="chosen-title"></h2>
+      <div id="chosen-artist"></div>
+      <div id="chosen-shape"></div>
+      <div id="chosen-facts"></div>
+      <div id="difficulty"><button data-difficulty="easy">Easy</button><button data-difficulty="normal">Normal</button><button data-difficulty="hard">Hard</button></div>
+      <div id="chosen-best"></div>
+      <div class="buttons">
+        <button id="start" class="lead big">Play</button>
+        <button class="round settings-open" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+      </div>
+      <div id="chosen-credit"></div>
+    </div>
+  </div>
+</div>
+
+<div id="result" class="screen" hidden>
+  <h2 id="result-rank"></h2>
+  <div id="result-song"></div>
+  <div id="result-numbers"></div>
+  <div class="buttons"><button id="result-again" class="lead">Again</button><button id="result-songs">Songs</button></div>
+  <div id="result-credit"></div>
+</div>
+
+<script type="importmap">{"imports":{"three":"./pieces/three/build/three.module.js","three/addons/":"./pieces/three/examples/jsm/"}}</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

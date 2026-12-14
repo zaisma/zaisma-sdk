@@ -52,12 +52,18 @@ export function openOnlineGame({ room, authorityKind = "server", hand, onRallyEv
       const earlier = heardBodies[Math.max(0, afterIndex - 1)];
       const share = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
       const mix = (from, to) => (from.y === undefined ? { x: from.x + (to.x - from.x) * share, z: from.z + (to.z - from.z) * share } : { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, z: from.z + (to.z - from.z) * share });
-      const pointing = mix(earlier.pointing, later.pointing);
-      const lengthNumber = Math.hypot(pointing.x, pointing.y, pointing.z) || 1;
+      const unit = (vector) => {
+        const lengthNumber = Math.hypot(vector.x, vector.y, vector.z) || 1;
+        return { x: vector.x / lengthNumber, y: vector.y / lengthNumber, z: vector.z / lengthNumber };
+      };
       return {
         positionM: between(mix(earlier.positionM, later.positionM)),
         velocityMPerSec: between(mix(earlier.velocityMPerSec, later.velocityMPerSec)),
-        pointing: { x: pointing.x / lengthNumber, y: pointing.y / lengthNumber, z: pointing.z / lengthNumber },
+        shoulderHeightM: earlier.shoulderHeightM + (later.shoulderHeightM - earlier.shoulderHeightM) * share,
+        handSide: later.handSide,
+        way: unit(mix(earlier.way, later.way)),
+        face: unit(mix(earlier.face, later.face)),
+        handShare: later.handShare && earlier.handShare ? mix(earlier.handShare, later.handShare) : later.handShare,
       };
     },
   };
@@ -170,15 +176,19 @@ export function openOnlineGame({ room, authorityKind = "server", hand, onRallyEv
     takeTold(given);
   }
 
-  /** Where this player is and where their racket points, for the other's game. */
+  /** Where this player is and how they hold their racket, for the other's game. */
   function sendBody() {
     const nowMs = room.serverTimeMs();
     if (mySeatIndex === -1 || nowMs - bodySentMs < BODY_GAP_MS) return;
     bodySentMs = nowMs;
     const me = rally.players[0];
-    const lengthNumber = Math.hypot(me.pointing.x, me.pointing.y, me.pointing.z) || 1;
+    if (!me.lastOwnWay || !me.lastOwnFace) return;
+    const unit = (vector) => {
+      const lengthNumber = Math.hypot(vector.x, vector.y, vector.z) || 1;
+      return { x: vector.x / lengthNumber, y: vector.y / lengthNumber, z: vector.z / lengthNumber };
+    };
     const flat = (vector) => ({ x: vector.x, z: vector.z });
-    words.send(BODY_EVENT_NAME, wire.body({ atMs: nowMs, positionM: between(flat(me.positionM)), velocityMPerSec: between(flat(me.velocityMPerSec)), pointing: { x: me.pointing.x / lengthNumber, y: me.pointing.y / lengthNumber, z: me.pointing.z / lengthNumber } }), { delivery: "latest_only" });
+    words.send(BODY_EVENT_NAME, wire.body({ atMs: nowMs, positionM: between(flat(me.positionM)), velocityMPerSec: between(flat(me.velocityMPerSec)), shoulderHeightM: me.shoulderHeightM, handSide: me.handSide, way: unit(me.lastOwnWay), face: unit(me.lastOwnFace), handShare: me.handShare }), { delivery: "latest_only" });
   }
 
   return {

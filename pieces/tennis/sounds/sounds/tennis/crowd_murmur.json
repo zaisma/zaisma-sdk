@@ -1,0 +1,122 @@
+{
+  "name": "crowd_murmur",
+  "family_name": "tennis",
+  "moment": "A full stadium waiting between shots",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 12,
+      "what": "the low murmur of thousands of people"
+    }
+  ],
+  "intent": {
+    "is": [
+      "the low murmur of thousands of people"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "ambience",
+    "duration_sec": 12,
+    "loudness_db": -30,
+    "is_loop": true,
+    "is_stereo": true,
+    "maximum_voice_count": 1,
+    "priority_level": 6,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "inputs": {
+    "excitement_pct": {
+      "what": "how worked up the crowd is: 0 hushed for a serve, 30 waiting, 100 a long rally",
+      "default_number": 30,
+      "minimum_number": 0,
+      "maximum_number": 100
+    }
+  },
+  "live": {
+    "ease_sec": 0.6,
+    "volume_pct": {
+      "follow_input": "excitement_pct",
+      "points": [
+        [
+          0,
+          20
+        ],
+        [
+          30,
+          80
+        ],
+        [
+          100,
+          170
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "voices",
+      "role_kind": "body",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "frequency_hz": 520,
+      "q": 0.8,
+      "envelope_pct": [
+        [
+          0,
+          80
+        ],
+        [
+          "$end_sec",
+          80
+        ]
+      ],
+      "processors": [
+        {
+          "tremolo": {
+            "rate_hz": "3/$loop_duration_sec",
+            "depth_pct": 25,
+            "start_sec": 0,
+            "end_sec": "$end_sec"
+          }
+        }
+      ]
+    },
+    {
+      "name": "chatter",
+      "role_kind": "texture",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "frequency_hz": 1300,
+      "q": 1.5,
+      "pan_pct": 30,
+      "envelope_pct": [
+        [
+          0,
+          30
+        ],
+        [
+          "$end_sec",
+          30
+        ]
+      ],
+      "processors": [
+        {
+          "tremolo": {
+            "rate_hz": "7/$loop_duration_sec",
+            "depth_pct": 40,
+            "start_sec": 0,
+            "end_sec": "$end_sec"
+          }
+        }
+      ]
+    }
+  ]
+}

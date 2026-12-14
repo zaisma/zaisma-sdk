@@ -1,0 +1,80 @@
+{
+  "name": "tennis_strike_frame",
+  "family_name": "tennis",
+  "moment": "The ball comes off the racket's frame",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 0.3,
+      "what": "a dull clack with a tinny ring"
+    }
+  ],
+  "intent": {
+    "is": [
+      "a dull clack with a tinny ring"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 0.3,
+    "loudness_db": -19,
+    "variant_count": 3,
+    "maximum_voice_count": 3,
+    "priority_level": 7,
+    "reference_distance_m": 24,
+    "maximum_distance_m": 120,
+    "pitch_variation_pct": 5,
+    "volume_variation_pct": 6
+  },
+  "variations": {
+    "p": [
+      0.93,
+      1.07
+    ]
+  },
+  "layers": [
+    {
+      "name": "clack",
+      "role_kind": "attack",
+      "block_kind": "noise",
+      "color_kind": "white",
+      "filter_kind": "bandpass",
+      "frequency_hz": "700 * $p",
+      "q": 2,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.0005,
+          "decay_sec": 0.06,
+          "peak": 85
+        }
+      }
+    },
+    {
+      "name": "tin",
+      "role_kind": "body",
+      "block_kind": "modes",
+      "frequency_hz": "1650 * $p",
+      "ratios": [
+        1,
+        1.88,
+        2.9
+      ],
+      "volumes_pct": [
+        100,
+        50,
+        20
+      ],
+      "decay_sec": [
+        0.14,
+        0.1,
+        0.06
+      ],
+      "attack_sec": 0.001,
+      "volume_pct": 40
+    }
+  ]
+}

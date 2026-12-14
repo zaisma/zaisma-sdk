@@ -1,0 +1,69 @@
+{
+  "name": "@zaisma/bird-hunt",
+  "version": "1.0.0",
+  "description": "Zaisma Marsh Hunt: point your phone at the screen to aim and shoot ducks, teal and geese rising from the reeds of a misty marsh at dawn. Lead the far ones, reload with a pump, spare the herons, chase the golden duck. Five waves, streaks and doubles, up to four hunters with a phone each. The mouse, a finger or a gamepad stand in. Its look and sounds in folders to swap.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/bird-hunt"
+  },
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "shooting",
+    "aiming",
+    "hunting"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "LICENSE.txt",
+    "README.md",
+    "brand/zaisma-wordmark.svg",
+    "fonts/im-fell-english-OFL.txt",
+    "fonts/im-fell-english.woff2",
+    "fonts/rye-OFL.txt",
+    "fonts/rye.woff2",
+    "hands.js",
+    "hunt.js",
+    "index.html",
+    "look/birds.js",
+    "look/gun.js",
+    "look/marsh.js",
+    "main.js",
+    "piece.json",
+    "play.js",
+    "sound.js",
+    "sounds/library.js",
+    "sounds/library.json",
+    "sounds/recordings.json",
+    "sounds/recordings/shotgun_rack.flac",
+    "sounds/recordings/shotgun_rack.license.txt",
+    "sounds/recordings/shotgun_shell_in.flac",
+    "sounds/recordings/shotgun_shell_in.license.txt",
+    "sounds/recordings/shotgun_shot.flac",
+    "sounds/recordings/shotgun_shot.license.txt",
+    "sounds/sounds/marsh/duck_quack.json",
+    "sounds/sounds/marsh/golden_chime.json",
+    "sounds/sounds/marsh/goose_honk.json",
+    "sounds/sounds/marsh/gun_empty.json",
+    "sounds/sounds/marsh/heron_croak.json",
+    "sounds/sounds/marsh/shell_load.json",
+    "sounds/sounds/marsh/shotgun_blast.json",
+    "sounds/sounds/marsh/shotgun_pump.json",
+    "sounds/sounds/marsh/wings_rise.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/beat-blades",
+  "title": "Motion starter: remote and nunchuk",
+  "piece_version": "1.0.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "Zaisma Beat Blades: cut targets to real songs, a phone in each hand, or a phone each for two. Cut a geode to choose. The Crystal Cavern for dubstep throbs on the beat, holds its breath through a build and wakes at the drop. Every cut answers its swing: soft, hard, off-centre or perfect. Combos, three difficulties, a song mapper; the mouse or a finger stands in.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "CHANGELOG.md",
+    "LICENSE.txt",
+    "README.md",
+    "brand/zaisma-wordmark.svg",
+    "charts/dead_space.json",
+    "charts/fighting_back.json",
+    "charts/ninth_circle.json",
+    "fonts/unbounded-OFL.txt",
+    "fonts/unbounded.woff2",
+    "game.js",
+    "hands.js",
+    "index.html",
+    "main.js",
+    "map-song.mjs",
+    "songs.js",
+    "songs/dead_space.license.txt",
+    "songs/dead_space.m4a",
+    "songs/fighting_back.license.txt",
+    "songs/fighting_back.m4a",
+    "songs/ninth_circle.license.txt",
+    "songs/ninth_circle.m4a",
+    "sound.js",
+    "stage.js",
+    "worlds/cavern.js"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/lighting",
+      "version_range": "^5.0.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.16.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/game-menu",
+      "version_range": "^1.5.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/effects",
+      "version_range": "^3.1.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

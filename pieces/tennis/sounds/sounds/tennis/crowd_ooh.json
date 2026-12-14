@@ -1,0 +1,132 @@
+{
+  "name": "crowd_ooh",
+  "family_name": "tennis",
+  "moment": "The crowd at a close one: a ball just out, a great get",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 1.5,
+      "what": "thousands of voices going oooh"
+    }
+  ],
+  "intent": {
+    "is": [
+      "thousands of voices going oooh"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "ambience",
+    "duration_sec": 1.5,
+    "loudness_db": -22,
+    "variant_count": 2,
+    "is_stereo": true,
+    "maximum_voice_count": 1,
+    "priority_level": 7,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "inputs": {
+    "size_pct": {
+      "what": "how close it was",
+      "default_number": 60,
+      "minimum_number": 0,
+      "maximum_number": 100
+    }
+  },
+  "live": {
+    "volume_pct": {
+      "follow_input": "size_pct",
+      "points": [
+        [
+          0,
+          50
+        ],
+        [
+          100,
+          120
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "vowel_0",
+      "role_kind": "body",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "q": 5,
+      "frequency_hz": [
+        [
+          0,
+          272
+        ],
+        [
+          0.3,
+          345.6
+        ],
+        [
+          1.2,
+          288
+        ]
+      ],
+      "envelope_pct": [
+        [
+          0,
+          0
+        ],
+        [
+          0.22,
+          100
+        ],
+        [
+          1.3,
+          0
+        ]
+      ],
+      "volume_pct": 100
+    },
+    {
+      "name": "vowel_1",
+      "role_kind": "body",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "q": 7,
+      "frequency_hz": [
+        [
+          0,
+          697
+        ],
+        [
+          0.3,
+          885.6
+        ],
+        [
+          1.2,
+          738
+        ]
+      ],
+      "envelope_pct": [
+        [
+          0,
+          0
+        ],
+        [
+          0.22,
+          100
+        ],
+        [
+          1.3,
+          0
+        ]
+      ],
+      "volume_pct": 70
+    }
+  ]
+}

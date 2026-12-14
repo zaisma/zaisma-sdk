@@ -1,0 +1,13 @@
+{
+  "name": "golden_chime",
+  "family_name": "marsh",
+  "moment": "The rare golden duck appears over the marsh",
+  "stages": [{ "name": "chime", "start_sec": 0, "duration_sec": 1.1, "what": "a bright, rising shimmer of bells", "expect": { "audible_by_sec": 0.02, "is_falling": true } }],
+  "intent": { "is": ["a sparkling, magical chime", "bright bells rising"], "is_not": ["a phone ringing", "a doorbell", "an alarm"] },
+  "play": { "group_name": "world", "duration_sec": 1.3, "loudness_db": -21, "variant_count": 2, "maximum_voice_count": 1, "priority_level": 8, "is_critical": true },
+  "variations": { "p": [0.98, 1.02] },
+  "layers": [
+    { "name": "bells", "role_kind": "body", "block_kind": "modes", "frequency_hz": "1320 * pow(1.26, $i) * $p", "ratios": [1, 2.76, 5.4], "volumes_pct": [100, 40, 15], "decay_sec": [0.7, 0.4, 0.2], "repeat": { "count": 5, "as": "i" }, "start_sec": "0.07 * $i", "volume_pct": 50 },
+    { "name": "shimmer", "role_kind": "texture", "block_kind": "noise", "color_kind": "white", "filter_kind": "highpass", "frequency_hz": 7000, "envelope_pct": { "strike": { "attack_sec": 0.2, "decay_sec": 0.7, "peak": 10 } } }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "name": "tennis_boom",
+  "family_name": "tennis",
+  "moment": "A card lands with weight",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 0.7,
+      "what": "a deep boom"
+    }
+  ],
+  "intent": {
+    "is": [
+      "a deep boom"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "interface",
+    "duration_sec": 0.7,
+    "loudness_db": -18,
+    "maximum_voice_count": 1,
+    "priority_level": 8,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "layers": [
+    {
+      "name": "boom",
+      "role_kind": "body",
+      "block_kind": "thump",
+      "start_frequency_hz": 110,
+      "end_frequency_hz": 48,
+      "drop_sec": 0.35,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.002,
+          "decay_sec": 0.5,
+          "peak": 95
+        }
+      }
+    },
+    {
+      "name": "air",
+      "role_kind": "texture",
+      "block_kind": "noise",
+      "color_kind": "brown",
+      "filter_kind": "lowpass",
+      "frequency_hz": 240,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.002,
+          "decay_sec": 0.4,
+          "peak": 60
+        }
+      }
+    }
+  ]
+}

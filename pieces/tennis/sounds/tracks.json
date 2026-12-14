@@ -1,0 +1,78 @@
+{
+  "zaisma_open": {
+    "beats_per_min": 112,
+    "beat_count_per_bar": 4,
+    "first_section_name": "theme",
+    "sections": {
+      "theme": {
+        "bar_count": 8,
+        "layers": [
+          {
+            "sound_name": "open_drums",
+            "volume_pct": 90
+          },
+          {
+            "sound_name": "open_bass",
+            "volume_pct": 100
+          },
+          {
+            "sound_name": "open_chords",
+            "volume_pct": 80
+          },
+          {
+            "sound_name": "open_lead",
+            "volume_pct": 75
+          }
+        ]
+      },
+      "build": {
+        "bar_count": 8,
+        "layers": [
+          {
+            "sound_name": "open_drums",
+            "volume_pct": 100
+          },
+          {
+            "sound_name": "open_bass",
+            "volume_pct": 100
+          },
+          {
+            "sound_name": "open_chords",
+            "volume_pct": 35
+          }
+        ]
+      },
+      "soft": {
+        "bar_count": 8,
+        "layers": [
+          {
+            "sound_name": "open_bass",
+            "volume_pct": 50
+          },
+          {
+            "sound_name": "open_chords",
+            "volume_pct": 55
+          }
+        ]
+      }
+    },
+    "cues": {
+      "start": {
+        "sound_name": "open_cue_start",
+        "volume_pct": 100
+      },
+      "game": {
+        "sound_name": "open_cue_game",
+        "volume_pct": 100
+      },
+      "won": {
+        "sound_name": "open_cue_won",
+        "volume_pct": 100
+      },
+      "lost": {
+        "sound_name": "open_cue_lost",
+        "volume_pct": 100
+      }
+    }
+  }
+}

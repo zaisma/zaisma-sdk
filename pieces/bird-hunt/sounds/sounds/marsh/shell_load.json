@@ -1,0 +1,61 @@
+{
+  "name": "shell_load",
+  "family_name": "marsh",
+  "moment": "A shotgun shell thumbed into the gun's tube",
+  "stages": [
+    {
+      "name": "slide",
+      "start_sec": 0,
+      "duration_sec": 0.08,
+      "what": "the shell's brass scraping into the loading port",
+      "expect": {
+        "audible_by_sec": 0.09
+      }
+    },
+    {
+      "name": "seat",
+      "start_sec": 0.08,
+      "duration_sec": 0.3,
+      "what": "the shell snapping home past the latch",
+      "expect": {
+        "is_falling": true
+      }
+    }
+  ],
+  "intent": {
+    "is": [
+      "a shell pushed into a pump gun",
+      "small, brassy and springy"
+    ],
+    "is_not": [
+      "a gunshot",
+      "a coin",
+      "a button in a menu"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 0.41,
+    "loudness_db": -19,
+    "variant_count": 4,
+    "maximum_voice_count": 4,
+    "priority_level": 6,
+    "pitch_variation_pct": 3
+  },
+  "variations": {
+    "p": [
+      0.94,
+      1.06
+    ]
+  },
+  "layers": [
+    {
+      "name": "shell",
+      "role_kind": "body",
+      "block_kind": "recording",
+      "recording_name": "shotgun_shell_in",
+      "speed_pct": "100 * $p",
+      "high_pass_hz": 80
+    }
+  ]
+}

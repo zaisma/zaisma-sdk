@@ -2,7 +2,7 @@
 // The judge is the game server (zaisma-server/index.js), or with no server code the host's game. Nothing here draws
 // or imports a piece, so the game and its game server share this file as it is.
 //
-// Each player's game runs the rally with its own player on the near side: its swing meets the ball at once, the shot
+// Each player's game runs the rally with its own player on the near side: its racket meets the ball at once, the shot
 // goes to the judge, and the judge passes it on to the other game, which flies the ball from where it was hit, on the
 // room's clock, so both see it in the same place. The judge runs the same rally a quarter of a second behind the room's
 // clock, so a shot that is on its way still arrives in time: it takes a shot only if the ball was there to be hit, by
@@ -17,7 +17,7 @@ import { scoreMatch } from "./rules.js";
 export const SHOT_EVENT_NAME = "shot";
 /** A serve's toss, the same way. */
 export const TOSS_EVENT_NAME = "toss";
-/** Where a player is and where their racket points, from their game to the other's, latest only. */
+/** Where a player is and how they hold their racket, from their game to the other's, latest only. */
 export const BODY_EVENT_NAME = "body";
 /** A player is ready to play: on the court, or pressing Again after a game. */
 export const READY_EVENT_NAME = "ready";
@@ -97,19 +97,21 @@ export function readTakenToss(taken) {
 
 /** Where a player is, as their game sends it, or null. */
 export function readBody(body) {
-  if (body === null || typeof body !== "object" || !isNumber(body.atMs)) return null;
+  if (body === null || typeof body !== "object" || !isNumber(body.atMs) || !isInside(body.shoulderHeightM, 3) || (body.handSide !== "left" && body.handSide !== "right")) return null;
   const positionM = readVector(body.positionM, 40, true);
   const velocityMPerSec = readVector(body.velocityMPerSec, 20, true);
-  const pointing = readWay(body.pointing);
-  if (!positionM || !velocityMPerSec || !pointing) return null;
-  return { atMs: body.atMs, positionM, velocityMPerSec, pointing };
+  const way = readWay(body.way);
+  const face = readWay(body.face);
+  const handShare = body.handShare === null ? null : readVector(body.handShare, 2);
+  if (!positionM || !velocityMPerSec || !way || !face || (body.handShare !== null && !handShare)) return null;
+  return { atMs: body.atMs, positionM, velocityMPerSec, shoulderHeightM: body.shoulderHeightM, handSide: body.handSide, way, face, handShare };
 }
 
 /** The shapes above, made for the wire: numbers to a millimetre. */
 export const wire = {
   shot: (shot) => ({ atMs: Math.round(shot.atMs), positionM: shortVector(shot.positionM), velocityMPerSec: shortVector(shot.velocityMPerSec), spinPct: short(shot.spinPct), isServe: shot.isServe, hitterPositionM: shortVector(shot.hitterPositionM) }),
   toss: (toss) => ({ atMs: Math.round(toss.atMs), positionM: shortVector(toss.positionM) }),
-  body: (body) => ({ atMs: Math.round(body.atMs), positionM: shortVector(body.positionM), velocityMPerSec: shortVector(body.velocityMPerSec), pointing: shortVector(body.pointing) }),
+  body: (body) => ({ atMs: Math.round(body.atMs), positionM: shortVector(body.positionM), velocityMPerSec: shortVector(body.velocityMPerSec), shoulderHeightM: short(body.shoulderHeightM), handSide: body.handSide, way: shortVector(body.way), face: shortVector(body.face), handShare: body.handShare ? shortVector(body.handShare) : null }),
 };
 
 /** Turns a place or speed in one seat's court into the other's: half a turn round the middle of the net. Ways the same. */

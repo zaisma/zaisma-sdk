@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Zaisma Marsh Hunt</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Wood type for the big words, old print for the small: both bundled in fonts/, under their open licences. */
+  @font-face { font-family: "Rye"; src: url("fonts/rye.woff2") format("woff2"); font-display: block; }
+  @font-face { font-family: "IM Fell English"; src: url("fonts/im-fell-english.woff2") format("woff2"); font-display: block; }
+  :root { --ink: #f6ecd6; --dim: rgba(246, 236, 214, 0.7); --panel: rgba(38, 26, 16, 0.8); --edge: rgba(246, 236, 214, 0.22); --sign: "Rye", Georgia, serif; --print: "IM Fell English", Georgia, serif; --amber: #ffb21f; --marsh: #16211c; --red: #c8352a; }
+  html, body { margin: 0; height: 100%; background: var(--marsh); overflow: hidden; font: 17px/1.35 var(--print); font-synthesis: none; color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #game { position: fixed; inset: 0; }
+  body.is-pointer #game { cursor: none; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 50%, rgba(16, 24, 20, 0.05), rgba(16, 24, 20, 0.7)); transition: opacity 0.5s; z-index: 3; }
+  .screen[hidden] { display: flex; opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.4s, visibility 0s 0.4s; }
+  .screen > * { transition: transform 0.6s cubic-bezier(0.2, 1.1, 0.3, 1), opacity 0.5s; }
+  .screen[hidden] > * { transform: translateY(14px) scale(0.97); opacity: 0; transition-duration: 0.35s; }
+  .screen:not([hidden]) > :nth-child(2) { transition-delay: 0.08s; }
+  .screen:not([hidden]) > :nth-child(3) { transition-delay: 0.16s; }
+  h2 { font-family: var(--sign); font-weight: 400; margin: 0; text-shadow: 0 3px 24px rgba(0, 0, 0, 0.6); }
+  /* The logo: a duck in flight beside the name, Zaisma small over a big Marsh Hunt. */
+  .logo { display: flex; align-items: center; gap: 0.2em; margin: 0; font-size: clamp(30px, 9vw, 92px); line-height: 1; text-align: left; }
+  .logo .duck { width: 1.15em; height: 1.15em; flex: none; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.5)); animation: duck-in 0.9s cubic-bezier(0.2, 1.3, 0.4, 1) both 0.1s; }
+  .logo .duck .wing { transform-origin: 52px 57px; animation: wing-beat 0.9s ease-in-out infinite alternate; }
+  @keyframes duck-in { from { opacity: 0; transform: translate(-0.4em, 0.3em) rotate(-12deg) scale(0.6); } }
+  /* The wing's root sits inside the body, which is drawn over it: it bends there and never lifts off. */
+  @keyframes wing-beat { from { transform: rotate(-8deg) scaleY(1); } to { transform: rotate(10deg) scaleY(0.42); } }
+  .logo .words { display: flex; flex-direction: column; font-family: var(--sign); font-weight: 400; text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55); }
+  .logo .words .wordmark { height: max(0.4em, 15px); width: auto; align-self: flex-start; margin: 0 0 0.1em 0.04em; filter: drop-shadow(0 3px 12px rgba(0, 0, 0, 0.45)); animation: name-in 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) both 0.15s; }
+  .logo .words span { white-space: nowrap; animation: name-in 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) both 0.25s; }
+  @keyframes name-in { from { opacity: 0; transform: translateY(0.2em); } }
+  .buttons { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  button { font: 17px/1 var(--sign); font-weight: 400; color: var(--ink); background: rgba(251, 246, 234, 0.1); border: 1px solid rgba(251, 246, 234, 0.3); border-radius: 6px; padding: 14px 26px 12px; min-height: 48px; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  button { transition: transform 0.18s cubic-bezier(0.2, 1.4, 0.4, 1), background 0.2s, box-shadow 0.2s; }
+  button:hover { background: rgba(251, 246, 234, 0.18); transform: translateY(-2px); }
+  button:active { transform: translateY(1px) scale(0.97); transition-duration: 0.06s; }
+  button.lead { background: var(--amber); color: #1a1206; border-color: var(--amber); box-shadow: 0 6px 26px rgba(255, 178, 31, 0.35); }
+  button.lead:hover { background: #ffc24f; }
+  button.big { font-size: 26px; padding: 18px 54px 15px; }
+  button.round { width: 56px; height: 56px; min-height: 56px; padding: 0; display: grid; place-items: center; }
+  button.round svg { width: 24px; height: 24px; }
+
+  /* Loading: a duck flying over swaying reeds. */
+  #loading { background: radial-gradient(120% 90% at 80% 100%, #6b4a2a 0%, #24301f 55%, #121a15 100%); }
+  #loading .loader { position: fixed; right: max(22px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); width: 150px; height: 80px; overflow: hidden; }
+  #loading .reeds { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: repeating-linear-gradient(90deg, transparent 0 7px, #c2a870 7px 9px, transparent 9px 15px, #8f7a4a 15px 16px); transform-origin: bottom; animation: reeds-sway 1.6s ease-in-out infinite alternate; -webkit-mask: linear-gradient(transparent, #000 40%); mask: linear-gradient(transparent, #000 40%); }
+  @keyframes reeds-sway { from { transform: skewX(-6deg); } to { transform: skewX(6deg); } }
+  #loading .flyer { position: absolute; left: 50px; top: 10px; width: 54px; height: 40px; animation: flyer-bob 0.9s ease-in-out infinite alternate; }
+  #loading .flyer .wing { transform-origin: 26px 23px; animation: wing-beat 0.22s ease-in-out infinite alternate; }
+  @keyframes flyer-bob { to { transform: translateY(6px); } }
+
+  /* The hunt's own: scores along the top, the wave and its clock. */
+  .hud { position: fixed; z-index: 2; pointer-events: none; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65); }
+  .hud { transition: opacity 0.35s, transform 0.5s cubic-bezier(0.2, 1.2, 0.4, 1), visibility 0s; }
+  .hud[hidden] { display: block; opacity: 0; transform: translateY(-18px); visibility: hidden; transition: opacity 0.3s, transform 0.3s ease-in, visibility 0s 0.3s; }
+  #scores[hidden] { display: flex; }
+  #scores { left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); display: flex; gap: 10px; flex-wrap: wrap; max-width: calc(100% - 200px); }
+  .score { display: grid; grid-template-columns: auto auto; align-items: baseline; column-gap: 8px; padding: 8px 14px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--edge); border-top: 3px solid var(--hunter); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-shadow: none; }
+  .score { animation: card-in 0.55s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+  .score:nth-child(2) { animation-delay: 0.06s; }
+  .score:nth-child(3) { animation-delay: 0.12s; }
+  .score:nth-child(4) { animation-delay: 0.18s; }
+  @keyframes card-in { from { opacity: 0; transform: translateY(-14px) scale(0.92); } }
+  .score b.is-bumped { animation: score-bump 0.32s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  @keyframes score-bump { 40% { transform: scale(1.18); color: var(--hunter); } }
+  .score b { display: inline-block; transform-origin: left 70%; }
+  .score .name { grid-column: 1 / -1; font-family: var(--sign); font-size: 13px; color: var(--dim); }
+  .score b { font-family: var(--sign); font-size: 28px; font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1; }
+  .score .multiplier { font-style: normal; font-family: var(--sign); font-size: 18px; color: var(--hunter); display: inline-block; transition: opacity 0.25s, transform 0.3s cubic-bezier(0.2, 1.5, 0.4, 1); }
+  .score .multiplier.is-off { opacity: 0; transform: scale(0.4); }
+  .score .shells { grid-column: 1 / -1; display: flex; gap: 5px; margin-top: 7px; height: 22px; }
+  /* A shell: red hull, brass head. */
+  .score .shells i { width: 10px; height: 22px; border-radius: 3px 3px 2px 2px; background: linear-gradient(#d8382c 0 66%, #c9a04a 66%); box-shadow: inset -2px 0 0 rgba(0, 0, 0, 0.25); transition: opacity 0.2s, transform 0.2s; }
+  /* An empty slot: the shell's outline, faint. */
+  .score .shells i.is-spent { opacity: 0.2; transform: translateY(3px); }
+  .score .shells i.is-ejected { animation: shell-out 0.45s ease-out; }
+  @keyframes shell-out { from { opacity: 1; transform: none; } 40% { opacity: 0.9; transform: translate(9px, -12px) rotate(70deg); } to { opacity: 0.2; transform: translateY(3px); } }
+  .score .shells i.is-loaded { animation: shell-in 0.26s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  @keyframes shell-in { from { opacity: 0.2; transform: translateY(-14px); } 70% { transform: translateY(2px); } }
+  #wave { right: max(16px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); text-align: right; }
+  #wave b { font-family: var(--sign); font-weight: 400; font-size: 24px; }
+  #wave small { display: block; color: var(--dim); font-family: var(--sign); font-size: 18px; font-variant-numeric: tabular-nums; }
+
+  /* Crosshairs: one per hunter, in their colour, following their aim. */
+  #crosshairs { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+  .crosshair { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; will-change: transform; transition: opacity 0.2s; }
+  .crosshair svg { width: 100%; height: 100%; display: block; }
+  .crosshair.is-off { opacity: 0.3; }
+  .crosshair.is-firing svg { animation: crosshair-kick 0.22s ease-out both; }
+  @keyframes crosshair-kick { from { transform: scale(1.45); } }
+  .crosshair b { position: absolute; left: 44px; top: 38px; font-family: var(--sign); font-size: 15px; font-weight: 400; color: var(--hunter); text-shadow: 0 0 4px #000, 0 1px 3px #000; }
+  #crosshairs { transition: opacity 0.35s; }
+  body:not(.is-hunting) #crosshairs { opacity: 0; }
+  .crosshair > * { animation: crosshair-in 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both 0.2s; }
+  @keyframes crosshair-in { from { opacity: 0; transform: scale(2.2) rotate(-45deg); } }
+  /* Points off a hit bird, rising and fading. */
+  #pops { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+  .pop { position: absolute; transform: translate(-50%, -50%); font-family: var(--sign); font-size: 26px; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85); animation: pop-rise 1.1s ease-out both; }
+  @keyframes pop-rise { from { opacity: 0; transform: translate(-50%, -30%) scale(0.6); } 15% { opacity: 1; transform: translate(-50%, -60%) scale(1.15); } to { opacity: 0; transform: translate(-50%, -190%) scale(1); } }
+  /* The call: a wave, a double, the heron, big in the middle. */
+  #call { position: fixed; left: 0; right: 0; top: 22%; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+  #call .band { font-family: var(--sign); font-size: clamp(36px, 8vw, 72px); font-weight: 400; padding: 0.12em 0.45em 0.04em; border-radius: 4px; background: var(--band, transparent); color: #fff; text-shadow: var(--band-shadow, none); animation: call-in 0.45s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+  #call small { font-family: var(--sign); font-size: 22px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85); }
+  #call small { animation: call-small-in 0.4s ease-out both 0.12s; }
+  @keyframes call-in { from { opacity: 0; transform: scale(1.6); } }
+  @keyframes call-small-in { from { opacity: 0; transform: translateY(-6px); } }
+  #call.is-leaving > * { animation: call-out 0.3s ease-in both; }
+  @keyframes call-out { to { opacity: 0; transform: translateY(-10px) scale(0.94); } }
+  #hint { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2; max-width: calc(100% - 300px); min-width: 220px; text-align: center; font-size: 19px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85); pointer-events: none; transition: opacity 0.6s; }
+  #hint:not(:empty) { animation: hint-in 0.5s ease-out both 0.4s; }
+  #hint.is-leaving { opacity: 0; }
+  @keyframes hint-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+  /* The result: each hunter's score, birds by kind, aim and best streak. */
+  #result h2 { font-size: clamp(42px, 9vw, 72px); }
+  #tally { border-collapse: collapse; background: var(--panel); border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); max-width: 94vw; }
+  #tally th { padding: 10px 12px 4px; font-size: 15px; font-weight: 400; color: var(--dim); text-align: right; }
+  #tally td { padding: 7px 12px; font-family: var(--sign); font-size: 16px; font-variant-numeric: tabular-nums; text-align: right; }
+  #tally td:first-child, #tally th:first-child { text-align: left; }
+  #tally td:first-child { white-space: nowrap; }
+  #result:not([hidden]) #tally tr { animation: row-in 0.45s cubic-bezier(0.2, 1.2, 0.4, 1) both; animation-delay: calc(0.25s + var(--row-index, 0) * 0.08s); }
+  @keyframes row-in { from { opacity: 0; transform: translateX(-12px); } }
+  #tally td b { font-family: var(--sign); font-weight: 400; font-size: 20px; color: var(--hunter); }
+  #tally .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; background: var(--hunter); }
+
+  @media (pointer: coarse) {
+    #call { top: 34%; }
+  }
+  /* A phone, small: the scores shrink, the hint goes up out of the buttons' way, the tally drops its kind columns. */
+  @media (max-width: 560px) {
+    #scores { max-width: calc(100% - 120px); gap: 6px; }
+    .score { padding: 6px 10px 8px; }
+    .score b { font-size: 20px; }
+    #wave b { font-size: 18px; }
+    #hint { max-width: calc(100% - 32px); bottom: auto; top: 42%; }
+    #tally th:nth-child(n+3):nth-last-child(n+3), #tally td:nth-child(n+3):nth-last-child(n+3) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01s !important; animation-delay: 0s !important; transition-duration: 0.01s !important; } }
+</style>
+<script type="importmap">{"imports":{"three":"./pieces/three/build/three.module.js","three/addons/":"./pieces/three/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="crosshairs"></div>
+<div id="pops"></div>
+<div id="scores" class="hud" hidden></div>
+<div id="wave" class="hud" hidden><b></b><small></small></div>
+<div id="call"></div>
+<div id="hint"></div>
+<section id="loading" class="screen">
+  <div class="loader" aria-label="Loading" role="img">
+    <div class="reeds"></div>
+    <svg class="flyer" viewBox="0 0 54 40" aria-hidden="true"><path class="wing" d="M22 24Q19 6 30 2Q33 12 31 24Z" fill="#2b3a30"/><path d="M4 24Q14 18 26 20Q36 20 42 16Q46 12 50 14L48 17Q45 17 43 20Q38 28 24 28Q12 28 4 24Z" fill="#1d2a22"/></svg>
+  </div>
+</section>
+<section id="title" class="screen" hidden>
+  <h1 class="logo" aria-label="Zaisma Marsh Hunt">
+    <svg class="duck" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="46" fill="#ffb21f"/>
+      <path class="wing" d="M44 59Q34 22 56 10Q64 32 61 59Z" fill="#16211c"/>
+      <path d="M14 60Q30 50 48 54Q64 56 74 46Q78 38 86 38Q92 38 94 42L88 46Q84 46 82 50Q74 66 50 68Q30 68 14 60Z" fill="#16211c"/>
+      <path d="M86 40L96 42L88 45Z" fill="#16211c"/>
+    </svg>
+    <span class="words"><img class="wordmark" src="brand/zaisma-wordmark.svg" alt="Zaisma"><span>Marsh Hunt</span></span>
+  </h1>
+  <div class="buttons"><button class="lead big" id="start" type="button">Hunt</button><button class="round" id="settings-open" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+</section>
+<section id="result" class="screen" hidden>
+  <h2 id="result-title"></h2>
+  <table id="tally"></table>
+  <div class="buttons"><button class="lead" id="result-again" type="button">Hunt again</button><button id="result-title-button" type="button">Menu</button></div>
+</section>
+<script src="_zaisma/v1.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

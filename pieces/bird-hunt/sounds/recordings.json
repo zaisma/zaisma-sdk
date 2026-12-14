@@ -1,0 +1,5 @@
+{
+  "shotgun_rack": {"file_path":"recordings/shotgun_rack.flac","license":"CC0-1.0","author":"Krovi","source_url":"https://freesound.org/people/Krovi/sounds/613801/","file_hash":"6d425fcca02afdacc8a1b8ac5f87d401"},
+  "shotgun_shell_in": {"file_path":"recordings/shotgun_shell_in.flac","license":"CC0-1.0","author":"CeebFrack","source_url":"https://freesound.org/people/CeebFrack/sounds/108793/","file_hash":"20e0615b55b96f853bf02a9bacbcbcd5"},
+  "shotgun_shot": {"file_path":"recordings/shotgun_shot.flac","license":"CC0-1.0","author":"AnthonyChan0","source_url":"https://freesound.org/people/AnthonyChan0/sounds/159710/","file_hash":"97870ac4004ad0220fe931f27c3733e3"}
+}

@@ -1,0 +1,102 @@
+{
+  "name": "open_cue_lost",
+  "family_name": "music",
+  "moment": "The Zaisma Open's cue: lost",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 2.6768,
+      "what": "a short, bright fanfare"
+    }
+  ],
+  "intent": {
+    "is": [
+      "a short, bright fanfare"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "music",
+    "duration_sec": 2.6768,
+    "loudness_db": -20,
+    "is_stereo": true,
+    "maximum_voice_count": 1,
+    "priority_level": 9,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "layers": [
+    {
+      "name": "notes",
+      "role_kind": "body",
+      "block_kind": "tone",
+      "wave_kind": "triangle",
+      "each": {
+        "t": [
+          0,
+          0.4018,
+          0.8036,
+          1.2054
+        ],
+        "f": [
+          523.25,
+          440,
+          349.23,
+          329.63
+        ],
+        "d": [
+          0.4018,
+          0.4018,
+          0.4018,
+          1.0714
+        ]
+      },
+      "start_sec": "$t",
+      "frequency_hz": "$f",
+      "low_pass_hz": 4000,
+      "envelope_pct": {
+        "hold": {
+          "attack_sec": 0.012,
+          "hold_sec": "$d",
+          "decay_sec": 0.15,
+          "peak": 70
+        }
+      }
+    },
+    {
+      "name": "chord",
+      "role_kind": "body",
+      "block_kind": "tone",
+      "wave_kind": "triangle",
+      "each": {
+        "f": [
+          73.42,
+          87.31,
+          110,
+          130.81
+        ],
+        "p": [
+          -37.5,
+          -12.5,
+          12.5,
+          37.5
+        ]
+      },
+      "start_sec": 1.2054,
+      "frequency_hz": "$f",
+      "pan_pct": "$p",
+      "envelope_pct": {
+        "hold": {
+          "attack_sec": 0.02,
+          "hold_sec": 0.8036,
+          "decay_sec": 0.2,
+          "peak": 25
+        }
+      }
+    }
+  ]
+}

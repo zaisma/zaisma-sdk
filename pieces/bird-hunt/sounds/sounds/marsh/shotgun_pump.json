@@ -1,0 +1,61 @@
+{
+  "name": "shotgun_pump",
+  "family_name": "marsh",
+  "moment": "A pump shotgun is racked: the slide back, then forward",
+  "stages": [
+    {
+      "name": "back",
+      "start_sec": 0,
+      "duration_sec": 0.3,
+      "what": "the slide pulled back, a metal clack",
+      "expect": {
+        "audible_by_sec": 0.06
+      }
+    },
+    {
+      "name": "forward",
+      "start_sec": 0.38,
+      "duration_sec": 0.45,
+      "what": "slammed forward, the louder clack",
+      "expect": {
+        "is_falling": true
+      }
+    }
+  ],
+  "intent": {
+    "is": [
+      "a pump action racked, two metal clacks",
+      "mechanical and solid"
+    ],
+    "is_not": [
+      "a gunshot",
+      "a door lock",
+      "a typewriter"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 0.85,
+    "loudness_db": -16,
+    "variant_count": 3,
+    "maximum_voice_count": 4,
+    "priority_level": 7,
+    "pitch_variation_pct": 2
+  },
+  "variations": {
+    "p": [
+      0.97,
+      1.03
+    ]
+  },
+  "layers": [
+    {
+      "name": "rack",
+      "role_kind": "body",
+      "block_kind": "recording",
+      "recording_name": "shotgun_rack",
+      "speed_pct": "100 * $p",
+      "high_pass_hz": 60
+    }
+  ]
+}

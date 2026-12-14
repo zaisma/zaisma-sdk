@@ -1,0 +1,113 @@
+{
+  "name": "open_cue_won",
+  "family_name": "music",
+  "moment": "The Zaisma Open's cue: won",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 3.3464,
+      "what": "a short, bright fanfare"
+    }
+  ],
+  "intent": {
+    "is": [
+      "a short, bright fanfare"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "music",
+    "duration_sec": 3.3464,
+    "loudness_db": -20,
+    "is_stereo": true,
+    "maximum_voice_count": 1,
+    "priority_level": 9,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "layers": [
+    {
+      "name": "notes",
+      "role_kind": "body",
+      "block_kind": "tone",
+      "wave_kind": "triangle",
+      "each": {
+        "t": [
+          0,
+          0.2679,
+          0.5357,
+          0.8036,
+          1.3393,
+          1.6071,
+          1.875
+        ],
+        "f": [
+          349.23,
+          440,
+          523.25,
+          698.46,
+          587.33,
+          698.46,
+          880
+        ],
+        "d": [
+          0.2679,
+          0.2679,
+          0.2679,
+          0.4018,
+          0.2679,
+          0.2679,
+          1.0714
+        ]
+      },
+      "start_sec": "$t",
+      "frequency_hz": "$f",
+      "low_pass_hz": 4000,
+      "envelope_pct": {
+        "hold": {
+          "attack_sec": 0.012,
+          "hold_sec": "$d",
+          "decay_sec": 0.15,
+          "peak": 70
+        }
+      }
+    },
+    {
+      "name": "chord",
+      "role_kind": "body",
+      "block_kind": "tone",
+      "wave_kind": "triangle",
+      "each": {
+        "f": [
+          87.31,
+          110,
+          130.81,
+          174.61,
+          220
+        ],
+        "p": [
+          -50,
+          -25,
+          0,
+          25,
+          50
+        ]
+      },
+      "start_sec": 1.875,
+      "frequency_hz": "$f",
+      "pan_pct": "$p",
+      "envelope_pct": {
+        "hold": {
+          "attack_sec": 0.02,
+          "hold_sec": 0.8036,
+          "decay_sec": 0.2,
+          "peak": 25
+        }
+      }
+    }
+  ]
+}

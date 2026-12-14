@@ -1,38 +1,94 @@
-// One point at a time: the serve, the rally, and the call that ends it. Two sides, each a player's hand (swing.js) or
-// a rival; the ball is court.js's. It never draws: play.js reads where everyone is each frame.
+// One point at a time: the serve, the rally, and the call that ends it. Two sides, each a player's hand (hands.js) or
+// a rival; the ball is court.js's, and a player's shots come off their racket (racket.js). It never draws: play.js
+// reads where everyone is each frame.
 //
-// Players run to the ball on their own: the rally works out where each shot will come down and sends the player
-// there, so a player's whole game is the swing. A swing in time, when the player has got there, hits; when it's met
-// says where it goes, and how hard and how it brushes the ball say how fast and how it spins. A ball let go that lands
-// out wins the point, as it should.
+// A player's racket is real: the ball is hit only when it meets the strings, and goes where they send it. What the game
+// does for a player is their feet: it works out where the ball coming to them can be met after its bounce and runs
+// them there, stooping for a low ball and stretching for a high one, so the ball comes through where their racket
+// swings. Serving, they stand still: the toss goes up out to their racket's side. Their whole game is the swing:
+// when, how hard, which way. Where the camera tracks the phone, the body comes to where they hold the racket, its
+// height and how far out, and the swing's own path through the air counts.
 //
-// Each side sees the court from its own end: its "right" is +x on the near side (0) and -x on the far side (1).
+// The rules are tennis's: a toss and a serve into the service box across, a second serve after a fault, a let when a
+// serve clips the net and lands in, and a ball that bounces twice, lands out or goes into the net loses the point. The
+// serve must bounce before it's returned; after that any ball may be met out of the air. Each side sees the court from
+// its own end: its "right" is +x on the near side (0) and -x on the far side (1).
 import { BALL, COURT, aimShot, createBall, isInCourt, isInServiceBox, predictBall, stepBall } from "./court.js";
+import { createRacket, reachOf, reachOfHand, vector } from "./racket.js";
+import { faceFacingForward, wayOf } from "./hands.js";
 
-/** How early or late a swing may be, seconds from the moment the ball's best met, and still hit. */
-const TIMING_WINDOW_SEC = 0.3;
-/** How late a phone's word of a swing arrives after its peak, seconds: the reading's trip, taken off the swing's time. */
-const PHONE_LATENCY_SEC = 0.04;
-/** Where players stand and run: the ready spot behind the baseline, how fast and how quickly they get going. */
+/** A player's body: the shoulder that swings, standing, how far it can stoop or stretch, and how far out from the middle. */
+const STANDING_SHOULDER_HEIGHT_M = 1.36;
+const LOWEST_SHOULDER_HEIGHT_M = 0.82;
+const HIGHEST_SHOULDER_HEIGHT_M = 1.55;
+/** How far past a ducking player's own height the rally bends or stretches them toward the ball, metres. */
+const DUCK_HELP_M = 0.15;
+const SHOULDER_SIDE_M = 0.24;
+/** Where players wait, behind the baseline; and the furthest they get behind it, short of the wall round the court. */
 const READY_BEHIND_BASELINE_M = 0.5;
-const RUN_SPEED_M_PER_SEC = 4.7;
-/** How long a player takes to read a shot before running for it, seconds: the hand's player, and each rival's. */
-const HAND_REACTION_SEC = 0.22;
-/** How long after a shot a player starts back to the middle, seconds: the follow-through, and the look at the ball. */
+const DEEPEST_STANDING_BEHIND_BASELINE_M = 4;
+/** How fast players run and get going, and how long the hand's player takes to read a shot, seconds. */
+const RUN_SPEED_M_PER_SEC = 5.4;
+const RUN_SPEEDUP_M_PER_SEC_PER_SEC = 24;
+const HAND_REACTION_SEC = 0.16;
+/** A tracked hand's place is kept this long when a reading comes without it, seconds. */
+const HAND_SHARE_HELD_SEC = 0.6;
+/** How long after a shot a player heads back to where they wait, seconds. */
 const RECOVERY_DELAY_SEC = 0.4;
-const RUN_SPEEDUP_M_PER_SEC_PER_SEC = 22;
-/** How far from the body, sideways, the racket meets the ball, metres. */
-const CONTACT_SIDE_M = 0.68;
 /**
- * A ball's best met at the top of its bounce, or as it comes down through this height if the top is higher, metres;
- * and no deeper than this behind the baseline.
+ * A bounced ball is met as it comes down through the height the racket is held at, standing, or at the top of its
+ * bounce if lower: held high, it's taken high and early; held low, let drop. Between these heights, metres; and never
+ * deeper than this behind the baseline.
  */
-const CONTACT_HEIGHT_M = 1.1;
-const DEEPEST_BEHIND_BASELINE_M = 0.8;
-/** A serve's toss: from the hand, up this fast, so it peaks about 1.3 m above; it may be struck above this height. */
+const LOWEST_CONTACT_HEIGHT_M = 0.7;
+const HIGHEST_CONTACT_HEIGHT_M = 1.45;
+const DEEPEST_BEHIND_BASELINE_M = 3.4;
+/** How a rival's racket points when it meets the ball, from the shoulder: about level, as most players meet it. */
+const CONTACT_PITCH_RAD = -0.15;
+/** How quickly the game follows how a hand holds its racket (its pitch), a share a second: soon, but not each wobble. */
+const PITCH_FOLLOW_PER_SEC = 12;
+/** Where a racket points as it meets the ball, planned: out to the side, this far round toward forward, radians. */
+const CONTACT_HEADING_RAD = 0.3;
+/** The body's place is settled this long before the ball arrives, seconds: from then on the swing is the player's alone. */
+const PLACE_SETTLED_BEFORE_SEC = 0.18;
+/**
+ * The toss: from the hand at this height, this far in front of the hitting shoulder and this much further out to the
+ * racket's side, where the arm reaches up to meet it, up this fast, so it peaks about 1.3 m above.
+ */
 const TOSS_FROM_HEIGHT_M = 1.5;
+const TOSS_FORWARD_M = 0.45;
+const TOSS_OUT_M = 0.35;
 const TOSS_UP_M_PER_SEC = 5.2;
-const SERVE_LOWEST_HEIGHT_M = 1.9;
+/** A toss let fall below this height is caught and tossed again, metres. */
+const TOSS_CAUGHT_HEIGHT_M = 0.9;
+/** A serve is a swing: a tossed ball falling on a racket moving slower than this, metres a second, falls past it. */
+const SERVE_FACE_SPEED_M_PER_SEC = 3.5;
+/** A serve's strings count this much bigger all round, metres: the line of a swing over the head is hard to see. */
+const SERVE_SLACK_M = 0.15;
+/**
+ * A hand's shot is helped over the net: this share of its flight is taken from the one that, at the same pace and in
+ * the same direction, clears the net and lands deep. Where it goes across the court stays the player's.
+ */
+const LIFT_HELP_SHARE = 0.55;
+const LIFT_HELP_CLEARANCE_M = 0.45;
+/** The slowest the help takes a shot down to, so it comes down in, metres a second along the ground. */
+const LIFT_HELP_SLOWEST_M_PER_SEC = 9;
+/**
+ * A serve is helped all the way over the net and down into the service box, at the pace and in the direction it was
+ * hit: it's the first thing a new player tries, and missing it stops the game. Whether it's in across is the player's.
+ */
+const SERVE_LIFT_HELP_SHARE = 1;
+const SERVE_LIFT_HELP_CLEARANCE_M = 0.15;
+/**
+ * A serve's wrist snap: the arm the racket's worked out from leaves out the wrist breaking through at the top, which is
+ * most of a real serve's pace, so a serve leaves the strings this much faster, up to this fast, metres a second.
+ */
+const SERVE_SNAP_SHARE = 1.35;
+const FASTEST_SERVE_M_PER_SEC = 42;
+/** A helped serve comes off the strings with at least this much topspin (spinPct): the kick that brings a hard serve down into the box. */
+const SERVE_KICK_SPIN_PCT = 75;
+/** A swing that moves the strings this fast, metres a second, is a swing at the ball (for saying how a miss was missed). */
+const SWING_FACE_SPEED_M_PER_SEC = 3.5;
 /** How long the ball flies on after the call before the point is over, seconds. */
 const AFTER_CALL_SEC = 1.1;
 /**
@@ -42,7 +98,7 @@ const AFTER_CALL_SEC = 1.1;
 const SHOT_REACH_M = 0.5;
 const SHOT_REACH_PER_M_PER_SEC = 0.04;
 const FASTEST_SHOT_M_PER_SEC = 45;
-/** A toss is made within this far of the server, metres. */
+/** A toss is made within this far of the server's own shoulder, metres. */
 const TOSS_REACH_M = 1.2;
 
 /** The rivals: how hard and how well each hits, how fast it runs, and how often it misses. */
@@ -55,143 +111,203 @@ export const RIVAL_LEVELS = {
 /** +1 for the near side, -1 for the far: the near side's right is +x and its baseline at +z. */
 const signOf = (side) => (side === 0 ? 1 : -1);
 
+/** A way in a player's own frame (x their right, z toward them) put into the court's, at their end, turned by yawRad. */
+function toCourt(way, side, yawRad = 0) {
+  const sign = signOf(side);
+  const x = way.x * sign;
+  const z = way.z * sign;
+  const cosine = Math.cos(yawRad);
+  const sine = Math.sin(yawRad);
+  return { x: x * cosine + z * sine, y: way.y, z: z * cosine - x * sine };
+}
+
 /**
- * A match's rally. sides is two { kind: "hand", read(deltaSec) } (a hand's reading, swing.js), { kind: "rival",
- * level } where level is a RIVAL_LEVELS key, or { kind: "remote", read(deltaSec) } for a player in another room
- * (online.js): read answers where they are and where their racket points, or null, and their shots come in through
- * takeShot and takeToss. onEvent(kind, details) hears "hit", "bounce", "net", "toss" and "call". isCalling false leaves
- * the calls to whoever judges the match online: the rally flies the ball and says where it bounces, and call() ends
- * the point. Answers { players, ball, playPoint(serve), update(deltaSec), takeShot, takeToss, call }: playPoint plays
- * one serve and what follows and settles with { winnerSide, call } or, for a fault, { isFault: true, call }.
+ * A match's rally. sides is two { kind: "hand", read(deltaSec, serveStage) } (a hand's reading, hands.js; serveStage
+ * "wait" while that player is to toss, "toss" while it's up, else null), { kind: "rival", level } where level is a
+ * RIVAL_LEVELS key, or { kind: "remote", read(deltaSec) } for a player in another room (online.js): read answers where
+ * they are and how they hold their racket, or null, and their shots come in through takeShot and takeToss.
+ * onEvent(kind, details) hears "hit", "bounce", "net", "toss", "toss_dropped", "swing" and "call". isCalling false
+ * leaves the calls to whoever judges the match online: the rally flies the ball and says where it bounces, and call()
+ * ends the point. Answers { players, ball, stage, comingToSide, nowSec, playPoint(serve), update(deltaSec), takeShot,
+ * takeToss, call }: playPoint plays one serve and what follows and settles with { winnerSide, call }, { isFault: true,
+ * call } for a first serve's fault, or { isLet: true, call } to serve again.
  */
 export function createRally({ sides, onEvent = () => {}, random = Math.random, isCalling = true }) {
-  const players = sides.map((controller, side) => ({
-    side,
-    controller,
-    positionM: { x: 0, z: signOf(side) * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) },
-    velocityMPerSec: { x: 0, z: 0 },
-    targetM: { x: 0, z: signOf(side) * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) },
-    pointing: { x: 0.35, y: -0.25, z: -0.9 },
-    /** The ball coming to this player: when and where it's best met, and on which hand; null when none is. */
-    plan: null,
-    isServing: false,
-    lastSwingSec: -9,
-    recoverFromSec: null,
-  }));
+  const players = sides.map((controller, side) => {
+    const readyM = { x: 0, z: signOf(side) * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) };
+    return {
+      side,
+      controller,
+      positionM: { ...readyM },
+      velocityMPerSec: { x: 0, z: 0 },
+      targetM: { ...readyM },
+      shoulderHeightM: STANDING_SHOULDER_HEIGHT_M,
+      handSide: "right",
+      racket: createRacket(),
+      /** The racket's way last frame, in the court's frame, for drawing. */
+      way: wayOf(0.95, -0.35),
+      /** The ball coming to this player: when and where it can be met, and how; null when none is. */
+      plan: null,
+      isServing: false,
+      recoverFromSec: null,
+      /** How the racket's held (its pitch), followed: the game stoops the player so the ball comes through it. */
+      heldPitchRad: CONTACT_PITCH_RAD,
+      handShare: null,
+      handShareAtSec: -Infinity,
+      /** How far a hand's player has ducked, as a share of their standing height (hands.js), or null without a camera body. */
+      duckShare: null,
+      /** Where a tracked hand is held lately, in the player's frame (hands.js's handShare), or null without one. */
+      heldHandShare: null,
+      /** The fastest the strings moved near the ball's arrival, and when: for saying how a miss was missed. */
+      swingPeak: null,
+      /** A rival's last swing, for drawing its follow-through. */
+      lastSwing: null,
+      lastOwnWay: null,
+      lastOwnFace: null,
+    };
+  });
   /** The ball, once struck or tossed; null between points. */
   let ball = null;
   let point = null;
   let nowSec = 0;
   let lastOutcome = null;
+
+  const handSignOf = (player) => (player.handSide === "left" ? -1 : 1);
+  const isHand = (player) => player.controller.kind === "hand";
   const isRival = (player) => player.controller.kind === "rival";
   const isRemote = (player) => player.controller.kind === "remote";
-
-  /** Sends a player toward where the ball coming to them is best met, or back to the ready spot if none is. */
-  function planFor(player) {
-    const sign = signOf(player.side);
-    const samples = predictBall(ball, { durationSec: 3.5 });
-    const bounceIndex = samples.findIndex((sample) => sample.bounceCount >= 1);
-    if (bounceIndex < 0) return null;
-    const bounceAt = samples[bounceIndex].positionM;
-    // A ball that lands out or on the wrong side isn't played: the point ends where it lands.
-    if (Math.sign(bounceAt.z) !== sign || !(point.isServeFlight ? isInServiceBox(bounceAt.x, bounceAt.z, player.side, point.courtSide) : isInCourt(bounceAt.x, bounceAt.z, player.side))) return null;
-    let contact = null;
-    let peakIndex = bounceIndex;
-    for (let index = bounceIndex; index < samples.length; index += 1) {
-      const sample = samples[index];
-      if (sample.bounceCount >= 2) break;
-      if (sample.positionM.y > samples[peakIndex].positionM.y) peakIndex = index;
-      const isDeep = Math.abs(sample.positionM.z) >= COURT.halfLengthM + DEEPEST_BEHIND_BASELINE_M;
-      const isAtTop = sample.velocityMPerSec.y <= 0 && sample.positionM.y <= CONTACT_HEIGHT_M;
-      const isComingDown = sample.velocityMPerSec.y < 0 && samples[peakIndex].positionM.y <= CONTACT_HEIGHT_M;
-      if (isAtTop || isComingDown || isDeep) {
-        contact = sample;
-        break;
-      }
-    }
-    contact ??= samples[peakIndex];
-    const isForehand = (contact.positionM.x - player.positionM.x) * sign >= -0.25;
-    const handSign = isForehand ? 1 : -1;
-    const reactionSec = isRival(player) ? RIVAL_LEVELS[player.controller.level].reactionSec : HAND_REACTION_SEC;
-    return {
-      runFromSec: nowSec + reactionSec,
-      contactSec: nowSec + contact.sec,
-      contactM: { ...contact.positionM },
-      isForehand,
-      bodyM: { x: contact.positionM.x - sign * handSign * CONTACT_SIDE_M, z: contact.positionM.z + sign * 0.25 },
-    };
-  }
+  const levelOf = (player) => RIVAL_LEVELS[player.controller.level];
 
   function readyTarget(player) {
     const sign = signOf(player.side);
     return { x: player.positionM.x * 0.35, z: sign * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) };
   }
 
-  /** Whether a player has got to where the ball's met: near enough to reach it. */
-  const isThere = (player) => player.plan && Math.hypot(player.positionM.x - player.plan.bodyM.x, player.positionM.z - player.plan.bodyM.z) < 0.6;
-
-  /** Strikes the ball from where it is now toward target, at pace with spin, for side. */
-  function strike(side, targetM, paceMPerSec, spinPct, { isServe = false, clearanceM = 0.3 } = {}) {
-    const fromM = { x: ball.positionM.x, y: Math.max(0.35, ball.positionM.y), z: ball.positionM.z };
-    const shot = aimShot(fromM, targetM, paceMPerSec, spinPct, clearanceM);
-    launch(side, fromM, shot.velocityMPerSec, spinPct, isServe, paceMPerSec);
+  /** The serve's turn: a server faces the service box they serve to, not straight down the court. */
+  function serveYawOf(player) {
+    if (!point || !player.isServing || (point.stage !== "serve_wait" && point.stage !== "serve_toss")) return 0;
+    const sign = signOf(player.side);
+    // The receiver's deuce box is on the receiver's right, the server's left: -x for a near server.
+    const boxSign = point.courtSide === "deuce" ? -sign : sign;
+    const target = { x: boxSign * COURT.halfWidthM * 0.5, z: -sign * COURT.serviceLineM * 0.6 };
+    const turnRad = Math.atan2(target.x - player.positionM.x, target.z - player.positionM.z) - Math.atan2(0, -sign);
+    return Math.atan2(Math.sin(turnRad), Math.cos(turnRad));
   }
 
-  /** The ball leaves side's racket from fromM: who's next, where they run, and the sound of it. agoSec flies it on first. */
-  function launch(side, fromM, velocityMPerSec, spinPct, isServe, paceMPerSec, agoSec = 0) {
-    ball = createBall(fromM, velocityMPerSec, spinPct);
-    if (agoSec > 0) stepBall(ball, Math.min(0.6, agoSec));
-    point.lastHitterSide = side;
-    point.isServeFlight = isServe;
-    point.shotCount += 1;
-    for (const player of players) player.plan = null;
-    const receiver = players[1 - side];
-    receiver.plan = planFor(receiver);
-    players[side].recoverFromSec = nowSec + RECOVERY_DELAY_SEC;
-    onEvent("hit", { side, paceMPerSec, isServe, spinPct, positionM: { ...fromM }, velocityMPerSec: { ...velocityMPerSec }, hitterPositionM: { ...players[side].positionM } });
+  /** The shoulder that swings, in the court. */
+  function shoulderOf(player, yawRad = 0) {
+    const offset = toCourt({ x: handSignOf(player) * SHOULDER_SIDE_M, y: 0, z: 0 }, player.side, yawRad);
+    return { x: player.positionM.x + offset.x, y: player.shoulderHeightM, z: player.positionM.z + offset.z };
   }
 
   /**
-   * A hand's swing, met against the ball coming to it. Answers { isHit, timingShare } where timingShare runs from -1
-   * (early) to 1 (late), or { isHit: false, reason } with reason "early", "late" or "far" when the ball was coming and
-   * was missed, or null when there was nothing to swing at.
+   * Plans where the player meets the ball coming to them, after its bounce: at the top of the bounce or coming down
+   * through a comfortable height; and where their body goes so it comes through their racket's swing. Null when the ball
+   * lands out, or on the wrong side, and should be let go.
    */
-  function swingOf(player, swing) {
+  function planFor(player) {
     const sign = signOf(player.side);
-    const swingSec = nowSec - swing.peakAgoSec - (player.controller.kind === "hand" && swing.isFromKey ? 0 : PHONE_LATENCY_SEC);
-    if (point.stage === "serve_toss" && player.isServing) {
-      if (!ball || ball.positionM.y < SERVE_LOWEST_HEIGHT_M) return { isHit: false, reason: ball ? "late" : null };
-      // Best struck just after the top of the toss.
-      const offsetShare = Math.max(-1.6, Math.min(1.6, (swingSec - point.tossPeakSec - 0.08) / 0.35));
-      const paceMPerSec = Math.max(18, Math.min(36, 15 + swing.peakRadPerSec * 0.85));
-      // The receiver's deuce box is on the receiver's right, which is the server's left: -x for a near server.
-      const deuceBoxSign = -sign;
-      const wantSign = point.courtSide === "deuce" ? deuceBoxSign : -deuceBoxSign;
-      // In time: the middle of the box. Late goes wide, early down the T, and too far either way misses it.
-      const acrossM = 2.05 + offsetShare * 1.6;
-      const depthM = COURT.serviceLineM - 1.05 + ((paceMPerSec - 18) / 18) * 0.85 + Math.abs(offsetShare) * 0.25;
-      point.stage = "rally";
-      strike(player.side, { x: wantSign * acrossM, z: -sign * depthM }, paceMPerSec, 12 + swing.liftShare * 20, { isServe: true, clearanceM: 0.08 });
-      return { isHit: true, timingShare: Math.max(-1, Math.min(1, offsetShare)) };
+    const samples = predictBall(ball, { durationSec: 3.5 });
+    const bounceIndex = samples.findIndex((sample) => sample.bounceCount >= 1);
+    if (bounceIndex < 0) return null;
+    const bounceAt = samples[bounceIndex].positionM;
+    const isServe = point.isServeFlight;
+    const landsIn = Math.sign(bounceAt.z) === sign && (isServe ? isInServiceBox(bounceAt.x, bounceAt.z, player.side, point.courtSide) : isInCourt(bounceAt.x, bounceAt.z, player.side));
+    if (!landsIn) return null;
+    const contactHeightM = Math.max(LOWEST_CONTACT_HEIGHT_M, Math.min(HIGHEST_CONTACT_HEIGHT_M, STANDING_SHOULDER_HEIGHT_M + reachFor(player, true).centerM.y));
+    let contact = null;
+    let risingIndex = null;
+    let peakIndex = bounceIndex;
+    for (let index = bounceIndex; index < samples.length; index += 1) {
+      const sample = samples[index];
+      if (sample.bounceCount >= 2) break;
+      if (sample.positionM.y > samples[peakIndex].positionM.y) peakIndex = index;
+      if (risingIndex === null && sample.velocityMPerSec.y > 0 && sample.positionM.y >= contactHeightM) risingIndex = index;
+      const isDeep = Math.abs(sample.positionM.z) >= COURT.halfLengthM + DEEPEST_BEHIND_BASELINE_M;
+      const isAtTop = sample.velocityMPerSec.y <= 0 && samples[peakIndex].positionM.y <= contactHeightM;
+      const isComingDown = sample.velocityMPerSec.y < 0 && sample.positionM.y <= contactHeightM;
+      if (isAtTop || isComingDown) {
+        contact = sample;
+        break;
+      }
+      // A high ball that would carry them past the back of the court is taken on the rise, as it comes up through the racket's height.
+      if (isDeep) {
+        contact = risingIndex === null ? sample : samples[risingIndex];
+        break;
+      }
     }
-    if (point.stage !== "rally" || point.lastHitterSide === player.side || !player.plan) return { isHit: false, reason: null };
-    const offsetSec = swingSec - player.plan.contactSec;
-    if (offsetSec < -TIMING_WINDOW_SEC || ball.bounceCount < 1) return { isHit: false, reason: "early" };
-    if (offsetSec > TIMING_WINDOW_SEC) return { isHit: false, reason: "late" };
-    if (!isThere(player)) return { isHit: false, reason: "far" };
-    const offsetShare = Math.max(-1.5, Math.min(1.5, offsetSec / (TIMING_WINDOW_SEC * 0.67)));
-    const paceMPerSec = Math.max(12, Math.min(31, 9 + swing.peakRadPerSec * 0.95));
-    // Early pulls the ball across the body's way, late pushes it the other: in the hitter's own left and right.
-    const localAcrossM = Math.max(-5.4, Math.min(5.4, -swing.sweepSign * offsetShare * 4 + (random() - 0.5) * 0.6));
-    const depthM = 6.2 + ((paceMPerSec - 12) / 19) * 5.1 - swing.liftShare * 1.1 + (paceMPerSec > 27 && swing.liftShare < 0.25 ? 0.7 : 0);
-    const spinPct = Math.max(-80, Math.min(90, swing.liftShare * 85));
-    strike(player.side, { x: sign * localAcrossM, z: -sign * depthM }, paceMPerSec, spinPct);
-    return { isHit: true, timingShare: Math.max(-1, Math.min(1, offsetShare)) };
+    contact ??= samples[peakIndex];
+    // Forehand or backhand: which side of the body the ball comes on, in the player's own frame.
+    const handSign = isHand(player) ? handSignOf(player) : 1;
+    const ownAcrossM = (contact.positionM.x - player.positionM.x) * sign;
+    const reactionSec = isRival(player) ? levelOf(player).reactionSec : HAND_REACTION_SEC;
+    const plan = { runFromSec: nowSec + reactionSec, contactSec: nowSec + contact.sec, contactM: { ...contact.positionM }, isForehand: ownAcrossM * handSign >= -0.3, shoulderHeightM: STANDING_SHOULDER_HEIGHT_M, bodyM: null };
+    placeFor(player, plan);
+    return plan;
+  }
+
+  /**
+   * Where the strings' middle is from the swinging shoulder as the ball is met, in the player's own frame: the racket
+   * pointing out to the side the ball comes on, at the pitch it's held at now; or, for a tracked hand, where it's held,
+   * how high and how far out, on that side.
+   */
+  function reachFor(player, isForehand) {
+    const handSign = isHand(player) ? handSignOf(player) : 1;
+    const pitchRad = isHand(player) ? Math.max(-1.0, Math.min(0.6, player.heldPitchRad)) : CONTACT_PITCH_RAD;
+    const ownHeadingRad = (isForehand ? handSign > 0 : handSign < 0) ? CONTACT_HEADING_RAD : Math.PI - CONTACT_HEADING_RAD;
+    const contactWay = wayOf(ownHeadingRad, pitchRad);
+    const reach = reachOf(contactWay, { x: 0, y: 0, z: -1 });
+    if (!isHand(player) || !player.heldHandShare) return reach;
+    const held = player.heldHandShare;
+    return reachOfHand({ x: Math.sign(reach.handM.x || 1) * Math.abs(held.x), y: held.y, z: held.z }, contactWay);
+  }
+
+  /**
+   * Where the body goes, and how low, for the ball to come through the racket's swing: the racket meets it pointing out
+   * to that side, at the pitch it's held at now, so the shoulder is that far back across and that far above it. Kept up
+   * to date as the hand changes how it holds the racket, until the ball arrives.
+   */
+  function placeFor(player, plan) {
+    const sign = signOf(player.side);
+    const handSign = isHand(player) ? handSignOf(player) : 1;
+    const reach = reachFor(player, plan.isForehand);
+    plan.shoulderHeightM = Math.max(LOWEST_SHOULDER_HEIGHT_M, Math.min(HIGHEST_SHOULDER_HEIGHT_M, plan.contactM.y - reach.centerM.y));
+    // The body, so the strings' middle comes to the ball: the reach back from it, and the shoulder's own place on the body.
+    const ownBodyAcrossM = -reach.centerM.x - handSign * SHOULDER_SIDE_M;
+    plan.bodyM = { x: plan.contactM.x + ownBodyAcrossM * sign, z: plan.contactM.z - reach.centerM.z * sign };
+  }
+
+  /** Whether a player has got to where the ball's met: near enough to reach it. */
+  const isThere = (player) => player.plan && Math.hypot(player.positionM.x - player.plan.bodyM.x, player.positionM.z - player.plan.bodyM.z) < 0.6;
+
+  /** A shot's bookkeeping, whoever hit it: who's next, where they go, and the sound of it. */
+  function afterShot(side, isServe, sweetShare = 1) {
+    point.lastHitterSide = side;
+    point.isServeFlight = isServe;
+    point.shotCount += 1;
+    point.stage = "rally";
+    const hitter = players[side];
+    hitter.plan = null;
+    hitter.recoverFromSec = nowSec + RECOVERY_DELAY_SEC;
+    hitter.swingPeak = null;
+    const receiver = players[1 - side];
+    receiver.plan = planFor(receiver);
+    receiver.swingPeak = null;
+    const speed = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
+    onEvent("hit", { side, paceMPerSec: speed, isServe, sweetShare, shotCount: point.shotCount, spinPct: ball.spinPct, positionM: { ...ball.positionM }, velocityMPerSec: { ...ball.velocityMPerSec }, hitterPositionM: { ...hitter.positionM } });
+  }
+
+  /** A rival's shot from where the ball is now toward target, at pace with spin. */
+  function rivalStrike(player, targetM, paceMPerSec, spinPct, { isServe = false, clearanceM = 0.3 } = {}) {
+    const fromM = { x: ball.positionM.x, y: Math.max(0.35, ball.positionM.y), z: ball.positionM.z };
+    const shot = aimShot(fromM, targetM, paceMPerSec, spinPct, clearanceM);
+    ball = createBall(fromM, shot.velocityMPerSec, spinPct);
+    afterShot(player.side, isServe);
   }
 
   /** The rival's shot, when its ball arrives: away from the other player, now and then out. */
   function rivalShot(player) {
-    const level = RIVAL_LEVELS[player.controller.level];
+    const level = levelOf(player);
     const sign = signOf(player.side);
     const other = players[1 - player.side];
     const isMiss = random() < level.missShare;
@@ -219,12 +335,12 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       depthM = 9 + random() * 1.8;
     }
     const paceMPerSec = (level.paceMPerSec + (random() - 0.5) * 2 * level.paceSpreadMPerSec) * (isAngle ? 0.72 : isShortBall ? 1.3 : 1);
-    player.controller.arm?.swingNow(player.plan?.isForehand === false ? -1 : 1);
-    strike(player.side, { x: xM, z: -sign * Math.min(COURT.halfLengthM + 2, depthM) }, paceMPerSec, isAngle ? 85 : 25 + random() * 45);
+    player.lastSwing = { atSec: nowSec, isForehand: player.plan?.isForehand !== false };
+    rivalStrike(player, { x: xM, z: -sign * Math.min(COURT.halfLengthM + 2, depthM) }, paceMPerSec, isAngle ? 85 : 25 + random() * 45);
   }
 
   function rivalServe(player) {
-    const level = RIVAL_LEVELS[player.controller.level];
+    const level = levelOf(player);
     const sign = signOf(player.side);
     const deuceBoxSign = -sign;
     const wantSign = point.courtSide === "deuce" ? deuceBoxSign : -deuceBoxSign;
@@ -236,9 +352,8 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       if (random() < 0.5) acrossM = random() < 0.5 ? -0.5 : COURT.halfWidthM + 0.5;
       else depthM = COURT.serviceLineM + 0.4 + random() * 0.8;
     }
-    player.controller.arm?.swingNow(1, true);
-    point.stage = "rally";
-    strike(player.side, { x: wantSign * acrossM, z: -sign * depthM }, paceMPerSec, 15, { isServe: true, clearanceM: 0.08 });
+    player.lastSwing = { atSec: nowSec, isServe: true };
+    rivalStrike(player, { x: wantSign * acrossM, z: -sign * depthM }, paceMPerSec, 15, { isServe: true, clearanceM: 0.08 });
   }
 
   /** Calls the point for side, with the umpire's word; the ball flies on a moment before it's settled. */
@@ -251,6 +366,14 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     onEvent("call", { call, winnerSide, isFault });
   }
 
+  function callLet() {
+    point.stage = "called";
+    point.calledSec = nowSec;
+    point.outcome = { isLet: true, call: "Let" };
+    for (const player of players) player.plan = null;
+    onEvent("call", { call: "Let", winnerSide: null, isFault: false });
+  }
+
   /** The ball's bounce, judged. */
   function judgeBounce(at) {
     const hitter = point.lastHitterSide;
@@ -261,8 +384,8 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
         const isIn = isOnReceiverSide && isInServiceBox(at.x, at.z, receiver, point.courtSide);
         onEvent("bounce", { positionM: at, isIn });
         if (!isIn && isCalling) return callPoint(receiver, point.isSecondServe ? "Double fault" : "Fault", !point.isSecondServe);
+        if (isIn && point.isLet && isCalling) return callLet();
         point.isServeFlight = false;
-        point.wasServeIn = true;
         return;
       }
       const isIn = isOnReceiverSide && isInCourt(at.x, at.z, receiver);
@@ -274,88 +397,216 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     if (ball.bounceCount === 2 && isCalling) callPoint(hitter, point.shotCount === 1 ? "Ace" : "Winner");
   }
 
+  /** The toss: up from the hand in front of the hitting shoulder, out to the racket's side. */
+  function toss(player) {
+    const yawRad = serveYawOf(player);
+    const shoulder = shoulderOf(player, yawRad);
+    const forward = toCourt({ x: 0, y: 0, z: -1 }, player.side, yawRad);
+    const out = toCourt({ x: handSignOf(player), y: 0, z: 0 }, player.side, yawRad);
+    ball = createBall({ x: shoulder.x + forward.x * TOSS_FORWARD_M + out.x * TOSS_OUT_M, y: TOSS_FROM_HEIGHT_M, z: shoulder.z + forward.z * TOSS_FORWARD_M + out.z * TOSS_OUT_M }, { x: 0, y: TOSS_UP_M_PER_SEC, z: 0 }, 0);
+    point.stage = "serve_toss";
+    point.tossPeakSec = nowSec + TOSS_UP_M_PER_SEC / 9.81;
+    point.tossFromM = { x: player.positionM.x, z: player.positionM.z };
+    onEvent("toss", { side: player.side, positionM: { ...ball.positionM } });
+  }
+
+  /** A hand's shot, helped over the net: its flight drawn toward one that clears it and lands deep, in the direction it was sent. */
+  function helpLift(player, isServe) {
+    const sign = signOf(player.side);
+    const struck = ball.velocityMPerSec;
+    const struckPaceMPerSec = Math.hypot(struck.x, struck.y, struck.z);
+    // Only a shot heading for the other side, with some pace on it.
+    if (Math.hypot(struck.x, struck.z) < 0.5 || struck.z * sign >= 0 || struckPaceMPerSec < 3) return;
+    // A serve gets its wrist snap, and the kick that brings it down.
+    const snapShare = isServe ? Math.max(1, Math.min(FASTEST_SERVE_M_PER_SEC, struckPaceMPerSec * SERVE_SNAP_SHARE) / struckPaceMPerSec) : 1;
+    if (isServe) ball.spinPct = Math.max(ball.spinPct, SERVE_KICK_SPIN_PCT);
+    const velocity = vector.times(struck, snapShare);
+    const flatSpeed = Math.hypot(velocity.x, velocity.z);
+    const paceMPerSec = struckPaceMPerSec * snapShare;
+    // A serve comes down in the box, deeper the harder; a shot past the service line, deeper the harder.
+    const depthM = isServe ? Math.max(COURT.serviceLineM - 2.6, Math.min(COURT.serviceLineM - 0.5, 2.6 + paceMPerSec * 0.1)) : Math.max(COURT.serviceLineM + 0.5, Math.min(COURT.halfLengthM - 0.6, 5.2 + paceMPerSec * 0.24));
+    const alongSec = (-sign * depthM - ball.positionM.z) / (velocity.z / flatSpeed);
+    const targetM = { x: ball.positionM.x + (velocity.x / flatSpeed) * alongSec, y: 0, z: -sign * depthM };
+    // Too hard to come down there over the net from this high, it's taken off a little at a time until it does.
+    const deepestM = isServe ? COURT.serviceLineM - 0.2 : COURT.halfLengthM - 0.3;
+    let aimedPaceMPerSec = flatSpeed;
+    let aimed = null;
+    for (let round = 0; round < 10; round += 1) {
+      const shot = aimShot(ball.positionM, targetM, aimedPaceMPerSec, ball.spinPct, isServe ? SERVE_LIFT_HELP_CLEARANCE_M : LIFT_HELP_CLEARANCE_M);
+      aimed = shot.velocityMPerSec;
+      if (!shot.landsAtM || Math.abs(shot.landsAtM.z) <= deepestM || aimedPaceMPerSec <= LIFT_HELP_SLOWEST_M_PER_SEC) break;
+      aimedPaceMPerSec = Math.max(LIFT_HELP_SLOWEST_M_PER_SEC, aimedPaceMPerSec * 0.88);
+    }
+    ball.velocityMPerSec = vector.mix(velocity, aimed, isServe ? SERVE_LIFT_HELP_SHARE : LIFT_HELP_SHARE);
+  }
+
+  /** A rival's racket this frame: ready, winding up, swinging through, or serving over the top. Answers its way in its own frame. */
+  function rivalOwnWay(player) {
+    const plan = player.plan;
+    const serving = point && player.isServing && (point.stage === "serve_wait" || point.stage === "serve_toss");
+    if (serving) {
+      if (point.stage === "serve_wait") return wayOf(1.2, -0.9);
+      // Up behind the head as the toss rises, then over the top.
+      const riseShare = Math.max(0, Math.min(1, 1 - (point.tossPeakSec - nowSec) / 0.5));
+      return wayOf(Math.PI / 2 - 0.15, -0.9 + riseShare * 3.1);
+    }
+    if (player.lastSwing && nowSec - player.lastSwing.atSec < 0.35) {
+      const share = Math.min(1, (nowSec - player.lastSwing.atSec) / 0.25);
+      if (player.lastSwing.isServe) return wayOf(Math.PI / 2 - 0.15, 2.2 - share * 3.1);
+      return player.lastSwing.isForehand ? wayOf(-0.1 + share * 2.6, -0.2 + share * 0.5) : wayOf(Math.PI + 0.1 - share * 2.6, -0.2 + share * 0.5);
+    }
+    if (plan && nowSec >= plan.contactSec - 0.7) {
+      const windShare = Math.min(1, (nowSec - (plan.contactSec - 0.7)) / 0.45);
+      return plan.isForehand ? wayOf(0.95 - windShare * 1.5, -0.15) : wayOf(Math.PI - 0.95 + windShare * 1.5, -0.15);
+    }
+    return wayOf(1.1, -0.2);
+  }
+
   function update(deltaSec) {
     nowSec += deltaSec;
-    // The hands first: where they point, and any swing.
+    // Every racket, where it is this frame.
     for (const player of players) {
-      if (isRemote(player)) {
-        // A player in another room: where their game had them a moment ago, and where their racket pointed.
+      const yawRad = serveYawOf(player);
+      const serveStage = point && player.isServing ? (point.stage === "serve_wait" ? "wait" : point.stage === "serve_toss" ? "toss" : null) : null;
+      let ownWay;
+      let ownFace;
+      if (isHand(player)) {
+        const reading = player.controller.read(deltaSec, serveStage);
+        player.handSide = reading.handSide;
+        ownWay = reading.way;
+        ownFace = reading.face;
+        // How the racket's held, followed: the body stoops or stretches with it up to the ball's arrival.
+        player.heldPitchRad += (Math.asin(Math.max(-1, Math.min(1, ownWay.y))) - player.heldPitchRad) * Math.min(1, deltaSec * PITCH_FOLLOW_PER_SEC);
+        // A tracked hand missing for a moment (a picture the camera lost) keeps where it was: never a straight arm for a frame.
+        if (reading.handShare) {
+          player.handShare = reading.handShare;
+          player.handShareAtSec = nowSec;
+        } else if (nowSec - player.handShareAtSec > HAND_SHARE_HELD_SEC) player.handShare = null;
+        if (!player.handShare) player.heldHandShare = null;
+        else player.heldHandShare = player.heldHandShare ? vector.mix(player.heldHandShare, player.handShare, Math.min(1, deltaSec * PITCH_FOLLOW_PER_SEC)) : { ...player.handShare };
+        // Settled a moment before the ball arrives, so the swing's own rise isn't taken back.
+        if (player.plan && nowSec < player.plan.contactSec - PLACE_SETTLED_BEFORE_SEC) placeFor(player, player.plan);
+        player.isTossAsked = reading.isTossPressed && serveStage === "wait";
+        player.duckShare = Number.isFinite(reading.duckShare) ? reading.duckShare : null;
+      } else if (isRemote(player)) {
+        // A player in another room: where their game had them a moment ago, and their racket as they held it.
         const heard = player.controller.read(deltaSec);
         if (heard) {
+          player.handSide = heard.handSide;
           player.positionM = { ...heard.positionM };
           player.velocityMPerSec = { ...heard.velocityMPerSec };
-          player.pointing = heard.pointing;
+          player.shoulderHeightM = heard.shoulderHeightM;
+          player.handShare = heard.handShare;
         }
-      } else if (player.controller.kind === "hand") {
-        const reading = player.controller.read(deltaSec);
-        player.pointing = reading.pointing;
-        if (point && point.stage !== "called") {
-          if (reading.isTossPressed && point.stage === "serve_wait" && player.isServing) toss(player);
-          if (reading.swing && ball) onEvent("swing", { side: player.side, swing: reading.swing, ...swingOf(player, reading.swing) });
-        }
+        ownWay = heard?.way ?? player.lastOwnWay ?? wayOf(1.1, -0.2);
+        ownFace = heard?.face ?? player.lastOwnFace ?? faceFacingForward(ownWay);
       } else {
-        player.pointing = player.controller.arm?.read(deltaSec).pointing ?? player.pointing;
+        ownWay = rivalOwnWay(player);
+        ownFace = faceFacingForward(ownWay);
+      }
+      player.lastOwnWay = ownWay;
+      player.lastOwnFace = ownFace;
+      // The shoulder stoops or stretches to where the ball will be met, and stands again after. A hand the camera sees
+      // stands as tall as its player: they duck, it ducks; the rally's own reach helps only a little past that.
+      const plannedHeightM = player.plan ? player.plan.shoulderHeightM : STANDING_SHOULDER_HEIGHT_M;
+      const ownHeightM = isHand(player) && player.duckShare !== null ? Math.max(LOWEST_SHOULDER_HEIGHT_M, STANDING_SHOULDER_HEIGHT_M * (1 - player.duckShare)) : null;
+      const wantHeightM = ownHeightM === null ? plannedHeightM : ownHeightM + Math.max(-DUCK_HELP_M, Math.min(DUCK_HELP_M, plannedHeightM - STANDING_SHOULDER_HEIGHT_M));
+      if (!isRemote(player)) player.shoulderHeightM += (wantHeightM - player.shoulderHeightM) * Math.min(1, deltaSec * 14);
+      player.way = toCourt(ownWay, player.side, yawRad);
+      const forwardWay = toCourt({ x: 0, y: 0, z: -1 }, player.side, yawRad);
+      const handShare = !isRival(player) && player.handShare ? toCourt(player.handShare, player.side, yawRad) : null;
+      player.racket.set(shoulderOf(player, yawRad), player.way, toCourt(ownFace, player.side, yawRad), { x: player.velocityMPerSec.x, y: 0, z: player.velocityMPerSec.z }, { x: forwardWay.x, y: 0, z: forwardWay.z }, deltaSec, handShare);
+      if (player.isTossAsked) {
+        player.isTossAsked = false;
+        toss(player);
+      }
+      // The fastest the strings have moved near the ball's arrival, for saying how a miss was missed.
+      if (isHand(player) && player.plan && Math.abs(nowSec - player.plan.contactSec) < 0.45) {
+        const speed = player.racket.speedMPerSec();
+        if (speed > SWING_FACE_SPEED_M_PER_SEC && (!player.swingPeak || speed > player.swingPeak.speedMPerSec)) player.swingPeak = { speedMPerSec: speed, atSec: nowSec };
       }
     }
     if (point && point.stage !== "called") {
       const server = players[point.serverSide];
       if (point.stage === "serve_wait" && isRival(server) && nowSec - point.startSec > 1.1) toss(server);
       if (point.stage === "serve_toss" && isRival(server) && ball && nowSec >= point.tossPeakSec + 0.06) rivalServe(server);
-      // A toss let fall: toss again.
-      if (point.stage === "serve_toss" && ball && ball.positionM.y < 0.9 && ball.velocityMPerSec.y < 0) {
+      // A toss let fall: caught, and tossed again.
+      if (point.stage === "serve_toss" && ball && ball.positionM.y < TOSS_CAUGHT_HEIGHT_M && ball.velocityMPerSec.y < 0) {
         ball = null;
         point.stage = "serve_wait";
         point.startSec = nowSec;
         onEvent("toss_dropped", { side: point.serverSide });
       }
-      // The rival meets its ball when it arrives.
+      // A rival meets its ball when it arrives.
       for (const player of players) {
-        if (isRival(player) && point.stage === "rally" && player.plan && point.lastHitterSide !== player.side && ball.bounceCount >= 1 && nowSec >= player.plan.contactSec) {
-          if (isThere(player)) rivalShot(player);
-          else player.plan = null;
-        }
+        if (!isRival(player) || point.stage !== "rally" || !player.plan || point.lastHitterSide === player.side || !ball || ball.bounceCount < 1 || nowSec < player.plan.contactSec) continue;
+        if (isThere(player)) rivalShot(player);
+        else player.plan = null;
       }
     }
     if (ball) {
-      const isTossing = point?.stage === "serve_toss" || point?.stage === "serve_wait";
-      const happened = stepBall(ball, deltaSec);
-      if (point && point.stage === "rally" && !isTossing) {
-        for (const event of happened) {
-          if (point.stage !== "rally") break;
-          if (event.kind === "net") {
-            onEvent("net", { positionM: event.positionM, isClip: event.isClip });
-            if (!event.isClip && isCalling) {
-              if (point.isServeFlight) callPoint(1 - point.lastHitterSide, point.isSecondServe ? "Double fault" : "Fault", !point.isSecondServe);
-              else callPoint(1 - point.lastHitterSide, "Net");
-            } else if (point.isServeFlight) point.isLet = true;
+      const stepCount = Math.max(1, Math.ceil(deltaSec / (1 / 240)));
+      for (let stepIndex = 0; stepIndex < stepCount && ball; stepIndex += 1) {
+        const fromM = { ...ball.positionM };
+        const happened = stepBall(ball, deltaSec / stepCount);
+        // A hand's racket meets the ball coming to it, or its own toss; a serve only once it has bounced.
+        if (point && point.stage !== "called") {
+          for (const player of players) {
+            if (!isHand(player)) continue;
+            const isServing = point.stage === "serve_toss" && player.isServing;
+            const isComing = point.stage === "rally" && point.lastHitterSide !== player.side && !(point.isServeFlight && ball.bounceCount === 0);
+            if (!isServing && !isComing) continue;
+            if (isServing && player.racket.speedMPerSec() < SERVE_FACE_SPEED_M_PER_SEC) continue;
+            const met = player.racket.meet(ball, fromM, stepIndex / stepCount, (stepIndex + 1) / stepCount, isServing ? SERVE_SLACK_M : 0);
+            if (met) {
+              helpLift(player, isServing);
+              onEvent("swing", { side: player.side, isHit: true, faceSpeedMPerSec: met.faceSpeedMPerSec, reason: null });
+              afterShot(player.side, isServing, met.sweetShare);
+              break;
+            }
           }
-          if (event.kind === "bounce") {
-            if (point.isLet && point.isServeFlight && ball.bounceCount === 1 && isCalling) {
-              const receiver = 1 - point.lastHitterSide;
-              if (isInServiceBox(event.positionM.x, event.positionM.z, receiver, point.courtSide)) {
-                point.stage = "called";
-                point.calledSec = nowSec;
-                point.outcome = { isLet: true, call: "Let" };
-                onEvent("call", { call: "Let", winnerSide: null, isFault: false });
-                break;
+        }
+        if (point && point.stage === "rally") {
+          for (const event of happened) {
+            if (point.stage !== "rally") break;
+            if (event.kind === "net") {
+              onEvent("net", { positionM: event.positionM, isClip: event.isClip });
+              if (!event.isClip && isCalling) {
+                if (point.isServeFlight) callPoint(1 - point.lastHitterSide, point.isSecondServe ? "Double fault" : "Fault", !point.isSecondServe);
+                else callPoint(1 - point.lastHitterSide, "Net");
+              } else {
+                if (point.isServeFlight) point.isLet = true;
+                for (const player of players) if (player.side !== point.lastHitterSide) player.plan = planFor(player);
               }
             }
-            judgeBounce(event.positionM);
+            if (event.kind === "bounce") judgeBounce(event.positionM);
           }
         }
       }
+      // A ball the hand let go past them: say how it was missed.
+      for (const player of players) {
+        if (!isHand(player) || !player.plan || point?.stage !== "rally" || point.lastHitterSide === player.side || nowSec < player.plan.contactSec + 0.2) continue;
+        const peak = player.swingPeak;
+        const reason = !peak ? "no_swing" : peak.atSec < player.plan.contactSec - 0.08 ? "early" : peak.atSec > player.plan.contactSec + 0.1 ? "late" : "off_face";
+        onEvent("swing", { side: player.side, isHit: false, reason });
+        player.plan = null;
+      }
       // A ball that's flown off well past everything is gone.
-      if (Math.abs(ball.positionM.z) > COURT.halfLengthM + 14 || Math.abs(ball.positionM.x) > 16) ball.positionM.y = -50;
+      if (ball && (Math.abs(ball.positionM.z) > COURT.halfLengthM + 14 || Math.abs(ball.positionM.x) > 16)) ball.positionM.y = -50;
     }
     // Everyone runs to where they're going; a player in another room is where their own game ran them.
     for (const player of players) {
       if (isRemote(player)) continue;
+      if (player.isServing && point && (point.stage === "serve_wait" || point.stage === "serve_toss")) {
+        player.velocityMPerSec = { x: 0, z: 0 };
+        continue;
+      }
       if (player.plan && nowSec >= player.plan.runFromSec) player.targetM = player.plan.bodyM;
       else if (!player.plan && player.recoverFromSec !== null && nowSec >= player.recoverFromSec) {
         player.targetM = readyTarget(player);
         player.recoverFromSec = null;
       }
-      const speedLimit = isRival(player) ? RIVAL_LEVELS[player.controller.level].runSpeedMPerSec : RUN_SPEED_M_PER_SEC;
+      const speedLimit = isRival(player) ? levelOf(player).runSpeedMPerSec : RUN_SPEED_M_PER_SEC;
       const wayX = player.targetM.x - player.positionM.x;
       const wayZ = player.targetM.z - player.positionM.z;
       const distanceM = Math.hypot(wayX, wayZ);
@@ -372,9 +623,10 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       player.velocityMPerSec.z += changeZ * share;
       player.positionM.x += player.velocityMPerSec.x * deltaSec;
       player.positionM.z += player.velocityMPerSec.z * deltaSec;
-      // Never onto the other side of the net.
+      // Never onto the other side of the net, and never past the run-off behind the baseline: the wall's there.
       const sign = signOf(player.side);
       if (player.positionM.z * sign < 0.6) player.positionM.z = sign * 0.6;
+      if (player.positionM.z * sign > COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M) player.positionM.z = sign * (COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M);
     }
     if (point?.stage === "called" && nowSec - point.calledSec > AFTER_CALL_SEC) {
       const finished = point;
@@ -392,20 +644,14 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     return Math.hypot(positionM.x - ball.positionM.x, positionM.y - ball.positionM.y, positionM.z - ball.positionM.z) <= SHOT_REACH_M + speed * SHOT_REACH_PER_M_PER_SEC;
   }
 
-  function toss(player) {
-    const sign = signOf(player.side);
-    ball = createBall({ x: player.positionM.x + sign * 0.25, y: TOSS_FROM_HEIGHT_M, z: player.positionM.z - sign * 0.3 }, { x: 0, y: TOSS_UP_M_PER_SEC, z: 0 }, 0);
-    point.stage = "serve_toss";
-    point.tossPeakSec = nowSec + TOSS_UP_M_PER_SEC / 9.81;
-    onEvent("toss", { side: player.side, positionM: { ...ball.positionM } });
-  }
-
   return {
     players,
     /** The ball in flight or tossed, or null. */
     ball: () => ball,
     /** What stage the point is at: "serve_wait", "serve_toss", "rally", "called", or null between points. */
     stage: () => point?.stage ?? null,
+    /** The side the ball in play is heading to (0 near, 1 far), or null between shots and points. */
+    comingToSide: () => (point?.stage === "rally" ? 1 - point.lastHitterSide : null),
     /** The clock the rally keeps, seconds. */
     nowSec: () => nowSec,
     /**
@@ -415,10 +661,13 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     playPoint({ serverSide, courtSide, isSecondServe }) {
       return new Promise((resolve) => {
         ball = null;
-        point = { serverSide, courtSide, isSecondServe, stage: "serve_wait", startSec: nowSec, lastHitterSide: serverSide, isServeFlight: true, shotCount: 0, resolve, tossPeakSec: 0 };
+        point = { serverSide, courtSide, isSecondServe, stage: "serve_wait", startSec: nowSec, lastHitterSide: serverSide, isServeFlight: true, isLet: false, shotCount: 0, resolve, tossPeakSec: 0, tossFromM: null };
         for (const player of players) {
           const sign = signOf(player.side);
           player.plan = null;
+          player.swingPeak = null;
+          player.lastSwing = null;
+          player.recoverFromSec = null;
           player.isServing = player.side === serverSide;
           // Serving from the deuce court is from the server's right; the receiver stands across, on their right too.
           const rightSign = courtSide === "deuce" ? 1 : -1;
@@ -434,8 +683,8 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     update,
     /**
      * A shot from another room: { side, positionM, velocityMPerSec, spinPct, isServe, hitterPositionM }, hit agoSec
-     * ago. Calling (the judge), it's taken only when it could have been hit: a serve off its own toss, high enough, or
-     * a ball coming to that side once it has bounced, near where it's said to be, and no faster than a racket sends
+     * ago. Calling (the judge), it's taken only when it could have been hit: a serve off its own toss, or a ball coming
+     * to that side (a serve only once it has bounced), near where it's said to be, and no faster than a racket sends
      * one. Answers whether it was taken.
      */
     takeShot({ side, positionM, velocityMPerSec, spinPct, isServe, hitterPositionM }, agoSec = 0) {
@@ -444,21 +693,24 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       if (isServe !== (point.stage === "serve_toss" && player.isServing)) return false;
       if (!isServe && (point.stage !== "rally" || point.lastHitterSide === side)) return false;
       if (Math.hypot(velocityMPerSec.x, velocityMPerSec.y, velocityMPerSec.z) > FASTEST_SHOT_M_PER_SEC) return false;
-      if (isCalling && (!isNearBall(positionM) || (isServe ? ball.positionM.y < SERVE_LOWEST_HEIGHT_M - 0.3 : ball.bounceCount < 1))) return false;
+      if (isCalling && (!isNearBall(positionM) || (!isServe && point.isServeFlight && ball.bounceCount < 1))) return false;
       if (hitterPositionM) player.positionM = { x: hitterPositionM.x, z: hitterPositionM.z };
-      if (isServe) point.stage = "rally";
-      const speed = Math.hypot(velocityMPerSec.x, velocityMPerSec.y, velocityMPerSec.z);
-      launch(side, positionM, velocityMPerSec, Math.max(-100, Math.min(100, spinPct)), isServe, speed, agoSec);
+      ball = createBall(positionM, velocityMPerSec, Math.max(-100, Math.min(100, spinPct)));
+      // Flown on to now first, so the player it's coming to plans from where it is now.
+      if (agoSec > 0) stepBall(ball, Math.min(0.6, agoSec));
+      afterShot(side, isServe);
       return true;
     },
     /** A serve's toss from another room: the ball let go at positionM by side, agoSec ago. Answers whether it was taken. */
     takeToss({ side, positionM }, agoSec = 0) {
       const player = players[side];
       if (!point || point.stage !== "serve_wait" || !player.isServing) return false;
-      if (isCalling && Math.hypot(positionM.x - player.positionM.x, positionM.z - player.positionM.z) > TOSS_REACH_M) return false;
+      const shoulder = shoulderOf(player);
+      if (isCalling && Math.hypot(positionM.x - shoulder.x, positionM.z - shoulder.z) > TOSS_REACH_M) return false;
       ball = createBall({ x: positionM.x, y: TOSS_FROM_HEIGHT_M, z: positionM.z }, { x: 0, y: TOSS_UP_M_PER_SEC, z: 0 }, 0);
       point.stage = "serve_toss";
       point.tossPeakSec = nowSec - agoSec + TOSS_UP_M_PER_SEC / 9.81;
+      point.tossFromM = { x: player.positionM.x, z: player.positionM.z };
       if (agoSec > 0) stepBall(ball, Math.min(0.6, agoSec));
       onEvent("toss", { side, positionM: { ...ball.positionM } });
       return true;
@@ -467,11 +719,7 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     call({ winnerSide, call, isFault = false, isLet = false }) {
       if (!point || point.stage === "called") return;
       if (!isLet) return callPoint(winnerSide, call, isFault);
-      point.stage = "called";
-      point.calledSec = nowSec;
-      point.outcome = { isLet: true, call };
-      for (const player of players) player.plan = null;
-      onEvent("call", { call, winnerSide: null, isFault: false });
+      callLet();
     },
     /** How the last point ended, as playPoint settles, or null before the first. */
     lastOutcome: () => lastOutcome,

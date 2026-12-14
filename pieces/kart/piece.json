@@ -1,0 +1,84 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/kart",
+  "title": "Motion starter: steering wheel",
+  "piece_version": "1.0.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "The Zaisma Grand Prix: a kart race with the phone held sideways as the wheel, steering as far as it's turned. Gas under one thumb, Drift and Brake under the other; drift through a corner for a boost. Five rivals at three levels, three laps of a seaside circuit, the phone buzzing on every bump. Keys, a gamepad, the mouse or a finger stand in. Its look in a folder to swap.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "index.html",
+    "main.js",
+    "play.js",
+    "race.js",
+    "kart.js",
+    "rivals.js",
+    "track.js",
+    "hands.js",
+    "sound.js",
+    "look/track.js",
+    "look/karts.js",
+    "README.md",
+    "LICENSE.txt",
+    "CHANGELOG.md"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/body",
+      "version_range": "^5.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/lighting",
+      "version_range": "^5.0.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/wardrobe",
+      "version_range": "^2.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/skeleton",
+      "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.16.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/game-menu",
+      "version_range": "^1.5.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/effects",
+      "version_range": "^3.1.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

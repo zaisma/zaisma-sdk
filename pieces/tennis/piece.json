@@ -5,7 +5,7 @@
   "piece_version": "1.1.0",
   "kind": "template",
   "standard": "@zaisma/standard",
-  "summary": "Tennis with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. Three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly; real bounces and spin, deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
+  "summary": "The Zaisma Open: tennis with the phone as the racket's grip, turning on the court exactly as the phone does, the ball coming off its strings as off a real racket. Forehands, backhands and a toss to serve. Three rivals, two phones on one screen, or a friend online from a link; a stadium crowd, and a camera that keeps the ball in sight all the way to the strings. Its look in a folder to swap.",
   "license": "MIT",
   "entry_path": "index.html",
   "server_entry_path": null,
@@ -15,21 +15,53 @@
     "play.js",
     "rally.js",
     "court.js",
-    "swing.js",
+    "racket.js",
+    "hands.js",
     "rules.js",
     "sound.js",
+    "music.js",
+    "coach.js",
     "look/court.js",
     "look/players.js",
+    "look/effects.js",
+    "look/stadium.js",
     "online.js",
     "online-game.js",
     "zaisma-server/index.js",
     "zaisma-server/online.js",
     "zaisma-server/rally.js",
     "zaisma-server/court.js",
+    "zaisma-server/racket.js",
+    "zaisma-server/hands.js",
     "zaisma-server/rules.js",
     "README.md",
     "LICENSE.txt",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "sounds/library.js",
+    "sounds/library.json",
+    "sounds/tracks.json",
+    "sounds/sounds/music/open_bass.json",
+    "sounds/sounds/music/open_chords.json",
+    "sounds/sounds/music/open_cue_game.json",
+    "sounds/sounds/music/open_cue_lost.json",
+    "sounds/sounds/music/open_cue_start.json",
+    "sounds/sounds/music/open_cue_won.json",
+    "sounds/sounds/music/open_drums.json",
+    "sounds/sounds/music/open_lead.json",
+    "sounds/sounds/tennis/crowd_applause.json",
+    "sounds/sounds/tennis/crowd_murmur.json",
+    "sounds/sounds/tennis/crowd_ooh.json",
+    "sounds/sounds/tennis/tennis_boom.json",
+    "sounds/sounds/tennis/tennis_bounce.json",
+    "sounds/sounds/tennis/tennis_net.json",
+    "sounds/sounds/tennis/tennis_net_tape.json",
+    "sounds/sounds/tennis/tennis_strike.json",
+    "sounds/sounds/tennis/tennis_strike_frame.json",
+    "sounds/sounds/tennis/tennis_swish.json",
+    "sounds/sounds/tennis/tennis_whoosh.json",
+    "RELEASE-NOTES.md",
+    "release-notes/before.webp",
+    "release-notes/after.webp"
   ],
   "server_file_paths": [],
   "needs": [
@@ -49,6 +81,11 @@
       "kind": "piece"
     },
     {
+      "name": "@zaisma/lighting",
+      "version_range": "^5.0.0",
+      "kind": "piece"
+    },
+    {
       "name": "@zaisma/wardrobe",
       "version_range": "^2.2.0",
       "kind": "piece"
@@ -56,6 +93,26 @@
     {
       "name": "@zaisma/skeleton",
       "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.16.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/game-menu",
+      "version_range": "^1.5.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/effects",
+      "version_range": "^3.1.0",
       "kind": "piece"
     },
     {

@@ -1,8 +1,8 @@
 // The game server: the judge of a match between two rooms. Each player's shots and tosses come here first: they're
 // passed on to the other player at once, and judged as the judge's own run of the rally reaches them, a quarter of a
 // second behind the room's clock, so a shot on its way still counts. Every bounce, net, let and fault is called here, and
-// the score kept. Where each player stands goes straight on between the players. online.js, rally.js, court.js
-// and rules.js are the same files as the game's, copied here.
+// the score kept. Where each player stands goes straight on between the players. online.js, rally.js, court.js,
+// racket.js, hands.js and rules.js are the same files as the game's, copied here.
 import { defineNetServer, eventsKind } from "./pieces/@zaisma/net/server.js";
 import { BODY_EVENT_NAME, TOSS_EVENT_NAME, EVENT_NAMES, MATCH_EVENT_NAME, READY_EVENT_NAME, SEAT_COUNT, SHOT_EVENT_NAME, TOLD_GAP_MS, createMatchJudge, readBody } from "./online.js";
 

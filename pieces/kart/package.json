@@ -1,0 +1,48 @@
+{
+  "name": "@zaisma/kart",
+  "version": "1.0.0",
+  "description": "The Zaisma Grand Prix: a kart race with the phone held sideways as the wheel, steering as far as it's turned. Gas under one thumb, Drift and Brake under the other; drift through a corner for a boost. Five rivals at three levels, three laps of a seaside circuit, the phone buzzing on every bump. Keys, a gamepad, the mouse or a finger stand in. Its look in a folder to swap.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaisma/zaisma-sdk.git",
+    "directory": "pieces/kart"
+  },
+  "homepage": "https://zaisma.com",
+  "bugs": "https://zaisma.com/forum",
+  "keywords": [
+    "zaisma",
+    "zaisma-piece",
+    "games",
+    "browser-games",
+    "template",
+    "motion",
+    "racing",
+    "kart",
+    "steering-wheel"
+  ],
+  "type": "module",
+  "exports": {
+    "./piece.json": "./piece.json"
+  },
+  "files": [
+    "CHANGELOG.md",
+    "LICENSE.txt",
+    "README.md",
+    "hands.js",
+    "index.html",
+    "kart.js",
+    "look/karts.js",
+    "look/track.js",
+    "main.js",
+    "piece.json",
+    "play.js",
+    "race.js",
+    "rivals.js",
+    "sound.js",
+    "track.js"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

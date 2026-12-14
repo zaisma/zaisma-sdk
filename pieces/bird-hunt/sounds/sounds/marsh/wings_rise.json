@@ -1,0 +1,17 @@
+{
+  "name": "wings_rise",
+  "family_name": "marsh",
+  "moment": "Ducks burst up out of the reeds, wings beating hard",
+  "stages": [
+    { "name": "burst", "start_sec": 0, "duration_sec": 0.15, "what": "a sudden rush of reeds and wings", "expect": { "audible_by_sec": 0.02 } },
+    { "name": "beats", "start_sec": 0.15, "duration_sec": 0.75, "what": "quick wingbeats climbing away", "expect": { "is_falling": true } }
+  ],
+  "intent": { "is": ["birds flushing from cover", "a flurry of wingbeats"], "is_not": ["applause", "a flag in the wind", "rain"] },
+  "play": { "group_name": "world", "duration_sec": 1, "loudness_db": -20, "variant_count": 5, "maximum_voice_count": 4, "priority_level": 6, "pitch_variation_pct": 6, "reference_distance_m": 10, "maximum_distance_m": 120 },
+  "variations": { "p": [0.85, 1.15], "rate": [0.07, 0.1] },
+  "layers": [
+    { "name": "rush", "role_kind": "attack", "block_kind": "noise", "color_kind": "pink", "filter_kind": "bandpass", "frequency_hz": "1400 * $p", "q": 0.8, "envelope_pct": { "strike": { "attack_sec": 0.01, "decay_sec": 0.16, "peak": 55 } } },
+    { "name": "beat", "role_kind": "body", "block_kind": "noise", "color_kind": "pink", "filter_kind": "bandpass", "frequency_hz": "rand(700, 1000) * $p", "q": 1.2, "envelope_pct": { "strike": { "attack_sec": 0.008, "decay_sec": 0.05, "peak": "60 - $i * 4.5" } }, "repeat": { "count": 11, "as": "i" }, "start_sec": "0.04 + $rate * $i + rand(0, 0.01)" },
+    { "name": "thud", "role_kind": "sweetener", "block_kind": "thump", "start_frequency_hz": 120, "end_frequency_hz": 70, "drop_sec": 0.03, "envelope_pct": { "strike": { "attack_sec": 0.004, "decay_sec": 0.04, "peak": "38 - $i * 3" } }, "repeat": { "count": 10, "as": "i" }, "start_sec": "0.04 + $rate * $i" }
+  ]
+}

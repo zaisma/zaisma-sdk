@@ -1,0 +1,13 @@
+{
+  "name": "duck_quack",
+  "family_name": "marsh",
+  "moment": "A mallard quacks as it rises from the reeds",
+  "stages": [{ "name": "quacks", "start_sec": 0, "duration_sec": 0.7, "what": "two or three nasal, raspy quacks, each falling at its end", "expect": { "audible_by_sec": 0.03 } }],
+  "intent": { "is": ["a duck's quack, nasal and raspy", "a few quacks in a row"], "is_not": ["a horn", "a goose", "a frog", "a kazoo tune"] },
+  "play": { "group_name": "world", "duration_sec": 0.8, "loudness_db": -21, "variant_count": 6, "maximum_voice_count": 4, "priority_level": 5, "pitch_variation_pct": 6, "reference_distance_m": 8, "maximum_distance_m": 140 },
+  "variations": { "p": [0.85, 1.2], "n": [2, 3.99], "gap": [0.16, 0.22] },
+  "layers": [
+    { "name": "voice", "role_kind": "body", "block_kind": "fm", "wave_kind": "sawtooth", "modulator_wave_kind": "sine", "frequency_hz": { "sweep": { "from": "520 * $p", "to": "380 * $p", "duration_sec": 0.12 } }, "ratio_number": 1, "deviation_hz": "300 * $p", "low_pass_hz": 2400, "envelope_pct": { "strike": { "attack_sec": 0.01, "decay_sec": 0.11, "peak": "rand(55, 75)" } }, "repeat": { "count": "floor($n)", "as": "i" }, "start_sec": "$gap * $i + rand(0, 0.02)", "processors": [{ "filter": { "filter_kind": "bandpass", "frequency_hz": "1100 * $p", "q": 1.4 } }, { "saturate": { "drive_number": 3 } }] },
+    { "name": "rasp", "role_kind": "texture", "block_kind": "noise", "color_kind": "pink", "filter_kind": "bandpass", "frequency_hz": "1500 * $p", "q": 2, "envelope_pct": { "strike": { "attack_sec": 0.01, "decay_sec": 0.09, "peak": 22 } }, "repeat": { "count": "floor($n)", "as": "i" }, "start_sec": "$gap * $i" }
+  ]
+}

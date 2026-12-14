@@ -1,0 +1,90 @@
+{
+  "statement_version_number": 3,
+  "name": "@zaisma/bird-hunt",
+  "title": "Motion starter: aiming",
+  "piece_version": "1.0.0",
+  "kind": "template",
+  "standard": "@zaisma/standard",
+  "summary": "Zaisma Marsh Hunt: point your phone at the screen to aim and shoot ducks, teal and geese rising from the reeds of a misty marsh at dawn. Lead the far ones, reload with a pump, spare the herons, chase the golden duck. Five waves, streaks and doubles, up to four hunters with a phone each. The mouse, a finger or a gamepad stand in. Its look and sounds in folders to swap.",
+  "license": "MIT",
+  "entry_path": "index.html",
+  "server_entry_path": null,
+  "file_paths": [
+    "index.html",
+    "main.js",
+    "play.js",
+    "hunt.js",
+    "hands.js",
+    "sound.js",
+    "look/marsh.js",
+    "look/birds.js",
+    "look/gun.js",
+    "sounds/library.json",
+    "sounds/library.js",
+    "sounds/sounds/marsh/duck_quack.json",
+    "sounds/sounds/marsh/golden_chime.json",
+    "sounds/sounds/marsh/goose_honk.json",
+    "sounds/sounds/marsh/gun_empty.json",
+    "sounds/sounds/marsh/heron_croak.json",
+    "sounds/sounds/marsh/shotgun_blast.json",
+    "sounds/sounds/marsh/shotgun_pump.json",
+    "sounds/sounds/marsh/wings_rise.json",
+    "README.md",
+    "LICENSE.txt",
+    "CHANGELOG.md",
+    "fonts/rye.woff2",
+    "fonts/rye-OFL.txt",
+    "fonts/im-fell-english.woff2",
+    "fonts/im-fell-english-OFL.txt",
+    "brand/zaisma-wordmark.svg",
+    "sounds/sounds/marsh/shell_load.json",
+    "sounds/recordings.json",
+    "sounds/recordings/shotgun_rack.flac",
+    "sounds/recordings/shotgun_rack.license.txt",
+    "sounds/recordings/shotgun_shell_in.flac",
+    "sounds/recordings/shotgun_shell_in.license.txt",
+    "sounds/recordings/shotgun_shot.flac",
+    "sounds/recordings/shotgun_shot.license.txt"
+  ],
+  "server_file_paths": [],
+  "needs": [
+    {
+      "name": "@zaisma/engine",
+      "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/lighting",
+      "version_range": "^5.0.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
+      "version_range": "^1.4.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/input",
+      "version_range": "^1.16.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/game-menu",
+      "version_range": "^1.5.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/effects",
+      "version_range": "^3.1.0",
+      "kind": "piece"
+    },
+    {
+      "name": "three",
+      "version_range": ">=0.160.0 <1.0.0",
+      "kind": "library"
+    }
+  ],
+  "works_with": [],
+  "settings": [],
+  "hooks": []
+}

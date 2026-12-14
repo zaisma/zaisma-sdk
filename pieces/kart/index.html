@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Zaisma Grand Prix</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #fbf8f1; --dim: rgba(251, 248, 241, 0.66); --line: rgba(251, 248, 241, 0.18); --panel: rgba(9, 18, 40, 0.76); --round: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, sans-serif; --sun: #ffcf3a; --red: #e8352e; --navy: #0b1a3a; --blue: #2f7bff; }
+  html, body { margin: 0; height: 100%; background: var(--navy); overflow: hidden; font: 15px/1.4 var(--round); color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #game { position: fixed; inset: 0; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: radial-gradient(ellipse at 50% 55%, rgba(9, 18, 40, 0.05), rgba(9, 18, 40, 0.72)); transition: opacity 0.5s; z-index: 3; }
+  .screen[hidden] { display: flex; opacity: 0; pointer-events: none; }
+  h2 { font-weight: 900; font-style: italic; margin: 0; letter-spacing: -0.02em; text-shadow: 0 3px 24px rgba(0, 0, 0, 0.6); }
+  /* The logo: a chequered flag waving beside the name, Zaisma small over a big Grand Prix leaning into the wind. */
+  .logo { display: flex; align-items: center; gap: 0.18em; margin: 0; font-size: clamp(36px, 12vw, 112px); line-height: 0.88; text-align: left; }
+  .logo .flag { width: 0.95em; height: 0.95em; flex: none; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.5)); animation: flag-in 0.8s cubic-bezier(0.2, 1.4, 0.4, 1) both 0.1s; }
+  @keyframes flag-in { from { opacity: 0; transform: rotate(-20deg) scale(0.5); } }
+  .logo .words { display: flex; flex-direction: column; font-weight: 900; font-style: italic; letter-spacing: -0.045em; text-shadow: 0 4px 28px rgba(0, 0, 0, 0.55); }
+  .logo .words small { font-size: 0.36em; letter-spacing: 0; color: var(--sun); padding-left: 0.1em; }
+  .logo .words span { white-space: nowrap; animation: name-in 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) both 0.25s; }
+  @keyframes name-in { from { opacity: 0; transform: translateX(-0.4em) skewX(-12deg); } }
+  .line { margin: 0; color: var(--ink); font-size: 18px; font-weight: 600; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7); max-width: 34em; }
+  .buttons { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 800; font-size: 17px; color: var(--ink); background: rgba(251, 248, 241, 0.1); border: 1px solid rgba(251, 248, 241, 0.3); border-radius: 999px; padding: 12px 26px; min-height: 48px; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  button:hover { background: rgba(251, 248, 241, 0.18); }
+  button.lead { background: var(--sun); color: #16120a; border-color: var(--sun); box-shadow: 0 6px 26px rgba(255, 207, 58, 0.35); }
+  button.lead:hover { background: #ffdb66; }
+  button.big { font-size: 22px; padding: 16px 54px; }
+  button.round { width: 56px; height: 56px; min-height: 56px; padding: 0; display: grid; place-items: center; }
+  button.round svg { width: 24px; height: 24px; }
+  .levels { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .levels button { min-height: 40px; padding: 8px 18px; font-size: 15px; }
+  .levels button.is-chosen { background: var(--ink); color: var(--navy); border-color: var(--ink); }
+
+  /* Loading: a tyre rolling along a kerb. */
+  #loading { background: radial-gradient(120% 90% at 85% 100%, #1d3f86 0%, #0b1a3a 60%, #070f24 100%); }
+  #loading .loader { position: fixed; right: max(22px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); width: 150px; height: 70px; overflow: hidden; }
+  #loading .kerb { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: repeating-linear-gradient(90deg, var(--red) 0 18px, #f4f3ee 18px 36px); animation: kerb-run 0.5s linear infinite; }
+  @keyframes kerb-run { to { background-position: -36px 0; } }
+  #loading .tyre { position: absolute; left: 50px; bottom: 10px; width: 50px; height: 50px; border-radius: 50%; background: radial-gradient(circle, #d8dade 0 26%, #2a2b30 27% 33%, #17171a 34%); animation: tyre-turn 0.42s linear infinite; }
+  #loading .tyre::after { content: ""; position: absolute; left: 22px; top: 4px; width: 6px; height: 10px; border-radius: 3px; background: var(--sun); }
+  @keyframes tyre-turn { to { transform: rotate(360deg); } }
+
+  /* The race's own: place, lap and time, speed, the map. */
+  .hud { position: fixed; z-index: 2; pointer-events: none; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65); }
+  .hud[hidden] { display: none; }
+  #place { left: max(16px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); font-weight: 900; font-style: italic; line-height: 0.9; }
+  #place b { font-size: 64px; letter-spacing: -0.04em; }
+  #place sup { font-size: 26px; vertical-align: 0.9em; margin-left: 2px; }
+  #place small { font-size: 22px; color: var(--dim); margin-left: 4px; }
+  #laps { right: max(16px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); text-align: right; font-weight: 800; }
+  #laps b { font-size: 30px; font-style: italic; }
+  #laps small { display: block; color: var(--dim); font-size: 15px; font-variant-numeric: tabular-nums; }
+  /* Above the game menu's button in the corner. */
+  #speed { left: max(16px, env(safe-area-inset-left)); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px); font-weight: 900; font-style: italic; }
+  #speed b { font-size: 40px; font-variant-numeric: tabular-nums; }
+  #speed small { font-size: 15px; color: var(--dim); margin-left: 4px; }
+  #speed .charge { display: block; height: 6px; width: 120px; border-radius: 3px; margin-top: 4px; background: rgba(251, 248, 241, 0.15); overflow: hidden; }
+  #speed .charge i { display: block; height: 100%; width: 0; background: #4fb8ff; transition: background 0.2s; }
+  #map { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: 150px; height: 150px; }
+  #map svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.5)); }
+  /* The call: the lights, Go!, a lap, the finish, big in the middle. */
+  #call { position: fixed; left: 0; right: 0; top: 24%; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+  #call .band { font-size: clamp(42px, 10vw, 84px); font-weight: 900; font-style: italic; letter-spacing: -0.03em; padding: 0.04em 0.4em; background: var(--band, transparent); color: var(--band-ink, #fff); transform: skewX(-8deg); text-shadow: var(--band-shadow, none); animation: call-in 0.45s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+  #call small { font-size: 18px; font-weight: 700; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8); }
+  @keyframes call-in { from { opacity: 0; transform: skewX(-8deg) scale(1.6); } }
+  #lights { position: fixed; top: 12%; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; gap: 14px; padding: 12px 16px; border-radius: 20px; background: rgba(10, 10, 14, 0.8); pointer-events: none; }
+  #lights[hidden] { display: none; }
+  #lights i { width: 38px; height: 38px; border-radius: 50%; background: #2a1517; box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.6); transition: background 0.08s; }
+  #lights i.is-red { background: #ff2a1f; box-shadow: 0 0 22px #ff2a1f; }
+  #lights i.is-green { background: #3dff6a; box-shadow: 0 0 22px #3dff6a; }
+  #hint { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2; max-width: calc(100% - 340px); min-width: 220px; text-align: center; font-weight: 700; font-size: 16px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85); pointer-events: none; transition: opacity 0.6s; }
+  #hint:empty { opacity: 0; }
+
+  /* The result: the standings, the player's row lit. */
+  #result h2 { font-size: clamp(44px, 10vw, 76px); }
+  #standings { border-collapse: collapse; min-width: min(380px, 92vw); background: var(--panel); border-radius: 18px; overflow: hidden; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  #standings td { padding: 7px 14px; text-align: left; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #standings td:first-child { width: 2em; font-style: italic; font-weight: 900; color: var(--dim); }
+  #standings td:last-child { text-align: right; color: var(--dim); }
+  #standings tr.is-you { background: rgba(255, 207, 58, 0.2); }
+  #standings tr.is-you td:first-child { color: var(--sun); }
+  #standings .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; background: var(--swatch); }
+
+  /* A touch screen: its Drift and Brake buttons take the bottom right, so the map goes up under the laps. */
+  @media (pointer: coarse) {
+    #map { bottom: auto; top: calc(max(14px, env(safe-area-inset-top)) + 64px); }
+    #lights { top: calc(max(14px, env(safe-area-inset-top)) + 190px); }
+    #call { top: 40%; }
+  }
+  /* A phone, small: the map and speed shrink, the hint moves up out of their way. */
+  @media (max-width: 560px) {
+    #place b { font-size: 48px; }
+    #map { width: 104px; height: 104px; }
+    #speed b { font-size: 30px; }
+    #speed .charge { width: 84px; }
+    #hint { max-width: calc(100% - 32px); bottom: auto; top: 38%; }
+  }
+</style>
+<script type="importmap">{"imports":{"three":"./pieces/three/build/three.module.js","three/addons/":"./pieces/three/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="place" class="hud" hidden><b></b><sup></sup><small></small></div>
+<div id="laps" class="hud" hidden><b></b><small></small></div>
+<div id="speed" class="hud" hidden><b></b><small>km/h</small><span class="charge"><i></i></span></div>
+<div id="map" class="hud" hidden></div>
+<div id="lights" hidden><i></i><i></i><i></i></div>
+<div id="call"></div>
+<div id="hint"></div>
+<section id="loading" class="screen">
+  <div class="loader" aria-label="Loading" role="img"><div class="kerb"></div><div class="tyre"></div></div>
+</section>
+<section id="title" class="screen" hidden>
+  <h1 class="logo" aria-label="Zaisma Grand Prix">
+    <svg class="flag" viewBox="0 0 100 100" aria-hidden="true">
+      <defs><pattern id="chequer" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" fill="#fbf8f1"/><rect width="10" height="10" fill="#111"/><rect x="10" y="10" width="10" height="10" fill="#111"/></pattern></defs>
+      <path d="M14 6V96" stroke="#ffcf3a" stroke-width="7" stroke-linecap="round"/>
+      <path d="M17 10Q40 0 58 10T96 12V58Q78 48 58 56T17 56Z" fill="url(#chequer)" stroke="#111" stroke-width="2.5" stroke-linejoin="round"/>
+    </svg>
+    <span class="words"><small>Zaisma</small><span>Grand Prix</span></span>
+  </h1>
+  <p class="line" id="title-line"></p>
+  <div class="levels" id="levels"></div>
+  <div class="buttons"><button class="lead big" id="start" type="button">Race</button><button class="round" id="settings-open" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+</section>
+<section id="result" class="screen" hidden>
+  <h2 id="result-title"></h2>
+  <table id="standings"></table>
+  <div class="buttons"><button class="lead" id="result-again" type="button">Race again</button><button id="result-title-button" type="button">Menu</button></div>
+</section>
+<script src="_zaisma/v1.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

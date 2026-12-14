@@ -1,0 +1,13 @@
+{
+  "name": "heron_croak",
+  "family_name": "marsh",
+  "moment": "A heron croaks once, harsh and low, as it flaps slowly past",
+  "stages": [{ "name": "croak", "start_sec": 0, "duration_sec": 0.45, "what": "one rough, grating croak", "expect": { "audible_by_sec": 0.03 } }],
+  "intent": { "is": ["a heron's harsh croak", "rough and low"], "is_not": ["a crow", "a frog", "a duck"] },
+  "play": { "group_name": "world", "duration_sec": 0.55, "loudness_db": -21, "variant_count": 3, "maximum_voice_count": 2, "priority_level": 5, "pitch_variation_pct": 5, "reference_distance_m": 12, "maximum_distance_m": 180 },
+  "variations": { "p": [0.9, 1.1] },
+  "layers": [
+    { "name": "croak", "role_kind": "body", "block_kind": "fm", "wave_kind": "sawtooth", "modulator_wave_kind": "square", "frequency_hz": { "sweep": { "from": "260 * $p", "to": "190 * $p", "duration_sec": 0.35 } }, "ratio_number": 0.5, "deviation_hz": "320 * $p", "low_pass_hz": 1800, "envelope_pct": { "strike": { "attack_sec": 0.02, "decay_sec": 0.32, "peak": 70 } }, "processors": [{ "saturate": { "drive_number": 4 } }] },
+    { "name": "grate", "role_kind": "texture", "block_kind": "crackle", "duration_sec": 0.35, "clicks_per_sec": [90, 20], "decay_sec": 0.3, "grain_sec": 0.003, "filter_kind": "bandpass", "frequency_hz": 900, "q": 1, "volume_pct": 35 }
+  ]
+}

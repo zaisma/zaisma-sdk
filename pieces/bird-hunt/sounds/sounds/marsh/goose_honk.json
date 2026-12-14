@@ -1,0 +1,93 @@
+{
+  "name": "goose_honk",
+  "family_name": "marsh",
+  "moment": "Geese honk to each other as their V passes over",
+  "stages": [
+    {
+      "name": "honks",
+      "start_sec": 0,
+      "duration_sec": 1.1,
+      "what": "a few loud, brassy honks from more than one bird",
+      "expect": {
+        "audible_by_sec": 0.05
+      }
+    }
+  ],
+  "intent": {
+    "is": [
+      "geese honking in flight",
+      "brassy, two-toned honks"
+    ],
+    "is_not": [
+      "a car horn",
+      "a duck",
+      "a trumpet"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 1.2,
+    "loudness_db": -21,
+    "variant_count": 5,
+    "maximum_voice_count": 3,
+    "priority_level": 5,
+    "pitch_variation_pct": 5,
+    "reference_distance_m": 14,
+    "maximum_distance_m": 220
+  },
+  "variations": {
+    "p": [
+      0.88,
+      1.12
+    ],
+    "n": [
+      3,
+      4.99
+    ]
+  },
+  "layers": [
+    {
+      "name": "honk",
+      "role_kind": "body",
+      "block_kind": "fm",
+      "wave_kind": "sawtooth",
+      "modulator_wave_kind": "sine",
+      "frequency_hz": {
+        "sweep": {
+          "from": "rand(300, 360) * $p",
+          "to": "rand(400, 460) * $p",
+          "duration_sec": 0.06
+        }
+      },
+      "ratio_number": 2,
+      "deviation_hz": "220 * $p",
+      "low_pass_hz": 2000,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.015,
+          "decay_sec": 0.17,
+          "peak": "rand(45, 75)"
+        }
+      },
+      "repeat": {
+        "count": "floor($n)",
+        "as": "i"
+      },
+      "start_sec": "0.22 * $i + ($i > 0 ? rand(0, 0.06) : 0)",
+      "processors": [
+        {
+          "filter": {
+            "filter_kind": "bandpass",
+            "frequency_hz": "800 * $p",
+            "q": 1.1
+          }
+        },
+        {
+          "saturate": {
+            "drive_number": 2
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "name": "tennis_whoosh",
+  "family_name": "tennis",
+  "moment": "A card sweeps across the screen",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 0.5,
+      "what": "air rushing past, rising"
+    }
+  ],
+  "intent": {
+    "is": [
+      "air rushing past, rising"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "interface",
+    "duration_sec": 0.5,
+    "loudness_db": -22,
+    "maximum_voice_count": 2,
+    "priority_level": 7,
+    "echo_send_pct": 0,
+    "pitch_variation_pct": 0,
+    "volume_variation_pct": 0
+  },
+  "layers": [
+    {
+      "name": "rush",
+      "role_kind": "body",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "q": 2,
+      "frequency_hz": {
+        "sweep": {
+          "from": 300,
+          "to": 3200,
+          "duration_sec": 0.32
+        }
+      },
+      "envelope_pct": [
+        [
+          0,
+          0
+        ],
+        [
+          0.2,
+          100
+        ],
+        [
+          0.42,
+          0
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "gun_empty",
+  "family_name": "marsh",
+  "moment": "The trigger pulled on an empty gun",
+  "stages": [{ "name": "click", "start_sec": 0, "duration_sec": 0.08, "what": "a small, dry metal click", "expect": { "audible_by_sec": 0.01, "is_falling": true } }],
+  "intent": { "is": ["a dry click of an empty gun"], "is_not": ["a gunshot", "a button in a menu"] },
+  "play": { "group_name": "world", "duration_sec": 0.12, "loudness_db": -22, "variant_count": 3, "maximum_voice_count": 3, "priority_level": 6, "pitch_variation_pct": 4 },
+  "variations": { "p": [0.9, 1.1] },
+  "layers": [
+    { "name": "click", "role_kind": "attack", "block_kind": "modes", "frequency_hz": "2600 * $p", "ratios": [1, 2.3, 3.9], "volumes_pct": [100, 50, 25], "decay_sec": [0.025, 0.018, 0.012] },
+    { "name": "tick", "role_kind": "texture", "block_kind": "noise", "color_kind": "white", "filter_kind": "highpass", "frequency_hz": 4000, "envelope_pct": { "strike": { "attack_sec": 0.0005, "decay_sec": 0.01, "peak": 40 } } }
+  ]
+}

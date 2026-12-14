@@ -1,0 +1,130 @@
+{
+  "name": "tennis_strike",
+  "family_name": "tennis",
+  "moment": "The strings meet the ball cleanly",
+  "stages": [
+    {
+      "name": "whole",
+      "start_sec": 0,
+      "duration_sec": 0.35,
+      "what": "a bright, ringing pock"
+    }
+  ],
+  "intent": {
+    "is": [
+      "a bright, ringing pock"
+    ],
+    "is_not": [
+      "a recording of a real match"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 0.35,
+    "loudness_db": -16,
+    "variant_count": 4,
+    "maximum_voice_count": 4,
+    "priority_level": 8,
+    "reference_distance_m": 28,
+    "maximum_distance_m": 140,
+    "pitch_variation_pct": 4,
+    "volume_variation_pct": 6
+  },
+  "variations": {
+    "p": [
+      0.94,
+      1.06
+    ]
+  },
+  "inputs": {
+    "pace_pct": {
+      "what": "how fast the ball leaves the strings: 100 is a big serve",
+      "default_number": 50,
+      "minimum_number": 0,
+      "maximum_number": 100
+    }
+  },
+  "tiers": {
+    "input_name": "pace_pct",
+    "values": [
+      20,
+      60,
+      100
+    ]
+  },
+  "live": {
+    "volume_pct": {
+      "follow_input": "pace_pct",
+      "points": [
+        [
+          0,
+          45
+        ],
+        [
+          60,
+          85
+        ],
+        [
+          100,
+          100
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "name": "pock",
+      "role_kind": "attack",
+      "block_kind": "noise",
+      "color_kind": "white",
+      "filter_kind": "bandpass",
+      "frequency_hz": "(900 + 12 * $pace_pct) * $p",
+      "q": 3.5,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.0005,
+          "decay_sec": 0.09,
+          "peak": 90
+        }
+      }
+    },
+    {
+      "name": "ring",
+      "role_kind": "body",
+      "block_kind": "modes",
+      "frequency_hz": "(300 + 1.6 * $pace_pct) * $p",
+      "ratios": [
+        1,
+        2.3,
+        3.9
+      ],
+      "volumes_pct": [
+        100,
+        40,
+        15
+      ],
+      "decay_sec": [
+        0.12,
+        0.08,
+        0.05
+      ],
+      "attack_sec": 0.001,
+      "volume_pct": 55
+    },
+    {
+      "name": "weight",
+      "role_kind": "body",
+      "block_kind": "thump",
+      "start_frequency_hz": 160,
+      "end_frequency_hz": 90,
+      "drop_sec": 0.08,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.001,
+          "decay_sec": 0.14,
+          "peak": "0.5 * $pace_pct"
+        }
+      }
+    }
+  ]
+}

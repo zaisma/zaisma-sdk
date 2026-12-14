@@ -1,0 +1,125 @@
+{
+  "name": "shotgun_blast",
+  "family_name": "marsh",
+  "moment": "A shotgun fires across open water at dawn",
+  "stages": [
+    {
+      "name": "blast",
+      "start_sec": 0,
+      "duration_sec": 0.12,
+      "what": "a hard, wide bang with a deep punch",
+      "expect": {
+        "audible_by_sec": 0.01
+      }
+    },
+    {
+      "name": "roll",
+      "start_sec": 0.12,
+      "duration_sec": 1.3,
+      "what": "the report rolls away over the marsh and comes back off the far trees",
+      "expect": {
+        "is_falling": true
+      }
+    }
+  ],
+  "intent": {
+    "is": [
+      "a shotgun firing outdoors",
+      "a big, round boom that rolls away"
+    ],
+    "is_not": [
+      "a pistol",
+      "an explosion",
+      "a firework",
+      "a door slam"
+    ]
+  },
+  "play": {
+    "group_name": "world",
+    "duration_sec": 1.5,
+    "loudness_db": -14,
+    "variant_count": 5,
+    "maximum_voice_count": 6,
+    "priority_level": 9,
+    "pitch_variation_pct": 3,
+    "volume_variation_pct": 5
+  },
+  "variations": {
+    "p": [
+      0.95,
+      1.05
+    ],
+    "r": [
+      0.85,
+      1.15
+    ]
+  },
+  "layers": [
+    {
+      "name": "shot",
+      "role_kind": "body",
+      "block_kind": "recording",
+      "recording_name": "shotgun_shot",
+      "speed_pct": "100 * $p",
+      "high_pass_hz": 35
+    },
+    {
+      "name": "punch",
+      "role_kind": "attack",
+      "block_kind": "thump",
+      "start_frequency_hz": 150,
+      "end_frequency_hz": 42,
+      "drop_sec": 0.06,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.001,
+          "decay_sec": 0.18,
+          "peak": 92
+        }
+      },
+      "drive_number": 4,
+      "volume_pct": 45
+    },
+    {
+      "name": "roll",
+      "role_kind": "room",
+      "block_kind": "noise",
+      "color_kind": "brown",
+      "filter_kind": "lowpass",
+      "frequency_hz": {
+        "sweep": {
+          "from": 900,
+          "to": 220,
+          "duration_sec": 1.2
+        }
+      },
+      "start_sec": 0.05,
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.06,
+          "decay_sec": "0.9 * $r",
+          "peak": 34
+        }
+      },
+      "volume_pct": 35
+    },
+    {
+      "name": "trees",
+      "role_kind": "tail",
+      "block_kind": "noise",
+      "color_kind": "pink",
+      "filter_kind": "bandpass",
+      "frequency_hz": 700,
+      "q": 0.7,
+      "start_sec": "0.42 * $r",
+      "envelope_pct": {
+        "strike": {
+          "attack_sec": 0.02,
+          "decay_sec": 0.5,
+          "peak": 16
+        }
+      },
+      "volume_pct": 30
+    }
+  ]
+}

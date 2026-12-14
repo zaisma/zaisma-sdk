@@ -34,10 +34,14 @@ const MAXIMUM_PHONE_COUNT = 2;
 /** How far ahead to read the phones: what the picture takes to reach the eye. */
 const PHONE_LEAD_MS = 24;
 /**
- * How far ahead to read the camera's hands: the swords are drawn where the hands are about to be, so they trail the
- * player's real hands less (the webcam, the tracker and the steadying take their time). Still hands stay still.
+ * How late the camera's hands reach the game, in seconds: as Zaisma estimates it from how fast this computer reads the
+ * camera; the rules' usual lag until the camera's first
+ * bodies. A camera's swings are judged at the moment they were made, so a player cuts on the beat, not ahead of it.
  */
-const CAMERA_LEAD_MS = 100;
+const cameraLagSec = () => {
+  const lagMs = motion?.cameraLagMs?.();
+  return typeof lagMs === "number" && lagMs > 0 ? lagMs / 1000 : RULES.cameraLateSec;
+};
 /** How long before the song starts that the run does: the first targets come out of the dark. */
 const LEAD_IN_SEC = 1.4;
 /** One loop of the loading animation, milliseconds: a quick load still shows it whole. */
@@ -348,26 +352,12 @@ function resume() {
   sound.resumeSong(songUrlOf(current.song));
 }
 
-/** Where each blade is this frame, from its phone, the mouse or the autopilot. */
-/**
- * The players with the camera's hands read CAMERA_LEAD_MS ahead, each keeping the confidence it has now: the steadying
- * counts time past its latest picture as unseen, and a slow camera's hands would drop out for being asked ahead.
- */
-function aheadOf(players) {
-  return (motion?.players({ lead_ms: CAMERA_LEAD_MS }) ?? []).map((ahead) => {
-    const now = players.find((each) => each.person_index === ahead.person_index);
-    if (!now) return ahead;
-    const handOf = (side) => (ahead[side] && now[side] ? { ...ahead[side], position_confidence_pct: now[side].position_confidence_pct } : now[side] ?? ahead[side]);
-    return { ...ahead, left_hand: handOf("left_hand"), right_hand: handOf("right_hand") };
-  });
-}
-
+/** Where each blade is this frame, from its phone, the camera, the mouse or the autopilot. */
 function readBlades(blades, autopilot, songSec) {
   const players = motion?.players({ lead_ms: PHONE_LEAD_MS }) ?? [];
-  const playersAhead = blades.some((blade) => blade.kind === "motion") ? aheadOf(players) : [];
   return blades.map((blade) => {
     if (autopilot) return { hand: blade.hand, ...autopilot(blade.hand, songSec), isOut: true };
-    if (blade.kind === "motion") return { hand: blade.hand, ...blade.read(playersAhead), lateSec: RULES.cameraLateSec };
+    if (blade.kind === "motion") return { hand: blade.hand, ...blade.read(players), lateSec: cameraLagSec() };
     if (blade.kind === "phone") {
       const player = players.find((each) => each.seat_index === blade.seatIndex) ?? null;
       return { hand: blade.hand, tip: blade.tipOf(player), isOut: true, handM: null, thrust: null };
@@ -589,7 +579,7 @@ function bladesForMotion() {
   return blades;
 }
 /** How late the blades' swings arrive at the latest: the camera's lateness while it holds one (the robot is never late). */
-const judgeLateSecOf = (blades, autopilot) => (!autopilot && blades.some((blade) => blade.kind === "motion") ? RULES.cameraLateSec : 0);
+const judgeLateSecOf = (blades, autopilot) => (!autopilot && blades.some((blade) => blade.kind === "motion") ? cameraLagSec() : 0);
 /** What holds each blade, as one line: changes when a phone joins or leaves. */
 const holdersOf = (blades) => blades.map((blade) => `${blade.kind}:${blade.hand}:${blade.seatIndex ?? ""}`).join(",");
 /**

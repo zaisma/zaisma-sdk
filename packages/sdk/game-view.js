@@ -436,7 +436,7 @@
   // game wants it, and hands the game only movement: each person in view as a body's joints fitted to one standard body, in metres, x to
   // the player's right, y up from the floor, z from the screen toward the player. Never a picture, a sound or anyone's size.
   //   window.zaismaCamera.open({ maximum_person_count: 1 });
-  //   window.zaismaCamera.onBodies(function (bodies, moment) { ... });   bodies[i].positions_m, .stance, .confidence_pct; moment.age_ms
+  //   window.zaismaCamera.onBodies(function (bodies, moment) { ... });   bodies[i].positions_m, .stance, .confidence_pct; moment.age_ms, moment.camera_lag_ms
   //   window.zaismaCamera.status()   "off", "asking", "declined", "starting", "on" or "unavailable"; a "zaisma:camera" event says each change
   if (site && !window.zaismaCamera) {
     var cameraStatus = "off", cameraListeners = [];
@@ -447,7 +447,7 @@
         cameraStatus = message.camera_status;
         try { document.dispatchEvent(new CustomEvent("zaisma:camera", { detail: { camera_status: cameraStatus } })); } catch (error) {}
       } else if (message.type === "zaisma:camera-bodies" && Array.isArray(message.bodies)) {
-        for (var i = 0; i < cameraListeners.length; i++) { try { cameraListeners[i](message.bodies, { age_ms: message.age_ms }); } catch (error) {} }
+        for (var i = 0; i < cameraListeners.length; i++) { try { cameraListeners[i](message.bodies, { age_ms: message.age_ms, camera_lag_ms: typeof message.camera_lag_ms === "number" ? message.camera_lag_ms : null }); } catch (error) {} }
       }
     });
     window.zaismaCamera = {
@@ -473,7 +473,7 @@
 // velocity_m_per_sec, rotation, turn_rate_rad_per_sec, is_seen, is_held_still, calibration_status }, or null without one). Metres, in the room's frame: x to the
 // player's right, y up, z toward the player.
   if (site && !window.zaismaMotion) {
-    var motionPlayers = [], motionHeardMs = -Infinity, motionListeners = [], MOTION_STALE_AFTER_MS = 600, MOTION_MAXIMUM_LEAD_MS = 100;
+    var motionPlayers = [], motionHeardMs = -Infinity, motionListeners = [], MOTION_STALE_AFTER_MS = 600, MOTION_MAXIMUM_LEAD_MS = 100, cameraLagMs = null;
     var setupStatus = null, setupWaiters = [];
     // Where the setup window stands, said by the page at every change: told to the game as a "zaisma:motion-setup" event, and the
     // promise setUp answered settled at "ready" or "closed".
@@ -488,6 +488,7 @@
       var message = event.data;
       if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:motion-players" || !Array.isArray(message.players)) return;
       motionPlayers = message.players;
+      if (typeof message.camera_lag_ms === "number" && message.camera_lag_ms > 0) cameraLagMs = message.camera_lag_ms;
       motionHeardMs = performance.now() - (typeof message.age_ms === "number" && message.age_ms > 0 ? message.age_ms : 0);
       for (var i = 0; i < motionListeners.length; i++) { try { motionListeners[i](motionPlayers, { age_ms: performance.now() - motionHeardMs }); } catch (error) {} }
     });
@@ -518,7 +519,7 @@
         if (window.zaismaPhoneLink) window.zaismaPhoneLink.seats();
         if (window.zaismaCamera && (!options || options.camera_enabled !== false)) window.zaismaCamera.open({ maximum_person_count: options && options.maximum_person_count ? options.maximum_person_count : 1 });
       },
-      close: function () { motionPlayers = []; setupStatus = null; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
+      close: function () { motionPlayers = []; setupStatus = null; cameraLagMs = null; window.parent.postMessage({ type: "zaisma:motion-close" }, site); if (window.zaismaCamera) window.zaismaCamera.close(); },
       // Zaisma's setup window over the game: the player is guided through the controls given ("phone_remote", "camera", or both; or
       // "tracked_tool", the phone followed by the camera, which brings both), then it goes. Answers a promise of { setup_status }: "ready" once everything works, "closed" if the player closed it or chose to play
       // another way. Opens right after the player's own press in the game; asked at another moment it waits behind Zaisma's button.
@@ -550,6 +551,9 @@
           return ahead;
         });
       },
+      // How late the camera shows a hand, in milliseconds: from a hand truly moving to the game having it, estimated from how fast
+      // this computer reads the camera. A game judging a swing against its own clock takes it off. null before the camera's first bodies.
+      cameraLagMs: function () { return cameraLagMs; },
       // Each time the page sends them, as it sent them: (players, { age_ms }).
       onPlayers: function (listener) { if (typeof listener === "function") motionListeners.push(listener); },
     };

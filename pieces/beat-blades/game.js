@@ -31,7 +31,8 @@ export const RULES = {
   eyeM: { x: 0, y: 1.62, z: 0.15 },
   /**
    * How long after a move a hand in front of the camera reaches the game: the webcam's own delay, the tracker and the
-   * steadying. Its swings are judged at the moment they were made, so a player cuts on the beat, not ahead of it.
+   * steadying, until Zaisma says this device's own (main.js's cameraLagSec). Its swings are judged at the moment they
+   * were made, so a player cuts on the beat, not ahead of it.
    */
   cameraLateSec: 0.12,
   /**

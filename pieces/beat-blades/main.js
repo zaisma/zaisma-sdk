@@ -48,7 +48,7 @@ const motion = window.zaismaMotion ?? null;
 if (motion) motion.open({ maximum_person_count: 1, camera_enabled: false });
 const phones = listenToPhones();
 const sound = createSound();
-const input = createInput({ actions: { pause: { keys: ["KeyP"], gamepadButtons: ["start"], hintLabel: "Pause" } }, element: mount, settings: { mouseLookMode: "off", cursorMode: "system" } });
+const input = createInput({ actions: { pause: { keys: ["KeyP"], gamepadButtons: ["start"], touchReachKind: "own_control", hintLabel: "Pause" } }, element: mount, settings: { mouseLookMode: "off", cursorMode: "system" } });
 const gameMenu = createGameMenu({
   input,
   title: "Zaisma Beat Blades",

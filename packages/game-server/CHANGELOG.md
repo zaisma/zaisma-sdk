@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.48.0
+
+- zaismaMotion.cameraLagMs(): how late the camera shows a hand on this device, estimated from how fast it reads the camera
+
 ## 2.47.9
 
 - Local play serves the camera tracker's heaviest model, which comes in two parts

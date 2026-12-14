@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.2
+
+- Camera hits are judged by this device's own camera lag, estimated from how fast it reads the camera, so a slow laptop's camera doesn't cost a hit
+
 ## 1.1.1
 
 - Pause says a phone reaches it through the game menu's button, so Zaisma's check no longer flags it.

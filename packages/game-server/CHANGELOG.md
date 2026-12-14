@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.47.9
+
+- Local play serves the camera tracker's heaviest model, which comes in two parts
+
 ## 2.47.7
 
 - Motion: a hand the camera alone sees comes steadied every frame and isn't carried ahead by lead_ms, so fast swings no longer zigzag.

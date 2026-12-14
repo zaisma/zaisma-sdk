@@ -2161,7 +2161,7 @@ A trailer is the video your game page opens with, first in its gallery. It's one
 
 Either kind plays first in the gallery's large space as the game page opens, in a player of its own, muted (browsers hold sound until a press): your own video with Zaisma's controls (play, a timeline to scrub, its time, sound with its level, and full screen), a YouTube video in YouTube's player with all of YouTube's own controls. The gallery moves on to your pictures when it ends, and it stops and goes quiet when the player presses Play. Pressing a picture under it opens the gallery's light box.
 
-- **A video of your own**, kept by Zaisma. Its size counts toward your storage like any file; sending it to players is free.
+- **A video of your own**, kept by Zaisma. Its size counts toward your storage like any file; sending it to players is free. Within a few minutes Zaisma encodes it for playing, at 1080p and 720p at a steady rate with frequent keyframes, so it starts at once and plays straight through on an ordinary connection and a phone; the file you sent stays as it is (`trailer_url`, and in an export), and the encodings don't count toward your storage.
 - **A YouTube video**, played in YouTube's cookie-free player. Its still, which Zaisma copies once and keeps, shows until it plays, and where a player asks for less motion.
 
 A trailer isn't the clip (up to 6 silent seconds that shared links unfold into, above) or the share picture (the still picture shared links show).

@@ -484,7 +484,7 @@ function finishGame() {
   const best = ranked[0];
   const bestTotal = scoreFrames(best.throws).total;
   const isTie = ranked.length > 1 && scoreFrames(ranked[1].throws).total === bestTotal;
-  const title = bowlers.length === 1 ? String(bestTotal) : isTie ? "Tie game" : `${best.title} wins`;
+  const title = bowlers.length === 1 ? String(bestTotal) : isTie ? "Tie game" : best.title === "You" ? "You win" : `${best.title} wins`;
   dotLabel(document.getElementById("result-title"), title, { dotPx: Math.max(5, Math.min(12, Math.floor(innerWidth / (title.length * 9)))), color: bowlers.length === 1 ? "#ffd23a" : lookOf(best.seatNumber).color, shadowColor: "#1a0c05" });
   const sheetCanvas = document.getElementById("result-sheet");
   drawMonitor(sheetCanvas.getContext("2d"), { ...sheetOf(null), frameNumber: null });

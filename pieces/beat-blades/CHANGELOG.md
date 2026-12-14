@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.1
+
+- Pause says a phone reaches it through the game menu's button, so Zaisma's check no longer flags it.
+
 ## 1.1.0
 
 - Songs keep to their beat: a steady pulse with the hands taking turns, the drums' strongest off-beats on top, and patterns that come back when the music does. Stab targets: in front of a camera, drive a blade into the ringed ones. Camera play is a sword in each hand that points along your arm and cuts a target wherever it's drawn over it. Targets hang a moment where they're cut and swords are drawn a little ahead, so the camera's lag doesn't cost a swing. The camera takes over from the mouse once it sees you.

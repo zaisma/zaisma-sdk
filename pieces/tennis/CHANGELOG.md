@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.2
+
+- The phone remote is gripped as a paddle (pickleball) or a racket (tennis): its buttons sit low, under the thumb, off the edges the hand wraps round.
+
 ## 1.2.1
 
 - Works with lighting 4.2 and newer as well as 5, so it sits in the Motion games collection beside the sword fight starter.

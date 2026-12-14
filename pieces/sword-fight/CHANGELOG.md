@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.0
+
+- Two players at one screen: a second controller or a phone splits the screen into a duel; a controller holds the sword on its look stick; a fighter whose player's phone or controller went away holds a guard until they're back, online too.
+
 ## 1.4.2
 
 - Release notes for Sword fight 1.4, with pictures: they show on 1.4.0's page too.

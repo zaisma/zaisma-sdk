@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.28.0
+
+- Players on the same Wi-Fi connect straight to each other by names their network hides; and Zaisma's page can muffle a game's sound (a lowpass, voices kept clear) while it waits for a player's phone.
+
 ## 1.27.0
 
 - Zaisma.playerSettings has resolutionMode and resolutionPct.

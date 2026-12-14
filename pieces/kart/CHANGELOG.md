@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.2
+
+- Drift sparks are a spray of short, falling streaks with a glow at each rear tyre, so a drift reads as sparks in stills and small clips; drawn in one batch.
+
 ## 1.0.0
 
 - The first version: a kart race with the phone as the steering wheel, five rivals at three levels, drifting for boosts, and keys, a gamepad, the mouse or a finger standing in.

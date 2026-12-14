@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.3
+
+- The toss names the pad's A, which serves through swing, so Zaisma's check no longer says nothing on a controller presses toss.
+
 ## 1.2.2
 
 - The phone remote is gripped as a paddle (pickleball) or a racket (tennis): its buttons sit low, under the thumb, off the edges the hand wraps round.

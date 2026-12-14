@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.10
+
+- upload and picture try a dropped connection again with growing waits (about two minutes) instead of failing while a scan runs or between pictures; a picture the game already shows isn't sent again, and one whose answer was lost is found rather than sent twice; each connection attempt gets 2 seconds instead of Node's 250 ms, and the error names what failed.
+
 ## 0.191.9
 
 - play-locally: a phone joins the bench through zaisma.com's own phone link, from any network and with iPhone's motion sensors, instead of only over Wi-Fi with --on-network; no game file leaves the computer.

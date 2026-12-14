@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.1
+
+- Works with lighting 4.2 and newer as well as 5, so it sits in the Motion games collection beside the sword fight starter.
+
 ## 1.1.0
 
 - Paddle Up: the starter becomes its own game at a club at golden hour. Singles and doubles online, with strangers by quick join or friends from a link, one judge for all four; the game menu and social kit in the club's colours; doubles with a computer partner; your body moves your player, the paddle stays in its hand and a swing hits as hard as it's swung; the tennis starter's camera; its own sound through the sound piece, the paddle on the input piece without a phone, and a club-sign look and logo.

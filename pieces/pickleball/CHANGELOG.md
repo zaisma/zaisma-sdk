@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.0
+
+- Paddle Up: the starter becomes its own game at a club at golden hour. Singles and doubles online, with strangers by quick join or friends from a link, one judge for all four; the game menu and social kit in the club's colours; doubles with a computer partner; your body moves your player, the paddle stays in its hand and a swing hits as hard as it's swung; the tennis starter's camera; its own sound through the sound piece, the paddle on the input piece without a phone, and a club-sign look and logo.
+
 ## 1.0.3
 
 - With the camera, the paddle is in whichever hand is nearest the phone, so it no longer sticks in the left hand, and the arm's length is the longest the camera saw lately, not shortened by a reach toward the camera.

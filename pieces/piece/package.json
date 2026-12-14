@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/piece",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "How a JavaScript piece opens its settings and hooks, the same way in every piece: settings read from the piece's own statement, checked, and changed while playing, hooks the piece calls, and what it keeps between plays for any save. For a browser and a game server.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
@@ -29,7 +29,8 @@
     "README.md",
     "index.d.ts",
     "index.js",
-    "piece.json"
+    "piece.json",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

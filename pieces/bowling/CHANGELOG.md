@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.0
+
+- Strike Night: a lit 1980s alley with league night and a cosmic session, new cameras, the whole body through the camera, Dana and Mike to bowl against, menus from the phone, an interface on the alley's own hardware, and music, stings and interface sounds.
+
 ## 1.1.0
 
 - The camera follows the phone (the tracked tool), and the ball goes no faster than the hand let it go, so a wrist flicked forward is no throw.

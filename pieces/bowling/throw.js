@@ -10,6 +10,7 @@
 // left hand the other, so the tip counts from how the phone rests as each aim starts: at rest, the ball rolls straight. The phone's own turn says all of it, so it plays without a camera. Where the camera
 // tracks the phone too, the throw is the arm's: a wrist flicked forward turns the phone as fast as a full swing, but
 // barely moves the hand, so the ball's speed is held to the speed the hand itself let it go at.
+import { LANE, curvePath } from "./lane.js";
 
 /** The buttons that hold the ball: the big one under the thumb, and the trigger. */
 const GRIP_BUTTON_NAMES = ["face_bottom", "face_right"];
@@ -21,9 +22,16 @@ const SPEED_START_M_PER_SEC = 2.2;
 const SPEED_PER_RAD_PER_SEC = 0.8;
 /** A tip of the phone this far, degrees, is the most curve; a tip under the still one is none, so a hand needn't be level. */
 const FULL_TIP_DEG = 30;
-const STILL_TIP_DEG = 5;
-/** How long the phone's rest is read for as each aim starts, seconds: the tip it rests at rolls straight. */
-const REST_READ_DURATION_SEC = 0.4;
+const STILL_TIP_DEG = 8;
+/**
+ * How long the phone's rest is read for, seconds: the tip it rests at rolls straight. It's read only once the phone
+ * is up and aimed (pointing no more than this far up or down, as a share of straight) and held still (turning slower
+ * than this), never hanging at the side, where a tip means nothing. Dropped down past this share, it's read again.
+ */
+const REST_READ_DURATION_SEC = 0.35;
+const AIMED_UPDOWN_SHARE = 0.55;
+const STILL_TURN_RAD_PER_SEC = 1.2;
+const DROPPED_DOWN_SHARE = 0.75;
 /** How fast the curve follows the phone's tip, per second: steady enough to read, quick enough to feel. */
 const TIP_FOLLOW_PER_SEC = 9;
 /** How much a sideways sweep turns the ball's line, and the most it may, degrees. */
@@ -36,6 +44,30 @@ const HAND_SPEED_SHARE_NUMBER = 1.15;
 const SEEN_SHARE_NUMBER = 0.5;
 /** The approach's width the bowler may stand anywhere in, metres either side of the middle. */
 export const WIDEST_SPOT_M = 0.42;
+/**
+ * The release, judged. The arm lets the ball go best a little past the bottom of the swing, this far forward,
+ * degrees; how far either side still rolls true narrows as the swing gets faster. Early pushes the ball out toward
+ * the bowling hand's side, late pulls it across, and the error grows past the true part, up to the most, degrees.
+ */
+const BEST_RELEASE_DEG = 15;
+const SLOW_RELEASE_WINDOW_DEG = 34;
+const FAST_RELEASE_WINDOW_DEG = 18;
+const TRUE_RELEASE_SHARE = 0.35;
+const RELEASE_LINE_DEG_PER_SHARE = 0.5;
+const WORST_RELEASE_LINE_DEG = 0.9;
+/** The wrist's turn as the ball goes: how much spin each radian a second of turn about the arm adds, and the most. */
+const WRIST_SPIN_PCT_PER_RAD_PER_SEC = 7;
+const WIDEST_WRIST_SPIN_PCT = 35;
+/** How long before the release the wrist's turn is read, seconds. */
+const WRIST_WINDOW_SEC = 0.15;
+/**
+ * The body, where the camera sees it. A step sideways moves the bowler on the approach by as much, up to the most,
+ * metres. Leaning into the throw by at least this much, degrees, lets it go clean; standing up straight wobbles the
+ * line by up to this much, degrees.
+ */
+const WIDEST_BODY_STEP_M = 0.3;
+const GOOD_LEAN_DEG = 12;
+const STIFF_WOBBLE_DEG = 0.25;
 
 /** q's turn, as a rotation from prev to it, in the room's frame: radians a second about x, y and z. */
 function turnRate(previous, next, deltaSec) {
@@ -145,16 +177,27 @@ export function createPhoneHand() {
         while (recent.length && recent[0].sec < gripSec - SWING_WINDOW_SEC) recent.shift();
       } else if (isGripped && !isHeld) {
         isGripped = false;
-        released = { ...releaseOf(recent, gripSec), spinPct: curvePct };
+        released = { ...releaseOf(recent, gripSec), plannedSpinPct: curvePct };
       }
       if (!isGripped && player?.pointer) spotPct = Math.max(-100, Math.min(100, player.pointer.x * 100));
       if (!isGripped && isAiming && rotation) {
         const tipDeg = tipDegOf(rotation);
+        const pointing = pointingOf(rotation);
+        const isAimed = Math.abs(pointing.y) < AIMED_UPDOWN_SHARE && Math.hypot(rate.x, rate.y, rate.z) < STILL_TURN_RAD_PER_SEC;
+        // Hanging at the side again: the rest is read afresh once it's raised.
+        if (pointing.y < -DROPPED_DOWN_SHARE) restTipDeg = null;
         if (restTipDeg === null) {
-          restSec += deltaSec;
-          restTipSumDeg += tipDeg;
-          restReadingCount += 1;
-          if (restSec >= REST_READ_DURATION_SEC) restTipDeg = restTipSumDeg / restReadingCount;
+          curvePct *= Math.exp(-deltaSec * TIP_FOLLOW_PER_SEC);
+          if (isAimed) {
+            restSec += deltaSec;
+            restTipSumDeg += tipDeg;
+            restReadingCount += 1;
+            if (restSec >= REST_READ_DURATION_SEC) restTipDeg = restTipSumDeg / restReadingCount;
+          } else {
+            restSec = 0;
+            restTipSumDeg = 0;
+            restReadingCount = 0;
+          }
         } else {
           curvePct += (curveOfTip(tipDeg - restTipDeg) - curvePct) * (1 - Math.exp(-deltaSec * TIP_FOLLOW_PER_SEC));
         }
@@ -164,9 +207,12 @@ export function createPhoneHand() {
   };
 }
 
-/** The throw, from the swing: its speed from the arm's fastest turn forward, its line from the sweep sideways as it came through. */
+/**
+ * The throw, from the swing: its speed from the arm's fastest turn forward, its line from the sweep sideways as it
+ * came through, when it let go (degrees past the bottom of the swing) and how the wrist turned as it did.
+ */
 function releaseOf(recent, gripSec) {
-  if (!recent.length) return { speedMPerSec: 0, angleDeg: 0, isFumble: true };
+  if (!recent.length) return { speedMPerSec: 0, angleDeg: 0, isFumble: true, releaseDeg: BEST_RELEASE_DEG, wristRadPerSec: 0 };
   const twistOf = (each) => each.rate.x * each.pointing.x + each.rate.y * each.pointing.y + each.rate.z * each.pointing.z;
   const forward = recent.filter((each) => each.rate.x > 0.5);
   const swingRadPerSec = Math.max(0, ...recent.map((each) => each.rate.x));
@@ -180,7 +226,68 @@ function releaseOf(recent, gripSec) {
     if (speedMPerSec < SPEED_START_M_PER_SEC) speedMPerSec = 0;
   }
   const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, ((Math.atan2(sweepRadPerSec, Math.max(1, swingRadPerSec)) * 180) / Math.PI) * SWEEP_SHARE));
-  return { speedMPerSec, angleDeg, isFumble: speedMPerSec === 0 || gripSec < 0.25 };
+  const last = recent[recent.length - 1];
+  const releaseDeg = (Math.atan2(-last.pointing.z, -last.pointing.y) * 180) / Math.PI;
+  const wristReadings = recent.filter((each) => each.sec >= gripSec - WRIST_WINDOW_SEC);
+  const wristRadPerSec = wristReadings.length ? wristReadings.reduce((sum, each) => sum + twistOf(each), 0) / wristReadings.length : 0;
+  return { speedMPerSec, angleDeg, isFumble: speedMPerSec === 0 || gripSec < 0.25, releaseDeg, wristRadPerSec };
+}
+
+/**
+ * Where the camera sees the bowler's body: { read(player, isAiming) } answering { stepM, leanDeg } (the step
+ * sideways since this aim began, + to the right, and how far the trunk leans toward the lane), or null with no body.
+ */
+export function createBodyReader() {
+  let restHipsXM = null;
+  let wasAiming = false;
+  return {
+    read(player, isAiming) {
+      if (isAiming && !wasAiming) restHipsXM = null;
+      wasAiming = isAiming;
+      const positionsM = player?.body?.positions_m;
+      if (!positionsM || positionsM.length < 6) return null;
+      // The standard body's joints: the hips first, then the chest; x to the player's right, y up, z toward them.
+      const [hipsX, hipsY, hipsZ, chestX, chestY, chestZ] = positionsM;
+      if (![hipsX, hipsY, hipsZ, chestY, chestZ].every(Number.isFinite)) return null;
+      restHipsXM ??= hipsX;
+      const stepM = Math.max(-WIDEST_BODY_STEP_M, Math.min(WIDEST_BODY_STEP_M, hipsX - restHipsXM));
+      const leanDeg = (Math.atan2(hipsZ - chestZ, Math.max(0.05, chestY - hipsY)) * 180) / Math.PI;
+      return { stepM, leanDeg, chestXM: chestX };
+    },
+  };
+}
+
+/**
+ * The throw as it really goes, from what the hand did: the line the release timing and the body's form give it, and
+ * the spin the planned curve and the wrist's turn give it. handSide is the bowling hand ("left" or "right"), form is
+ * the body reader's at the release or null. Answers the throw, with timingShare (0 on time, - early, + late, 1 at the
+ * window's edge) for the speed box.
+ */
+export function judgeRelease(released, { handSide = "right", form = null, random = Math.random } = {}) {
+  const speedShare = Math.max(0, Math.min(1, (released.speedMPerSec - 3.2) / (10.5 - 3.2)));
+  let timingShare = 0;
+  if (Number.isFinite(released.releaseDeg)) {
+    const windowDeg = SLOW_RELEASE_WINDOW_DEG + (FAST_RELEASE_WINDOW_DEG - SLOW_RELEASE_WINDOW_DEG) * speedShare;
+    timingShare = (released.releaseDeg - BEST_RELEASE_DEG) / windowDeg;
+  } else if (Number.isFinite(released.lateShare)) timingShare = released.lateShare;
+  timingShare = Math.max(-2, Math.min(2, timingShare));
+  const pastTrue = Math.sign(timingShare) * Math.max(0, Math.abs(timingShare) - TRUE_RELEASE_SHARE);
+  const handSign = handSide === "left" ? -1 : 1;
+  // Late pulls the ball across the body, early pushes it out to the hand's side.
+  let lineDeg = Math.max(-WORST_RELEASE_LINE_DEG, Math.min(WORST_RELEASE_LINE_DEG, -handSign * pastTrue * RELEASE_LINE_DEG_PER_SHARE));
+  if (form) {
+    const stiffShare = Math.max(0, Math.min(1, (GOOD_LEAN_DEG - form.leanDeg) / GOOD_LEAN_DEG));
+    lineDeg += (random() * 2 - 1) * STIFF_WOBBLE_DEG * stiffShare;
+  }
+  const wristSpinPct = Number.isFinite(released.wristRadPerSec) ? Math.max(-WIDEST_WRIST_SPIN_PCT, Math.min(WIDEST_WRIST_SPIN_PCT, released.wristRadPerSec * WRIST_SPIN_PCT_PER_RAD_PER_SEC)) : 0;
+  const plannedSpinPct = released.plannedSpinPct ?? released.spinPct ?? 0;
+  return {
+    speedMPerSec: released.speedMPerSec,
+    angleDeg: released.angleDeg + lineDeg,
+    spinPct: Math.max(-100, Math.min(100, plannedSpinPct + wristSpinPct)),
+    isFumble: released.isFumble,
+    timingShare,
+  };
 }
 
 /**
@@ -222,12 +329,18 @@ export function createPointerHand(element) {
     if (event.zaismaPhoneSeatIndex !== undefined || !isGripped) return;
     isGripped = false;
     const nowMs = performance.now();
-    const last = trail.filter((point) => nowMs - point.ms < 110);
-    const first = last[0] ?? trail[trail.length - 1];
     const end = trail[trail.length - 1];
-    const durationSec = Math.max(0.016, (end.ms - first.ms) / 1000);
-    const upPxPerSec = (first.y - end.y) / durationSec;
-    const acrossPxPerSec = (end.x - first.x) / durationSec;
+    // The flick: its fastest tenth of a second in the last third of one, so holding on after it is a late release,
+    // not no throw.
+    let flick = { upPxPerSec: 0, acrossPxPerSec: 0 };
+    for (let index = trail.length - 1; index > 0 && nowMs - trail[index].ms < 330; index -= 1) {
+      const until = trail[index];
+      const from = trail.find((point) => until.ms - point.ms < 110) ?? trail[0];
+      const durationSec = Math.max(0.016, (until.ms - from.ms) / 1000);
+      const upPxPerSec = (from.y - until.y) / durationSec;
+      if (upPxPerSec > flick.upPxPerSec) flick = { upPxPerSec, acrossPxPerSec: (until.x - from.x) / durationSec };
+    }
+    const { upPxPerSec, acrossPxPerSec } = flick;
     // Speed by how fast the hand flicks up, against the screen's size, so a phone and a laptop throw alike.
     const speedMPerSec = (upPxPerSec / Math.max(320, innerHeight)) * 3.2;
     // A curl at the end: the last stretch bends away from the line of the one before.
@@ -236,7 +349,11 @@ export function createPointerHand(element) {
     const bend = (end.x - middle.x) - (middle.x - earlier.x);
     const spinPct = Math.max(-100, Math.min(100, (bend / Math.max(240, innerWidth * 0.2)) * 260));
     const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, (Math.atan2(acrossPxPerSec, Math.max(1, upPxPerSec)) * 180) / Math.PI * 0.4));
-    released = { speedMPerSec, angleDeg, spinPct: Math.max(-100, Math.min(100, curvePct + spinPct)), isFumble: upPxPerSec < 120 };
+    // When it let go: on the flick, or after the hand had already slowed (late, like a ball held too long).
+    const lastPoints = trail.filter((point) => nowMs - point.ms < 45);
+    const lastUpPxPerSec = lastPoints.length > 1 ? (lastPoints[0].y - end.y) / Math.max(0.008, (end.ms - lastPoints[0].ms) / 1000) : 0;
+    const lateShare = Math.max(0, Math.min(2, (0.8 - lastUpPxPerSec / Math.max(1, upPxPerSec)) / 0.5));
+    released = { speedMPerSec, angleDeg, plannedSpinPct: Math.max(-100, Math.min(100, curvePct + spinPct)), isFumble: upPxPerSec < 120, lateShare };
     swingRad = 0;
   };
   const onKey = (event) => {
@@ -283,25 +400,44 @@ export function createPointerHand(element) {
   };
 }
 
+/** How long a phone's readings may stop before a lower reading number means it began again, not a late reading. */
+const PHONE_RESTART_MS = 2000;
+
 /**
- * Every phone's held buttons, from the phone link: { heldButtons(seatIndex) }. Each phone is told what its buttons do
- * (both of its big ones hold the ball), and Zaisma's own pointer is hidden: the lane shows where the phone points.
+ * Every phone's held buttons, from the phone link: { heldButtons(seatIndex), onPress(listener) }. Each phone is told
+ * what its buttons do: bowling, both big ones hold the ball; on the game's menus (setMode), Select and Next.
  */
 export function listenToPhones() {
   const link = window.zaismaPhoneLink ?? null;
   const held = new Map();
-  if (!link) return { heldButtons: () => [], seats: () => [], buzz() {}, tellControls() {} };
+  const readingNumbers = new Map();
+  const pressListeners = [];
+  if (!link) return { heldButtons: () => [], seats: () => [], buzz() {}, tellControls() {}, setMode() {}, onPress() {} };
   link.onMessage((seatIndex, channelName, text) => {
     if (channelName !== "motion" || typeof text !== "string" || !text.startsWith('{"type":"pad"')) return;
     try {
       const reading = JSON.parse(text);
-      if (Array.isArray(reading.held_buttons)) held.set(seatIndex, reading.held_buttons.filter((name) => typeof name === "string"));
+      if (!Array.isArray(reading.held_buttons)) return;
+      // Readings come as they can, some late or twice: an older one says nothing new.
+      const last = readingNumbers.get(seatIndex);
+      const nowMs = performance.now();
+      if (last && Number.isFinite(reading.reading_number) && reading.reading_number <= last.readingNumber && nowMs - last.heardAtMs < PHONE_RESTART_MS) return;
+      readingNumbers.set(seatIndex, { readingNumber: reading.reading_number, heardAtMs: nowMs });
+      const before = held.get(seatIndex) ?? [];
+      const now = reading.held_buttons.filter((name) => typeof name === "string");
+      held.set(seatIndex, now);
+      for (const buttonName of now) if (!before.includes(buttonName)) for (const listener of pressListeners) listener(seatIndex, buttonName);
     } catch {
       // A reading that isn't one is dropped.
     }
   });
   link.hidePointer?.();
-  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold ball" }, { button_name: "face_right", label: "Hold ball" }, { button_name: "start", label: null }], has_look_stick: false });
+  // What the phone's buttons say: on the game's menus, Select and Next; bowling, both big ones hold the ball.
+  const controlsByMode = {
+    play: JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold ball" }, { button_name: "face_right", label: "Hold ball" }, { button_name: "start", label: null }], has_look_stick: false }),
+    menu: JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Select" }, { button_name: "face_right", label: "Next" }, { button_name: "start", label: null }], has_look_stick: false }),
+  };
+  let mode = "menu";
   const told = new Set();
   return {
     heldButtons: (seatIndex) => held.get(seatIndex) ?? [],
@@ -310,12 +446,114 @@ export function listenToPhones() {
     tellControls() {
       for (const seat of link.seats()) {
         if (!seat.is_connected || told.has(seat.seat_index)) continue;
-        if (link.send(seat.seat_index, "control", controls)) told.add(seat.seat_index);
+        if (link.send(seat.seat_index, "control", controlsByMode[mode])) told.add(seat.seat_index);
       }
+    },
+    /** Whether the phones are on the game's menus ("menu") or bowling ("play"): their buttons say so. */
+    setMode(nextMode) {
+      if (nextMode === mode) return;
+      mode = nextMode;
+      told.clear();
+      this.tellControls();
+    },
+    /** Hears each press of a phone's button: listener(seatIndex, buttonName). */
+    onPress(listener) {
+      pressListeners.push(listener);
     },
     /** A buzz in that phone's hand: strongPct 0 to 100, for durationMs. */
     buzz(seatIndex, durationMs, strongPct) {
       link.send(seatIndex, "control", JSON.stringify({ type: "rumble", duration_ms: Math.round(durationMs), strong_pct: Math.round(strongPct), weak_pct: Math.round(strongPct * 0.6) }));
+    },
+  };
+}
+
+/** A house bowler's turn: how long they take over their aim, how long after picking the ball up the swing starts, its backswing and its follow through, seconds and radians. */
+const HOUSE_AIM_DURATION_SEC = 1.6;
+const HOUSE_SWING_START_SEC = 0.55;
+const HOUSE_BACKSWING_DURATION_SEC = 0.6;
+const HOUSE_FORWARD_DURATION_SEC = 0.42;
+const HOUSE_BACKSWING_RAD = -1.35;
+const HOUSE_RELEASE_RAD = 0.3;
+/** Where a house bowler wants the ball at the head pin on a full rack, metres right of the middle: the pocket a hook rolls into. */
+const POCKET_X_M = 0.1;
+/** Where the ball leaves a bowler's hand, metres right of where they stand: the bowling hand's side. */
+const HAND_SIDE_M = 0.24;
+
+/** A number from a bell curve around 0, spread wide. */
+function bellOf(random, spread) {
+  const u = Math.max(1e-9, random());
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random()) * spread;
+}
+
+/**
+ * One of the house's own bowlers, playing: their style is { speedMPerSec, speedSpreadMPerSec, spinPct,
+ * releaseSpreadDeg, spotSpreadM, learnShare } (look/bowlers.js). They read the lane as a bowler does: aim(map) before
+ * each throw with the lane's monitor (which pins stand, the last throw's path) picks a target and a spot; then read()
+ * answers like a hand, standing still a moment, picking the ball up, swinging and letting go, with a release as
+ * true as their style. learn(map) after the throw corrects where they stand by how far the ball missed.
+ */
+export function createHouseHand(style, random = Math.random) {
+  /** How far the lane moved their ball from what the plan said, metres at the pins, learned throw by throw. */
+  let correctionM = 0;
+  let plan = null;
+  let elapsedSec = 0;
+  let swingRad = 0;
+  let isGripped = false;
+  let isThrown = false;
+  const endXOf = (pointsM) => {
+    const atPins = pointsM.filter((point) => point.zM >= -LANE.lengthM - 0.05);
+    return atPins.length ? atPins[atPins.length - 1].xM : null;
+  };
+  return {
+    kind: "house",
+    /** Picks this throw's target and spot from the lane's monitor: the pocket on a full rack, else the middle of what stands. */
+    aim(map) {
+      const standing = (map?.pins ?? []).filter((pin) => pin.isStanding);
+      const targetXM = standing.length && standing.length < 10 ? standing.reduce((sum, pin) => sum + pin.xM, 0) / standing.length : POCKET_X_M;
+      const planned = curvePath(HAND_SIDE_M, style.spinPct, 30);
+      const driftM = planned[planned.length - 1].xM - HAND_SIDE_M;
+      const spotXM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, targetXM - driftM - HAND_SIDE_M - correctionM + bellOf(random, style.spotSpreadM)));
+      plan = { targetXM, spotXM, predictedEndXM: spotXM + HAND_SIDE_M + driftM };
+      elapsedSec = 0;
+      swingRad = 0;
+      isGripped = false;
+      isThrown = false;
+    },
+    /** Learns from the throw just made: how far its path ended from where the plan said it would. */
+    learn(map) {
+      const endXM = map?.lastPathPointsM ? endXOf(map.lastPathPointsM) : null;
+      if (plan && endXM !== null) correctionM += (endXM - plan.predictedEndXM - correctionM) * style.learnShare;
+    },
+    read(_player, _heldButtons, deltaSec, isAiming = true) {
+      elapsedSec += deltaSec;
+      let released = null;
+      if (plan && isAiming && !isGripped && !isThrown && elapsedSec > HOUSE_AIM_DURATION_SEC) {
+        isGripped = true;
+        elapsedSec = 0;
+      } else if (isGripped) {
+        const swingSec = elapsedSec - HOUSE_SWING_START_SEC;
+        if (swingSec > 0 && swingSec < HOUSE_BACKSWING_DURATION_SEC) swingRad = HOUSE_BACKSWING_RAD * Math.sin((swingSec / HOUSE_BACKSWING_DURATION_SEC) * (Math.PI / 2));
+        else if (swingSec >= HOUSE_BACKSWING_DURATION_SEC) {
+          const share = Math.min(1, (swingSec - HOUSE_BACKSWING_DURATION_SEC) / HOUSE_FORWARD_DURATION_SEC);
+          swingRad = HOUSE_BACKSWING_RAD + (HOUSE_RELEASE_RAD - HOUSE_BACKSWING_RAD) * (1 - Math.cos(share * Math.PI)) / 2;
+          if (share >= 1) {
+            isGripped = false;
+            isThrown = true;
+            released = {
+              speedMPerSec: Math.max(4, style.speedMPerSec + bellOf(random, style.speedSpreadMPerSec)),
+              angleDeg: 0,
+              plannedSpinPct: style.spinPct,
+              isFumble: false,
+              releaseDeg: BEST_RELEASE_DEG + bellOf(random, style.releaseSpreadDeg),
+              wristRadPerSec: 0,
+            };
+          }
+        }
+      } else swingRad *= Math.exp(-deltaSec * 4);
+      const spotPct = plan ? (plan.spotXM / WIDEST_SPOT_M) * 100 : 0;
+      const rotation = swingRotation(swingRad);
+      const player = { seat_index: null, person_index: null, source_kind: "phone", calibration_status: "none", body: null, left_hand: null, right_hand: { position_m: { x: 0.2, y: 1, z: 0 }, velocity_m_per_sec: { x: 0, y: 0, z: 0 }, rotation, turn_rate_rad_per_sec: { x: 0, y: 0, z: 0 }, position_confidence_pct: 40, rotation_confidence_pct: 100, source_kind: "phone" }, remote_hand_side: "right", pointer: null, remote: null };
+      return { spotPct, curvePct: style.spinPct, isGripped, player, released };
     },
   };
 }

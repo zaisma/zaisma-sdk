@@ -16,8 +16,21 @@ export const LANE = {
   pitDepthM: 0.45,
   approachLengthM: 4.6,
 };
-/** Where the oil gives out: the ball skids before this, hooks after. */
+/**
+ * Where the oil gives out: the ball skids before this, hooks after. Each game's lane is dressed a little differently
+ * (up to this much either way), and every throw carries oil away, so the ball reads the dry earlier as the game goes,
+ * down to the least, metres.
+ */
 const OIL_END_M = 12;
+const OIL_DRESSING_SPREAD_M = 0.4;
+const OIL_WORN_PER_THROW_M = 0.04;
+const LEAST_OIL_END_M = 11;
+/**
+ * The pocket: a ball that comes in at less than this angle, degrees, meets the pins flat and is knocked off its line,
+ * keeping this share of its speed at the flattest, so a strike needs an angle into the pins.
+ */
+const STRONG_ENTRY_DEG = 3.2;
+const FLAT_ENTRY_SPEED_SHARE = 0.9;
 /** The ball: radius, mass, and its fastest and slowest throws, metres a second. */
 export const BALL = { radiusM: 0.109, massKg: 6.4, slowestSpeedMPerSec: 3.2, fastestSpeedMPerSec: 10.5 };
 /** A pin: its height and weight, and how its profile runs from the base up (radius, height), metres. */
@@ -43,6 +56,9 @@ const DOWN_LEAN_DEG = 35;
 /** A throw is over this long after the ball reaches the pins, or once everything has stopped, seconds. */
 const SETTLE_DURATION_SEC = 3.2;
 const STILL_SPEED_M_PER_SEC = 0.03;
+/** A pin still falling when the throw ends counts as down: leaning past this and still moving faster than that. */
+const FALLING_LEAN_DEG = 12;
+const FALLING_SPEED_M_PER_SEC = 0.15;
 
 const gutterXM = LANE.halfWidthM + LANE.gutterWidthM / 2;
 const wallXM = LANE.halfWidthM + LANE.gutterWidthM + 0.04;
@@ -91,8 +107,8 @@ function laneWorld() {
  * lane's calls: throwBall, update, read where things are, and set the pins for the next throw.
  */
 /** The back end's sideways pull on a ball travelledM down the lane at forwardMPerSec, with spinPct. */
-function hookPullOf(travelledM, forwardMPerSec, spinPct) {
-  const dryShare = Math.max(0, Math.min(1, (travelledM - OIL_END_M * 0.55) / (OIL_END_M * 0.45)));
+function hookPullOf(travelledM, forwardMPerSec, spinPct, oilEndM = OIL_END_M) {
+  const dryShare = Math.max(0, Math.min(1, (travelledM - oilEndM * 0.55) / (oilEndM * 0.45)));
   const speedShare = Math.max(0.55, Math.min(1.2, 7.5 / Math.max(3, forwardMPerSec)));
   return HOOK_PULL_M_PER_SEC_PER_SEC * (spinPct / 100) * dryShare * speedShare;
 }
@@ -122,6 +138,8 @@ export async function createLane({ hooks = {} } = {}) {
   /** Pins standing for this throw (by index), the others swept away; and the throw under way, if any. */
   let standingPinIndexes = PIN_SPOTS.map((_, pinIndex) => pinIndex);
   let rolling = null;
+  /** Where this game's oil gives out now, metres. */
+  let oilEndM = OIL_END_M;
 
   const park = (bodyId, xM, zM) => physics.setBody(bodyId, { motionKind: "fixed", positionM: { x: xM, y: -5, z: zM }, velocityMPerSec: { x: 0, y: 0, z: 0 }, spinRadPerSec: { x: 0, y: 0, z: 0 } });
 
@@ -132,6 +150,15 @@ export async function createLane({ hooks = {} } = {}) {
     return (Math.acos(Math.max(-1, Math.min(1, upY))) * 180) / Math.PI;
   }
 
+  /** The pins the count left standing, so the pinsetter stands exactly those (null before a count). */
+  let countedStandingIndexes = null;
+  /** Down at the count: down, or on its way down (a pin mid-fall when the wait runs out isn't stood back up). */
+  function isPinDownAtCount(pinIndex) {
+    if (isPinDown(pinIndex)) return true;
+    const state = physics.bodyState(`pin:${pinIndex}`);
+    const speed = state.velocityMPerSec ? Math.hypot(state.velocityMPerSec.x, state.velocityMPerSec.y, state.velocityMPerSec.z) : 0;
+    return leanDeg(state.rotation) > FALLING_LEAN_DEG && speed > FALLING_SPEED_M_PER_SEC;
+  }
   function isPinDown(pinIndex) {
     const state = physics.bodyState(`pin:${pinIndex}`);
     if (!state) return true;
@@ -153,7 +180,8 @@ export async function createLane({ hooks = {} } = {}) {
       const angleRad = (Math.max(-6, Math.min(6, angleDeg)) * Math.PI) / 180;
       const startM = { x: placeM.x, y: Math.max(BALL.radiusM + 0.002, placeM.y), z: Math.min(placeM.z, -0.05) };
       physics.setBody("ball", { motionKind: "moving", positionM: startM, velocityMPerSec: { x: Math.sin(angleRad) * speed, y: Math.min(0, -0.2), z: -Math.cos(angleRad) * speed }, spinRadPerSec: { x: -speed / BALL.radiusM, y: 0, z: 0 } });
-      rolling = { spinPct: Math.max(-100, Math.min(100, spinPct)), elapsedSec: 0, atPinsSec: null, isInGutter: false, laneSpeedMPerSec: speed, rollRad: 0, spinAxis: { x: -1, y: 0, z: 0 } };
+      rolling = { spinPct: Math.max(-100, Math.min(100, spinPct)), elapsedSec: 0, atPinsSec: null, isInGutter: false, laneSpeedMPerSec: speed, rollRad: 0, spinAxis: { x: -1, y: 0, z: 0 }, entryDeg: null, pathM: [{ xM: startM.x, zM: startM.z }] };
+      oilEndM = Math.max(LEAST_OIL_END_M, oilEndM - OIL_WORN_PER_THROW_M);
     },
     /** Runs the physics, and the hook while the ball is on the lane. Answers how the throw stands. */
     update(nowMs, deltaSec) {
@@ -163,9 +191,21 @@ export async function createLane({ hooks = {} } = {}) {
         if (ball && Math.abs(ball.positionM.x) > LANE.halfWidthM + 0.02 && ball.positionM.z > -LANE.lengthM) rolling.isInGutter = true;
         if (ball && isOnLane && !rolling.isInGutter) {
           // The back end grips: a spinning ball's skid turns into a curve, harder the drier the lane gets.
-          const pullMPerSecPerSec = hookPullOf(-ball.positionM.z, -ball.velocityMPerSec.z, rolling.spinPct);
+          const pullMPerSecPerSec = hookPullOf(-ball.positionM.z, -ball.velocityMPerSec.z, rolling.spinPct, oilEndM);
           const velocity = ball.velocityMPerSec;
           physics.setBody("ball", { velocityMPerSec: { x: velocity.x + pullMPerSecPerSec * deltaSec, y: velocity.y, z: velocity.z } });
+        }
+        // Where it's been, for the lane's monitor: a point every 30 cm.
+        const lastPoint = rolling.pathM[rolling.pathM.length - 1];
+        if (ball && ball.positionM.z > -LANE.lengthM - 0.6 && lastPoint.zM - ball.positionM.z > 0.3) rolling.pathM.push({ xM: ball.positionM.x, zM: ball.positionM.z });
+        // Into the pocket: the angle it comes in at, and a flat one knocked off its line by the pins.
+        if (ball && rolling.entryDeg === null && !rolling.isInGutter && ball.positionM.z < -LANE.lengthM + 0.2) {
+          const velocity = ball.velocityMPerSec;
+          rolling.entryDeg = (Math.atan2(Math.abs(velocity.x), Math.max(0.1, -velocity.z)) * 180) / Math.PI;
+          if (Math.abs(ball.positionM.x) < 0.2 && rolling.entryDeg < STRONG_ENTRY_DEG) {
+            const keptShare = FLAT_ENTRY_SPEED_SHARE + (1 - FLAT_ENTRY_SPEED_SHARE) * (rolling.entryDeg / STRONG_ENTRY_DEG);
+            physics.setBody("ball", { velocityMPerSec: { x: velocity.x * keptShare, y: velocity.y, z: velocity.z * keptShare } });
+          }
         }
         if (ball && rolling.atPinsSec === null && ball.positionM.z < -LANE.lengthM + 0.4) rolling.atPinsSec = rolling.elapsedSec;
         if (ball && rolling.atPinsSec === null && rolling.elapsedSec > 9) rolling.atPinsSec = rolling.elapsedSec;
@@ -190,11 +230,19 @@ export async function createLane({ hooks = {} } = {}) {
         return speed < STILL_SPEED_M_PER_SEC;
       });
     },
+    /** A new game on a freshly dressed lane: its oil a little longer or shorter than the last one's. */
+    newGame(random = Math.random) {
+      oilEndM = OIL_END_M + (random() * 2 - 1) * OIL_DRESSING_SPREAD_M;
+    },
+    /** This throw's path so far, { xM, zM } points, and the angle it came into the pins at, degrees (null before). */
+    path: () => (rolling ? { pointsM: rolling.pathM, entryDeg: rolling.entryDeg } : null),
     /** Whether the ball has reached the pins (the camera stops following it there). */
     isAtPins: () => rolling !== null && rolling.atPinsSec !== null,
     /** The pins that stood for this throw and are down now. */
     knockedPinIndexes() {
-      return standingPinIndexes.filter((pinIndex) => isPinDown(pinIndex));
+      const knocked = standingPinIndexes.filter((pinIndex) => isPinDownAtCount(pinIndex));
+      countedStandingIndexes = standingPinIndexes.filter((pinIndex) => !knocked.includes(pinIndex));
+      return knocked;
     },
     /** The pins still standing, by index. */
     standingPinIndexes: () => standingPinIndexes.filter((pinIndex) => !isPinDown(pinIndex)),
@@ -204,12 +252,16 @@ export async function createLane({ hooks = {} } = {}) {
      */
     setPins({ isFreshRack }) {
       rolling = null;
+      const counted = countedStandingIndexes;
+      countedStandingIndexes = null;
       if (isFreshRack) {
         standingPinIndexes = PIN_SPOTS.map((_, pinIndex) => pinIndex);
         for (const [pinIndex, spot] of PIN_SPOTS.entries()) physics.setBody(`pin:${pinIndex}`, { motionKind: "moving", positionM: { x: spot.xM, y: 0, z: spot.zM }, rotationDeg: { x: 0, y: 0, z: 0 }, velocityMPerSec: { x: 0, y: 0, z: 0 }, spinRadPerSec: { x: 0, y: 0, z: 0 } });
         return;
       }
-      const stillUp = standingPinIndexes.filter((pinIndex) => !isPinDown(pinIndex));
+      // The pins the count left standing (a pin that toppled after the count stays down, but counted as standing it's
+      // stood up again, so what the score says is what the deck shows).
+      const stillUp = counted ?? standingPinIndexes.filter((pinIndex) => !isPinDown(pinIndex));
       for (const pinIndex of standingPinIndexes) {
         const spot = PIN_SPOTS[pinIndex];
         if (!stillUp.includes(pinIndex)) {

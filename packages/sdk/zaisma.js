@@ -84,6 +84,16 @@
   var VOICE_JOIN_OPTIONS = ["isMuted", "isListeningOnly", "ticket"];
   var VOICE_BITRATE_BITS_PER_SEC = 24000;
   var VOICE_PACKET_DURATION_MS = 40;
+  var VOICE_JITTER_BUFFER_TARGET_MS = 200;
+  // The microphone, echo cancelled against everything the computer plays (Chrome 141 and newer: the game's sound and the voices,
+  // through the system's own canceller), so a laptop's speakers stay out of it; a browser that doesn't know "all" cancels the voices.
+  function askMicrophone() {
+    var asked = { echoCancellation: "all", noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+    return navigator.mediaDevices.getUserMedia({ audio: asked }).catch(function (error) {
+      if (!error || (error.name !== "TypeError" && error.name !== "OverconstrainedError")) throw error;
+      return navigator.mediaDevices.getUserMedia({ audio: Object.assign({}, asked, { echoCancellation: true }) });
+    });
+  }
   var VOICE_SPEAKING_LEVEL_PCT = 30;
   var VOICE_SPEAKING_HOLD_MS = 300;
   var VOICE_LEVEL_REPORT_INTERVAL_MS = 1000;
@@ -2784,7 +2794,7 @@
     waiter.promise = new Promise(function (resolve, reject) { waiter.resolve = resolve; waiter.reject = reject; });
     this._joinWaiter = waiter;
     (this._ticket ? this._openChannel() : Promise.resolve())
-      .then(function () { return voice.canTalk && !voice._isListeningOnlyAsked && !voice._isMicrophoneRefused ? navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).catch(function (error) {
+      .then(function () { return voice.canTalk && !voice._isListeningOnlyAsked && !voice._isMicrophoneRefused ? askMicrophone().catch(function (error) {
         // Only a no from the player or the browser is a refusal; no microphone, or one another app holds, says so.
         if (error && error.name === "NotFoundError") throw codedError("voice_unavailable", "No microphone was found. Plug one in, or join to listen.");
         if (error && error.name === "NotReadableError") throw codedError("voice_unavailable", "The microphone is busy in another app. Close it there and try again.");
@@ -2894,6 +2904,8 @@
       var speaker = voice._speakers.get(playerId);
       if (speaker && speaker.track === transceiver.receiver.track) return;
       if (speaker) voice._unwire(playerId);
+      // At least this much of each voice stays buffered, so a Wi-Fi stall plays a little late instead of being cut and filled in.
+      if ("jitterBufferTarget" in transceiver.receiver) { try { transceiver.receiver.jitterBufferTarget = VOICE_JITTER_BUFFER_TARGET_MS; } catch (error) {} }
       var stream = new MediaStream([transceiver.receiver.track]);
       // Chrome plays a remote voice into Web Audio only while a media element holds it too; the element itself stays silent.
       var element = new Audio();

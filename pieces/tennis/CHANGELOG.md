@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.1
+
+- Works with lighting 4.2 and newer as well as 5, so it sits in the Motion games collection beside the sword fight starter.
+
 ## 1.2.0
 
 - The Zaisma Open: a sunny city stadium with tall walls round the court, a cheering crowd and big score screens, a bigger racket, a coach for each stroke, broadcast calls, an intro and a winner's moment. A Play menu with Solo and Online, where Find a match pairs you while you warm up. Built on the sound, input, game menu and effects pieces, with its own sounds and theme. A camera that follows the ball to the far court and back to where your racket meets it, a serve camera level with the toss, a clearer ball, hold to serve on a phone, and gamepad play.

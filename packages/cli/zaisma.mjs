@@ -3,6 +3,7 @@
 // Docs: https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md#the-upload-command
 
 import { createHash } from "node:crypto";
+import * as net from "node:net";
 import { createReadStream, createWriteStream, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -22,6 +23,21 @@ import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
 import { RULES_ERROR_CODES, buildRules, newRules } from "./rules.mjs";
 
 const API = (process.env.ZAISMA_API || "https://zaisma.com").replace(/\/+$/, "");
+/**
+ * A call whose connection drops, or that Zaisma's edge answers 429 or 5xx without an answer of its own, is tried again
+ * this many times, waiting 1, 2, 4, 8, 16, 30, 30 and 30 seconds between (about two minutes in all), so a dropped
+ * connection while upload waits on a scan, or between pictures, doesn't fail work that went through. Only calls that are
+ * safe twice are tried again (reads, content-addressed PUTs), or ones that first look whether the lost one landed.
+ * ZAISMA_RETRY_DELAY_MS sets the first wait, for tests.
+ */
+const RETRY_COUNT = 8;
+const RETRY_FIRST_DELAY_MS = Number(process.env.ZAISMA_RETRY_DELAY_MS) || 1000;
+const MAXIMUM_RETRY_DELAY_MS = 30 * RETRY_FIRST_DELAY_MS;
+const RETRIED_STATUSES = new Set([429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
+// Node tries each of a host's addresses for only 250 ms before the next (happy eyeballs), and a busy network or a Mac
+// waking up takes longer than that to connect to every one of them, failing with an empty "AggregateError". Give each
+// attempt longer: it costs nothing where the first address answers at once.
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === "function") net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
 const KEY = process.env.ZAISMA_KEY || "";
 /** This command's version, sent as its user agent so a game's history can say "the upload command 0.10.0". */
 const CLI_VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
@@ -770,22 +786,61 @@ function helpAnswer() {
   };
 }
 
-async function api(method, path, body) {
+/** Why a call couldn't connect, in words: Node's error, with the codes of every address it tried when it says nothing itself. */
+function networkReason(error) {
+  const cause = error?.cause ?? error;
+  const codes = [...new Set([cause?.code, ...(cause?.errors ?? []).map((each) => each?.code)].filter(Boolean))];
+  const words = cause?.message || error?.message || "";
+  return [words, codes.length ? `(${codes.join(", ")})` : ""].filter(Boolean).join(" ") || "the connection dropped";
+}
+
+/**
+ * A call to the developer API. A dropped connection, or an edge answer with no answer of Zaisma's own (429, 5xx), is
+ * tried again with growing waits (RETRY_COUNT) when the call is safe twice: by default a GET or a PUT (their files are
+ * named by their bytes, and a PUT puts the same thing), or any call given { isRetried: true }. A call that isn't safe
+ * twice can give { findLanded }: before trying again, it's asked whether the lost call landed after all, and its answer,
+ * when not null, is used instead.
+ */
+async function api(method, path, body, { isRetried = method === "GET" || method === "PUT", findLanded = null } = {}) {
   if (!KEY) refuse("no_key", { message: "ZAISMA_KEY isn't set.", field: "ZAISMA_KEY", fix: "Make an API key at https://zaisma.com/dashboard/settings (under Keys) and set it: export ZAISMA_KEY=zsk_…" }, EXIT_CODES.failed);
-  let response;
-  try {
-    response = await fetch(`${API}/api/dev${path}`, {
-      method,
-      headers: { authorization: `Bearer ${KEY}`, "x-zaisma-client": "cli", "user-agent": `zaisma-cli/${CLI_VERSION}`, ...(body && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}) },
-      body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined,
-    });
-  } catch (error) {
-    refuse("server_unreachable", { message: `Couldn't reach ${API}: ${error.cause?.message ?? error.message}.`, field: process.env.ZAISMA_API ? "ZAISMA_API" : null, fix: "Check the internet connection (and ZAISMA_API, if it's set), then run it again." }, EXIT_CODES.failed);
+  const canRetry = isRetried || Boolean(findLanded);
+  for (let attemptIndex = 0; ; attemptIndex++) {
+    let response = null;
+    let lostReason = null;
+    let answer = null;
+    try {
+      response = await fetch(`${API}/api/dev${path}`, {
+        method,
+        headers: { authorization: `Bearer ${KEY}`, "x-zaisma-client": "cli", "user-agent": `zaisma-cli/${CLI_VERSION}`, ...(body && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}) },
+        body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined,
+      });
+    } catch (error) {
+      lostReason = networkReason(error);
+    }
+    if (response) {
+      answer = await response.json().catch(() => null);
+      if (answer?.error) throw new CommandError(answer.error, EXIT_CODES.failed.exitCode);
+      if (!answer && RETRIED_STATUSES.has(response.status)) lostReason = `Zaisma answered ${response.status}`;
+      else if (!answer && response.ok) lostReason = "the answer was cut off";
+    }
+    if (!lostReason) {
+      if (!response.ok || !answer) refuse("unexpected_answer", { message: `Zaisma answered ${response.status} without JSON.`, fix: "Run it again in a minute. If it keeps happening, tell Zaisma: zaisma forum message --kind bug --category cli.", retryAfterSec: 60 }, EXIT_CODES.failed);
+      return answer;
+    }
+    if ((!canRetry || attemptIndex >= RETRY_COUNT) && response && !response.ok) {
+      refuse("unexpected_answer", { message: `Zaisma answered ${response.status} without JSON${canRetry ? `, ${RETRY_COUNT + 1} times` : ""}.`, fix: "Run it again in a minute: what went through is kept, and nothing is sent twice. If it keeps happening, tell Zaisma: zaisma forum message --kind bug --category cli.", retryAfterSec: 60 }, EXIT_CODES.failed);
+    }
+    if (!canRetry || attemptIndex >= RETRY_COUNT) {
+      refuse("server_unreachable", { message: `Couldn't reach ${API}: ${lostReason}${canRetry ? `, after ${RETRY_COUNT} more tries` : ""}.`, field: process.env.ZAISMA_API ? "ZAISMA_API" : null, fix: "Check the internet connection (and ZAISMA_API, if it's set), then run it again: what went through is kept, and nothing is sent twice." }, EXIT_CODES.failed);
+    }
+    const delayMs = Math.min(RETRY_FIRST_DELAY_MS * 2 ** attemptIndex, MAXIMUM_RETRY_DELAY_MS);
+    console.error(`Lost the connection to ${API} (${lostReason}); trying again in ${Math.round(delayMs / 1000)} s…`);
+    await sleep(delayMs);
+    if (findLanded) {
+      const landed = await findLanded().catch((error) => (error instanceof CommandError && error.error.code === "server_unreachable" ? null : Promise.reject(error)));
+      if (landed) return landed;
+    }
   }
-  const answer = await response.json().catch(() => null);
-  if (answer?.error) throw new CommandError(answer.error, EXIT_CODES.failed.exitCode);
-  if (!response.ok || !answer) refuse("unexpected_answer", { message: `Zaisma answered ${response.status} without JSON.`, fix: "Run it again in a minute. If it keeps happening, tell Zaisma: zaisma forum message --kind bug --category cli.", retryAfterSec: 60 }, EXIT_CODES.failed);
-  return answer;
 }
 
 /**
@@ -1165,6 +1220,19 @@ async function drawInChrome(chromePath, manifest, textures, screen) {
   }
 }
 
+/** The game's shown picture of this kind (and size) with the same bytes, or null. Only an approved one can be read back to compare. */
+async function findSamePicture(images, { kind, isSmall, bytes }) {
+  const pictureHash = sha256Of(bytes);
+  const approved = images.filter((candidate) => candidate.kind === kind && candidate.is_small === isSmall && candidate.review_status === "approved").sort((one, other) => one.created_at.localeCompare(other.created_at));
+  // A cover, share picture or background shows only its newest: an older one with the same bytes is sent again, to show.
+  const shown = kind === "gallery_picture" ? approved : approved.slice(-1);
+  for (const image of shown.filter((candidate) => candidate.size_bytes === bytes.length)) {
+    const stored = await fetch(image.image_url).then((response) => (response.ok ? response.arrayBuffer() : null)).catch(() => null);
+    if (stored && sha256Of(new Uint8Array(stored)) === pictureHash) return image;
+  }
+  return null;
+}
+
 /**
  * zaisma picture <file>... --game <slug> --kind <kind>, and zaisma picture remove <image_id> --game <slug>. Every file is
  * read and checked first, as the API checks it (pictures.mjs), and a gallery's count against the game's: one that would be
@@ -1192,17 +1260,33 @@ async function picture(command, values, flags) {
     if (checked.problem) refuse(checked.problem.code, { message: `${path}: ${checked.problem.message} Nothing was sent.`, field: checked.problem.field, fix: checked.problem.fix }, EXIT_CODES.failed);
     pictures.push({ path, bytes, ...checked.picture });
   }
+  const { images } = await api("GET", `/games/${flags.game}`);
+  // A picture the game already shows, the same bytes, isn't sent again: a run that stopped partway runs again safely.
+  for (const each of pictures) each.shownImage = await findSamePicture(images, { kind, isSmall, bytes: each.bytes });
+  const newPictures = pictures.filter((each) => !each.shownImage);
   if (kind === "gallery_picture") {
-    const { images } = await api("GET", `/games/${flags.game}`);
     const keptCount = images.filter((image) => image.kind === "gallery_picture" && image.review_status !== "rejected").length;
-    if (keptCount + pictures.length > PICTURE_LIMITS.maximumGalleryPictureCount) {
-      refuse("too_many_gallery_pictures", { message: `${flags.game}'s gallery has ${keptCount} pictures, and ${pictures.length} more would pass ${PICTURE_LIMITS.maximumGalleryPictureCount}, the most it can have. Nothing was sent.`, field: "file", fix: `Send up to ${Math.max(0, PICTURE_LIMITS.maximumGalleryPictureCount - keptCount)}, or remove one first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
+    if (keptCount + newPictures.length > PICTURE_LIMITS.maximumGalleryPictureCount) {
+      refuse("too_many_gallery_pictures", { message: `${flags.game}'s gallery has ${keptCount} pictures, and ${newPictures.length} more would pass ${PICTURE_LIMITS.maximumGalleryPictureCount}, the most it can have. Nothing was sent.`, field: "file", fix: `Send up to ${Math.max(0, PICTURE_LIMITS.maximumGalleryPictureCount - keptCount)}, or remove one first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
     }
   }
   const query = `kind=${kind}${isSmall ? "&is_small=true" : ""}${isScreenshot ? "&is_screenshot=true" : ""}`;
   const sent = [];
+  const knownImageIds = new Set(images.map((image) => image.id));
   for (const each of pictures) {
-    const answer = await api("POST", `/games/${flags.game}/images?${query}`, each.bytes);
+    if (each.shownImage) {
+      sent.push({ path: each.path, image: each.shownImage, review_message: "The game has it already; not sent again." });
+      say(`${each.path}: the game has it already (${each.shownImage.id}); not sent again.`);
+      continue;
+    }
+    // A picture isn't safe to send twice: when the answer is lost, the game's pictures say whether it landed first.
+    const findLanded = async () => {
+      const { images: now } = await api("GET", `/games/${flags.game}`);
+      const landed = now.find((image) => !knownImageIds.has(image.id) && image.kind === kind && image.is_small === isSmall && image.size_bytes === each.bytes.length);
+      return landed ? { image: landed, review_message: landed.review_status === "approved" ? "It's on the game page now." : "It landed, and waits for its check: get_game shows when it's approved." } : null;
+    };
+    const answer = await api("POST", `/games/${flags.game}/images?${query}`, each.bytes, { findLanded });
+    knownImageIds.add(answer.image.id);
     sent.push({ path: each.path, image: answer.image, review_message: answer.review_message });
     say(`${each.path} (${each.widthPx} by ${each.heightPx}): ${answer.review_message}`);
   }
@@ -1572,7 +1656,7 @@ function sha256(file) {
 }
 
 async function sendInParts(file, progress) {
-  const start = await api("POST", `/files/${file.sha256}/parts`, { size_bytes: file.size_bytes });
+  const start = await api("POST", `/files/${file.sha256}/parts`, { size_bytes: file.size_bytes }, { isRetried: true });
   if (start.storage_status === "already_stored") return;
   const handle = await open(file.full);
   const parts = [];
@@ -1678,7 +1762,8 @@ async function sendVersion(slug, fixedFiles, flags) {
   const files = [];
   for (const file of fixedFiles) files.push({ path: file.path, sha256: await sha256(file.full), size_bytes: file.sizeBytes, full: file.full });
   const list = files.map(({ full: _, ...file }) => file);
-  const plan = await api("POST", `/games/${slug}/uploads`, { files: list });
+  // Only a plan of what Zaisma lacks: safe twice.
+  const plan = await api("POST", `/games/${slug}/uploads`, { files: list }, { isRetried: true });
   const todo = files.filter((file, i) => plan.missing_file_hashes.includes(file.sha256) && files.findIndex((other) => other.sha256 === file.sha256) === i);
   const totalBytes = todo.reduce((sumBytes, file) => sumBytes + file.size_bytes, 0);
   say(todo.length ? `Sending ${todo.length} new or changed files (${readableSize(totalBytes)})…` : "Nothing changed since your last upload; making a version from the stored files.");

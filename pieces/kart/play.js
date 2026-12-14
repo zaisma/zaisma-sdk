@@ -160,7 +160,7 @@ export async function startCircuit({ mount }) {
       pointBone(lower, hand, handWay);
     }
     // Sparks off the back tyres while a drift charges, their colour its charge; dust off the grass.
-    drawn.kart.showSparks(chargeOf(kart));
+    drawn.kart.showSparks(chargeOf(kart), deltaSec);
     const isDusty = kart.isOnGrass && speedMPerSec > 4;
     if (isDusty && !drawn.dust) drawn.dust = effects.play("slide_dust", { follow: object, positionM: { x: 0, y: 0.1, z: -0.8 }, color: "#a89a6a", scalePct: 80 });
     if (!isDusty && drawn.dust) {

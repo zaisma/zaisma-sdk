@@ -188,22 +188,57 @@ export function createKartLook(driver, lighting) {
     object.add(rear);
     rearWheels.push({ spin: rear });
   }
-  // The drift's sparks: thin glowing streaks spraying back off each rear tyre, hidden until a drift charges. They
-  // ride on the kart (an effect's particles stay where they're thrown, and a kart at speed leaves them at once).
-  // Plain colour, past the picture's tone curve, so a spark stays blue or orange instead of burning white.
-  const sparkMaterials = ["#3aa8ff", "#ff8a1a"].map((color) => new THREE.MeshBasicMaterial({ color, toneMapped: false }));
-  const sparkGeometry = new THREE.BoxGeometry(0.035, 0.035, 1);
-  sparkGeometry.translate(0, 0, -0.5);
-  const sparks = [];
-  for (const side of [-1, 1]) {
-    for (let index = 0; index < 14; index += 1) {
-      const spark = new THREE.Mesh(sparkGeometry, sparkMaterials[0]);
-      spark.userData.side = side;
-      spark.visible = false;
-      object.add(spark);
-      sparks.push(spark);
-    }
-  }
+  // The drift's sparks: a spray of short-lived hot specks thrown back and up off each rear tyre while a drift charges,
+  // each a tapered streak along its own flight, falling as it goes, with a glow where the tyre meets the road. Thrown at
+  // different moments, they sit at different heights and distances, so a still frame reads as sparks, never as a fan of
+  // sticks from one point. They ride on the kart (an effect's particles stay where they're thrown, and a kart at speed
+  // leaves them at once). One batch for all of them, plus the two glows: three draws while drifting, none otherwise.
+  // Plain colour, past the picture's tone curve and added to what's behind, so a spark glows blue or orange.
+  const sparkColors = [
+    ["#1a86ff", "#3aa8ff", "#3aa8ff", "#8fd0ff"].map((color) => new THREE.Color(color)),
+    ["#ff6a00", "#ff8a1a", "#ff8a1a", "#ffc46a"].map((color) => new THREE.Color(color)),
+  ];
+  const sparkGeometry = new THREE.OctahedronGeometry(1, 0);
+  // A diamond one unit long along +z from its back tip, so scaling z sets its length and it tapers at both ends.
+  sparkGeometry.scale(1, 1, 0.5).translate(0, 0, 0.5);
+  const sparkMaterial = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const sparkCount = 48;
+  const sparkBatch = new THREE.InstancedMesh(sparkGeometry, sparkMaterial, sparkCount);
+  sparkBatch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sparkBatch.setColorAt(0, sparkColors[0][0]);
+  sparkBatch.count = 0;
+  sparkBatch.frustumCulled = false;
+  object.add(sparkBatch);
+  const sparkTyreZM = -lengthM / 2 + 0.3 - KART_LOOK.rearTyreRadiusM * 0.75;
+  const glowTexture = (() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const paint = canvas.getContext("2d");
+    const gradient = paint.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, "rgba(255,255,255,1)");
+    gradient.addColorStop(0.25, "rgba(255,255,255,0.55)");
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    paint.fillStyle = gradient;
+    paint.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(canvas);
+  })();
+  const glows = [-1, 1].map((side) => {
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.position.set(side * (widthM / 2 - 0.12), 0.05, sparkTyreZM);
+    glow.visible = false;
+    object.add(glow);
+    return glow;
+  });
+  /** Each spark in flight: where it is and how it moves (on the kart, metres), its age and life, seconds, its colour. */
+  const flying = [];
+  let sparksOwedCount = 0;
+  let sparksThrownCount = 0;
+  const sparkMatrix = new THREE.Matrix4();
+  const sparkAt = new THREE.Vector3();
+  const sparkTurn = new THREE.Quaternion();
+  const sparkSize = new THREE.Vector3();
+  const sparkWay = new THREE.Vector3();
+  const along = new THREE.Vector3(0, 0, 1);
   const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, widthM - 0.2, 8), shared.chrome);
   axle.rotation.z = Math.PI / 2;
   axle.position.set(0, KART_LOOK.rearTyreRadiusM, -lengthM / 2 + 0.3);
@@ -213,17 +248,58 @@ export function createKartLook(driver, lighting) {
     target.set(side * KART_LOOK.wheelRadiusM * 0.96, 0, 0);
     return steeringWheel.localToWorld(target);
   };
-  /** Shows the drift's sparks for a charge (0 none, 1 blue, 2 orange), thrown anew each frame. */
-  const showSparks = (charge) => {
-    for (const spark of sparks) {
-      spark.visible = charge > 0 && Math.random() < 0.8;
-      if (!spark.visible) continue;
-      spark.material = sparkMaterials[charge - 1];
-      const lengthM = (charge === 2 ? 0.5 : 0.32) + Math.random() * 0.55;
-      spark.scale.set(1, 1, lengthM);
-      spark.position.set(spark.userData.side * (widthM / 2 - 0.12) + (Math.random() - 0.5) * 0.2, 0.02 + Math.random() * 0.05, -lengthM * 0.1 - 0.62);
-      // Back and up: turning the streak (along -z) about x by a positive angle lifts its far end.
-      spark.rotation.set(0.2 + Math.random() * 0.7, (Math.random() - 0.5) * 0.9, 0, "YXZ");
+  /** Throws and moves the drift's sparks for a charge (0 none, 1 blue, 2 orange); those in flight land after it ends. */
+  const showSparks = (charge, deltaSec = 1 / 60) => {
+    // Thrown: about 90 a second off each tyre, 120 on the orange charge.
+    if (charge > 0) sparksOwedCount += deltaSec * (charge === 2 ? 240 : 180);
+    while (charge > 0 && sparksOwedCount >= 1 && flying.length < sparkCount) {
+      sparksOwedCount -= 1;
+      sparksThrownCount += 1;
+      const side = sparksThrownCount % 2 === 0 ? -1 : 1;
+      const colors = sparkColors[charge - 1];
+      const speedMPerSec = 2.5 + Math.random() * 3.5;
+      flying.push({
+        at: new THREE.Vector3(side * (widthM / 2 - 0.08) + (Math.random() - 0.5) * 0.14, 0.03, sparkTyreZM + (Math.random() - 0.5) * 0.08),
+        velocity: new THREE.Vector3(side * (0.3 + Math.random() * 1.2), 1 + Math.random() * 2.6, -speedMPerSec),
+        ageSec: 0,
+        lifeSec: 0.12 + Math.random() * 0.2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+      });
+    }
+    sparksOwedCount = charge > 0 ? Math.min(sparksOwedCount, 1) : 0;
+    // Flying: each falls as it goes and is gone at the end of its life or on the road.
+    let shownCount = 0;
+    for (let index = flying.length - 1; index >= 0; index -= 1) {
+      const spark = flying[index];
+      spark.ageSec += deltaSec;
+      spark.velocity.y -= 9.8 * deltaSec;
+      spark.at.addScaledVector(spark.velocity, deltaSec);
+      if (spark.ageSec >= spark.lifeSec || spark.at.y < 0) {
+        flying.splice(index, 1);
+        continue;
+      }
+      // A streak from where it is back along where it came from, as long as its last few hundredths of a second, thinning out as it dies.
+      const speedMPerSec = spark.velocity.length();
+      const lengthM = Math.min(0.42, Math.max(0.07, speedMPerSec * 0.045));
+      const thicknessM = 0.034 * (1 - (spark.ageSec / spark.lifeSec) * 0.6);
+      sparkWay.copy(spark.velocity).divideScalar(speedMPerSec);
+      sparkTurn.setFromUnitVectors(along, sparkWay);
+      sparkAt.copy(spark.at).addScaledVector(sparkWay, -lengthM);
+      sparkSize.set(thicknessM, thicknessM, lengthM);
+      sparkMatrix.compose(sparkAt, sparkTurn, sparkSize);
+      sparkBatch.setMatrixAt(shownCount, sparkMatrix);
+      sparkBatch.setColorAt(shownCount, spark.color);
+      shownCount += 1;
+    }
+    sparkBatch.count = shownCount;
+    sparkBatch.instanceMatrix.needsUpdate = true;
+    if (sparkBatch.instanceColor) sparkBatch.instanceColor.needsUpdate = true;
+    // The glow where each tyre scrapes, flickering.
+    for (const glow of glows) {
+      glow.visible = charge > 0;
+      if (!glow.visible) continue;
+      glow.material.color.copy(sparkColors[charge - 1][0]);
+      glow.scale.setScalar((charge === 2 ? 0.62 : 0.5) * (0.8 + Math.random() * 0.4));
     }
   };
   return { object, frontWheels, rearWheels, steeringWheel, exhaustAt, flame, gripAt, showSparks };

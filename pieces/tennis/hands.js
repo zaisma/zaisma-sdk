@@ -280,7 +280,9 @@ export function createPhoneHand() {
  * over the top when serving, else a forehand.
  */
 export const POINTER_ACTIONS = {
-  toss: { mouseButtons: ["left"], touchLabel: null, touchReachKind: "own_control", hintLabel: "Serve" },
+  // A pad's A tosses through swing (below), which knows whether there's a toss to make; it's named here too so the
+  // controls and Zaisma's check say a controller can serve.
+  toss: { mouseButtons: ["left"], gamepadButtons: ["face_bottom"], touchLabel: null, touchReachKind: "own_control", hintLabel: "Serve" },
   swing: { keys: ["Space"], gamepadButtons: ["face_bottom"], touchLabel: null, touchReachKind: "own_control", hintLabel: "Serve, swing" },
 };
 
@@ -323,7 +325,7 @@ export function createPointerHand(element, input) {
       }
       // A click is a toss only when the mouse stays put: a click that drags is a swing.
       let isTossPressed = false;
-      if (input.wasPressed("toss")) downAt = { x: input.pointer.xPx, y: input.pointer.yPx, ms: performance.now(), deviceKind: input.deviceKind };
+      if (input.wasPressed("toss") && input.deviceKind !== "gamepad") downAt = { x: input.pointer.xPx, y: input.pointer.yPx, ms: performance.now(), deviceKind: input.deviceKind };
       if (input.wasReleased("toss") && downAt) {
         isTossPressed = downAt.deviceKind !== "touch" && (Math.hypot(input.pointer.xPx - downAt.x, input.pointer.yPx - downAt.y) < 14 && performance.now() - downAt.ms < 350);
         downAt = null;

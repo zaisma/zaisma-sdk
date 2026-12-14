@@ -208,6 +208,10 @@ const SPRINT_HEEL_UP_DEG = 5;
 const SPRINT_LIFT_SHARE_NUMBER = 0.6;
 /** How many places in a cycle the hips' height is worked out at. */
 const HIPS_SAMPLE_COUNT = 96;
+// The moments a planted leg's reach is asked at: four to a sample.
+const HIPS_REACH_COUNT = 4 * HIPS_SAMPLE_COUNT;
+// How far apart two samples are round the cycle, as a share of it, squared: by how many samples apart they are, up to half the cycle.
+const HIPS_APART_SQUARES = Float64Array.from({ length: HIPS_SAMPLE_COUNT / 2 + 1 }, (unused, apartCount) => (apartCount / HIPS_SAMPLE_COUNT) ** 2);
 /** How sharply the hips may curve up or down, in metres over a whole cycle squared: their height bends away from a limit by this times the share of the cycle apart, squared. */
 const HIPS_BEND_M = 4;
 /** Running, the steps come so fast that the hips bend only this share as sharply, so they flow instead of jolting. */
@@ -344,15 +348,18 @@ export function blendPoses(from, to, blendPct) {
 const STRIKE_AHEAD_SHARE = { walk: 0.4, run: 0.22 };
 const HEEL_OFF_SHARE = { walk: 0.72, run: 0.45 };
 
-let resolvedGait = null;
+// The gait each body last moved at, by its measures: every body has measures of its own, so a crowd walking at
+// different speeds keeps each body's gait, where one gait kept for all was worked out again at every step of each.
+const resolvedGaits = new WeakMap();
 
 /**
  * Everything a stride at one speed is made of: how long its cycle is, how much of it each foot is planted, how
  * far the steps reach, and how much the body swings, each a mix of the walk's and the run's settings for the
- * speed. Worked out once for a speed and kept until another is asked for.
+ * speed. Worked out once for a body's speed and kept until that body is asked for another.
  */
 function gaitAtSpeed(speedMPerSec, settings, measures) {
-  if (resolvedGait && resolvedGait.speedMPerSec === speedMPerSec && resolvedGait.settings === settings && resolvedGait.measures === measures) return resolvedGait;
+  const resolvedGait = resolvedGaits.get(measures);
+  if (resolvedGait && resolvedGait.speedMPerSec === speedMPerSec && resolvedGait.settings === settings) return resolvedGait;
   const legSizeNumber = measures.legSizePct / 100;
   // A body of another size moves like the default one at the speed that looks the same on its legs.
   const timeScaleNumber = Math.sqrt(legSizeNumber);
@@ -419,29 +426,52 @@ function gaitAtSpeed(speedMPerSec, settings, measures) {
   // its foot short of straight: whichever is lower. So they rise over the standing leg and sink as the feet spread,
   // and a leg is only as bent as its foot's place makes it. The right leg does half a cycle later what the left does.
   const topM = measures.standingHipsHeightM - gait.hipsDropM;
-  const limitsM = Array.from({ length: HIPS_SAMPLE_COUNT }, (unused, sampleIndex) => {
+  // The reach is asked at quarter steps between the samples, so each moment serves the samples on both sides of it
+  // and both legs: worked out once each.
+  const reachesM = new Float64Array(HIPS_REACH_COUNT).fill(NaN);
+  const reachM = (footPhaseNumber) => {
+    const reachIndex = Math.round(footPhaseNumber * HIPS_REACH_COUNT) % HIPS_REACH_COUNT;
+    if (Number.isNaN(reachesM[reachIndex])) reachesM[reachIndex] = highestHipsM(reachIndex / HIPS_REACH_COUNT, gait) - 0.001 * legSizeNumber;
+    return reachesM[reachIndex];
+  };
+  const limitsM = new Float64Array(HIPS_SAMPLE_COUNT);
+  for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) {
     const strideNumber = sampleIndex / HIPS_SAMPLE_COUNT;
     let limitM = topM + hipsBobM(strideNumber, gait);
     // Each sample holds to the tightest reach from halfway back to the one before to halfway on to the next, and a
     // millimetre under it, so the hips between two samples never pull a planted foot off the ground.
     for (let nearIndex = -2; nearIndex <= 2; nearIndex += 1) {
-      const nearNumber = (strideNumber + nearIndex / (4 * HIPS_SAMPLE_COUNT) + 1) % 1;
-      for (const footPhaseNumber of [nearNumber, (nearNumber + 0.5) % 1]) if (footPhaseNumber < gait.groundNumber) limitM = Math.min(limitM, highestHipsM(footPhaseNumber, gait) - 0.001 * legSizeNumber);
+      const nearNumber = (strideNumber + nearIndex / HIPS_REACH_COUNT + 1) % 1;
+      if (nearNumber < gait.groundNumber) limitM = Math.min(limitM, reachM(nearNumber));
+      const otherNumber = (nearNumber + 0.5) % 1;
+      if (otherNumber < gait.groundNumber) limitM = Math.min(limitM, reachM(otherNumber));
     }
-    return limitM;
-  });
+    limitsM[sampleIndex] = limitM;
+  }
   // Never above any limit, and rounded: each limit lets the hips curve away from it no faster than a gentle bend,
   // so they ease down before a leg's tightest moment and ease back up after it instead of bouncing off it.
   const bendM = HIPS_BEND_M * mix(1, RUN_HIPS_BEND_SHARE_NUMBER, runNumber) * legSizeNumber;
-  let heightsM = limitsM.map((unusedLimitM, sampleIndex) => Math.min(...limitsM.map((limitM, otherIndex) => {
-    const apartNumber = Math.min(Math.abs(sampleIndex - otherIndex), HIPS_SAMPLE_COUNT - Math.abs(sampleIndex - otherIndex)) / HIPS_SAMPLE_COUNT;
-    return limitM + bendM * apartNumber ** 2;
-  })));
+  let heightsM = new Float64Array(HIPS_SAMPLE_COUNT);
+  let lowestLimitM = Infinity;
+  for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) lowestLimitM = Math.min(lowestLimitM, limitsM[sampleIndex]);
+  for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) {
+    // The samples on both sides, nearest first: once the bend alone lifts even the lowest limit past the height
+    // found, no sample further off can lower it.
+    let heightM = limitsM[sampleIndex];
+    for (let apartCount = 1; apartCount <= HIPS_SAMPLE_COUNT / 2; apartCount += 1) {
+      const bentM = bendM * HIPS_APART_SQUARES[apartCount];
+      if (lowestLimitM + bentM >= heightM) break;
+      heightM = Math.min(heightM, limitsM[(sampleIndex + apartCount) % HIPS_SAMPLE_COUNT] + bentM, limitsM[(sampleIndex + HIPS_SAMPLE_COUNT - apartCount) % HIPS_SAMPLE_COUNT] + bentM);
+    }
+    heightsM[sampleIndex] = heightM;
+  }
   for (let passIndex = 0; passIndex < 6; passIndex += 1) {
-    heightsM = heightsM.map((heightM, sampleIndex) => Math.min(limitsM[sampleIndex], (heightsM[(sampleIndex + HIPS_SAMPLE_COUNT - 1) % HIPS_SAMPLE_COUNT] + 2 * heightM + heightsM[(sampleIndex + 1) % HIPS_SAMPLE_COUNT]) / 4));
+    const smoothedM = new Float64Array(HIPS_SAMPLE_COUNT);
+    for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) smoothedM[sampleIndex] = Math.min(limitsM[sampleIndex], (heightsM[(sampleIndex + HIPS_SAMPLE_COUNT - 1) % HIPS_SAMPLE_COUNT] + 2 * heightsM[sampleIndex] + heightsM[(sampleIndex + 1) % HIPS_SAMPLE_COUNT]) / 4);
+    heightsM = smoothedM;
   }
   gait.hipsHeightsM = heightsM;
-  resolvedGait = gait;
+  resolvedGaits.set(measures, gait);
   return gait;
 }
 

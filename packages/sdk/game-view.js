@@ -18,7 +18,8 @@
  * A game that holds the mouse and draws its own pointer (@zaisma/input) says when that pointer is in Zaisma's corner and when it's
  * pressed there (zaisma:pointer-corner, with where it is, and zaisma:corner-press): the Z comes down with the pointer drawn over it, and a press opens
  * the guide, as the system's pointer would.
- * Phones that joined the screen reach the game through window.zaismaPhoneLink, which Zaisma's page holds the link for (phone-link-bridge).
+ * Phones that joined the screen reach the game through window.zaismaPhoneLink, which Zaisma's page holds the link for (phone-link-bridge); a
+ * page of the game's own shown on a phone talks back through window.zaismaScreenLink.
  * A camera reaches the game through window.zaismaCamera: Zaisma's page keeps the camera and hands over only movement (camera-keeper).
  * Plain JavaScript, no dependencies, MIT licensed.
  */
@@ -378,6 +379,12 @@
       if (kind === "leave") { if (held.pressed) { firePointer(held.pressed, "pointercancel", seatIndex, 0, 0, 0, true); held.pressed = null; } leave(); return; }
       if (typeof x !== "number" || typeof y !== "number" || !isFinite(x) || !isFinite(y)) return;
       var target = document.elementFromPoint(x, y) || document.documentElement;
+      // A menu drawn in a shadow root (@zaisma/game-menu's) is pointed into, as a mouse's press is: the host alone would get the click.
+      while (target.shadowRoot) {
+        var inner = target.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === target) break;
+        target = inner;
+      }
       if (target !== held.over) { leave(); held.over = target; firePointer(target, "pointerover", seatIndex, x, y, held.pressed ? 1 : 0, true); firePointer(target, "mouseover", seatIndex, x, y, held.pressed ? 1 : 0, true); }
       if (kind === "move") { firePointer(target, "pointermove", seatIndex, x, y, held.pressed ? 1 : 0, true); firePointer(target, "mousemove", seatIndex, x, y, held.pressed ? 1 : 0, true); }
       else if (kind === "down") { held.pressed = target; firePointer(target, "pointerdown", seatIndex, x, y, 1, true); firePointer(target, "mousedown", seatIndex, x, y, 1, true); }
@@ -405,21 +412,37 @@
         try { document.dispatchEvent(new CustomEvent("zaisma:phone-link", { detail: detail })); } catch (error) {}
       }
     });
-    var TO_PHONE_TYPES = ["rumble", "set_controls", "show_private_screen", "hide_private_screen", "play_sound"];
+    var TO_PHONE_TYPES = ["rumble", "set_controls", "show_private_screen", "hide_private_screen", "play_sound", "show_face", "show_game_screen", "hide_game_screen"];
+    var isConnectedSeat = function (seatIndex) { return phoneSeats.some(function (seat) { return seat.seat_index === seatIndex && seat.is_connected; }); };
     window.zaismaPhoneLink = {
       seats: function () { openPhoneLink(); return phoneSeats.map(function (seat) { return Object.assign({}, seat); }); },
       roles: function () { openPhoneLink(); return phoneRoles; },
       code: function () { openPhoneLink(); return phoneCode; },
       onMessage: function (listener) { openPhoneLink(); if (typeof listener === "function") phoneListeners.push(listener); },
-      // What a game sends a phone, on "control": a rumble, its controls, a private screen shown or hidden, a sound (TO_PHONE_TYPES). Zaisma's
-      // page checks each and rebuilds it from its own fields, so anything else is dropped there; this only saves the trip.
+      // What a game sends a phone, on "control": a rumble, its controls, a private screen shown or hidden, a sound, its face, its own page
+      // for the phone (TO_PHONE_TYPES). Zaisma's page checks each and rebuilds it from its own fields, so anything else is dropped there;
+      // this only saves the trip. On "game": any text, for the game's own page on that phone (showGameScreen), up to 12000 characters.
       send: function (seatIndex, channelName, text) {
+        if (channelName === "game") {
+          if (typeof text !== "string" || text.length > 12000) return false;
+          askPhoneLink("to_game_screen", { seat_index: seatIndex, text: text });
+          return isConnectedSeat(seatIndex);
+        }
         var sent;
         try { sent = JSON.parse(text); } catch (error) { return false; }
         if (channelName !== "control" || !sent || TO_PHONE_TYPES.indexOf(sent.type) < 0) return false;
         askPhoneLink("to_phone", { seat_index: seatIndex, message: sent });
-        return phoneSeats.some(function (seat) { return seat.seat_index === seatIndex && seat.is_connected; });
+        return isConnectedSeat(seatIndex);
       },
+      // A page of the game's own on one phone, in place of its buttons: a file in the game's folder ("phone.html"), shown on the game's
+      // domain. It talks to the game on "game": there, window.zaismaScreenLink.send(text) and .onMessage(function (text) { ... }).
+      showGameScreen: function (seatIndex, screenPath) { askPhoneLink("to_phone", { seat_index: seatIndex, message: { type: "show_game_screen", screen_path: screenPath } }); },
+      hideGameScreen: function (seatIndex) { askPhoneLink("to_phone", { seat_index: seatIndex, message: { type: "hide_game_screen" } }); },
+      // Which face a phone shows: "game" (the game's controls, private screen or page), "pointer" (Zaisma's, to press the game's own
+      // menus by pointing) or "controller" (sticks and buttons, for a phone held as a remote while its player walks about; the game reads
+      // it as a gamepad, the input piece's couch.phonePad). A phone is the game's from the first thing the game sends it; this hands it
+      // back for a menu or a match's end.
+      showFace: function (seatIndex, faceKind) { askPhoneLink("to_phone", { seat_index: seatIndex, message: { type: "show_face", face_kind: faceKind } }); },
       // Zaisma's pointer for each phone held as a remote, drawn over the game by the page; its main button presses where it points. A game
       // that draws its own pointers from the phones' readings hides Zaisma's.
       showPointer: function () { askPhoneLink("show_pointer", {}); },
@@ -430,6 +453,32 @@
       showCode: function () { askPhoneLink("show_code", {}); },
       hideCode: function () { askPhoneLink("hide_code", {}); },
     };
+  }
+
+  // The game's own page on a phone (showGameScreen): Zaisma's phone page shows it in a frame with this mark on its address, and passes
+  // plain text between it and the game on the screen. Only the text: the phone page's own seat, sign-in and controls stay its own.
+  //   window.zaismaScreenLink.send("{\"tapped\":[3,4]}");   window.zaismaScreenLink.onMessage(function (text) { ... });
+  //   window.zaismaScreenLink.seatIndex()   this phone's seat on the screen, or null before the page says it
+  if (site && location.hash === "#zaisma-phone-screen" && !window.zaismaScreenLink) {
+    var screenListeners = [], screenSeatIndex = null;
+    window.addEventListener("message", function (event) {
+      var message = event.data;
+      if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:screen-link") return;
+      if (message.kind === "seat" && typeof message.seat_index === "number") screenSeatIndex = message.seat_index;
+      else if (message.kind === "message" && typeof message.text === "string") {
+        for (var i = 0; i < screenListeners.length; i++) { try { screenListeners[i](message.text); } catch (error) {} }
+      }
+    });
+    window.zaismaScreenLink = {
+      seatIndex: function () { return screenSeatIndex; },
+      onMessage: function (listener) { if (typeof listener === "function") screenListeners.push(listener); },
+      send: function (text) {
+        if (typeof text !== "string" || text.length > 12000) return false;
+        window.parent.postMessage({ type: "zaisma:screen-link", kind: "send", text: text }, site);
+        return true;
+      },
+    };
+    window.parent.postMessage({ type: "zaisma:screen-link", kind: "ready" }, site);
   }
 
   // The camera (motion/camera): a game never holds one. Zaisma's page keeps the camera, asks the player beside the game the first time this

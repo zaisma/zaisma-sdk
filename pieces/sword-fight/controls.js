@@ -98,9 +98,16 @@ export function createControls() {
   // The first player's controller: the first pressed, kept by what it is while it's away.
   let leadPad = null;
   const isLeadPad = (pad) => leadPad !== null && pad.id === leadPad.id && pad.index === leadPad.index;
+  // The phone held as the sword, while it's a controller for walking the courtyard (setPhoneWalking): the first player's too.
+  let isPhoneWalking = false;
+  const walkingPhonePads = () => {
+    if (!isPhoneWalking) return [];
+    const phones = window.zaismaPhoneLink?.seats?.() ?? [];
+    return phones.filter((phone) => phone.is_connected && phone.phone_role === "remote").map((phone) => couch.phonePad(phone.seat_index)).filter(Boolean);
+  };
   const input = createInput({
     actions,
-    readGamepads: () => readAllPads().filter(isLeadPad),
+    readGamepads: () => [...readAllPads().filter(isLeadPad), ...walkingPhonePads()],
     // In a fight the mouse is the sword (pointer.js), so it never turns a view; the courtyard's camera takes it while
     // the player walks there, and gives it back.
     settings: { mouseLookMode: "off" },
@@ -215,6 +222,10 @@ export function createControls() {
     couch,
     /** Brings the first player's input and the couch's guests up to this frame, once a frame however often it's called. */
     update,
+    /** Whether the phone held as the sword is a controller now, its stick and buttons the first player's (the courtyard). */
+    setPhoneWalking(isWalking) {
+      isPhoneWalking = isWalking;
+    },
     /** Where the stick or the keys push this frame, for walking about the courtyard: { x, y }, y forward, each -1 to 1. */
     walk() {
       update();

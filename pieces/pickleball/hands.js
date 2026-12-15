@@ -283,20 +283,30 @@ export function createPhoneHand() {
 export function listenToPhones() {
   const link = window.zaismaPhoneLink ?? null;
   const held = new Map();
-  if (!link) return { heldButtons: () => [], seats: () => [], buzz() {}, tellControls() {} };
+  const pauseListeners = new Set();
+  if (!link) return { heldButtons: () => [], seats: () => [], buzz() {}, tellControls() {}, onPause: () => () => {} };
   link.onMessage((seatIndex, channelName, text) => {
     if (channelName !== "motion" || typeof text !== "string" || !text.includes('"pad"')) return;
     try {
       const reading = JSON.parse(text);
-      if (reading.type === "pad" && Array.isArray(reading.held_buttons)) held.set(seatIndex, reading.held_buttons.filter((name) => typeof name === "string"));
+      if (reading.type !== "pad" || !Array.isArray(reading.held_buttons)) return;
+      const names = reading.held_buttons.filter((name) => typeof name === "string");
+      const wasPauseHeld = (held.get(seatIndex) ?? []).includes("start");
+      held.set(seatIndex, names);
+      if (names.includes("start") && !wasPauseHeld) for (const listener of pauseListeners) listener(seatIndex);
     } catch {
       // A reading that isn't one is dropped.
     }
   });
-  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to drop" }, { button_name: "face_right", label: "Hold to drop" }, { button_name: "start", label: null }], has_look_stick: false, grip: "paddle" });
+  const controls = JSON.stringify({ type: "set_controls", buttons: [{ button_name: "face_bottom", label: "Hold to drop" }, { button_name: "face_right", label: "Hold to drop" }, { button_name: "start", label: "Pause" }], has_look_stick: false, grip: "paddle" });
   const told = new Set();
   return {
     heldButtons: (seatIndex) => held.get(seatIndex) ?? [],
+    /** Calls listener(seatIndex) each time a phone presses Pause; answers a function that stops it. */
+    onPause(listener) {
+      pauseListeners.add(listener);
+      return () => pauseListeners.delete(listener);
+    },
     seats: () => link.seats().filter((seat) => seat.is_connected),
     tellControls() {
       for (const seat of link.seats()) {

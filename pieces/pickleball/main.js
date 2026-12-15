@@ -49,6 +49,12 @@ async function setUpTrackedPaddle() {
   else openLineup();
 }
 const phones = listenToPhones();
+// A phone's Pause opens the game menu during a game, and closes it again.
+phones.onPause(() => {
+  if (!gameMenu || !isRallyOn()) return;
+  if (gameMenu.isOpen) gameMenu.close();
+  else gameMenu.open();
+});
 const sound = createSound();
 const isTouch = matchMedia("(pointer: coarse)").matches;
 
@@ -57,6 +63,8 @@ let levelName = RIVAL_LEVELS[query.get("rival")] ? query.get("rival") : "club";
 let modeName = query.get("mode") === "doubles" ? "doubles" : "singles";
 /** The game on: each side's { title, color, phoneSeatIndex, hand } (hand null for the rival), its rallies' winners, and who served first. */
 let match = null;
+/** Whether a game is being played now: one is set up, and no title, lineup or result is over it. */
+const isRallyOn = () => Boolean(match) && screens.title.hidden && screens.result.hidden && lineup.hidden;
 let stadium = null;
 /** Counts games started: a game that's been replaced stops playing on. */
 let matchNumber = 0;
@@ -87,10 +95,13 @@ function makeMenus(room) {
     hooks: {
       opened: ({ isOnline }) => {
         pointerHand?.input.settings.set({ inputEnabled: false });
+        // A phone held as the paddle points at the menu while it's open, and is the paddle again once it closes.
+        window.zaismaPhoneLink?.showPointer?.();
         if (!isOnline) stadium?.setPaused(true);
       },
       closed: () => {
         pointerHand?.input.settings.set({ inputEnabled: true });
+        if (isRallyOn() && match.sides.some((side) => side.phoneSeatIndex !== null)) window.zaismaPhoneLink?.hidePointer?.();
         stadium?.setPaused(false);
       },
       leaveChosen: () => openTitle(),
@@ -578,6 +589,7 @@ function drawLineup() {
 let lineupTimer = 0;
 function openLineup() {
   show(null);
+  closeMenu();
   lineup.hidden = false;
   board.hidden = true;
   hint.textContent = "";

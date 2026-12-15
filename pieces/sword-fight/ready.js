@@ -25,9 +25,10 @@ export function isCameraOn() {
 
 /**
  * Opens the guide over the warm-up yard. state() is the fight's state (its near fighter's sideM); onDone() is told when every step is done and the player goes on, onKeys() when they leave for
- * mouse and keys. Answers { heard(event), stop }: give it the fight's events, so it counts the swings that land.
+ * mouse and keys. onStepsDone(isDone) is told as the steps finish: while they're under way the phone is the sword, and once done it
+ * points at the way on. Answers { heard(event), stop }: give it the fight's events, so it counts the swings that land.
  */
-export function startGuide({ state, onDone, onKeys }) {
+export function startGuide({ state, onDone, onKeys, onStepsDone = () => {} }) {
   const card = document.getElementById("ready");
   const list = card.querySelector(".steps");
   const goButton = card.querySelector("#ready-go");
@@ -64,6 +65,7 @@ export function startGuide({ state, onDone, onKeys }) {
       if (step === currentStep) row.append(detail(step.stepName));
       return row;
     }));
+    onStepsDone(currentStep === null);
     goButton.classList.toggle("lead", currentStep === null);
     goButton.textContent = currentStep === null ? "Into the courtyard" : "Finish the steps first";
   }

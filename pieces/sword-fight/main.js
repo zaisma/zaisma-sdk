@@ -77,8 +77,21 @@ const isReady = () => playKind === "keys" || !motion || motion.setupStatus() ===
  */
 function setPhoneCursor(isShown) {
   const link = window.zaismaPhoneLink;
+  setPhoneWalking(false);
   if (isShown || playKind !== "motion") link?.showPointer?.();
   else link?.hidePointer?.();
+}
+
+/**
+ * The courtyard is walked, not pointed at: the phone held as the sword turns into a controller there, its stick walking the
+ * player, and back into the sword (setPhoneCursor) on every other screen.
+ */
+function setPhoneWalking(isWalking) {
+  const link = window.zaismaPhoneLink;
+  controls.setPhoneWalking(isWalking && playKind === "motion");
+  if (playKind !== "motion" || !link?.showFace) return;
+  for (const seat of link.seats?.() ?? []) if (seat.is_connected && seat.phone_role === "remote") link.showFace(seat.seat_index, isWalking ? "controller" : "game");
+  if (isWalking) link.hidePointer?.();
 }
 
 /** Every event of the fights so far, newest last: for a test to read. */
@@ -318,9 +331,11 @@ async function openWarmUp(then = () => openCourtyard()) {
     then();
     return;
   }
-  setPhoneCursor(true);
+  // The steps are swings and a sidestep: the phone is the sword until they're done, then points at the way on.
+  setPhoneCursor(false);
   guide = startGuide({
     state: () => fighting.state(),
+    onStepsDone: (isDone) => setPhoneCursor(isDone),
     onDone: () => {
       closeGuide();
       then();
@@ -369,6 +384,7 @@ async function openCourtyard(givenRoom = null) {
   closeGuide();
   courtyardRoom = givenRoom;
   setPhoneCursor(true);
+  setPhoneWalking(true);
   if (rooms && !courtyardRoom) {
     try {
       courtyardRoom = await rooms.quickJoin({ labels: COURTYARD_LABELS });

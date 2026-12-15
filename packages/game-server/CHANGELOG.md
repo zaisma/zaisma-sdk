@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.48.2
+
+- Playing locally behind an HTTPS relay on the same computer (tailscale serve, a local proxy) gives the game's pages HTTPS addresses, so a device reaching it over HTTPS loads the game.
+
 ## 2.48.1
 
 - Upkeep: nothing a game needs to change.

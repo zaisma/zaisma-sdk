@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.30.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 1.30.0
 
 - zaismaPhoneLink.showGameScreen, hideGameScreen and showFace, and window.zaismaScreenLink on a game's own page shown on a phone. A phone's pointer presses into a game's menu drawn in a shadow root, as a mouse does. showFace takes "controller" too.

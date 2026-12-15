@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.48.4
+
+- The test bench is a smaller download: it carries only the pages it draws, and its chat filter lets every message through, as the rest of the bench does.
+
 ## 2.48.3
 
 - Upkeep: nothing a game needs to change.

@@ -24,7 +24,6 @@ It's a template: its files are copied into your game once and are then your game
 
 Find a match puts you in a listed room with a free seat, or opens one, through Zaisma's quick join. Until someone comes you warm up against the solo rival, with a chip at the top saying it's looking; when they come, the warm-up stops and the match starts.
 
-
 Play a friend makes a private room and shows a link to send. The friend opens it, presses Join your friend, and the two play a match across the net, each on their own screen, each with their own phone, mouse or finger.
 
 - **Your own swing answers at once.** Your shot leaves your racket on your screen the moment you hit it and goes to the judge, who passes it on to your friend straight away.

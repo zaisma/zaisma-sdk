@@ -12638,7 +12638,7 @@ html[data-page-shape="reading"] .sidebar-layout-in { grid-template-columns: var(
     sheet.setAttribute("tabindex", "-1");
     sheet.focus({ preventScroll: true });
   }
-  // Where a sheet opens is its kind's, never how it was opened (docs/DESIGN.md, "Every pane opens where its kind says"): a small sheet (compact)
+  // Where a sheet opens is its kind's, never how it was opened (docs/DESIGN.md, "Sheets"): a small sheet (compact)
   // hangs from the button that opened it, on every screen; every other sheet keeps its own place (centered, at the foot, at the side, in the
   // middle). A small one opened with no button to hang from (a game asked for it) takes a task sheet's place.
   function anchor(sheet) {

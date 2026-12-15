@@ -1,4 +1,4 @@
-// What a pack or a preset holds, found by opening each file (docs/PIECES.md, "Packs and presets"). A file is what
+// What a pack or a preset holds, found by opening each file (docs/PIECES.md, "The kinds"). A file is what
 // its name says only when its first bytes say so too: an image can only be an image, a sound only a sound. A pack
 // whose every file is a kind that can't run is "files_only", a guarantee; one with any file that can run, that can
 // point at a script already in the game, or that this check can't see through is "contains_code". Nothing here

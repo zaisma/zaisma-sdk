@@ -28,8 +28,8 @@ export function tidyChatText(text: unknown, maximumCharacterCount: number): stri
 }
 
 export const SLUR_WORDS: readonly string[] = [];
-export const fakeRewardWords = (_text: string): string | null => null;
-export const forumPostProblem = (_text: string): { kind: "contact" | "link"; found: string } | null => null;
-export const untrustedLinkIn = (_text: string, _isTrustedHost: (host: string) => boolean): string | null => null;
-export const checkText = (_text: string): TextCheck => ({ isAllowed: true });
-export const checkChatText = (_text: string, _recentTexts: string[] = []): ChatTextCheck => ({ verdict: "allowed", reason: null, hasSwearing: false, hasSlur: false });
+export const fakeRewardWords = (text: string): string | null => null;
+export const forumPostProblem = (text: string): { kind: "contact" | "link"; found: string } | null => null;
+export const untrustedLinkIn = (text: string, isTrustedHost: (host: string) => boolean): string | null => null;
+export const checkText = (text: string): TextCheck => ({ isAllowed: true });
+export const checkChatText = (text: string, recentTexts: string[] = []): ChatTextCheck => ({ verdict: "allowed", reason: null, hasSwearing: false, hasSlur: false });

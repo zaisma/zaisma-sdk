@@ -30,7 +30,7 @@ const LEAST_OIL_END_M = 11;
  * keeping this share of its speed at the flattest, so a strike needs an angle into the pins.
  */
 const STRONG_ENTRY_DEG = 3.2;
-const FLAT_ENTRY_SPEED_SHARE = 0.9;
+const FLAT_ENTRY_SPEED_SHARE_NUMBER = 0.9;
 /** The ball: radius, mass, and its fastest and slowest throws, metres a second. */
 export const BALL = { radiusM: 0.109, massKg: 6.4, slowestSpeedMPerSec: 3.2, fastestSpeedMPerSec: 10.5 };
 /** A pin: its height and weight, and how its profile runs from the base up (radius, height), metres. */
@@ -60,9 +60,9 @@ const STILL_SPEED_M_PER_SEC = 0.03;
 const FALLING_LEAN_DEG = 12;
 const FALLING_SPEED_M_PER_SEC = 0.15;
 
-const gutterXM = LANE.halfWidthM + LANE.gutterWidthM / 2;
-const wallXM = LANE.halfWidthM + LANE.gutterWidthM + 0.04;
-const deckEndZM = -(LANE.lengthM + LANE.deckLengthM);
+const gutterXPositionM = LANE.halfWidthM + LANE.gutterWidthM / 2;
+const wallXPositionM = LANE.halfWidthM + LANE.gutterWidthM + 0.04;
+const deckEndZPositionM = -(LANE.lengthM + LANE.deckLengthM);
 
 function pinHullPointsM() {
   const pointsM = [];
@@ -80,22 +80,22 @@ function pinHullPointsM() {
 function laneWorld() {
   const box = (id, xM, yM, zM, sizeX, sizeY, sizeZ, extra = {}) => ({ id, motionKind: "fixed", positionM: { x: xM, y: yM, z: zM }, shapes: [{ shapeKind: "box", sizeM: { x: sizeX, y: sizeY, z: sizeZ }, surfaceName: extra.surfaceName ?? "wood" }], gripPct: extra.gripPct ?? 30, bouncePct: extra.bouncePct ?? 10 });
   const laneLengthM = LANE.lengthM + LANE.deckLengthM + LANE.approachLengthM;
-  const laneMiddleZM = (LANE.approachLengthM - LANE.lengthM - LANE.deckLengthM) / 2;
+  const laneMiddleZPositionM = (LANE.approachLengthM - LANE.lengthM - LANE.deckLengthM) / 2;
   const gutterLengthM = LANE.lengthM + LANE.deckLengthM;
-  const pitZM = deckEndZM - 0.6;
+  const pitZPositionM = deckEndZPositionM - 0.6;
   return definePhysicsWorld({
     surfaceNames: ["wood", "gutter", "pin", "ball", "cushion"],
     playerCharacterMode: "by_game",
     substepCount: 4,
     fallOutHeightM: -3,
     bodies: [
-      box("lane", 0, -0.05, laneMiddleZM, LANE.halfWidthM * 2, 0.1, laneLengthM, { gripPct: 12 }),
-      box("gutter_left", -gutterXM, -LANE.gutterDepthM - 0.05, -gutterLengthM / 2, LANE.gutterWidthM, 0.1, gutterLengthM, { surfaceName: "gutter" }),
-      box("gutter_right", gutterXM, -LANE.gutterDepthM - 0.05, -gutterLengthM / 2, LANE.gutterWidthM, 0.1, gutterLengthM, { surfaceName: "gutter" }),
-      box("wall_left", -wallXM, 0.3, -gutterLengthM / 2 - 0.5, 0.08, 0.9, gutterLengthM + 1.6, { bouncePct: 35 }),
-      box("wall_right", wallXM, 0.3, -gutterLengthM / 2 - 0.5, 0.08, 0.9, gutterLengthM + 1.6, { bouncePct: 35 }),
-      box("pit", 0, -LANE.pitDepthM - 0.05, pitZM, wallXM * 2 + 3, 0.1, 1.3, { surfaceName: "cushion", gripPct: 80, bouncePct: 0 }),
-      box("cushion", 0, 0.2, pitZM - 0.6, wallXM * 2, 1.4, 0.1, { surfaceName: "cushion", gripPct: 80, bouncePct: 5 }),
+      box("lane", 0, -0.05, laneMiddleZPositionM, LANE.halfWidthM * 2, 0.1, laneLengthM, { gripPct: 12 }),
+      box("gutter_left", -gutterXPositionM, -LANE.gutterDepthM - 0.05, -gutterLengthM / 2, LANE.gutterWidthM, 0.1, gutterLengthM, { surfaceName: "gutter" }),
+      box("gutter_right", gutterXPositionM, -LANE.gutterDepthM - 0.05, -gutterLengthM / 2, LANE.gutterWidthM, 0.1, gutterLengthM, { surfaceName: "gutter" }),
+      box("wall_left", -wallXPositionM, 0.3, -gutterLengthM / 2 - 0.5, 0.08, 0.9, gutterLengthM + 1.6, { bouncePct: 35 }),
+      box("wall_right", wallXPositionM, 0.3, -gutterLengthM / 2 - 0.5, 0.08, 0.9, gutterLengthM + 1.6, { bouncePct: 35 }),
+      box("pit", 0, -LANE.pitDepthM - 0.05, pitZPositionM, wallXPositionM * 2 + 3, 0.1, 1.3, { surfaceName: "cushion", gripPct: 80, bouncePct: 0 }),
+      box("cushion", 0, 0.2, pitZPositionM - 0.6, wallXPositionM * 2, 1.4, 0.1, { surfaceName: "cushion", gripPct: 80, bouncePct: 5 }),
       ...PIN_SPOTS.map((spot, pinIndex) => ({ id: `pin:${pinIndex}`, positionM: { x: spot.xM, y: 0, z: spot.zM }, massKg: PIN.massKg, gripPct: 45, bouncePct: 45, angularDampingNumber: 0.4, shapes: [{ shapeKind: "hull", pointsM: pinHullPointsM(), surfaceName: "pin" }] })),
       { id: "ball", positionM: { x: 0, y: BALL.radiusM + 0.002, z: 1.5 }, massKg: BALL.massKg, gripPct: 4, bouncePct: 5, linearDampingNumber: 0.01, angularDampingNumber: 0.02, shapes: [{ shapeKind: "ball", radiusM: BALL.radiusM, surfaceName: "ball" }] },
     ],
@@ -108,9 +108,9 @@ function laneWorld() {
  */
 /** The back end's sideways pull on a ball travelledM down the lane at forwardMPerSec, with spinPct. */
 function hookPullOf(travelledM, forwardMPerSec, spinPct, oilEndM = OIL_END_M) {
-  const dryShare = Math.max(0, Math.min(1, (travelledM - oilEndM * 0.55) / (oilEndM * 0.45)));
-  const speedShare = Math.max(0.55, Math.min(1.2, 7.5 / Math.max(3, forwardMPerSec)));
-  return HOOK_PULL_M_PER_SEC_PER_SEC * (spinPct / 100) * dryShare * speedShare;
+  const dryShareNumber = Math.max(0, Math.min(1, (travelledM - oilEndM * 0.55) / (oilEndM * 0.45)));
+  const speedShareNumber = Math.max(0.55, Math.min(1.2, 7.5 / Math.max(3, forwardMPerSec)));
+  return HOOK_PULL_M_PER_SEC_PER_SEC * (spinPct / 100) * dryShareNumber * speedShareNumber;
 }
 
 /**
@@ -156,13 +156,13 @@ export async function createLane({ hooks = {} } = {}) {
   function isPinDownAtCount(pinIndex) {
     if (isPinDown(pinIndex)) return true;
     const state = physics.bodyState(`pin:${pinIndex}`);
-    const speed = state.velocityMPerSec ? Math.hypot(state.velocityMPerSec.x, state.velocityMPerSec.y, state.velocityMPerSec.z) : 0;
-    return leanDeg(state.rotation) > FALLING_LEAN_DEG && speed > FALLING_SPEED_M_PER_SEC;
+    const speedMPerSec = state.velocityMPerSec ? Math.hypot(state.velocityMPerSec.x, state.velocityMPerSec.y, state.velocityMPerSec.z) : 0;
+    return leanDeg(state.rotation) > FALLING_LEAN_DEG && speedMPerSec > FALLING_SPEED_M_PER_SEC;
   }
   function isPinDown(pinIndex) {
     const state = physics.bodyState(`pin:${pinIndex}`);
     if (!state) return true;
-    return leanDeg(state.rotation) > DOWN_LEAN_DEG || state.positionM.y < -0.05 || state.positionM.z < deckEndZM - 0.05 || Math.abs(state.positionM.x) > LANE.halfWidthM + 0.02;
+    return leanDeg(state.rotation) > DOWN_LEAN_DEG || state.positionM.y < -0.05 || state.positionM.z < deckEndZPositionM - 0.05 || Math.abs(state.positionM.x) > LANE.halfWidthM + 0.02;
   }
 
   return {
@@ -176,11 +176,11 @@ export async function createLane({ hooks = {} } = {}) {
      * -100 (hooks left) to 100 (hooks right).
      */
     throwBall({ placeM, speedMPerSec, angleDeg, spinPct }) {
-      const speed = Math.max(BALL.slowestSpeedMPerSec, Math.min(BALL.fastestSpeedMPerSec, speedMPerSec));
+      const clampedSpeedMPerSec = Math.max(BALL.slowestSpeedMPerSec, Math.min(BALL.fastestSpeedMPerSec, speedMPerSec));
       const angleRad = (Math.max(-6, Math.min(6, angleDeg)) * Math.PI) / 180;
       const startM = { x: placeM.x, y: Math.max(BALL.radiusM + 0.002, placeM.y), z: Math.min(placeM.z, -0.05) };
-      physics.setBody("ball", { motionKind: "moving", positionM: startM, velocityMPerSec: { x: Math.sin(angleRad) * speed, y: Math.min(0, -0.2), z: -Math.cos(angleRad) * speed }, spinRadPerSec: { x: -speed / BALL.radiusM, y: 0, z: 0 } });
-      rolling = { spinPct: Math.max(-100, Math.min(100, spinPct)), elapsedSec: 0, atPinsSec: null, isInGutter: false, laneSpeedMPerSec: speed, rollRad: 0, spinAxis: { x: -1, y: 0, z: 0 }, entryDeg: null, pathM: [{ xM: startM.x, zM: startM.z }] };
+      physics.setBody("ball", { motionKind: "moving", positionM: startM, velocityMPerSec: { x: Math.sin(angleRad) * clampedSpeedMPerSec, y: Math.min(0, -0.2), z: -Math.cos(angleRad) * clampedSpeedMPerSec }, spinRadPerSec: { x: -clampedSpeedMPerSec / BALL.radiusM, y: 0, z: 0 } });
+      rolling = { spinPct: Math.max(-100, Math.min(100, spinPct)), elapsedSec: 0, atPinsSec: null, isInGutter: false, laneSpeedMPerSec: clampedSpeedMPerSec, rollRad: 0, spinAxis: { x: -1, y: 0, z: 0 }, entryDeg: null, pathM: [{ xM: startM.x, zM: startM.z }] };
       oilEndM = Math.max(LEAST_OIL_END_M, oilEndM - OIL_WORN_PER_THROW_M);
     },
     /** Runs the physics, and the hook while the ball is on the lane. Answers how the throw stands. */
@@ -203,8 +203,8 @@ export async function createLane({ hooks = {} } = {}) {
           const velocity = ball.velocityMPerSec;
           rolling.entryDeg = (Math.atan2(Math.abs(velocity.x), Math.max(0.1, -velocity.z)) * 180) / Math.PI;
           if (Math.abs(ball.positionM.x) < 0.2 && rolling.entryDeg < STRONG_ENTRY_DEG) {
-            const keptShare = FLAT_ENTRY_SPEED_SHARE + (1 - FLAT_ENTRY_SPEED_SHARE) * (rolling.entryDeg / STRONG_ENTRY_DEG);
-            physics.setBody("ball", { velocityMPerSec: { x: velocity.x * keptShare, y: velocity.y, z: velocity.z * keptShare } });
+            const keptShareNumber = FLAT_ENTRY_SPEED_SHARE_NUMBER + (1 - FLAT_ENTRY_SPEED_SHARE_NUMBER) * (rolling.entryDeg / STRONG_ENTRY_DEG);
+            physics.setBody("ball", { velocityMPerSec: { x: velocity.x * keptShareNumber, y: velocity.y, z: velocity.z * keptShareNumber } });
           }
         }
         if (ball && rolling.atPinsSec === null && ball.positionM.z < -LANE.lengthM + 0.4) rolling.atPinsSec = rolling.elapsedSec;
@@ -226,8 +226,8 @@ export async function createLane({ hooks = {} } = {}) {
       if (waitedSec < 1.4) return false;
       return standingPinIndexes.every((pinIndex) => {
         const state = physics.bodyState(`pin:${pinIndex}`);
-        const speed = state?.velocityMPerSec ? Math.hypot(state.velocityMPerSec.x, state.velocityMPerSec.y, state.velocityMPerSec.z) : 0;
-        return speed < STILL_SPEED_M_PER_SEC;
+        const speedMPerSec = state?.velocityMPerSec ? Math.hypot(state.velocityMPerSec.x, state.velocityMPerSec.y, state.velocityMPerSec.z) : 0;
+        return speedMPerSec < STILL_SPEED_M_PER_SEC;
       });
     },
     /** A new game on a freshly dressed lane: its oil a little longer or shorter than the last one's. */

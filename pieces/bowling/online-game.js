@@ -108,8 +108,8 @@ export function openOnlineLane({ room, authorityKind = "server", onTold = () => 
       if (afterIndex === -1) afterIndex = heardLooks.length - 1;
       const later = heardLooks[afterIndex];
       const earlier = heardLooks[Math.max(0, afterIndex - 1)];
-      const share = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
-      return { earlier, later, share };
+      const betweenShareNumber = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
+      return { earlier, later, share: betweenShareNumber };
     },
     told: () => told,
     stop() {

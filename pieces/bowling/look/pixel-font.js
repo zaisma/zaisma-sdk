@@ -92,17 +92,17 @@ export function printable(text) {
  * Draws text in dots at (xPx, yPx), its top left, each dot dotPx square with a little gap as on a real screen.
  * align is "left", "center" or "right". Answers the width drawn.
  */
-export function drawDots(context, text, xPx, yPx, dotPx, color, align = "left") {
+export function drawDots(drawingContext, text, xPx, yPx, dotPx, color, align = "left") {
   const shown = printable(text);
   const widthPx = textWidthPx(shown, dotPx);
   let startPx = align === "center" ? xPx - widthPx / 2 : align === "right" ? xPx - widthPx : xPx;
   startPx = Math.round(startPx);
   const sizePx = Math.max(1, dotPx - (dotPx >= 3 ? 1 : 0));
-  context.fillStyle = color;
+  drawingContext.fillStyle = color;
   for (const [characterIndex, character] of [...shown].entries()) {
     const dots = GLYPH_DOTS[character] ?? GLYPH_DOTS[" "];
     const leftPx = startPx + characterIndex * 6 * dotPx;
-    for (const [columnIndex, rowIndex] of dots) context.fillRect(leftPx + columnIndex * dotPx, Math.round(yPx) + rowIndex * dotPx, sizePx, sizePx);
+    for (const [columnIndex, rowIndex] of dots) drawingContext.fillRect(leftPx + columnIndex * dotPx, Math.round(yPx) + rowIndex * dotPx, sizePx, sizePx);
   }
   return widthPx;
 }

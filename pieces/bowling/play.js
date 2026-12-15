@@ -10,7 +10,7 @@ import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
 import { BALL, LANE, createLane, curvePath } from "./lane.js";
 import { WIDEST_SPOT_M, createBodyReader, judgeRelease } from "./throw.js";
 import { SETTEE_SEATS, buildAlley } from "./look/alley.js";
-import { BODY_SCALE, HOUSE_SEAT_NUMBERS, REGULARS, createBowlerLook, createDressedBody, lookOf, spotMarker } from "./look/bowlers.js";
+import { BODY_SCALE_NUMBER, HOUSE_SEAT_NUMBERS, REGULARS, createBowlerLook, createDressedBody, lookOf, spotMarker } from "./look/bowlers.js";
 
 /** Where the bowler starts the walk up, and where they stop, metres from the foul line; how fast they walk. */
 const APPROACH_START_M = 2.4;
@@ -30,7 +30,7 @@ const SLOW_FROM_PINS_M = 3.4;
 const DECK_CAMERA = { zM: -14.6, heightM: 0.85, fieldDeg: 30 };
 const SETTEE_CAMERA = { positionM: { x: -1.55, y: 1.8, z: 10.5 }, targetM: { x: -0.3, y: 1.05, z: -3 }, fieldDeg: 46 };
 /** The moment the ball meets the pins plays slower, so the crash reads: how slow, and for how long, seconds. */
-const IMPACT_TIME_SHARE = 0.32;
+const IMPACT_TIME_SHARE_NUMBER = 0.32;
 const IMPACT_DURATION_SEC = 1.6;
 /** How far past the hand the ball's middle sits, along the arm, metres. */
 const BALL_PAST_HAND_M = 0.085;
@@ -42,17 +42,17 @@ const LEGS_EASE_SEC = 0.25;
 /** Faster than this the game is walking the bowler up the approach, metres a second. */
 const WALKING_SPEED_M_PER_SEC = 0.3;
 /** How much the elbow bends through the swing: the forearm's way leans this far toward the swing's front. */
-const SWING_ELBOW_SHARE = 0.12;
+const SWING_ELBOW_SHARE_NUMBER = 0.12;
 
 /** The pinsetter lowering a rack: how long it takes, seconds, and how high it starts, metres. */
 const RACK_DROP_DURATION_SEC = 0.7;
 const RACK_LIFT_M = 0.55;
 
 /** How wide a screen keeps a shot's width when it's taller than this (width over height), and the widest view a tall phone gets, degrees. */
-const PORTRAIT_KEEPS_ASPECT = 0.95;
+const PORTRAIT_KEEPS_ASPECT_NUMBER = 0.95;
 const MAXIMUM_FIELD_DEG = 92;
 /** How far the shots behind and over the pins may open up on a tall phone, as a share of their own field of view. */
-const PIT_SHOT_WIDEST_SHARE = 1.15;
+const PIT_SHOT_WIDEST_SHARE_NUMBER = 1.15;
 
 /** Which settee seats the friends take, in order; how high the body's hips stand, before it's grown; how high a sitter's hips sit over the cushion. */
 const SITTING_SEAT_INDEXES = [2, 4, 1, 5];
@@ -73,8 +73,8 @@ function aimLine(color) {
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3));
   const indexes = [];
   for (let index = 0; index < AIM_LINE_POINT_COUNT - 1; index += 1) {
-    const at = index * 2;
-    indexes.push(at, at + 2, at + 1, at + 1, at + 2, at + 3);
+    const vertexIndex = index * 2;
+    indexes.push(vertexIndex, vertexIndex + 2, vertexIndex + 1, vertexIndex + 1, vertexIndex + 2, vertexIndex + 3);
   }
   geometry.setIndex(indexes);
   const line = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.8), transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
@@ -125,8 +125,8 @@ function pointBone(bone, child, way) {
 }
 
 /** The way the phone points, in the room: its own -z, turned. The room and the lane share their axes. */
-function pointingOf(q, into) {
-  return into.set(-2 * (q.x * q.z + q.w * q.y), -2 * (q.y * q.z - q.w * q.x), -(1 - 2 * (q.x * q.x + q.y * q.y))).normalize();
+function pointingOf(rotation, into) {
+  return into.set(-2 * (rotation.x * rotation.z + rotation.w * rotation.y), -2 * (rotation.y * rotation.z - rotation.w * rotation.x), -(1 - 2 * (rotation.x * rotation.x + rotation.y * rotation.y))).normalize();
 }
 
 /**
@@ -219,7 +219,7 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     for (const regular of regulars) regular.seat = null;
     const waiting = waitingSeatNumbers.map((seatNumber) => bowlers.get(seatNumber)?.sitter).filter(Boolean);
     const fillers = waiting.length >= 2 || !isRegularsSitting ? [] : regulars.slice(0, 2 - waiting.length);
-    [...waiting, ...fillers].forEach((sitter, order) => (sitter.seat = SETTEE_SEATS[SITTING_SEAT_INDEXES[order]]));
+    [...waiting, ...fillers].forEach((sitter, orderIndex) => (sitter.seat = SETTEE_SEATS[SITTING_SEAT_INDEXES[orderIndex]]));
     for (const regular of regulars) regular.body.object.visible = Boolean(regular.seat);
   }
   const sitWay = { forward: new THREE.Vector3(), side: new THREE.Vector3(), upper: new THREE.Vector3(), lower: new THREE.Vector3() };
@@ -232,7 +232,7 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     const cheering = sitter.cheerSec > 0;
     sitter.phaseRad += deltaSec * CHEER_BOUNCES_PER_SEC * Math.PI * 2;
     const bounceM = cheering ? Math.abs(Math.sin(sitter.phaseRad)) * 0.06 + 0.04 : Math.sin(sitter.phaseRad * 0.08) * 0.004;
-    body.object.position.set(seat.positionM.x, seat.positionM.y + SITTING_HIPS_OVER_SEAT_M - STANDING_HIPS_M * BODY_SCALE + bounceM, seat.positionM.z);
+    body.object.position.set(seat.positionM.x, seat.positionM.y + SITTING_HIPS_OVER_SEAT_M - STANDING_HIPS_M * BODY_SCALE_NUMBER + bounceM, seat.positionM.z);
     body.object.rotation.set(0, seat.turnRad, 0);
     body.writePose(sitter.mover.update(deltaSec, { speedMPerSec: 0, isOnGround: true }));
     body.update(deltaSec);
@@ -240,19 +240,19 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     sitWay.forward.set(Math.sin(seat.turnRad), 0, Math.cos(seat.turnRad));
     sitWay.side.set(Math.cos(seat.turnRad), 0, -Math.sin(seat.turnRad));
     for (const side of ["left", "right"]) {
-      const sign = side === "left" ? 1 : -1;
+      const signNumber = side === "left" ? 1 : -1;
       const { [`${side}_upper_leg`]: upperLeg, [`${side}_lower_leg`]: lowerLeg, [`${side}_foot`]: foot, [`${side}_upper_arm`]: upperArm, [`${side}_lower_arm`]: lowerArm, [`${side}_hand`]: hand } = bones;
       if (upperLeg && lowerLeg && foot) {
-        pointBone(upperLeg, lowerLeg, sitWay.upper.copy(sitWay.forward).addScaledVector(sitWay.side, sign * 0.12).setY(-0.12).normalize());
+        pointBone(upperLeg, lowerLeg, sitWay.upper.copy(sitWay.forward).addScaledVector(sitWay.side, signNumber * 0.12).setY(-0.12).normalize());
         pointBone(lowerLeg, foot, sitWay.lower.copy(sitWay.forward).multiplyScalar(0.15).setY(-1).normalize());
       }
       if (upperArm && lowerArm && hand) {
         if (cheering) {
-          pointBone(upperArm, lowerArm, sitWay.upper.copy(sitWay.side).multiplyScalar(sign * 0.35).addScaledVector(sitWay.forward, 0.15).setY(1).normalize());
-          pointBone(lowerArm, hand, sitWay.lower.copy(sitWay.side).multiplyScalar(sign * 0.1).setY(1).normalize());
+          pointBone(upperArm, lowerArm, sitWay.upper.copy(sitWay.side).multiplyScalar(signNumber * 0.35).addScaledVector(sitWay.forward, 0.15).setY(1).normalize());
+          pointBone(lowerArm, hand, sitWay.lower.copy(sitWay.side).multiplyScalar(signNumber * 0.1).setY(1).normalize());
         } else {
-          pointBone(upperArm, lowerArm, sitWay.upper.copy(sitWay.forward).multiplyScalar(0.35).addScaledVector(sitWay.side, sign * 0.15).setY(-1).normalize());
-          pointBone(lowerArm, hand, sitWay.lower.copy(sitWay.forward).addScaledVector(sitWay.side, -sign * 0.25).setY(-0.35).normalize());
+          pointBone(upperArm, lowerArm, sitWay.upper.copy(sitWay.forward).multiplyScalar(0.35).addScaledVector(sitWay.side, signNumber * 0.15).setY(-1).normalize());
+          pointBone(lowerArm, hand, sitWay.lower.copy(sitWay.forward).addScaledVector(sitWay.side, -signNumber * 0.25).setY(-0.35).normalize());
         }
       }
     }
@@ -274,11 +274,11 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       // Behind the ball down the lane; short of the pins it stops, rises a little and looks at them as the ball goes in.
       if (ball && ball.z > -LANE.lengthM) look.rideBall.set(ball.x, ball.y, ball.z);
       const held = look.rideBall;
-      const holdZM = -LANE.lengthM + RIDE_CAMERA.holdBeforePinsM;
-      const holdShare = Math.max(0, Math.min(1, (holdZM + 1.5 - held.z) / 1.5));
-      look.position.set(held.x * (0.85 - holdShare * 0.5), RIDE_CAMERA.heightM + (RIDE_CAMERA.heldHeightM - RIDE_CAMERA.heightM) * holdShare, Math.max(held.z, holdZM) + RIDE_CAMERA.behindM);
-      const aheadZM = held.z - 8;
-      look.target.set(held.x * 0.5 * (1 - holdShare), 0.2 + holdShare * 0.05, aheadZM + (-LANE.lengthM - 0.5 - aheadZM) * holdShare);
+      const holdZPositionM = -LANE.lengthM + RIDE_CAMERA.holdBeforePinsM;
+      const holdShareNumber = Math.max(0, Math.min(1, (holdZPositionM + 1.5 - held.z) / 1.5));
+      look.position.set(held.x * (0.85 - holdShareNumber * 0.5), RIDE_CAMERA.heightM + (RIDE_CAMERA.heldHeightM - RIDE_CAMERA.heightM) * holdShareNumber, Math.max(held.z, holdZPositionM) + RIDE_CAMERA.behindM);
+      const aheadZPositionM = held.z - 8;
+      look.target.set(held.x * 0.5 * (1 - holdShareNumber), 0.2 + holdShareNumber * 0.05, aheadZPositionM + (-LANE.lengthM - 0.5 - aheadZPositionM) * holdShareNumber);
       look.fieldDeg = RIDE_CAMERA.fieldDeg;
     } else if (shot === "deck") {
       look.position.set(0, DECK_CAMERA.heightM, DECK_CAMERA.zM - look.shotSec * 0.2);
@@ -299,12 +299,12 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
 
   /**
    * A shot's field of view on this screen: on a tall phone the view opens up and down so it keeps as much width as
-   * the shot has on a screen PORTRAIT_KEEPS_ASPECT wide, or the bowler fills the screen.
+   * the shot has on a screen PORTRAIT_KEEPS_ASPECT_NUMBER wide, or the bowler fills the screen.
    */
   function fieldForScreen(fieldDeg) {
-    if (camera.aspect >= PORTRAIT_KEEPS_ASPECT) return fieldDeg;
-    const halfWidthTan = Math.tan((fieldDeg * Math.PI) / 360) * PORTRAIT_KEEPS_ASPECT;
-    return Math.min(MAXIMUM_FIELD_DEG, (Math.atan(halfWidthTan / camera.aspect) * 360) / Math.PI);
+    if (camera.aspect >= PORTRAIT_KEEPS_ASPECT_NUMBER) return fieldDeg;
+    const halfWidthTanNumber = Math.tan((fieldDeg * Math.PI) / 360) * PORTRAIT_KEEPS_ASPECT_NUMBER;
+    return Math.min(MAXIMUM_FIELD_DEG, (Math.atan(halfWidthTanNumber / camera.aspect) * 360) / Math.PI);
   }
   function resize() {
     const widthPx = mount.clientWidth || innerWidth;
@@ -325,10 +325,10 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
   let laneMs = 0;
   let slowSec = 0;
   function runLane(deltaSec) {
-    const share = slowSec > 0 ? IMPACT_TIME_SHARE + (1 - IMPACT_TIME_SHARE) * Math.max(0, 1 - slowSec / IMPACT_DURATION_SEC) ** 3 : 1;
+    const timeShareNumber = slowSec > 0 ? IMPACT_TIME_SHARE_NUMBER + (1 - IMPACT_TIME_SHARE_NUMBER) * Math.max(0, 1 - slowSec / IMPACT_DURATION_SEC) ** 3 : 1;
     slowSec = Math.max(0, slowSec - deltaSec);
-    laneMs += deltaSec * 1000 * share;
-    lane.update(laneMs, deltaSec * share);
+    laneMs += deltaSec * 1000 * timeShareNumber;
+    lane.update(laneMs, deltaSec * timeShareNumber);
   }
   const ballWorld = new THREE.Vector3();
 
@@ -394,7 +394,7 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     if (isSwinging) {
       // The forearm follows the upper arm with a little bend toward where the swing is going.
       swingFront.set(0, drawn.armWay.z, -drawn.armWay.y).normalize();
-      lowerWay.copy(drawn.armWay).addScaledVector(swingFront, SWING_ELBOW_SHARE).normalize();
+      lowerWay.copy(drawn.armWay).addScaledVector(swingFront, SWING_ELBOW_SHARE_NUMBER).normalize();
     } else lowerWay.copy(CARRY_LOWER_WAY);
     pointBone(lower, hand, lowerWay);
     hand.getWorldPosition(drawn.ball.position);
@@ -416,23 +416,23 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       // The pinsetter lowering the rack: the pins it set come down onto the deck instead of appearing on it.
       if (rackDropSec > 0) {
         rackDropSec = Math.max(0, rackDropSec - deltaSec);
-        const share = rackDropSec / RACK_DROP_DURATION_SEC;
-        const liftM = RACK_LIFT_M * share * share;
+        const dropShareNumber = rackDropSec / RACK_DROP_DURATION_SEC;
+        const liftM = RACK_LIFT_M * dropShareNumber * dropShareNumber;
         for (const pinIndex of lane.standingPinIndexes()) pins[pinIndex].position.y += liftM;
       }
     }
     if (cheerUntilMs > nowMs) frameShot("settee", { deltaSec });
     else if (look.shot === "settee") frameShot(turn || watch ? look.shot : "deck", { deltaSec });
     // The camera eases toward where the throw wants it, or cuts.
-    const ease = look.isCut ? 1 : 1 - Math.exp(-deltaSec * (look.shot === "ride" ? 9 : 3.5));
+    const easeShareNumber = look.isCut ? 1 : 1 - Math.exp(-deltaSec * (look.shot === "ride" ? 9 : 3.5));
     look.isCut = false;
-    camera.position.lerp(look.position, ease);
-    aimedAt.lerp(look.target, ease);
+    camera.position.lerp(look.position, easeShareNumber);
+    aimedAt.lerp(look.target, easeShareNumber);
     camera.lookAt(aimedAt);
     // Behind and over the pins the view opens up less: above them is the pinsetter's dark pit.
-    const fieldDeg = Math.min(fieldForScreen(look.fieldDeg), look.shot === "deck" ? look.fieldDeg * PIT_SHOT_WIDEST_SHARE : MAXIMUM_FIELD_DEG);
+    const fieldDeg = Math.min(fieldForScreen(look.fieldDeg), look.shot === "deck" ? look.fieldDeg * PIT_SHOT_WIDEST_SHARE_NUMBER : MAXIMUM_FIELD_DEG);
     if (Math.abs(camera.fov - fieldDeg) > 0.01) {
-      camera.fov += (fieldDeg - camera.fov) * ease;
+      camera.fov += (fieldDeg - camera.fov) * easeShareNumber;
       camera.updateProjectionMatrix();
     }
     lighting.render(camera, nowMs);
@@ -445,12 +445,12 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     const form = turn.stage === "aiming" || turn.stage === "approach" ? turn.body.read(reading.player, turn.stage === "aiming") : turn.form;
     turn.form = form;
     const stepM = form?.stepM ?? 0;
-    let walkSpeed = 0;
+    let walkSpeedMPerSec = 0;
     if (turn.stage === "aiming") {
       // Before the ball is picked up the bowler steps along the approach to their spot.
       turn.spotXM = (reading.spotPct / 100) * WIDEST_SPOT_M;
-      const spotXM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, turn.spotXM + stepM));
-      drawn.place.x += (spotXM - drawn.place.x) * (1 - Math.exp(-deltaSec * 8));
+      const spotXPositionM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, turn.spotXM + stepM));
+      drawn.place.x += (spotXPositionM - drawn.place.x) * (1 - Math.exp(-deltaSec * 8));
       drawn.place.z = APPROACH_START_M;
       drawn.spot.position.set(drawn.place.x, 0.004, APPROACH_STOP_M - 0.3);
       drawn.spot.visible = true;
@@ -464,10 +464,10 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
     drawn.line.visible = turn.stage === "aiming";
     if (turn.stage === "approach") {
       drawn.spot.visible = false;
-      const spotXM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, turn.spotXM + stepM));
-      drawn.place.x += (spotXM - drawn.place.x) * (1 - Math.exp(-deltaSec * 6));
+      const spotXPositionM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, turn.spotXM + stepM));
+      drawn.place.x += (spotXPositionM - drawn.place.x) * (1 - Math.exp(-deltaSec * 6));
       if (drawn.place.z > APPROACH_STOP_M) {
-        walkSpeed = APPROACH_SPEED_M_PER_SEC;
+        walkSpeedMPerSec = APPROACH_SPEED_M_PER_SEC;
         drawn.place.z = Math.max(APPROACH_STOP_M, drawn.place.z - APPROACH_SPEED_M_PER_SEC * deltaSec);
       }
       frameShot("approach", { place: drawn.place, deltaSec });
@@ -493,10 +493,10 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       }
     }
     if (turn.stage === "approach" || turn.stage === "aiming") lane.holdBall({ x: drawn.place.x, y: -2, z: drawn.place.z });
-    turn.walkSpeedMPerSec = walkSpeed;
+    turn.walkSpeedMPerSec = walkSpeedMPerSec;
     turn.isSwinging = Boolean(reading.isGripped) || turn.stage === "rolling" || turn.stage === "settling";
     turn.curvePct = reading.curvePct ?? 0;
-    drawBowler(drawn, reading, deltaSec, walkSpeed, turn.isSwinging);
+    drawBowler(drawn, reading, deltaSec, walkSpeedMPerSec, turn.isSwinging);
     if (drawn.line.visible) aimLineTo(drawn.line, Math.max(-LANE.halfWidthM + BALL.radiusM, Math.min(LANE.halfWidthM - BALL.radiusM, drawn.ball.position.x)), reading.curvePct ?? 0);
     if (turn.stage === "aiming" || turn.stage === "approach") {
       if (turn.stage === "aiming") mapState.planPointsM = curvePath(Math.max(-LANE.halfWidthM + BALL.radiusM, Math.min(LANE.halfWidthM - BALL.radiusM, drawn.ball.position.x)), turn.curvePct, 24);
@@ -517,8 +517,8 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
         mapState.pathPointsM = path.pointsM;
         mapState.entryDeg = path.entryDeg;
       }
-      const speed = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.z);
-      sound.roll(ball.positionM.z > -LANE.lengthM - 0.5 && ball.positionM.y > -0.2 ? speed : 0, ball.isInGutter);
+      const ballSpeedMPerSec = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.z);
+      sound.roll(ball.positionM.z > -LANE.lengthM - 0.5 && ball.positionM.y > -0.2 ? ballSpeedMPerSec : 0, ball.isInGutter);
       if (ball.isInGutter && !turn.isGutterHeard) {
         turn.isGutterHeard = true;
         sound.gutter();
@@ -526,7 +526,7 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       turn.rumbleSec -= deltaSec;
       if (turn.rumbleSec <= 0 && turn.stage === "rolling") {
         // The ball's roll, felt in the hand as it goes.
-        onBuzz(turn.bowler, 120, Math.min(40, speed * 4));
+        onBuzz(turn.bowler, 120, Math.min(40, ballSpeedMPerSec * 4));
         turn.rumbleSec = 0.3;
       }
       if (turn.stage === "rolling") {
@@ -606,8 +606,8 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
       if (later !== watch.knockedLook && movedM / gapSec > 0.6) sound.hit({ speedMPerSec: movedM / gapSec, surfaceName: "pin", otherSurfaceName: pinIndex % 3 === 0 ? "ball" : "pin" });
     }
     watch.knockedLook = later;
-    const ballSpeed = later.isBallRolling && earlier.isBallRolling ? Math.hypot(later.ballM.x - earlier.ballM.x, later.ballM.z - earlier.ballM.z) / Math.max(0.03, (later.atMs - earlier.atMs) / 1000) : 0;
-    sound.roll(stage === "rolling" && later.ballM.y > -0.2 ? ballSpeed : 0, later.isInGutter);
+    const ballSpeedMPerSec = later.isBallRolling && earlier.isBallRolling ? Math.hypot(later.ballM.x - earlier.ballM.x, later.ballM.z - earlier.ballM.z) / Math.max(0.03, (later.atMs - earlier.atMs) / 1000) : 0;
+    sound.roll(stage === "rolling" && later.ballM.y > -0.2 ? ballSpeedMPerSec : 0, later.isInGutter);
     drawn.line.visible = stage === "aiming";
     if (drawn.line.visible) aimLineTo(drawn.line, Math.max(-LANE.halfWidthM + BALL.radiusM, Math.min(LANE.halfWidthM - BALL.radiusM, drawn.ball.position.x)), later.curvePct);
     drawn.spot.visible = stage === "aiming";

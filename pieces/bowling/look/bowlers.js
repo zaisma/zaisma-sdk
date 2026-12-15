@@ -8,7 +8,7 @@ import { ballObject } from "./alley.js";
 const wardrobe = (folder) => new URL(`../pieces/@zaisma/wardrobe/parts/${folder}/part.json`, import.meta.url).href;
 
 /** How much the default body is grown, to stand a grown-up's height at the lane. */
-export const BODY_SCALE = 1.55;
+export const BODY_SCALE_NUMBER = 1.55;
 
 /**
  * Each bowler's look, by seat: a name to call them, their colour on the sheet, their 1980s clothes and their ball.
@@ -45,7 +45,7 @@ export async function createDressedBody(look) {
     outfitPartUrls: look.outfit.map(([folder]) => wardrobe(folder)),
   });
   for (const [folder, colors] of look.outfit) body.setPartColors(folder.replaceAll("-", "_"), colors);
-  body.object.scale.setScalar(BODY_SCALE);
+  body.object.scale.setScalar(BODY_SCALE_NUMBER);
   return body;
 }
 

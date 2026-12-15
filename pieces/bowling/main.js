@@ -80,7 +80,7 @@ addEventListener("pointerover", (event) => {
 addEventListener("pointerdown", (event) => {
   if (event.zaismaPhoneSeatIndex !== undefined) phonePointerPressAtMs = performance.now();
 }, true);
-phones.onPress((_seatIndex, buttonName) => {
+phones.onPress((seatIndex, buttonName) => {
   const keys = openMenuKeys();
   if (!keys.length) return;
   if (buttonName === "face_right") {
@@ -114,14 +114,14 @@ setInterval(() => {
 {
   const tile = document.createElement("canvas");
   tile.width = tile.height = 180;
-  const context = tile.getContext("2d");
-  const pixels = context.createImageData(180, 180);
+  const drawingContext = tile.getContext("2d");
+  const pixels = drawingContext.createImageData(180, 180);
   for (let index = 0; index < pixels.data.length; index += 4) {
-    const shade = Math.random() * 255;
-    pixels.data[index] = pixels.data[index + 1] = pixels.data[index + 2] = shade;
+    const shadeNumber = Math.random() * 255;
+    pixels.data[index] = pixels.data[index + 1] = pixels.data[index + 2] = shadeNumber;
     pixels.data[index + 3] = 255;
   }
-  context.putImageData(pixels, 0, 0);
+  drawingContext.putImageData(pixels, 0, 0);
   document.getElementById("grain").style.backgroundImage = `url(${tile.toDataURL()})`;
 }
 
@@ -134,24 +134,24 @@ const pagePx = () => Math.min(3, devicePixelRatio || 1);
 
 /** Draws text in the scoring machine's dots into canvas, sized to fit: dotPx in page pixels, with padPx round it. */
 function dotLabel(canvas, text, { dotPx = 3, color = "#ffb44a", padPx = 0, shadowColor = null } = {}) {
-  const scale = pagePx();
+  const pixelRatioNumber = pagePx();
   const widthPx = textWidthPx(text, dotPx) + padPx * 2 + (shadowColor ? dotPx : 0);
   const heightPx = dotPx * 7 + padPx * 2 + (shadowColor ? dotPx : 0);
-  canvas.width = Math.ceil(widthPx * scale);
-  canvas.height = Math.ceil(heightPx * scale);
+  canvas.width = Math.ceil(widthPx * pixelRatioNumber);
+  canvas.height = Math.ceil(heightPx * pixelRatioNumber);
   canvas.style.width = `${widthPx}px`;
   canvas.style.height = `${heightPx}px`;
-  const context = canvas.getContext("2d");
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  if (shadowColor) drawDots(context, text, (padPx + dotPx) * scale, (padPx + dotPx) * scale, dotPx * scale, shadowColor);
-  drawDots(context, text, padPx * scale, padPx * scale, dotPx * scale, color);
+  const drawingContext = canvas.getContext("2d");
+  drawingContext.clearRect(0, 0, canvas.width, canvas.height);
+  if (shadowColor) drawDots(drawingContext, text, (padPx + dotPx) * pixelRatioNumber, (padPx + dotPx) * pixelRatioNumber, dotPx * pixelRatioNumber, shadowColor);
+  drawDots(drawingContext, text, padPx * pixelRatioNumber, padPx * pixelRatioNumber, dotPx * pixelRatioNumber, color);
   return canvas;
 }
 
 /** A big call over the lane in the machine's dots: lit in row by row, held, then gone. */
-let callTimer = 0;
-function showCall(text, color = "#ffd23a", durationMs = 1500, sizeShare = 1) {
-  const dotPx = Math.max(4, Math.min(14, Math.floor((innerWidth * 0.8 * sizeShare) / Math.max(4, text.length * 6))));
+let callTimerNumber = 0;
+function showCall(text, color = "#ffd23a", durationMs = 1500, sizeShareNumber = 1) {
+  const dotPx = Math.max(4, Math.min(14, Math.floor((innerWidth * 0.8 * sizeShareNumber) / Math.max(4, text.length * 6))));
   dotLabel(callCanvas, text, { dotPx, color, shadowColor: "#1a0c05" });
   callCanvas.style.setProperty("--glow", color);
   callCanvas.classList.remove("shown", "going");
@@ -159,8 +159,8 @@ function showCall(text, color = "#ffd23a", durationMs = 1500, sizeShare = 1) {
   callCanvas.classList.add("shown");
   // The machine's dots ticking on as each of the call's seven rows lights.
   for (let rowIndex = 0; rowIndex < 7; rowIndex += 1) setTimeout(() => sound.ui("tick"), rowIndex * 60);
-  clearTimeout(callTimer);
-  callTimer = setTimeout(() => {
+  clearTimeout(callTimerNumber);
+  callTimerNumber = setTimeout(() => {
     callCanvas.classList.remove("shown");
     callCanvas.classList.add("going");
   }, durationMs);
@@ -197,10 +197,10 @@ function sheetOf(nowBowler) {
   };
 }
 function drawStripNow() {
-  const scale = pagePx();
+  const pixelRatioNumber = pagePx();
   const rect = strip.getBoundingClientRect();
-  strip.width = Math.round(rect.width * scale);
-  strip.height = Math.round(rect.height * scale);
+  strip.width = Math.round(rect.width * pixelRatioNumber);
+  strip.height = Math.round(rect.height * pixelRatioNumber);
   drawStrip(strip.getContext("2d"), sheetNow);
 }
 addEventListener("resize", () => sheetNow.rows.length && drawStripNow());
@@ -229,17 +229,17 @@ function showCard(bowler, speedMPerSec = null, timingShare = null) {
 }
 /** The release's timing on the card: eleven lamps, the middle three on time, and the one where the hand let go lit. */
 function drawTiming(canvas, timingShare) {
-  const context = canvas.getContext("2d");
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  const drawingContext = canvas.getContext("2d");
+  drawingContext.clearRect(0, 0, canvas.width, canvas.height);
   if (timingShare === null || timingShare === undefined) return;
   const lampCount = 11;
   const lampWidthPx = canvas.width / lampCount;
   const litIndex = Math.round(5 + Math.max(-1, Math.min(1, timingShare / 1.5)) * 5);
   for (let lampIndex = 0; lampIndex < lampCount; lampIndex += 1) {
     const isOnTime = Math.abs(lampIndex - 5) <= 1;
-    context.fillStyle = lampIndex === litIndex ? (isOnTime ? "#5dff8a" : "#ffb44a") : isOnTime ? "#1f5a32" : "#4a3214";
+    drawingContext.fillStyle = lampIndex === litIndex ? (isOnTime ? "#5dff8a" : "#ffb44a") : isOnTime ? "#1f5a32" : "#4a3214";
     const heightPx = lampIndex === 5 ? canvas.height : canvas.height * 0.62;
-    context.fillRect(Math.round(lampIndex * lampWidthPx + 2), Math.round((canvas.height - heightPx) / 2), Math.round(lampWidthPx - 4), Math.round(heightPx));
+    drawingContext.fillRect(Math.round(lampIndex * lampWidthPx + 2), Math.round((canvas.height - heightPx) / 2), Math.round(lampWidthPx - 4), Math.round(heightPx));
   }
 }
 /** How to bowl, as a moving hand: a phone swinging, or a finger pulling back and flicking. */
@@ -250,13 +250,13 @@ function showHint(bowler) {
 }
 
 /** The house lights, from 0 (league night) to 1 (the cosmic session), eased toward where the game wants them. */
-let nightShare = 0;
-let nightGoal = 0;
+let nightShareNumber = 0;
+let nightGoalNumber = 0;
 function setLightsGoal(goal) {
-  if (goal === nightGoal) return;
-  if (goal > nightGoal) sound.lightsDown();
+  if (goal === nightGoalNumber) return;
+  if (goal > nightGoalNumber) sound.lightsDown();
   else sound.lightsUp();
-  nightGoal = goal;
+  nightGoalNumber = goal;
 }
 
 /** How often the lane's monitor is redrawn while the ball rolls, and otherwise, milliseconds. */
@@ -272,18 +272,18 @@ function loop(nowMs) {
   const deltaSec = Math.min(0.1, (nowMs - lastLoopMs) / 1000);
   lastLoopMs = nowMs;
   if (!alley) return;
-  if (nightShare !== nightGoal) {
-    const step = deltaSec / LIGHTS_DOWN_DURATION_SEC;
-    nightShare = nightGoal > nightShare ? Math.min(nightGoal, nightShare + step) : Math.max(nightGoal, nightShare - step * 3);
+  if (nightShareNumber !== nightGoalNumber) {
+    const stepShareNumber = deltaSec / LIGHTS_DOWN_DURATION_SEC;
+    nightShareNumber = nightGoalNumber > nightShareNumber ? Math.min(nightGoalNumber, nightShareNumber + stepShareNumber) : Math.max(nightGoalNumber, nightShareNumber - stepShareNumber * 3);
     // The lights go down in two steps, as a bank of tubes switches off and then the blacklight warms up.
-    const eased = nightShare < 0.5 ? Math.min(1, nightShare * 2.4) * 0.55 : 0.55 + (nightShare - 0.5) * 0.9;
-    alley.setNight(Math.min(1, eased));
+    const easedShareNumber = nightShareNumber < 0.5 ? Math.min(1, nightShareNumber * 2.4) * 0.55 : 0.55 + (nightShareNumber - 0.5) * 0.9;
+    alley.setNight(Math.min(1, easedShareNumber));
   }
   laneMap.hidden = strip.hidden;
   if (!laneMap.hidden) {
-    const scale = Math.min(2, devicePixelRatio || 1);
-    const widthPx = Math.round(laneMap.clientWidth * scale);
-    const heightPx = Math.round(laneMap.clientHeight * scale);
+    const pixelRatioNumber = Math.min(2, devicePixelRatio || 1);
+    const widthPx = Math.round(laneMap.clientWidth * pixelRatioNumber);
+    const heightPx = Math.round(laneMap.clientHeight * pixelRatioNumber);
     if (laneMap.width !== widthPx || laneMap.height !== heightPx) {
       laneMap.width = widthPx;
       laneMap.height = heightPx;
@@ -367,7 +367,7 @@ function houseBowlers() {
 }
 
 let alley = null;
-let lineupTimer = 0;
+let lineupTimerNumber = 0;
 
 function openLineup() {
   show(null);
@@ -375,14 +375,14 @@ function openLineup() {
   strip.hidden = true;
   card.hidden = true;
   hint.hidden = true;
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   drawLineup();
-  lineupTimer = setInterval(drawLineup, 400);
+  lineupTimerNumber = setInterval(drawLineup, 400);
 }
 
 function startGame(givenBowlers) {
   show(null);
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   bowlers = [...givenBowlers, ...houseBowlers()];
   alley.setGameSeats(bowlers.map((bowler) => bowler.seatNumber));
@@ -480,11 +480,11 @@ function finishGame() {
   sound.sting("over");
   hint.hidden = true;
   card.hidden = true;
-  const ranked = [...bowlers].sort((a, b) => scoreFrames(b.throws).total - scoreFrames(a.throws).total);
+  const ranked = [...bowlers].sort((first, second) => scoreFrames(second.throws).total - scoreFrames(first.throws).total);
   const best = ranked[0];
-  const bestTotal = scoreFrames(best.throws).total;
-  const isTie = ranked.length > 1 && scoreFrames(ranked[1].throws).total === bestTotal;
-  const title = bowlers.length === 1 ? String(bestTotal) : isTie ? "Tie game" : best.title === "You" ? "You win" : `${best.title} wins`;
+  const bestTotalNumber = scoreFrames(best.throws).total;
+  const isTie = ranked.length > 1 && scoreFrames(ranked[1].throws).total === bestTotalNumber;
+  const title = bowlers.length === 1 ? String(bestTotalNumber) : isTie ? "Tie game" : best.title === "You" ? "You win" : `${best.title} wins`;
   dotLabel(document.getElementById("result-title"), title, { dotPx: Math.max(5, Math.min(12, Math.floor(innerWidth / (title.length * 9)))), color: bowlers.length === 1 ? "#ffd23a" : lookOf(best.seatNumber).color, shadowColor: "#1a0c05" });
   const sheetCanvas = document.getElementById("result-sheet");
   drawMonitor(sheetCanvas.getContext("2d"), { ...sheetOf(null), frameNumber: null });
@@ -529,7 +529,7 @@ async function openFriendLane(joinRoom) {
     document.getElementById("title-line").textContent = error.message;
     return;
   }
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   show(null);
   if (phoneSeatIndex !== null) window.zaismaPhoneLink?.hidePointer?.();

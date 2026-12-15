@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/bowling",
   "version": "1.2.1",
-  "description": "Ten-pin bowling with the phone held like the ball: pick a spot, tip the phone to pick a curve, hold the button, swing and let go. Up to four phones on one screen, or up to four friends online from a link, each throw seen live, take turns through ten frames, with real pin physics, a scoreboard and sound. Mouse and touch stand in. Its look in a folder to swap.",
+  "description": "Ten-pin bowling with the phone held like the ball, or the whole body through the camera, in a lit 1980s alley: pick a spot, tip for a curve, swing and let go. Up to four phones on one screen or four friends online, house bowlers to play against, real pin physics, cameras that ride the ball, an interface on the alley's own hardware, and music. Mouse and touch stand in.",
   "license": "MIT",
   "repository": {
     "type": "git",

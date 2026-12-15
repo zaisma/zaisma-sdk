@@ -20,98 +20,98 @@ const SCHEDULE_INTERVAL_MS = 60;
 const hzOf = (midi) => 440 * 2 ** ((midi - 69) / 12);
 
 /** Starts the music on context into out (it waits silent until a mood is asked). Answers { setMood(name|null), duck(sec) }. */
-export function createMusic(context, out, noise) {
-  const bus = context.createGain();
+export function createMusic(audioContext, out, noise) {
+  const bus = audioContext.createGain();
   bus.gain.value = 0;
-  const tone = context.createBiquadFilter();
+  const tone = audioContext.createBiquadFilter();
   tone.type = "lowpass";
   tone.frequency.value = 1600;
   bus.connect(tone).connect(out);
   // A tape-like echo on the arpeggio and snare.
-  const echo = context.createDelay(1);
-  const echoGain = context.createGain();
+  const echo = audioContext.createDelay(1);
+  const echoGain = audioContext.createGain();
   echoGain.gain.value = 0.28;
   echo.connect(echoGain).connect(echo);
   echoGain.connect(bus);
 
   let mood = null;
-  let nextStepAt = 0;
+  let nextStepAtSec = 0;
   let stepIndex = 0;
-  let duckedUntil = 0;
+  let duckedUntilSec = 0;
 
-  function voice({ type = "sawtooth", hz, at, durationSec, volume, attackSec = 0.005, filterHz = null, toEcho = false, detuneCents = 0 }) {
-    const oscillator = context.createOscillator();
+  function voice({ type = "sawtooth", hz, at: atSec, durationSec, volume, attackSec = 0.005, filterHz = null, toEcho = false, detuneCents = 0 }) {
+    const oscillator = audioContext.createOscillator();
     oscillator.type = type;
     oscillator.frequency.value = hz;
     oscillator.detune.value = detuneCents;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(volume, at + attackSec);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + durationSec);
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(0, atSec);
+    gain.gain.linearRampToValueAtTime(volume, atSec + attackSec);
+    gain.gain.exponentialRampToValueAtTime(0.0001, atSec + durationSec);
     let node = oscillator;
     if (filterHz) {
-      const filter = context.createBiquadFilter();
+      const filter = audioContext.createBiquadFilter();
       filter.type = "lowpass";
       filter.frequency.value = filterHz;
       node = node.connect(filter);
     }
     node.connect(gain).connect(bus);
     if (toEcho) gain.connect(echo);
-    oscillator.start(at);
-    oscillator.stop(at + durationSec + 0.05);
+    oscillator.start(atSec);
+    oscillator.stop(atSec + durationSec + 0.05);
   }
-  function hit({ at, durationSec, volume, filterType, filterHz, q = 1, toEcho = false }) {
-    const source = context.createBufferSource();
+  function hit({ at: atSec, durationSec, volume, filterType, filterHz, q: qualityNumber = 1, toEcho = false }) {
+    const source = audioContext.createBufferSource();
     source.buffer = noise;
-    const filter = context.createBiquadFilter();
+    const filter = audioContext.createBiquadFilter();
     filter.type = filterType;
     filter.frequency.value = filterHz;
-    filter.Q.value = q;
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(volume, at);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + durationSec);
+    filter.Q.value = qualityNumber;
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(volume, atSec);
+    gain.gain.exponentialRampToValueAtTime(0.0001, atSec + durationSec);
     source.connect(filter).connect(gain).connect(bus);
     if (toEcho) gain.connect(echo);
-    source.start(at, Math.random() * 0.5, durationSec + 0.02);
+    source.start(atSec, Math.random() * 0.5, durationSec + 0.02);
   }
-  function kick(at) {
-    const oscillator = context.createOscillator();
-    oscillator.frequency.setValueAtTime(140, at);
-    oscillator.frequency.exponentialRampToValueAtTime(42, at + 0.12);
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0.9, at);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+  function kick(atSec) {
+    const oscillator = audioContext.createOscillator();
+    oscillator.frequency.setValueAtTime(140, atSec);
+    oscillator.frequency.exponentialRampToValueAtTime(42, atSec + 0.12);
+    const gain = audioContext.createGain();
+    gain.gain.setValueAtTime(0.9, atSec);
+    gain.gain.exponentialRampToValueAtTime(0.0001, atSec + 0.3);
     oscillator.connect(gain).connect(bus);
-    oscillator.start(at);
-    oscillator.stop(at + 0.32);
+    oscillator.start(atSec);
+    oscillator.stop(atSec + 0.32);
   }
 
   /** One sixteenth of the mood, at its time on the clock. */
-  function playStep(at, step, sixteenthSec) {
+  function playStep(atSec, step, sixteenthSec) {
     const { chords, hasDrums, hasArp } = MOODS[mood];
-    const bar = Math.floor(step / 16) % chords.length;
-    const inBar = step % 16;
-    const root = chords[bar];
-    if (inBar === 0) for (const [noteIndex, offset] of PAD_STEPS.entries()) {
-      voice({ hz: hzOf(root + 12 + offset), at, durationSec: sixteenthSec * 16, volume: 0.035, attackSec: 0.4, filterHz: 1200, detuneCents: noteIndex % 2 ? 8 : -8 });
+    const barIndex = Math.floor(step / 16) % chords.length;
+    const stepInBarIndex = step % 16;
+    const root = chords[barIndex];
+    if (stepInBarIndex === 0) for (const [noteIndex, semitoneNumber] of PAD_STEPS.entries()) {
+      voice({ hz: hzOf(root + 12 + semitoneNumber), at: atSec, durationSec: sixteenthSec * 16, volume: 0.035, attackSec: 0.4, filterHz: 1200, detuneCents: noteIndex % 2 ? 8 : -8 });
     }
     // The bass: eighths on the root, an octave jump on the off beat.
-    if (inBar % 2 === 0) voice({ type: "square", hz: hzOf(root - 12 + (inBar % 4 === 2 ? 12 : 0)), at, durationSec: sixteenthSec * 1.6, volume: 0.12, filterHz: 700 });
-    if (hasArp) voice({ type: "square", hz: hzOf(root + 24 + ARP_STEPS[inBar]), at, durationSec: sixteenthSec * 0.9, volume: 0.03, filterHz: 2600, toEcho: true });
+    if (stepInBarIndex % 2 === 0) voice({ type: "square", hz: hzOf(root - 12 + (stepInBarIndex % 4 === 2 ? 12 : 0)), at: atSec, durationSec: sixteenthSec * 1.6, volume: 0.12, filterHz: 700 });
+    if (hasArp) voice({ type: "square", hz: hzOf(root + 24 + ARP_STEPS[stepInBarIndex]), at: atSec, durationSec: sixteenthSec * 0.9, volume: 0.03, filterHz: 2600, toEcho: true });
     if (hasDrums) {
-      if (inBar % 4 === 0) kick(at);
-      if (inBar === 4 || inBar === 12) hit({ at, durationSec: 0.18, volume: 0.5, filterType: "bandpass", filterHz: 1800, q: 0.8, toEcho: true });
-      if (inBar % 2 === 1 || mood === "cosmic") hit({ at, durationSec: 0.04, volume: inBar % 2 ? 0.16 : 0.08, filterType: "highpass", filterHz: 8000 });
+      if (stepInBarIndex % 4 === 0) kick(atSec);
+      if (stepInBarIndex === 4 || stepInBarIndex === 12) hit({ at: atSec, durationSec: 0.18, volume: 0.5, filterType: "bandpass", filterHz: 1800, q: 0.8, toEcho: true });
+      if (stepInBarIndex % 2 === 1 || mood === "cosmic") hit({ at: atSec, durationSec: 0.04, volume: stepInBarIndex % 2 ? 0.16 : 0.08, filterType: "highpass", filterHz: 8000 });
     }
   }
 
   setInterval(() => {
-    if (!mood || context.state !== "running") return;
+    if (!mood || audioContext.state !== "running") return;
     const sixteenthSec = 60 / MOODS[mood].beatsPerMin / 4;
-    if (nextStepAt < context.currentTime) nextStepAt = context.currentTime + 0.05;
-    while (nextStepAt < context.currentTime + LOOK_AHEAD_SEC) {
-      if (nextStepAt >= duckedUntil) playStep(nextStepAt, stepIndex, sixteenthSec);
-      nextStepAt += sixteenthSec;
+    if (nextStepAtSec < audioContext.currentTime) nextStepAtSec = audioContext.currentTime + 0.05;
+    while (nextStepAtSec < audioContext.currentTime + LOOK_AHEAD_SEC) {
+      if (nextStepAtSec >= duckedUntilSec) playStep(nextStepAtSec, stepIndex, sixteenthSec);
+      nextStepAtSec += sixteenthSec;
       stepIndex += 1;
     }
   }, SCHEDULE_INTERVAL_MS);
@@ -120,7 +120,7 @@ export function createMusic(context, out, noise) {
     /** The music's mood: "title", "league", "cosmic", or null for none. A change starts on the next bar's first beat. */
     setMood(name) {
       if (name === mood) return;
-      const now = context.currentTime;
+      const now = audioContext.currentTime;
       if (!name) {
         bus.gain.setTargetAtTime(0, now, 0.4);
         mood = null;
@@ -136,8 +136,8 @@ export function createMusic(context, out, noise) {
     },
     /** Holds the music back for durationSec while a sting plays, then it picks up on the beat. */
     duck(durationSec) {
-      const now = context.currentTime;
-      duckedUntil = now + durationSec;
+      const now = audioContext.currentTime;
+      duckedUntilSec = now + durationSec;
       bus.gain.cancelScheduledValues(now);
       bus.gain.setTargetAtTime(mood ? MOODS[mood].volume * 0.15 : 0, now, 0.05);
       bus.gain.setTargetAtTime(mood ? MOODS[mood].volume : 0, now + durationSec, 0.3);

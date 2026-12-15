@@ -11,7 +11,7 @@ export const PIN_COUNT = 10;
 export function scoreFrames(throws) {
   const frames = [];
   let throwIndex = 0;
-  let total = 0;
+  let runningTotalNumber = 0;
   for (let frameIndex = 0; frameIndex < FRAME_COUNT; frameIndex += 1) {
     const isLast = frameIndex === FRAME_COUNT - 1;
     const first = throws[throwIndex];
@@ -22,8 +22,8 @@ export function scoreFrames(throws) {
     if (!isLast && first === PIN_COUNT) {
       const bonus = [throws[throwIndex + 1], throws[throwIndex + 2]];
       const isScored = bonus.every((pins) => pins !== undefined);
-      if (isScored) total += PIN_COUNT + bonus[0] + bonus[1];
-      frames.push({ marks: ["X"], total: isScored ? total : null });
+      if (isScored) runningTotalNumber += PIN_COUNT + bonus[0] + bonus[1];
+      frames.push({ marks: ["X"], total: isScored ? runningTotalNumber : null });
       throwIndex += 1;
       continue;
     }
@@ -35,28 +35,28 @@ export function scoreFrames(throws) {
       if (isSpare) {
         const bonus = throws[throwIndex + 2];
         isScored = bonus !== undefined;
-        if (isScored) total += PIN_COUNT + bonus;
-      } else if (isScored) total += first + second;
-      frames.push({ marks, total: isScored ? total : null });
+        if (isScored) runningTotalNumber += PIN_COUNT + bonus;
+      } else if (isScored) runningTotalNumber += first + second;
+      frames.push({ marks, total: isScored ? runningTotalNumber : null });
       throwIndex += 2;
       continue;
     }
     // The tenth: up to three throws; pins are set again after a strike or a spare.
     const last = throws.slice(throwIndex, throwIndex + 3);
     const marks = [];
-    let standing = PIN_COUNT;
+    let standingPinCount = PIN_COUNT;
     for (const pins of last) {
-      const isFresh = standing === PIN_COUNT;
-      marks.push(isFresh && pins === PIN_COUNT ? "X" : !isFresh && pins === standing ? "/" : markOf(pins));
-      standing -= pins;
-      if (standing === 0) standing = PIN_COUNT;
+      const isFresh = standingPinCount === PIN_COUNT;
+      marks.push(isFresh && pins === PIN_COUNT ? "X" : !isFresh && pins === standingPinCount ? "/" : markOf(pins));
+      standingPinCount -= pins;
+      if (standingPinCount === 0) standingPinCount = PIN_COUNT;
     }
     const isScored = isTenthDone(last);
-    if (isScored) total += last.reduce((sum, pins) => sum + pins, 0);
-    frames.push({ marks, total: isScored ? total : null });
+    if (isScored) runningTotalNumber += last.reduce((sum, pins) => sum + pins, 0);
+    frames.push({ marks, total: isScored ? runningTotalNumber : null });
     throwIndex += last.length;
   }
-  return { frames, total, isDone: frames[FRAME_COUNT - 1].total !== null };
+  return { frames, total: runningTotalNumber, isDone: frames[FRAME_COUNT - 1].total !== null };
 }
 
 function markOf(pins) {
@@ -90,12 +90,12 @@ export function nextThrow(throws) {
     }
     const last = throws.slice(throwIndex);
     if (isTenthDone(last)) return null;
-    let standing = PIN_COUNT;
+    let standingPinCount = PIN_COUNT;
     for (const pins of last) {
-      standing -= pins;
-      if (standing === 0) standing = PIN_COUNT;
+      standingPinCount -= pins;
+      if (standingPinCount === 0) standingPinCount = PIN_COUNT;
     }
-    return { frameIndex, throwInFrameIndex: last.length, standingPinCount: standing };
+    return { frameIndex, throwInFrameIndex: last.length, standingPinCount: standingPinCount };
   }
   return null;
 }

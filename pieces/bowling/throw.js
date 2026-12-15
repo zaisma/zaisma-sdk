@@ -29,13 +29,13 @@ const STILL_TIP_DEG = 8;
  * than this), never hanging at the side, where a tip means nothing. Dropped down past this share, it's read again.
  */
 const REST_READ_DURATION_SEC = 0.35;
-const AIMED_UPDOWN_SHARE = 0.55;
+const AIMED_UPDOWN_SHARE_NUMBER = 0.55;
 const STILL_TURN_RAD_PER_SEC = 1.2;
-const DROPPED_DOWN_SHARE = 0.75;
+const DROPPED_DOWN_SHARE_NUMBER = 0.75;
 /** How fast the curve follows the phone's tip, per second: steady enough to read, quick enough to feel. */
 const TIP_FOLLOW_PER_SEC = 9;
 /** How much a sideways sweep turns the ball's line, and the most it may, degrees. */
-const SWEEP_SHARE = 0.32;
+const SWEEP_SHARE_NUMBER = 0.32;
 const WIDEST_LINE_DEG = 4.5;
 /** How long before the release the swing is read over, seconds: the forward swing, and the wrist's last turn. */
 const SWING_WINDOW_SEC = 0.6;
@@ -52,7 +52,7 @@ export const WIDEST_SPOT_M = 0.42;
 const BEST_RELEASE_DEG = 15;
 const SLOW_RELEASE_WINDOW_DEG = 34;
 const FAST_RELEASE_WINDOW_DEG = 18;
-const TRUE_RELEASE_SHARE = 0.35;
+const TRUE_RELEASE_SHARE_NUMBER = 0.35;
 const RELEASE_LINE_DEG_PER_SHARE = 0.5;
 const WORST_RELEASE_LINE_DEG = 0.9;
 /** The wrist's turn as the ball goes: how much spin each radian a second of turn about the arm adds, and the most. */
@@ -72,18 +72,18 @@ const STIFF_WOBBLE_DEG = 0.25;
 /** q's turn, as a rotation from prev to it, in the room's frame: radians a second about x, y and z. */
 function turnRate(previous, next, deltaSec) {
   // r = next * conjugate(previous)
-  const [ax, ay, az, aw] = [next.x, next.y, next.z, next.w];
-  const [bx, by, bz, bw] = [-previous.x, -previous.y, -previous.z, previous.w];
-  let x = aw * bx + ax * bw + ay * bz - az * by;
-  let y = aw * by - ax * bz + ay * bw + az * bx;
-  let z = aw * bz + ax * by - ay * bx + az * bw;
-  let w = aw * bw - ax * bx - ay * by - az * bz;
-  if (w < 0) [x, y, z, w] = [-x, -y, -z, -w];
-  const sine = Math.hypot(x, y, z);
-  if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
-  const angleRad = 2 * Math.atan2(sine, w);
-  const scale = angleRad / sine / deltaSec;
-  return { x: x * scale, y: y * scale, z: z * scale };
+  const [nextX, nextY, nextZ, nextScalarNumber] = [next.x, next.y, next.z, next.w];
+  const [inverseX, inverseY, inverseZ, inverseScalarNumber] = [-previous.x, -previous.y, -previous.z, previous.w];
+  let x = nextScalarNumber * inverseX + nextX * inverseScalarNumber + nextY * inverseZ - nextZ * inverseY;
+  let y = nextScalarNumber * inverseY - nextX * inverseZ + nextY * inverseScalarNumber + nextZ * inverseX;
+  let z = nextScalarNumber * inverseZ + nextX * inverseY - nextY * inverseX + nextZ * inverseScalarNumber;
+  let scalarNumber = nextScalarNumber * inverseScalarNumber - nextX * inverseX - nextY * inverseY - nextZ * inverseZ;
+  if (scalarNumber < 0) [x, y, z, scalarNumber] = [-x, -y, -z, -scalarNumber];
+  const sineNumber = Math.hypot(x, y, z);
+  if (sineNumber < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
+  const angleRad = 2 * Math.atan2(sineNumber, scalarNumber);
+  const scaleNumber = angleRad / sineNumber / deltaSec;
+  return { x: x * scaleNumber, y: y * scaleNumber, z: z * scaleNumber };
 }
 
 /** The way the phone points, in the room: its own -z, turned. */
@@ -91,9 +91,9 @@ function turnRate(previous, next, deltaSec) {
  * How far the phone is tipped about the way it points, degrees, + with its right edge down (a clockwise tip, seen
  * from behind): how high its own +x stands in the room.
  */
-function tipDegOf(q) {
-  const rightUpShare = 2 * (q.x * q.y + q.z * q.w);
-  return (-Math.asin(Math.max(-1, Math.min(1, rightUpShare))) * 180) / Math.PI;
+function tipDegOf(rotation) {
+  const rightUpShareNumber = 2 * (rotation.x * rotation.y + rotation.z * rotation.w);
+  return (-Math.asin(Math.max(-1, Math.min(1, rightUpShareNumber))) * 180) / Math.PI;
 }
 
 /** A tip in degrees as a curve, -100 (hooks left) to 100 (hooks right). */
@@ -102,28 +102,28 @@ function curveOfTip(tipDeg) {
   return Math.max(-100, Math.min(100, (pastStillDeg / (FULL_TIP_DEG - STILL_TIP_DEG)) * 100));
 }
 
-function pointingOf(q) {
-  return { x: -2 * (q.x * q.z + q.w * q.y), y: -2 * (q.y * q.z - q.w * q.x), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) };
+function pointingOf(rotation) {
+  return { x: -2 * (rotation.x * rotation.z + rotation.w * rotation.y), y: -2 * (rotation.y * rotation.z - rotation.w * rotation.x), z: -(1 - 2 * (rotation.x * rotation.x + rotation.y * rotation.y)) };
 }
 
 /** A turn of angleRad about the room's x (forward swing positive), as a rotation. */
 function swingRotation(angleRad, twistRad = 0) {
   // The phone pointing down along the arm, swung about x, then twisted about the arm.
-  const half = angleRad / 2;
-  const swing = { x: Math.sin(half), y: 0, z: 0, w: Math.cos(half) };
+  const halfSwingRad = angleRad / 2;
+  const swing = { x: Math.sin(halfSwingRad), y: 0, z: 0, w: Math.cos(halfSwingRad) };
   // Pointing down: -z turned to -y is a quarter turn about +x... the arm hangs, so start from that.
   const hang = { x: -Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 };
-  const twistHalf = twistRad / 2;
-  const twist = { x: 0, y: 0, z: Math.sin(twistHalf), w: Math.cos(twistHalf) };
+  const halfTwistRad = twistRad / 2;
+  const twist = { x: 0, y: 0, z: Math.sin(halfTwistRad), w: Math.cos(halfTwistRad) };
   return multiply(multiply(swing, hang), twist);
 }
 
-function multiply(a, b) {
+function multiply(first, second) {
   return {
-    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    x: first.w * second.x + first.x * second.w + first.y * second.z - first.z * second.y,
+    y: first.w * second.y - first.x * second.z + first.y * second.w + first.z * second.x,
+    z: first.w * second.z + first.x * second.y - first.y * second.x + first.z * second.w,
+    w: first.w * second.w - first.x * second.x - first.y * second.y - first.z * second.z,
   };
 }
 
@@ -160,7 +160,7 @@ export function createPhoneHand() {
       wasAiming = isAiming;
       const hand = player?.right_hand ?? null;
       const rotation = hand?.rotation ?? null;
-      const rate = rotation && previousRotation ? turnRate(previousRotation, rotation, deltaSec) : { x: 0, y: 0, z: 0 };
+      const turnRadPerSec = rotation && previousRotation ? turnRate(previousRotation, rotation, deltaSec) : { x: 0, y: 0, z: 0 };
       previousRotation = rotation;
       const isHeld = GRIP_BUTTON_NAMES.some((name) => heldButtons.includes(name));
       let released = null;
@@ -173,7 +173,7 @@ export function createPhoneHand() {
         const pointing = rotation ? pointingOf(rotation) : { x: 0, y: 0, z: -1 };
         const tool = player?.tool ?? null;
         const handVelocity = tool?.is_seen && tool.velocity_m_per_sec && Number.isFinite(tool.velocity_m_per_sec.x) ? tool.velocity_m_per_sec : null;
-        recent.push({ sec: gripSec, rate, pointing, handVelocity });
+        recent.push({ sec: gripSec, rate: turnRadPerSec, pointing, handVelocity });
         while (recent.length && recent[0].sec < gripSec - SWING_WINDOW_SEC) recent.shift();
       } else if (isGripped && !isHeld) {
         isGripped = false;
@@ -183,9 +183,9 @@ export function createPhoneHand() {
       if (!isGripped && isAiming && rotation) {
         const tipDeg = tipDegOf(rotation);
         const pointing = pointingOf(rotation);
-        const isAimed = Math.abs(pointing.y) < AIMED_UPDOWN_SHARE && Math.hypot(rate.x, rate.y, rate.z) < STILL_TURN_RAD_PER_SEC;
+        const isAimed = Math.abs(pointing.y) < AIMED_UPDOWN_SHARE_NUMBER && Math.hypot(turnRadPerSec.x, turnRadPerSec.y, turnRadPerSec.z) < STILL_TURN_RAD_PER_SEC;
         // Hanging at the side again: the rest is read afresh once it's raised.
-        if (pointing.y < -DROPPED_DOWN_SHARE) restTipDeg = null;
+        if (pointing.y < -DROPPED_DOWN_SHARE_NUMBER) restTipDeg = null;
         if (restTipDeg === null) {
           curvePct *= Math.exp(-deltaSec * TIP_FOLLOW_PER_SEC);
           if (isAimed) {
@@ -225,7 +225,7 @@ function releaseOf(recent, gripSec) {
     speedMPerSec = Math.min(speedMPerSec, handMPerSec * HAND_SPEED_SHARE_NUMBER);
     if (speedMPerSec < SPEED_START_M_PER_SEC) speedMPerSec = 0;
   }
-  const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, ((Math.atan2(sweepRadPerSec, Math.max(1, swingRadPerSec)) * 180) / Math.PI) * SWEEP_SHARE));
+  const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, ((Math.atan2(sweepRadPerSec, Math.max(1, swingRadPerSec)) * 180) / Math.PI) * SWEEP_SHARE_NUMBER));
   const last = recent[recent.length - 1];
   const releaseDeg = (Math.atan2(-last.pointing.z, -last.pointing.y) * 180) / Math.PI;
   const wristReadings = recent.filter((each) => each.sec >= gripSec - WRIST_WINDOW_SEC);
@@ -264,20 +264,20 @@ export function createBodyReader() {
  * window's edge) for the speed box.
  */
 export function judgeRelease(released, { handSide = "right", form = null, random = Math.random } = {}) {
-  const speedShare = Math.max(0, Math.min(1, (released.speedMPerSec - 3.2) / (10.5 - 3.2)));
-  let timingShare = 0;
+  const speedShareNumber = Math.max(0, Math.min(1, (released.speedMPerSec - 3.2) / (10.5 - 3.2)));
+  let timingShareNumber = 0;
   if (Number.isFinite(released.releaseDeg)) {
-    const windowDeg = SLOW_RELEASE_WINDOW_DEG + (FAST_RELEASE_WINDOW_DEG - SLOW_RELEASE_WINDOW_DEG) * speedShare;
-    timingShare = (released.releaseDeg - BEST_RELEASE_DEG) / windowDeg;
-  } else if (Number.isFinite(released.lateShare)) timingShare = released.lateShare;
-  timingShare = Math.max(-2, Math.min(2, timingShare));
-  const pastTrue = Math.sign(timingShare) * Math.max(0, Math.abs(timingShare) - TRUE_RELEASE_SHARE);
-  const handSign = handSide === "left" ? -1 : 1;
+    const windowDeg = SLOW_RELEASE_WINDOW_DEG + (FAST_RELEASE_WINDOW_DEG - SLOW_RELEASE_WINDOW_DEG) * speedShareNumber;
+    timingShareNumber = (released.releaseDeg - BEST_RELEASE_DEG) / windowDeg;
+  } else if (Number.isFinite(released.lateShare)) timingShareNumber = released.lateShare;
+  timingShareNumber = Math.max(-2, Math.min(2, timingShareNumber));
+  const pastTrueShareNumber = Math.sign(timingShareNumber) * Math.max(0, Math.abs(timingShareNumber) - TRUE_RELEASE_SHARE_NUMBER);
+  const handSignNumber = handSide === "left" ? -1 : 1;
   // Late pulls the ball across the body, early pushes it out to the hand's side.
-  let lineDeg = Math.max(-WORST_RELEASE_LINE_DEG, Math.min(WORST_RELEASE_LINE_DEG, -handSign * pastTrue * RELEASE_LINE_DEG_PER_SHARE));
+  let lineDeg = Math.max(-WORST_RELEASE_LINE_DEG, Math.min(WORST_RELEASE_LINE_DEG, -handSignNumber * pastTrueShareNumber * RELEASE_LINE_DEG_PER_SHARE));
   if (form) {
-    const stiffShare = Math.max(0, Math.min(1, (GOOD_LEAN_DEG - form.leanDeg) / GOOD_LEAN_DEG));
-    lineDeg += (random() * 2 - 1) * STIFF_WOBBLE_DEG * stiffShare;
+    const stiffShareNumber = Math.max(0, Math.min(1, (GOOD_LEAN_DEG - form.leanDeg) / GOOD_LEAN_DEG));
+    lineDeg += (random() * 2 - 1) * STIFF_WOBBLE_DEG * stiffShareNumber;
   }
   const wristSpinPct = Number.isFinite(released.wristRadPerSec) ? Math.max(-WIDEST_WRIST_SPIN_PCT, Math.min(WIDEST_WRIST_SPIN_PCT, released.wristRadPerSec * WRIST_SPIN_PCT_PER_RAD_PER_SEC)) : 0;
   const plannedSpinPct = released.plannedSpinPct ?? released.spinPct ?? 0;
@@ -286,7 +286,7 @@ export function judgeRelease(released, { handSide = "right", form = null, random
     angleDeg: released.angleDeg + lineDeg,
     spinPct: Math.max(-100, Math.min(100, plannedSpinPct + wristSpinPct)),
     isFumble: released.isFumble,
-    timingShare,
+    timingShare: timingShareNumber,
   };
 }
 
@@ -304,8 +304,8 @@ export function createPointerHand(element) {
   let swingRad = 0;
   let trail = [];
   let released = null;
-  let keySpotSpeed = 0;
-  let keyCurveSpeed = 0;
+  let keySpotDirectionNumber = 0;
+  let keyCurveDirectionNumber = 0;
   let curvePct = 0;
   const swingOf = (yPx) => Math.max(-1.6, Math.min(1.4, ((downY - yPx) / Math.max(200, innerHeight * 0.45)) * 1.6));
   const onDown = (event) => {
@@ -346,21 +346,21 @@ export function createPointerHand(element) {
     // A curl at the end: the last stretch bends away from the line of the one before.
     const middle = trail[Math.max(0, trail.length - 8)];
     const earlier = trail[Math.max(0, trail.length - 16)];
-    const bend = (end.x - middle.x) - (middle.x - earlier.x);
-    const spinPct = Math.max(-100, Math.min(100, (bend / Math.max(240, innerWidth * 0.2)) * 260));
+    const bendPx = (end.x - middle.x) - (middle.x - earlier.x);
+    const spinPct = Math.max(-100, Math.min(100, (bendPx / Math.max(240, innerWidth * 0.2)) * 260));
     const angleDeg = Math.max(-WIDEST_LINE_DEG, Math.min(WIDEST_LINE_DEG, (Math.atan2(acrossPxPerSec, Math.max(1, upPxPerSec)) * 180) / Math.PI * 0.4));
     // When it let go: on the flick, or after the hand had already slowed (late, like a ball held too long).
     const lastPoints = trail.filter((point) => nowMs - point.ms < 45);
     const lastUpPxPerSec = lastPoints.length > 1 ? (lastPoints[0].y - end.y) / Math.max(0.008, (end.ms - lastPoints[0].ms) / 1000) : 0;
-    const lateShare = Math.max(0, Math.min(2, (0.8 - lastUpPxPerSec / Math.max(1, upPxPerSec)) / 0.5));
-    released = { speedMPerSec, angleDeg, plannedSpinPct: Math.max(-100, Math.min(100, curvePct + spinPct)), isFumble: upPxPerSec < 120, lateShare };
+    const lateShareNumber = Math.max(0, Math.min(2, (0.8 - lastUpPxPerSec / Math.max(1, upPxPerSec)) / 0.5));
+    released = { speedMPerSec, angleDeg, plannedSpinPct: Math.max(-100, Math.min(100, curvePct + spinPct)), isFumble: upPxPerSec < 120, lateShare: lateShareNumber };
     swingRad = 0;
   };
   const onKey = (event) => {
-    if (event.code === "ArrowLeft" || event.code === "KeyA") keySpotSpeed = event.type === "keydown" ? -1 : 0;
-    if (event.code === "ArrowRight" || event.code === "KeyD") keySpotSpeed = event.type === "keydown" ? 1 : 0;
-    if (event.code === "KeyQ") keyCurveSpeed = event.type === "keydown" ? -1 : 0;
-    if (event.code === "KeyE") keyCurveSpeed = event.type === "keydown" ? 1 : 0;
+    if (event.code === "ArrowLeft" || event.code === "KeyA") keySpotDirectionNumber = event.type === "keydown" ? -1 : 0;
+    if (event.code === "ArrowRight" || event.code === "KeyD") keySpotDirectionNumber = event.type === "keydown" ? 1 : 0;
+    if (event.code === "KeyQ") keyCurveDirectionNumber = event.type === "keydown" ? -1 : 0;
+    if (event.code === "KeyE") keyCurveDirectionNumber = event.type === "keydown" ? 1 : 0;
   };
   const onWheel = (event) => {
     if (isGripped) return;
@@ -375,10 +375,10 @@ export function createPointerHand(element) {
   addEventListener("wheel", onWheel, { passive: true });
   return {
     kind: "pointer",
-    read(_player, _heldButtons, deltaSec) {
+    read(givenPlayer, givenHeldButtons, deltaSec) {
       if (!isGripped) {
-        spotPct = Math.max(-100, Math.min(100, spotPct + keySpotSpeed * 90 * deltaSec));
-        curvePct = Math.max(-100, Math.min(100, curvePct + keyCurveSpeed * 120 * deltaSec));
+        spotPct = Math.max(-100, Math.min(100, spotPct + keySpotDirectionNumber * 90 * deltaSec));
+        curvePct = Math.max(-100, Math.min(100, curvePct + keyCurveDirectionNumber * 120 * deltaSec));
         swingRad *= Math.exp(-deltaSec * 6);
       }
       const rotation = swingRotation(swingRad);
@@ -481,8 +481,8 @@ const HAND_SIDE_M = 0.24;
 
 /** A number from a bell curve around 0, spread wide. */
 function bellOf(random, spread) {
-  const u = Math.max(1e-9, random());
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random()) * spread;
+  const uniformNumber = Math.max(1e-9, random());
+  return Math.sqrt(-2 * Math.log(uniformNumber)) * Math.cos(2 * Math.PI * random()) * spread;
 }
 
 /**
@@ -509,11 +509,11 @@ export function createHouseHand(style, random = Math.random) {
     /** Picks this throw's target and spot from the lane's monitor: the pocket on a full rack, else the middle of what stands. */
     aim(map) {
       const standing = (map?.pins ?? []).filter((pin) => pin.isStanding);
-      const targetXM = standing.length && standing.length < 10 ? standing.reduce((sum, pin) => sum + pin.xM, 0) / standing.length : POCKET_X_M;
+      const targetXPositionM = standing.length && standing.length < 10 ? standing.reduce((sum, pin) => sum + pin.xM, 0) / standing.length : POCKET_X_M;
       const planned = curvePath(HAND_SIDE_M, style.spinPct, 30);
       const driftM = planned[planned.length - 1].xM - HAND_SIDE_M;
-      const spotXM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, targetXM - driftM - HAND_SIDE_M - correctionM + bellOf(random, style.spotSpreadM)));
-      plan = { targetXM, spotXM, predictedEndXM: spotXM + HAND_SIDE_M + driftM };
+      const spotXPositionM = Math.max(-WIDEST_SPOT_M, Math.min(WIDEST_SPOT_M, targetXPositionM - driftM - HAND_SIDE_M - correctionM + bellOf(random, style.spotSpreadM)));
+      plan = { targetXM: targetXPositionM, spotXM: spotXPositionM, predictedEndXM: spotXPositionM + HAND_SIDE_M + driftM };
       elapsedSec = 0;
       swingRad = 0;
       isGripped = false;
@@ -524,7 +524,7 @@ export function createHouseHand(style, random = Math.random) {
       const endXM = map?.lastPathPointsM ? endXOf(map.lastPathPointsM) : null;
       if (plan && endXM !== null) correctionM += (endXM - plan.predictedEndXM - correctionM) * style.learnShare;
     },
-    read(_player, _heldButtons, deltaSec, isAiming = true) {
+    read(givenPlayer, givenHeldButtons, deltaSec, isAiming = true) {
       elapsedSec += deltaSec;
       let released = null;
       if (plan && isAiming && !isGripped && !isThrown && elapsedSec > HOUSE_AIM_DURATION_SEC) {
@@ -534,9 +534,9 @@ export function createHouseHand(style, random = Math.random) {
         const swingSec = elapsedSec - HOUSE_SWING_START_SEC;
         if (swingSec > 0 && swingSec < HOUSE_BACKSWING_DURATION_SEC) swingRad = HOUSE_BACKSWING_RAD * Math.sin((swingSec / HOUSE_BACKSWING_DURATION_SEC) * (Math.PI / 2));
         else if (swingSec >= HOUSE_BACKSWING_DURATION_SEC) {
-          const share = Math.min(1, (swingSec - HOUSE_BACKSWING_DURATION_SEC) / HOUSE_FORWARD_DURATION_SEC);
-          swingRad = HOUSE_BACKSWING_RAD + (HOUSE_RELEASE_RAD - HOUSE_BACKSWING_RAD) * (1 - Math.cos(share * Math.PI)) / 2;
-          if (share >= 1) {
+          const forwardShareNumber = Math.min(1, (swingSec - HOUSE_BACKSWING_DURATION_SEC) / HOUSE_FORWARD_DURATION_SEC);
+          swingRad = HOUSE_BACKSWING_RAD + (HOUSE_RELEASE_RAD - HOUSE_BACKSWING_RAD) * (1 - Math.cos(forwardShareNumber * Math.PI)) / 2;
+          if (forwardShareNumber >= 1) {
             isGripped = false;
             isThrown = true;
             released = {

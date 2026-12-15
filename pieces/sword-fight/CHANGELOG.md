@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.1
+
+- The phone held as the sword is a controller in the courtyard, its stick walking the player, and the sword again in the warm-up and in fights; the warm-up keeps the phone the sword until its steps are done.
+
 ## 1.5.0
 
 - Two players at one screen: a second controller or a phone splits the screen into a duel; a controller holds the sword on its look stick; a fighter whose player's phone or controller went away holds a guard until they're back, online too.

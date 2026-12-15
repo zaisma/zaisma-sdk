@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.4
+
+- A phone held as the paddle pauses the game with its Pause button and points at the game menu while it's open, and closing the camera setup no longer leaves the Play board over the lineup.
+
 ## 1.1.3
 
 - Takes lighting 6 too, so it sits in a collection beside pieces that need it.

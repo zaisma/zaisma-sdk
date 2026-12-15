@@ -6,7 +6,7 @@
  */
 
 /** The kinds a game's page and cards show. A shader's textures go with zaisma shader. */
-export const PICTURE_KINDS = ["cover", "square", "gallery_picture", "share", "background", "phone_background"];
+export const PICTURE_KINDS = ["cover", "square", "icon", "gallery_picture", "share", "background", "phone_background"];
 
 export const PICTURE_LIMITS = {
   maximumSizeBytes: 10 * 1024 * 1024,
@@ -24,6 +24,7 @@ export const PICTURE_LIMITS = {
 export const PICTURE_KIND_SIZES = {
   cover: { shapeWords: "landscape, 16:9 shows best", bestWidthPx: 2560, bestHeightPx: 1440, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
   square: { shapeWords: "as wide as it is tall", bestWidthPx: 1024, bestHeightPx: 1024, minimumLongSidePx: 512, minimumShortSidePx: 512 },
+  icon: { shapeWords: "as wide as it is tall, made to read at a notice's size", bestWidthPx: 256, bestHeightPx: 256, minimumLongSidePx: 128, minimumShortSidePx: 128 },
   gallery_picture: { shapeWords: "any picture of the game, landscape or portrait", bestWidthPx: 2560, bestHeightPx: 1440, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
   share: { shapeWords: "landscape, as a chat unfolds a link", bestWidthPx: 1200, bestHeightPx: 630, minimumLongSidePx: 600, minimumShortSidePx: 315 },
   background: { shapeWords: "landscape, 1.3 to 2.4 times as wide as tall", bestWidthPx: 3840, bestHeightPx: 2160, minimumLongSidePx: 1600, minimumShortSidePx: 667 },
@@ -115,6 +116,9 @@ export function checkPicture(bytes, kind, { isSmall = false, isScreenshot = fals
   }
   if (kind === "square" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
     return refused("not_square", `The square cover is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.square.bestWidthPx} by ${PICTURE_KIND_SIZES.square.bestHeightPx}; or send it as kind cover.`, "file", picture);
+  }
+  if (kind === "icon" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
+    return refused("not_square", `The icon is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.icon.bestWidthPx} by ${PICTURE_KIND_SIZES.icon.bestHeightPx}.`, "file", picture);
   }
   const sizes = sizesOf(kind, isSmall);
   const isBackground = kind === "background" || kind === "phone_background";

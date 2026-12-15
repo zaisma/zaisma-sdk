@@ -37,6 +37,13 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 
 - **Every square card above:** 64 to 130 px on a phone, 64 to 160 px on a big screen.
 
+### Icon (optional)
+
+**Make it at** 256 by 256 px, at least 128 by 128. Your game where Zaisma draws it tiny: a notice's tile and an inbox row. Made to read at that size: one bold shape or your logo's mark, no small words. Without one, your small square cover shows there, else your square cover, else your cover's middle.
+
+- **A notice over a game, its picture:** 38 px on a phone, 46 px on a big screen.
+- **The inbox and the guide's inbox, each row's tile:** 44 px on a phone, 44 px on a big screen.
+
 ### Gallery picture
 
 **Make it at** 2560 by 1440 px, at least 1280 by 720 (or 720 by 1280 upright). Any picture of the game, made or captured, with or without words. The game page's gallery shows each in turn by itself, and opens it large when pressed.

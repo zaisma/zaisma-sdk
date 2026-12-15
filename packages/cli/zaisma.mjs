@@ -308,12 +308,12 @@ const COMMANDS = {
   "trailer remove": { about: "Remove a game's trailer: its gallery opens on its cover again", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   picture: {
     about:
-      "Send a game's pictures from files on this computer: its cover (--small for its small size), square cover, share picture, gallery pictures (several at once; --screenshot tags them screenshots), or a wide or phone background. " +
+      "Send a game's pictures from files on this computer: its cover (--small for its small size), square cover, icon (a small square made to read at a notice's size), share picture, gallery pictures (several at once; --screenshot tags them screenshots), or a wide or phone background. " +
       "Each file is checked here first as Zaisma checks it (PNG, JPEG or WebP, up to 10 MB, each kind's shape and least size), and nothing is sent if one fails. --show shows a background on the game page once it passes",
     arguments: [{ name: "file", isList: true }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
-      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "cover, square, gallery_picture, share, background (wide screens) or phone_background" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "cover, square, icon, gallery_picture, share, background (wide screens) or phone_background" },
       small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
       screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },
       show: { hasValue: false, about: "Kind background or phone_background: show it on the game page once it passes" },

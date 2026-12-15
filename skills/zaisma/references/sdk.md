@@ -110,11 +110,12 @@ const player: {
   getProfile(playerId: string): Promise<PlayerProfile>;
 
   /**
-   * A player's avatar: the look they keep across Zaisma on the shared body, for a game that chooses to dress
-   * them in it (no game has to). With no ID, this tab's player; with one, anyone's, like a player in the room.
+   * A player's avatar: the look they keep across Zaisma on the shared body. @zaisma/character dresses every
+   * player's character in it by default; a game can switch that off, or use its own characters. With no ID, this
+   * tab's player; with one, anyone's, like a player in the room.
    * An account's is the look they chose on zaisma.com/avatar, or a random one until they do; a guest's is
    * random for the time they play, made from their guest ID, so every tab in the room draws them the same and
-   * nothing about them is kept. Dress a character in it with @zaisma/character's dressAvatar. Fails with
+   * nothing about them is kept. To put it in a character's state, @zaisma/character's dressAvatar. Fails with
    * error.code "bad_player_id" for anything that isn't a player ID.
    *
    * @example
@@ -2383,7 +2384,7 @@ interface PlayerProfile {
   playedGames: (ProfileGame & { playedPeriod: PlayedPeriod })[];
   /** The game they're playing right now, when they show that to anyone; null when they aren't, don't show it, appear offline, or the game isn't out yet. */
   playingNow: ProfileGame | null;
-  /** Their avatar's look, for a game that chooses to dress them in it ({@link player.getAvatar}). */
+  /** Their avatar's look, which @zaisma/character dresses them in unless a game switches it off ({@link player.getAvatar}). */
   avatar: Avatar;
   /** Their headshot, a WebP picture Zaisma takes of their avatar in 3D: the picture Zaisma shows for them. Null on the local bench. */
   headshotUrl: string | null;

@@ -491,8 +491,8 @@
   }
 
   /*
-   * Avatars: the look a player keeps across Zaisma on the shared body, for a game that chooses to dress them in it
-   * (@zaisma/character's dressAvatar). A guest wears one of Zaisma's default looks, picked by their guest ID, so every
+   * Avatars: the look a player keeps across Zaisma on the shared body, which @zaisma/character's view dresses every
+   * player's character in unless a game switches it off. A guest wears one of Zaisma's default looks, picked by their guest ID, so every
    * tab in the room draws them the same and nothing about them is kept or sent. The default looks and the pick are the
    * character piece's (pieces/character/avatar.js); test/node/avatar-sdk.test.ts keeps them the same.
    */

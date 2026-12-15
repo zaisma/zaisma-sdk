@@ -40,7 +40,7 @@ function rotate(rotation, vector) {
  * rises or falls is the turn, and which side it's on (from the screen's own facing, so it holds whichever way the player
  * stands) says which way a rise steers.
  */
-export function wheelTurnOf(rotation) {
+function wheelTurnOf(rotation) {
   // The remote's own frame: its top along -z, its screen facing +y.
   const top = rotate(rotation, { x: 0, y: 0, z: -1 });
   const facing = rotate(rotation, { x: 0, y: 1, z: 0 });
@@ -54,7 +54,7 @@ export function wheelTurnOf(rotation) {
 }
 
 /** A turn, radians, as a share of full lock: -1 to 1, with the dead zone and the curve. */
-export function steerShareOf(turnRad) {
+function steerShareOf(turnRad) {
   const beyondRad = Math.max(0, Math.abs(turnRad) - WHEEL_DEAD_RAD);
   const shareNumber = Math.min(1, beyondRad / (WHEEL_FULL_RAD - WHEEL_DEAD_RAD));
   return Math.sign(turnRad) * shareNumber ** WHEEL_CURVE_POWER_NUMBER;

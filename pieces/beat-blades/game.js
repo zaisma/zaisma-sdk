@@ -89,13 +89,13 @@ export const CUT_DIRECTIONS = {
 };
 
 /** Whether a swing's hand was driven at the screen as a stab (see RULES.stabForwardM): its thrust is { forwardM, sideM } or null. */
-export function isStabOf(swing) {
+function isStabOf(swing) {
   const thrust = swing.thrust;
   return Boolean(thrust) && thrust.forwardM >= RULES.stabForwardM && thrust.forwardM > RULES.stabStraightShare * thrust.sideM;
 }
 
 /** Where a chart's target sits on the cut plane, metres: { x, y }. */
-export function placeOnPlane(note) {
+function placeOnPlane(note) {
   return { x: note.x * RULES.halfWidthM, y: RULES.middleHeightM + note.y * RULES.halfHeightM };
 }
 
@@ -166,7 +166,7 @@ export function targetSizeShareAt(note, songSec, difficulty) {
 }
 
 /** Where a place looks from the eyes, carried along their line onto the cut plane: { x, y }, or null for one too close to the eyes to cut. */
-export function seenPlaceOf(place) {
+function seenPlaceOf(place) {
   const eye = RULES.eyeM;
   if (place.z > eye.z - RULES.nearestSeenM) return null;
   const stretchNumber = (-RULES.cutPlaneDistanceM - eye.z) / (place.z - eye.z);

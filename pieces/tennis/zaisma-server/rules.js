@@ -7,9 +7,9 @@
 
 /** Games to win the set, and the tiebreak's points to win it; both need two clear. */
 export const GAMES_TO_WIN_COUNT = 4;
-export const TIEBREAK_POINTS_TO_WIN_COUNT = 7;
+const TIEBREAK_POINTS_TO_WIN_COUNT = 7;
 /** Side 0 is the near side (the first player), side 1 the far side. */
-export const SIDE_COUNT = 2;
+const SIDE_COUNT = 2;
 
 const POINT_CALLS = ["0", "15", "30", "40"];
 

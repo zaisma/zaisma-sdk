@@ -106,7 +106,7 @@ function headPoint(angleRad, grownM = 0) {
  * open throat, an oval frame of flattened beam in color with a dark bumper over its tip, strung, a dampener at the
  * throat. The strings face the object's x.
  */
-export function racketLook(color) {
+function racketLook(color) {
   const racket = new THREE.Group();
   const frameMaterial = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.35 });
   const darkFrameMaterial = new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.45), roughness: 0.3, metalness: 0.4 });

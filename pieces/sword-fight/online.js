@@ -224,7 +224,7 @@ export const EVENT_NAMES = [FIGHT_EVENT_NAME, INTENT_EVENT_NAME, WHERE_EVENT_NAM
 /** The label that makes a room the courtyard. */
 export const COURTYARD_LABELS = { Room: "Lobby" };
 /** The rings a player can stand in that the game server cares about. */
-export const SERVER_RING_NAMES = ["duel"];
+const SERVER_RING_NAMES = ["duel"];
 /** How far the courtyard reaches from its middle, metres: where is kept inside it. */
 const COURTYARD_REACH_M = 12;
 

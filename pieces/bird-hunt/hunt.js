@@ -53,7 +53,7 @@ export const BIRD_KINDS = {
 const ESCAPE = { sideM: 95, farM: 185, highM: 48, flightSec: 16 };
 
 /** Numbers from a seed, the same every time: mulberry32. */
-export function randomFrom(seed) {
+function randomFrom(seed) {
   let stateNumber = seed >>> 0;
   return () => {
     stateNumber = (stateNumber + 0x6d2b79f5) >>> 0;
@@ -69,7 +69,7 @@ export function randomFrom(seed) {
  * come: "flush" up out of the reeds, "cross" in from a side, "away" up from close by and off over the marsh, "vee"
  * high across in a V. Each wave brings more, faster, and new kinds.
  */
-export function planWave(waveIndex, random) {
+function planWave(waveIndex, random) {
   const groups = [];
   const pick = (list) => list[Math.floor(random() * list.length)];
   const between = (low, high) => low + random() * (high - low);

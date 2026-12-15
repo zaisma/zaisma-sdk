@@ -134,6 +134,6 @@ export function placeOn(x, z, hintIndex = null) {
 }
 
 /** The right of the line at a point, looking the way the race goes: { x, z }. */
-export function rightOf(point) {
+function rightOf(point) {
   return { x: -point.tangentZ, z: point.tangentX };
 }

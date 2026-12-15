@@ -75,7 +75,7 @@ const ARM_SETTLE_M_PER_SEC = 0.02;
  * its bones change length, while the tracked phone itself is smooth, so the hand is the phone and what it's measured
  * from changes slowly.
  */
-export function handShareOf(player, handSide, steady = null, deltaSec = 0) {
+function handShareOf(player, handSide, steady = null, deltaSec = 0) {
   const tool = player?.tool ?? null;
   const positions = player?.body?.positions_m ?? null;
   if (!tool || !Array.isArray(positions) || positions.length < 36) return null;
@@ -110,7 +110,7 @@ const HAND_SWITCH_DURATION_SEC = 0.12;
  * hand, or the one given while the camera doesn't see both the phone and the body. Zaisma's own guess (the hand that
  * moves with the phone) can settle on the wrong hand and stay there; the phone's place can't.
  */
-export function createHandSideReader() {
+function createHandSideReader() {
   let nearerSec = 0;
   return {
     take(player, handSide, deltaSec) {
@@ -131,7 +131,7 @@ export function createHandSideReader() {
 }
 
 /** A shoulder and an arm's length held steady across frames: take(shoulder, armM, deltaSec) -> the steadied pair. */
-export function createReachSteadier() {
+function createReachSteadier() {
   let shoulder = null;
   let armM = null;
   return {
@@ -160,7 +160,7 @@ const FEET_INDEXES = [14, 15, 19, 20];
  * 0.4 down low), or null without a camera body whose feet it sees. take(player, deltaSec) once a frame. The standing
  * height is the highest they've been lately, so a tall player and a short one both stand at 0.
  */
-export function createDuckReader() {
+function createDuckReader() {
   let heightM = null;
   let standingM = null;
   return {
@@ -180,9 +180,9 @@ export function createDuckReader() {
 }
 
 /** The way the phone points, in the room: its top. */
-export const pointingOf = (rotation) => rotated(rotation, { x: 0, y: 0, z: -1 });
+const pointingOf = (rotation) => rotated(rotation, { x: 0, y: 0, z: -1 });
 /** The way the phone's screen faces, in the room: the paddle's face. */
-export const faceOf = (rotation) => rotated(rotation, { x: 0, y: 1, z: 0 });
+const faceOf = (rotation) => rotated(rotation, { x: 0, y: 1, z: 0 });
 
 /** The turn from previous to next, in the room's frame: radians a second about x, y and z. */
 function turnRate(previous, next, deltaSec) {

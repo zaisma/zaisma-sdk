@@ -2,8 +2,8 @@
 // (a side out). The server serves from the right court when their own score is even, and from the left when odd. First
 // to 11, winning by 2. The rally (rally.js) plays the points; this only counts them.
 
-export const POINTS_TO_WIN_COUNT = 11;
-export const LEAD_TO_WIN_COUNT = 2;
+const POINTS_TO_WIN_COUNT = 11;
+const LEAD_TO_WIN_COUNT = 2;
 
 /**
  * The game after these rallies, given who served first: rallyWinners is each rally's winning side (0 or 1), in order.

@@ -11,7 +11,7 @@ const KNIGHT = ["knight-padded-top", "knight-padded-trousers", "knight-cuirass",
  * Every look. eyesName is one of the body's EYES_NAMES and hairName one of its HAIR_PART_URLS; outfit is wardrobe folders; colors repaints a part that allows it (its name, then main and accent);
  * tints darken or warm a part that doesn't, by multiplying its colours; sword is a kind of SWORDS.
  */
-export const LOOKS = {
+const LOOKS = {
   hero: { eyesName: "boy_fight", settings: { hairColor: "#2a211c", mouthName: "clenched", skinColor: "#e0a982" }, hairName: "fighter_hair", outfit: [...KNIGHT, "sash"], colors: { sash: { mainColor: "#2f5fb3" } }, tints: {}, sword: "longsword", plume: null },
   rival_friend: { eyesName: "boy_confident", settings: { hairColor: "#6b3a1f", mouthName: "smirk", skinColor: "#c98e66" }, hairName: "fighter_hair", outfit: [...KNIGHT, "sash"], colors: { sash: { mainColor: "#b3322f" } }, tints: {}, sword: "longsword", plume: null },
   recruit: { eyesName: "boy_wary", settings: { hairColor: "#5a3a22", mouthName: "worried", skinColor: "#e8b892" }, hairName: "crop_hair", outfit: ["tee-overshirt", "cargo-trousers", "adventurer-boots", "adventurer-bracers"], colors: { tee_overshirt: { mainColor: "#d9cbb0", accentColor: "#7a5a3a" }, cargo_trousers: { mainColor: "#5a4632" } }, tints: {}, sword: "wooden", plume: null },
@@ -55,7 +55,7 @@ const SWORDS = {
 };
 
 /** A sword held at its grip. Answers the sword, with userData.edgeMaterial: the edge that glints while a cut winds up. */
-export function swordObject(swordName, bladeStartM) {
+function swordObject(swordName, bladeStartM) {
   const kind = SWORDS[swordName];
   const sword = new THREE.Group();
   const steel = new THREE.MeshStandardMaterial({ color: kind.steel, metalness: kind.isWood ? 0 : 0.9, roughness: kind.isWood ? 0.8 : 0.22, flatShading: true });

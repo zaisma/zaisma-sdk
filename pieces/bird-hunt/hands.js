@@ -3,8 +3,8 @@
 // answers the same thing every frame: where the crosshair is on the picture and what was pressed.
 
 /** The phone's buttons, as a gamepad's: the big one fires, the trigger reloads. */
-export const PHONE_FIRE_BUTTON_NAME = "face_bottom";
-export const PHONE_RELOAD_BUTTON_NAME = "face_right";
+const PHONE_FIRE_BUTTON_NAME = "face_bottom";
+const PHONE_RELOAD_BUTTON_NAME = "face_right";
 
 /** The keys, mouse, gamepad and touch, through the input piece. */
 export const POINTER_ACTIONS = {

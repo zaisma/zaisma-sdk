@@ -52,7 +52,7 @@ const LINE_COLOR = "#f6f6f2";
 export const FENCE_HALF_WIDTH_M = 4.6;
 export const FENCE_HALF_LENGTH_M = 10.5;
 /** Where each court's middle is across, metres: the match court, then its two neighbours. */
-export const COURT_XS_M = [0, -9.2, -18.4];
+const COURT_XS_M = [0, -9.2, -18.4];
 /** The terrace the members watch from: its benches' rows across, their seat height, and where along each bench sits. */
 const BENCH_XS_M = [6.6, 8.3];
 const BENCH_SEAT_Y_M = 1.94;

@@ -18,7 +18,7 @@ import { createFighterLook } from "./look/fighters.js";
  * The rings, where they lie on the courtyard floor (x toward the gate, z to the right as one faces the temple),
  * metres, how wide, and what each says. isOnline rings show only with rooms.
  */
-export const RINGS = [
+const RINGS = [
   { ringName: "ladder", title: "Ladder", line: "Five rivals, one after another", xM: -3.4, zM: 0, radiusM: 1.25, color: "#e0b866", isOnline: false },
   { ringName: "duel", title: "Duel", line: "One on one with whoever steps in", xM: 0.6, zM: -3.6, radiusM: 1.25, color: "#ff9a6e", isOnline: true },
   { ringName: "friend", title: "Friend", line: "A private fight: share the link", xM: 0.6, zM: 3.6, radiusM: 1.25, color: "#7fb0ff", isOnline: true },

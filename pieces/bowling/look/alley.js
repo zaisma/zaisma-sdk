@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { BALL, LANE, PIN, PIN_SPOTS } from "../lane.js";
 
 /** The lighting piece's settings for the room: no sun or sky, the lamps do it all; a warm, slightly filmic finish. */
-export const ALLEY_LIGHTING = {
+const ALLEY_LIGHTING = {
   timeOfDayHours: 0,
   dayLengthMin: 0,
   weather: "clear",
@@ -50,7 +50,7 @@ const NIGHT_BLOOM_FROM_SHARE_NUMBER = 0.3;
 const NIGHT_FINISH = { warmthPct: -6, saturationPct: 128, contrastPct: 118, vignettePct: 42, bloomStrengthPct: 70, bloomThresholdPct: 120 };
 
 /** How far apart the lanes stand, centre to centre, metres, and how many either side of the player's. */
-export const LANE_PITCH_M = 1.83;
+const LANE_PITCH_M = 1.83;
 const SIDE_LANE_COUNT = 3;
 const ROOM_HALF_WIDTH_M = LANE_PITCH_M * (SIDE_LANE_COUNT + 0.5) + 1.4;
 const CEILING_M = 3.6;
@@ -70,7 +70,7 @@ const MIRROR_SPOT_COUNT = 140;
 const MIRROR_TURNS_PER_SEC = 0.05;
 
 /** The 80s colours of the room, the scoring screens and the shirts. */
-export const PALETTE = { walnut: "#4a2c17", walnutDark: "#2c190c", orange: "#e8742a", rust: "#b8431f", mustard: "#e3a63a", cream: "#f2e3c2", teal: "#1f8a8a", brown: "#5a3418", vinyl: "#7a2420", screenGreen: "#5dff8a", uvPink: "#ff3dd6", uvGreen: "#b6ff3a", uvViolet: "#7a3cff", uvYellow: "#fff23a" };
+const PALETTE = { walnut: "#4a2c17", walnutDark: "#2c190c", orange: "#e8742a", rust: "#b8431f", mustard: "#e3a63a", cream: "#f2e3c2", teal: "#1f8a8a", brown: "#5a3418", vinyl: "#7a2420", screenGreen: "#5dff8a", uvPink: "#ff3dd6", uvGreen: "#b6ff3a", uvViolet: "#7a3cff", uvYellow: "#fff23a" };
 
 let seedNumber = 11;
 const random = () => ((seedNumber = (seedNumber * 16807) % 2147483647) / 2147483647);
@@ -318,7 +318,7 @@ function channelGeometry(widthM, depthM, lengthM) {
  * should: stepCount rings up its height and sideCount sides round. The player's own pins are seen close; the other
  * lanes' are far, and take fewer.
  */
-export function pinGeometry({ stepCount = 22, sideCount = 18 } = {}) {
+function pinGeometry({ stepCount = 22, sideCount = 18 } = {}) {
   const points = [];
   const profile = PIN.profileM;
   for (let stepIndex = 0; stepIndex <= stepCount; stepIndex += 1) {
@@ -351,7 +351,7 @@ function pinPicture() {
 }
 
 /** The pins' material and shape, shared by every pin drawn. Under blacklight their white glows. */
-export function pinLook() {
+function pinLook() {
   const picture = textureOf(pinPicture());
   picture.wrapS = picture.wrapT = THREE.ClampToEdgeWrapping;
   return { geometry: pinGeometry(), material: new THREE.MeshStandardMaterial({ map: picture, emissiveMap: picture, emissive: new THREE.Color("#c8fff0"), emissiveIntensity: 0, roughness: 0.25, metalness: 0 }) };

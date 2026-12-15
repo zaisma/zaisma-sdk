@@ -24,7 +24,7 @@ export const TOLD_GAP_MS = 2000;
 /** Up to four bowlers on the lane; a room takes no one else. */
 export const MAXIMUM_BOWLER_COUNT = 4;
 /** The stages of a throw as a look says them. */
-export const THROW_STAGES = ["aiming", "approach", "rolling", "settling"];
+const THROW_STAGES = ["aiming", "approach", "rolling", "settling"];
 
 const isNumber = (given) => typeof given === "number" && Number.isFinite(given);
 const isInside = (given, reachNumber) => isNumber(given) && Math.abs(given) <= reachNumber;
@@ -66,7 +66,7 @@ export function wireLook(look) {
 }
 
 /** A throw's word to the judge, or null: { throwNumber, knockedCount }. */
-export function readThrown(thrown) {
+function readThrown(thrown) {
   if (thrown === null || typeof thrown !== "object" || !Number.isInteger(thrown.throwNumber) || thrown.throwNumber < 0) return null;
   if (!Number.isInteger(thrown.knockedCount) || thrown.knockedCount < 0 || thrown.knockedCount > PIN_COUNT) return null;
   return { throwNumber: thrown.throwNumber, knockedCount: thrown.knockedCount };
@@ -85,7 +85,7 @@ export function readTold(told) {
  * Whose turn it is: the bowler with the earliest frame still to bowl, the first in order among equals; each bowls their
  * whole frame. Answers their index in throws, or null when every game is done.
  */
-export function upIndexOf(throws) {
+function upIndexOf(throws) {
   let best = null;
   throws.forEach((each, bowlerIndex) => {
     const next = nextThrow(each);

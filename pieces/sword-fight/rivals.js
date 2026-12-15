@@ -35,7 +35,7 @@ export const STANCES = {
 };
 
 /** The cuts: where the blade waits, where it passes, where it ends. */
-export const ATTACKS = {
+const ATTACKS = {
   from_right: { windupStanceName: "raised_right", passingStanceName: "passing_right", endStanceName: "cut_right" },
   from_left: { windupStanceName: "raised_left", passingStanceName: "passing_left", endStanceName: "cut_left" },
   overhead: { windupStanceName: "raised_over", passingStanceName: "passing_over", endStanceName: "cut_over" },

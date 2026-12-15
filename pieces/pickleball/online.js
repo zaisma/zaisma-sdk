@@ -73,7 +73,7 @@ const short = (number) => Math.round(number * 1000) / 1000;
 const shortVector = (vector) => (vector.y === undefined ? { x: short(vector.x), z: short(vector.z) } : { x: short(vector.x), y: short(vector.y), z: short(vector.z) });
 
 /** A shot as a player sends it (atMs on the room's clock), or null for anything else. */
-export function readShot(shot) {
+function readShot(shot) {
   if (shot === null || typeof shot !== "object" || !isNumber(shot.atMs) || typeof shot.isServe !== "boolean" || !isInside(shot.spinPct, 100)) return null;
   const positionM = readVector(shot.positionM, 30);
   const velocityMPerSec = readVector(shot.velocityMPerSec, 60);
@@ -89,7 +89,7 @@ export function readTakenShot(taken) {
 }
 
 /** A serve's drop as a player sends it, or null. */
-export function readDrop(drop) {
+function readDrop(drop) {
   if (drop === null || typeof drop !== "object" || !isNumber(drop.atMs)) return null;
   const positionM = readVector(drop.positionM, 30);
   return positionM ? { atMs: drop.atMs, positionM } : null;

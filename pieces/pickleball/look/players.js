@@ -77,7 +77,7 @@ function roundedShape(widthM, lengthM, cornerM) {
  * A paddle, its face's middle at the object's origin, the face's length up the object's -z and the handle out the
  * other end, the face itself looking along the object's x: a coloured face with a dark edge guard and a wrapped grip.
  */
-export function paddleLook(color, faceMeasures = faceSize) {
+function paddleLook(color, faceMeasures = faceSize) {
   const paddle = new THREE.Group();
   const faceShape = roundedShape(faceMeasures.widthM, faceMeasures.lengthM, 0.07);
   const face = new THREE.ExtrudeGeometry(faceShape, { depth: 0.014, bevelEnabled: false, curveSegments: 6 });

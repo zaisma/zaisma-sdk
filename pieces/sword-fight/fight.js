@@ -153,7 +153,7 @@ const TOUCH_GAP_M = 0.002;
 const PRESS_DEPTH_M = 0.006;
 
 /** A point turned by a rotation [x, y, z, w]. */
-export function turned([x, y, z, scalarNumber], [pointX, pointY, pointZ]) {
+function turned([x, y, z, scalarNumber], [pointX, pointY, pointZ]) {
   const [crossX, crossY, crossZ] = [2 * (y * pointZ - z * pointY), 2 * (z * pointX - x * pointZ), 2 * (x * pointY - y * pointX)];
   return [pointX + scalarNumber * crossX + (y * crossZ - z * crossY), pointY + scalarNumber * crossY + (z * crossX - x * crossZ), pointZ + scalarNumber * crossZ + (x * crossY - y * crossX)];
 }
@@ -167,7 +167,7 @@ export function facingYawRad(fighterIndex) {
  * A point in a fighter's own space (+z its front, +x its left) on the fight's line, placeM from the middle and
  * sideM stepped to its right (below zero its left).
  */
-export function onLine(fighterIndex, placeM, [x, y, z], sideM = 0) {
+function onLine(fighterIndex, placeM, [x, y, z], sideM = 0) {
   return fighterIndex === 0 ? [z - placeM, y, sideM - x] : [placeM - z, y, x - sideM];
 }
 
@@ -206,7 +206,7 @@ export function bladeOf(fighterIndex, placeM, held, settings = FIGHT_SETTINGS, s
  * How much of a cut goes through the blade's flat, from 0 (edge-on: a real cut) to 1 (flat-on: a slap), for a blade
  * whose tip moved moved. A thrust along the blade, and a blade that doesn't say where its flat is, count as edge-on.
  */
-export function flatShareOf(blade, moved) {
+function flatShareOf(blade, moved) {
   if (!blade.flatWay || !moved) return 0;
   const alongNumber = minus(blade.toM, blade.fromM);
   const alongLengthM = Math.hypot(...alongNumber) || 1;
@@ -219,7 +219,7 @@ export function flatShareOf(blade, moved) {
 }
 
 /** How near two stretches come to each other, and the point halfway between them where they are nearest. */
-export function nearest(firstFromM, firstToM, secondFromM, secondToM) {
+function nearest(firstFromM, firstToM, secondFromM, secondToM) {
   const [firstAlong, secondAlong, between] = [minus(firstToM, firstFromM), minus(secondToM, secondFromM), minus(firstFromM, secondFromM)];
   const [firstSquaredNumber, secondSquaredNumber, acrossNumber] = [dot(firstAlong, firstAlong), dot(secondAlong, secondAlong), dot(secondAlong, between)];
   let firstShareNumber = 0;

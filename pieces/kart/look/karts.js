@@ -45,16 +45,16 @@ function numberPicture(number, color) {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#f7f5ef";
-  context.beginPath();
-  context.arc(64, 64, 60, 0, Math.PI * 2);
-  context.fill();
-  context.fillStyle = color === "#f4f4f0" ? "#1a1a22" : color;
-  context.font = "italic 900 74px system-ui, sans-serif";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(String(number), 64, 68);
+  const canvasContext = canvas.getContext("2d");
+  canvasContext.fillStyle = "#f7f5ef";
+  canvasContext.beginPath();
+  canvasContext.arc(64, 64, 60, 0, Math.PI * 2);
+  canvasContext.fill();
+  canvasContext.fillStyle = color === "#f4f4f0" ? "#1a1a22" : color;
+  canvasContext.font = "italic 900 74px system-ui, sans-serif";
+  canvasContext.textAlign = "center";
+  canvasContext.textBaseline = "middle";
+  canvasContext.fillText(String(number), 64, 68);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -69,16 +69,16 @@ const shared = {
 };
 
 /** One tyre on its rim, its axle along x; the rim's face shows outward on the side given (-1 left, 1 right). */
-function tyre(radiusM, widthM, side) {
+function tyre(radiusM, widthM, sideNumber) {
   const group = new THREE.Group();
   const rubber = new THREE.Mesh(new THREE.CylinderGeometry(radiusM, radiusM, widthM, 22), shared.tyre);
   rubber.rotation.z = Math.PI / 2;
   const rim = new THREE.Mesh(new THREE.CylinderGeometry(radiusM * 0.62, radiusM * 0.62, widthM + 0.006, 14), shared.rim);
   rim.rotation.z = Math.PI / 2;
-  rim.position.x = side * 0.003;
+  rim.position.x = sideNumber * 0.003;
   // A mark on the tyre's wall, so a turning wheel shows it turning.
   const mark = new THREE.Mesh(new THREE.BoxGeometry(0.01, radiusM * 0.3, 0.03), shared.frame);
-  mark.position.set(side * (widthM / 2 + 0.002), radiusM * 0.78, 0);
+  mark.position.set(sideNumber * (widthM / 2 + 0.002), radiusM * 0.78, 0);
   group.add(rubber, rim, mark);
   return group;
 }
@@ -97,12 +97,12 @@ export function createKartLook(driver, lighting) {
   tray.position.set(0, 0.1, -0.05);
   object.add(tray);
   // The side pods, in colour, with a stripe of trim.
-  for (const side of [-1, 1]) {
+  for (const sideNumber of [-1, 1]) {
     const pod = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.2, 0.86, 3, 0.07), paint);
-    pod.position.set(side * 0.49, 0.2, -0.1);
-    pod.rotation.y = side * -0.05;
+    pod.position.set(sideNumber * 0.49, 0.2, -0.1);
+    pod.rotation.y = sideNumber * -0.05;
     const stripe = new THREE.Mesh(new RoundedBoxGeometry(0.02, 0.06, 0.7, 1, 0.01), trim);
-    stripe.position.set(side * 0.62, 0.22, -0.1);
+    stripe.position.set(sideNumber * 0.62, 0.22, -0.1);
     object.add(pod, stripe);
   }
   // The nose: a wedge rising toward the driver's knees, the number on its front.
@@ -176,15 +176,15 @@ export function createKartLook(driver, lighting) {
   // The tyres: thin in front on stub axles that steer, fat at the back on one axle.
   const frontWheels = [];
   const rearWheels = [];
-  for (const side of [-1, 1]) {
+  for (const sideNumber of [-1, 1]) {
     const knuckle = new THREE.Group();
-    knuckle.position.set(side * (widthM / 2 - 0.1), KART_LOOK.frontTyreRadiusM, lengthM / 2 - 0.34);
-    const front = tyre(KART_LOOK.frontTyreRadiusM, 0.14, side);
+    knuckle.position.set(sideNumber * (widthM / 2 - 0.1), KART_LOOK.frontTyreRadiusM, lengthM / 2 - 0.34);
+    const front = tyre(KART_LOOK.frontTyreRadiusM, 0.14, sideNumber);
     knuckle.add(front);
     object.add(knuckle);
     frontWheels.push({ knuckle, spin: front });
-    const rear = tyre(KART_LOOK.rearTyreRadiusM, 0.22, side);
-    rear.position.set(side * (widthM / 2 - 0.12), KART_LOOK.rearTyreRadiusM, -lengthM / 2 + 0.3);
+    const rear = tyre(KART_LOOK.rearTyreRadiusM, 0.22, sideNumber);
+    rear.position.set(sideNumber * (widthM / 2 - 0.12), KART_LOOK.rearTyreRadiusM, -lengthM / 2 + 0.3);
     object.add(rear);
     rearWheels.push({ spin: rear });
   }
@@ -209,7 +209,7 @@ export function createKartLook(driver, lighting) {
   sparkBatch.count = 0;
   sparkBatch.frustumCulled = false;
   object.add(sparkBatch);
-  const sparkTyreZM = -lengthM / 2 + 0.3 - KART_LOOK.rearTyreRadiusM * 0.75;
+  const sparkTyreZ = -lengthM / 2 + 0.3 - KART_LOOK.rearTyreRadiusM * 0.75;
   const glowTexture = (() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 64;
@@ -222,9 +222,9 @@ export function createKartLook(driver, lighting) {
     paint.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(canvas);
   })();
-  const glows = [-1, 1].map((side) => {
+  const glows = [-1, 1].map((sideNumber) => {
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glow.position.set(side * (widthM / 2 - 0.12), 0.05, sparkTyreZM);
+    glow.position.set(sideNumber * (widthM / 2 - 0.12), 0.05, sparkTyreZ);
     glow.visible = false;
     object.add(glow);
     return glow;
@@ -244,8 +244,8 @@ export function createKartLook(driver, lighting) {
   axle.position.set(0, KART_LOOK.rearTyreRadiusM, -lengthM / 2 + 0.3);
   object.add(axle);
   /** Where each hand grips the wheel, in the world: side -1 left, 1 right. */
-  const gripAt = (side, target) => {
-    target.set(side * KART_LOOK.wheelRadiusM * 0.96, 0, 0);
+  const gripAt = (sideNumber, target) => {
+    target.set(sideNumber * KART_LOOK.wheelRadiusM * 0.96, 0, 0);
     return steeringWheel.localToWorld(target);
   };
   /** Throws and moves the drift's sparks for a charge (0 none, 1 blue, 2 orange); those in flight land after it ends. */
@@ -255,12 +255,12 @@ export function createKartLook(driver, lighting) {
     while (charge > 0 && sparksOwedCount >= 1 && flying.length < sparkCount) {
       sparksOwedCount -= 1;
       sparksThrownCount += 1;
-      const side = sparksThrownCount % 2 === 0 ? -1 : 1;
+      const sideNumber = sparksThrownCount % 2 === 0 ? -1 : 1;
       const colors = sparkColors[charge - 1];
       const speedMPerSec = 2.5 + Math.random() * 3.5;
       flying.push({
-        at: new THREE.Vector3(side * (widthM / 2 - 0.08) + (Math.random() - 0.5) * 0.14, 0.03, sparkTyreZM + (Math.random() - 0.5) * 0.08),
-        velocity: new THREE.Vector3(side * (0.3 + Math.random() * 1.2), 1 + Math.random() * 2.6, -speedMPerSec),
+        at: new THREE.Vector3(sideNumber * (widthM / 2 - 0.08) + (Math.random() - 0.5) * 0.14, 0.03, sparkTyreZ + (Math.random() - 0.5) * 0.08),
+        velocity: new THREE.Vector3(sideNumber * (0.3 + Math.random() * 1.2), 1 + Math.random() * 2.6, -speedMPerSec),
         ageSec: 0,
         lifeSec: 0.12 + Math.random() * 0.2,
         color: colors[Math.floor(Math.random() * colors.length)],

@@ -24,8 +24,8 @@ export function createGunLook() {
     body.add(mesh);
     return mesh;
   };
-  const along = (radiusTop, radiusBottom, length, segments = 14) => {
-    const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, segments);
+  const along = (radiusTop, radiusBottom, lengthM, segmentCount = 14) => {
+    const geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, lengthM, segmentCount);
     geometry.rotateX(Math.PI / 2);
     return geometry;
   };
@@ -40,9 +40,9 @@ export function createGunLook() {
   // The flash at the muzzle: two crossed glowing cards, shown for a moment.
   const flashMaterial = new THREE.MeshBasicMaterial({ color: "#ffd38a", transparent: true, opacity: 0, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   const flash = new THREE.Group();
-  for (const turn of [0, Math.PI / 2]) {
+  for (const turnRad of [0, Math.PI / 2]) {
     const card = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.22), flashMaterial);
-    card.rotation.set(Math.PI / 2, turn, 0);
+    card.rotation.set(Math.PI / 2, turnRad, 0);
     card.position.z = -0.1;
     flash.add(card);
   }
@@ -55,16 +55,16 @@ export function createGunLook() {
     if (mesh.isMesh) mesh.renderOrder = 10;
   });
 
-  let recoilShare = 0;
-  let flashShare = 0;
+  let recoilShareNumber = 0;
+  let flashShareNumber = 0;
   let pumpSec = -1;
   /** A reload: the gun rolled over to show its loading port (0 to 1), and the push of the last shell in. */
-  let tiltShare = 0;
-  let tiltWanted = 0;
-  let pushShare = 0;
+  let tiltShareNumber = 0;
+  let tiltWantedNumber = 0;
+  let pushShareNumber = 0;
   /** Raised to aim (1) or lowered out of the picture (0), eased between; restY is where fit put it. */
-  let raiseShare = 0;
-  let raiseWanted = 0;
+  let raiseShareNumber = 0;
+  let raiseWantedNumber = 0;
   let restY = REST.y;
   const aim = new THREE.Vector3();
   const wanted = new THREE.Quaternion();
@@ -85,58 +85,58 @@ export function createGunLook() {
     aimAt(xShare, yShare) {
       if (!camera) return;
       // The crosshair's direction in the camera's own space, from the gun.
-      const halfHeight = Math.tan((camera.fov * Math.PI) / 360);
-      aim.set((xShare * 2 - 1) * halfHeight * camera.aspect * 40, (1 - yShare * 2) * halfHeight * 40, -40).sub(object.position).normalize();
+      const halfHeightNumber = Math.tan((camera.fov * Math.PI) / 360);
+      aim.set((xShare * 2 - 1) * halfHeightNumber * camera.aspect * 40, (1 - yShare * 2) * halfHeightNumber * 40, -40).sub(object.position).normalize();
       wanted.setFromUnitVectors(forward, aim);
       object.quaternion.slerp(wanted, 0.6);
     },
     fire() {
-      recoilShare = 1;
-      flashShare = 1;
+      recoilShareNumber = 1;
+      flashShareNumber = 1;
     },
     /** Brings it up into the picture, or lowers it out. */
     setRaised(isRaised) {
-      raiseWanted = isRaised ? 1 : 0;
+      raiseWantedNumber = isRaised ? 1 : 0;
     },
-    isRaised: () => raiseWanted === 1,
+    isRaised: () => raiseWantedNumber === 1,
     /** A reload starts: the gun rolls over and dips to take shells. */
     startReload() {
-      tiltWanted = 1;
+      tiltWantedNumber = 1;
     },
     /** One shell pushed in. */
     loadShell() {
-      pushShare = 1;
+      pushShareNumber = 1;
     },
     /** Racked: the pump back and forward, and the gun rolls back up to aim. */
     pump() {
       pumpSec = 0;
-      tiltWanted = 0;
+      tiltWantedNumber = 0;
     },
     update(deltaSec) {
-      raiseShare += (raiseWanted - raiseShare) * (1 - Math.exp(-deltaSec * (raiseWanted ? 7 : 10)));
-      object.visible = raiseShare > 0.01;
-      const loweredShare = 1 - raiseShare;
-      object.position.y = restY - loweredShare * 0.38;
-      recoilShare *= Math.exp(-deltaSec * 10);
-      flashShare = Math.max(0, flashShare - deltaSec * 18);
-      tiltShare += (tiltWanted - tiltShare) * (1 - Math.exp(-deltaSec * 16));
-      pushShare *= Math.exp(-deltaSec * 18);
-      body.position.z = recoilShare * 0.07 - pushShare * 0.025;
-      body.position.y = -tiltShare * 0.045 - pushShare * 0.01;
-      body.rotation.x = recoilShare * 0.16 - tiltShare * 0.12;
+      raiseShareNumber += (raiseWantedNumber - raiseShareNumber) * (1 - Math.exp(-deltaSec * (raiseWantedNumber ? 7 : 10)));
+      object.visible = raiseShareNumber > 0.01;
+      const loweredShareNumber = 1 - raiseShareNumber;
+      object.position.y = restY - loweredShareNumber * 0.38;
+      recoilShareNumber *= Math.exp(-deltaSec * 10);
+      flashShareNumber = Math.max(0, flashShareNumber - deltaSec * 18);
+      tiltShareNumber += (tiltWantedNumber - tiltShareNumber) * (1 - Math.exp(-deltaSec * 16));
+      pushShareNumber *= Math.exp(-deltaSec * 18);
+      body.position.z = recoilShareNumber * 0.07 - pushShareNumber * 0.025;
+      body.position.y = -tiltShareNumber * 0.045 - pushShareNumber * 0.01;
+      body.rotation.x = recoilShareNumber * 0.16 - tiltShareNumber * 0.12;
       let pumpRollRad = 0;
-      flashMaterial.opacity = flashShare;
-      flash.scale.setScalar(0.7 + (1 - flashShare) * 0.6);
+      flashMaterial.opacity = flashShareNumber;
+      flash.scale.setScalar(0.7 + (1 - flashShareNumber) * 0.6);
       // The pump, timed to its recording: back by 0.11 s, held, then slammed forward by 0.40 s.
       if (pumpSec >= 0) {
         pumpSec += deltaSec;
-        const share = Math.min(1, pumpSec / 0.44);
-        const slideShare = share < 0.25 ? Math.sin((share / 0.25) * (Math.PI / 2)) : share < 0.78 ? 1 : Math.max(0, 1 - (share - 0.78) / 0.13);
-        pump.position.z = -0.27 + slideShare * 0.09;
-        pumpRollRad = slideShare * 0.1;
-        if (share >= 1) pumpSec = -1;
+        const shareNumber = Math.min(1, pumpSec / 0.44);
+        const slideShareNumber = shareNumber < 0.25 ? Math.sin((shareNumber / 0.25) * (Math.PI / 2)) : shareNumber < 0.78 ? 1 : Math.max(0, 1 - (shareNumber - 0.78) / 0.13);
+        pump.position.z = -0.27 + slideShareNumber * 0.09;
+        pumpRollRad = slideShareNumber * 0.1;
+        if (shareNumber >= 1) pumpSec = -1;
       }
-      body.rotation.z = tiltShare * 0.5 + pumpRollRad;
+      body.rotation.z = tiltShareNumber * 0.5 + pumpRollRad;
     },
     /** Where the muzzle is in the world. */
     muzzleWorld() {

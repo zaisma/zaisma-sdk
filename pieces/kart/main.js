@@ -5,7 +5,7 @@
 import { startCircuit } from "./play.js";
 import { RACE, createRace } from "./race.js";
 import { RIVAL_LEVELS } from "./rivals.js";
-import { LINE, TRACK } from "./track.js";
+import { LINE, LINE_BOUNDS, TRACK } from "./track.js";
 import { KART, chargeOf } from "./kart.js";
 import { POINTER_ACTIONS, createPhoneHand, createPointerHand, listenToPhones } from "./hands.js";
 import { DRIVERS, RIVAL_DRIVERS } from "./look/karts.js";
@@ -76,7 +76,7 @@ let current = null;
 let isPaused = false;
 let raceNumber = 0;
 
-let callTimer = 0;
+let callTimerNumber = 0;
 /** A big word in the middle: on a band of colour, with smallText under it. */
 function showCall(text, smallText = "", color = null, durationMs = 1400) {
   const band = document.createElement("div");
@@ -91,8 +91,8 @@ function showCall(text, smallText = "", color = null, durationMs = 1400) {
     small.textContent = smallText;
     callLine.append(small);
   }
-  clearTimeout(callTimer);
-  callTimer = setTimeout(() => callLine.replaceChildren(), durationMs);
+  clearTimeout(callTimerNumber);
+  callTimerNumber = setTimeout(() => callLine.replaceChildren(), durationMs);
 }
 
 const ordinalOf = (place) => (place === 1 ? "st" : place === 2 ? "nd" : place === 3 ? "rd" : "th");
@@ -101,22 +101,13 @@ const timeText = (seconds) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFi
 /** The map: the circuit's outline, drawn once, and a dot for each kart. */
 const mapDots = [];
 function drawMap(drivers) {
-  let minimumX = Infinity;
-  let maximumX = -Infinity;
-  let minimumZ = Infinity;
-  let maximumZ = -Infinity;
-  for (const point of LINE.points) {
-    minimumX = Math.min(minimumX, point.x);
-    maximumX = Math.max(maximumX, point.x);
-    minimumZ = Math.min(minimumZ, point.z);
-    maximumZ = Math.max(maximumZ, point.z);
-  }
+  const { minimumX, maximumX, minimumZ, maximumZ } = LINE_BOUNDS;
   const sizeM = Math.max(maximumX - minimumX, maximumZ - minimumZ) + 30;
   const middleX = (minimumX + maximumX) / 2;
   const middleZ = (minimumZ + maximumZ) / 2;
   // The map turned so the start straight runs up the screen, as the karts set off.
   const toMap = (x, z) => [50 + ((x - middleX) / sizeM) * 100, 50 + ((z - middleZ) / sizeM) * 100];
-  const path = LINE.points.filter((_, index) => index % 6 === 0).map((point, index) => `${index ? "L" : "M"}${toMap(point.x, point.z).map((value) => value.toFixed(1)).join(" ")}`).join("") + "Z";
+  const path = LINE.points.filter((_, index) => index % 6 === 0).map((point, index) => `${index ? "L" : "M"}${toMap(point.x, point.z).map((coordinateNumber) => coordinateNumber.toFixed(1)).join(" ")}`).join("") + "Z";
   const [startX, startY] = toMap(LINE.points[0].x, LINE.points[0].z);
   hud.map.innerHTML = `<svg viewBox="0 0 100 100"><path d="${path}" fill="none" stroke="rgba(9,18,40,0.6)" stroke-width="7" stroke-linejoin="round"/><path d="${path}" fill="none" stroke="#fbf8f1" stroke-width="3.2" stroke-linejoin="round"/><rect x="${startX - 3.5}" y="${startY - 0.8}" width="7" height="1.6" fill="#111"/></svg>`;
   const svg = hud.map.querySelector("svg");
@@ -145,11 +136,11 @@ function drawHud(race, controls) {
   const raceSec = Math.max(0, (you.finishedAtSec ?? race.clockSec()));
   hud.laps.querySelector("small").textContent = timeText(raceSec);
   hud.speed.querySelector("b").textContent = String(Math.round(Math.hypot(you.forwardMPerSec, you.sidewaysMPerSec) * 3.6));
-  const charge = chargeOf(you);
+  const chargeLevel = chargeOf(you);
   const bar = hud.speed.querySelector(".charge i");
-  const heldShare = you.drift ? Math.min(1, you.drift.heldSec / KART.secondChargeSec) : 0;
-  bar.style.width = `${heldShare * 100}%`;
-  bar.style.background = charge === 2 ? "#ff9a2a" : charge === 1 ? "#4fb8ff" : "rgba(251, 248, 241, 0.55)";
+  const heldShareNumber = you.drift ? Math.min(1, you.drift.heldSec / KART.secondChargeSec) : 0;
+  bar.style.width = `${heldShareNumber * 100}%`;
+  bar.style.background = chargeLevel === 2 ? "#ff9a2a" : chargeLevel === 1 ? "#4fb8ff" : "rgba(251, 248, 241, 0.55)";
   race.karts.forEach((kart, index) => {
     const [x, y] = mapDots[index].toMap(kart.x, kart.z);
     mapDots[index].dot.setAttribute("cx", x.toFixed(1));
@@ -239,9 +230,9 @@ function onRaceEvent(event, you) {
     case "bump":
       circuit.onEvent(event.kind, kart);
       if (isYou) {
-        const hardShare = Math.min(1, (kart.lastHitMPerSec ?? 4) / HARDEST_HIT_M_PER_SEC);
-        sound.hit(kart, event.kind === "barrier" && hardShare > 0.4);
-        buzz(80 + hardShare * 120, 40 + hardShare * 60);
+        const hardShareNumber = Math.min(1, (kart.lastHitMPerSec ?? 4) / HARDEST_HIT_M_PER_SEC);
+        sound.hit(kart, event.kind === "barrier" && hardShareNumber > 0.4);
+        buzz(80 + hardShareNumber * 120, 40 + hardShareNumber * 60);
       }
       break;
     case "lap":
@@ -326,9 +317,9 @@ function raceWithPointer() {
 /** On Zaisma with a phone link: Zaisma's own window joins the phone, then the race starts with it as the wheel. */
 async function raceWithPhone() {
   if (!motion?.setUp) return raceWithPointer();
-  const { setup_status } = await motion.setUp({ controls: ["phone_remote"], maximum_person_count: 1 });
+  const { setup_status: setupStatus } = await motion.setUp({ controls: ["phone_remote"], maximum_person_count: 1 });
   const seat = phones.seats()[0] ?? null;
-  if (setup_status === "ready" && seat) {
+  if (setupStatus === "ready" && seat) {
     phones.tellControls();
     startRace(createPhoneHand(), seat.seat_index);
   } else raceWithPointer();

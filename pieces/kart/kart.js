@@ -81,6 +81,19 @@ export function createKart({ x, z, headingRad }) {
 const forwardOf = (headingRad) => ({ x: Math.sin(headingRad), z: Math.cos(headingRad) });
 /** The kart's right: forward turned a quarter clockwise seen from above (y up). */
 const rightOf = (headingRad) => ({ x: -Math.cos(headingRad), z: Math.sin(headingRad) });
+/** The kart's velocity over the ground, metres a second: { x, z }. */
+function velocityOf(kart) {
+  const ahead = forwardOf(kart.headingRad);
+  const right = rightOf(kart.headingRad);
+  return { x: ahead.x * kart.forwardMPerSec + right.x * kart.sidewaysMPerSec, z: ahead.z * kart.forwardMPerSec + right.z * kart.sidewaysMPerSec };
+}
+/** Sets the kart's velocity over the ground, metres a second, split along it and sideways. */
+function setVelocity(kart, velocityX, velocityZ) {
+  const ahead = forwardOf(kart.headingRad);
+  const right = rightOf(kart.headingRad);
+  kart.forwardMPerSec = velocityX * ahead.x + velocityZ * ahead.z;
+  kart.sidewaysMPerSec = velocityX * right.x + velocityZ * right.z;
+}
 
 /** Its speed over the ground, metres a second. */
 export const speedOf = (kart) => Math.hypot(kart.forwardMPerSec, kart.sidewaysMPerSec);
@@ -101,63 +114,63 @@ export function stepKart(kart, controls, stepSec = STEP_SEC) {
   kart.previousX = kart.x;
   kart.previousZ = kart.z;
   kart.previousHeadingRad = kart.headingRad;
-  const steer = Math.max(-1, Math.min(1, controls.steerShare || 0));
-  kart.steerShare = steer;
+  const steerShareNumber = Math.max(-1, Math.min(1, controls.steerShare || 0));
+  kart.steerShare = steerShareNumber;
   kart.isOnGrass = Math.abs(kart.place.acrossM) > TRACK.widthM / 2 + TRACK.kerbWidthM;
   const isBoosting = kart.boostLeftSec > 0;
   kart.boostLeftSec = Math.max(0, kart.boostLeftSec - stepSec);
 
   // Speed along the kart: the engine pulls toward the top speed, the brake slows and then backs up.
   const topMPerSec = (controls.topShare ?? 1) * (kart.isOnGrass ? (isBoosting ? KART.grassTopMPerSec * 1.5 : KART.grassTopMPerSec) : isBoosting ? KART.boostTopMPerSec : KART.topMPerSec);
-  let pull = 0;
+  let accelerationMPerSecPerSec = 0;
   if (controls.isBraking) {
-    pull = kart.forwardMPerSec > 0.5 ? -KART.brakeMPerSecPerSec : -KART.pullMPerSecPerSec * 0.6;
-    if (kart.forwardMPerSec < -KART.reverseTopMPerSec) pull = 0;
+    accelerationMPerSecPerSec = kart.forwardMPerSec > 0.5 ? -KART.brakeMPerSecPerSec : -KART.pullMPerSecPerSec * 0.6;
+    if (kart.forwardMPerSec < -KART.reverseTopMPerSec) accelerationMPerSecPerSec = 0;
   } else {
-    const gas = isBoosting ? 1 : Math.max(0, Math.min(1, controls.gasShare || 0));
-    const pullMPerSecPerSec = isBoosting ? KART.boostPullMPerSecPerSec : KART.pullMPerSecPerSec;
-    pull = gas * pullMPerSecPerSec * Math.max(0, 1 - Math.max(0, kart.forwardMPerSec) / topMPerSec);
-    if (gas < 0.05) pull = -Math.sign(kart.forwardMPerSec) * Math.min(Math.abs(kart.forwardMPerSec) / stepSec, KART.coastMPerSecPerSec);
+    const gasShareNumber = isBoosting ? 1 : Math.max(0, Math.min(1, controls.gasShare || 0));
+    const enginePullMPerSecPerSec = isBoosting ? KART.boostPullMPerSecPerSec : KART.pullMPerSecPerSec;
+    accelerationMPerSecPerSec = gasShareNumber * enginePullMPerSecPerSec * Math.max(0, 1 - Math.max(0, kart.forwardMPerSec) / topMPerSec);
+    if (gasShareNumber < 0.05) accelerationMPerSecPerSec = -Math.sign(kart.forwardMPerSec) * Math.min(Math.abs(kart.forwardMPerSec) / stepSec, KART.coastMPerSecPerSec);
   }
-  kart.forwardMPerSec += pull * stepSec;
+  kart.forwardMPerSec += accelerationMPerSecPerSec * stepSec;
   // Over the top speed (off a boost, or onto the grass): eased back down, not cut.
   if (kart.forwardMPerSec > topMPerSec) kart.forwardMPerSec = Math.max(topMPerSec, kart.forwardMPerSec - (kart.isOnGrass ? 30 : 9) * stepSec);
 
   // The drift: held with the wheel turned at speed, it slides into the turn; let go, its charge is a boost.
   const speedMPerSec = kart.forwardMPerSec;
-  if (controls.isDriftHeld && !kart.drift && speedMPerSec > KART.driftFromMPerSec && Math.abs(steer) > KART.driftFromSteerShare && !kart.isOnGrass) {
-    kart.drift = { side: Math.sign(steer), heldSec: 0 };
+  if (controls.isDriftHeld && !kart.drift && speedMPerSec > KART.driftFromMPerSec && Math.abs(steerShareNumber) > KART.driftFromSteerShare && !kart.isOnGrass) {
+    kart.drift = { side: Math.sign(steerShareNumber), heldSec: 0 };
     kart.events.push("drift_start");
   }
   if (kart.drift && (!controls.isDriftHeld || speedMPerSec < KART.driftFromMPerSec * 0.7 || kart.isOnGrass)) {
-    const charge = chargeOf(kart);
-    if (charge > 0 && controls.isDriftHeld === false && !kart.isOnGrass) boost(kart, charge === 2 ? KART.secondBoostSec : KART.firstBoostSec);
+    const chargeLevel = chargeOf(kart);
+    if (chargeLevel > 0 && controls.isDriftHeld === false && !kart.isOnGrass) boost(kart, chargeLevel === 2 ? KART.secondBoostSec : KART.firstBoostSec);
     kart.drift = null;
   }
 
   // Turning: best at middling speeds, slower at a crawl (a kart doesn't spin on the spot) and a little less flat out.
-  const speedShare = Math.min(1, Math.abs(speedMPerSec) / KART.turnBestMPerSec);
+  const speedShareNumber = Math.min(1, Math.abs(speedMPerSec) / KART.turnBestMPerSec);
   // A drift keeps its bite at speed: it's the sharp way round a corner flat out.
-  const fadeShare = kart.drift ? 1 : 1 - KART.fastTurnLossShare * Math.max(0, (Math.abs(speedMPerSec) - KART.turnBestMPerSec) / (KART.boostTopMPerSec - KART.turnBestMPerSec));
-  let turnShare = steer;
+  const fadeShareNumber = kart.drift ? 1 : 1 - KART.fastTurnLossShare * Math.max(0, (Math.abs(speedMPerSec) - KART.turnBestMPerSec) / (KART.boostTopMPerSec - KART.turnBestMPerSec));
+  let turnShareNumber = steerShareNumber;
   if (kart.drift) {
     kart.drift.heldSec += stepSec;
-    turnShare = kart.drift.side * KART.driftLeanShare + steer * KART.driftSteerShare;
+    turnShareNumber = kart.drift.side * KART.driftLeanShare + steerShareNumber * KART.driftSteerShare;
   }
-  const wantedTurnRadPerSec = turnShare * KART.turnRadPerSec * speedShare * fadeShare * Math.sign(speedMPerSec || 1);
+  const wantedTurnRadPerSec = turnShareNumber * KART.turnRadPerSec * speedShareNumber * fadeShareNumber * Math.sign(speedMPerSec || 1);
   kart.turnRadPerSec += (wantedTurnRadPerSec - kart.turnRadPerSec) * (1 - Math.exp(-stepSec * 14));
   // Turning right is the heading going down (headingRad 0 faces +z, and right of +z is -x).
   const turnRad = kart.turnRadPerSec * stepSec;
   kart.headingRad -= turnRad;
   // The kart turns but its weight carries on: the speed it had swings partly sideways, then the tyres take it back.
-  const cos = Math.cos(turnRad);
-  const sin = Math.sin(turnRad);
-  const forward = kart.forwardMPerSec * cos + kart.sidewaysMPerSec * sin;
-  const sideways = kart.sidewaysMPerSec * cos - kart.forwardMPerSec * sin;
-  kart.forwardMPerSec = forward;
-  kart.sidewaysMPerSec = sideways * Math.exp(-stepSec * (kart.drift ? KART.driftGripPerSec : kart.isOnGrass ? KART.gripPerSec * 0.6 : KART.gripPerSec));
+  const cosineNumber = Math.cos(turnRad);
+  const sineNumber = Math.sin(turnRad);
+  const turnedForwardMPerSec = kart.forwardMPerSec * cosineNumber + kart.sidewaysMPerSec * sineNumber;
+  const turnedSidewaysMPerSec = kart.sidewaysMPerSec * cosineNumber - kart.forwardMPerSec * sineNumber;
+  kart.forwardMPerSec = turnedForwardMPerSec;
+  kart.sidewaysMPerSec = turnedSidewaysMPerSec * Math.exp(-stepSec * (kart.drift ? KART.driftGripPerSec : kart.isOnGrass ? KART.gripPerSec * 0.6 : KART.gripPerSec));
   // What the tyres take back of the slide goes mostly on along the kart, so a drift doesn't bleed speed away.
-  if (kart.drift) kart.forwardMPerSec += Math.abs(sideways - kart.sidewaysMPerSec) * 0.55;
+  if (kart.drift) kart.forwardMPerSec += Math.abs(turnedSidewaysMPerSec - kart.sidewaysMPerSec) * 0.55;
 
   const ahead = forwardOf(kart.headingRad);
   const right = rightOf(kart.headingRad);
@@ -172,22 +185,18 @@ function keepInsideBarrier(kart) {
   const limitM = TRACK.barrierFromMiddleM - KART.radiusM;
   const acrossM = kart.place.acrossM;
   if (Math.abs(acrossM) <= limitM) return;
-  const side = Math.sign(acrossM);
-  const outward = { x: -kart.place.tangentZ * side, z: kart.place.tangentX * side };
+  const sideNumber = Math.sign(acrossM);
+  const outward = { x: -kart.place.tangentZ * sideNumber, z: kart.place.tangentX * sideNumber };
   const overM = Math.abs(acrossM) - limitM;
   kart.x -= outward.x * overM;
   kart.z -= outward.z * overM;
   // The velocity, split along the barrier and into it.
-  const ahead = forwardOf(kart.headingRad);
-  const right = rightOf(kart.headingRad);
-  const velocityX = ahead.x * kart.forwardMPerSec + right.x * kart.sidewaysMPerSec;
-  const velocityZ = ahead.z * kart.forwardMPerSec + right.z * kart.sidewaysMPerSec;
-  const intoMPerSec = velocityX * outward.x + velocityZ * outward.z;
+  const velocity = velocityOf(kart);
+  const intoMPerSec = velocity.x * outward.x + velocity.z * outward.z;
   if (intoMPerSec <= 0) return;
-  let newX = (velocityX - outward.x * intoMPerSec) * KART.barrierKeptShare - outward.x * intoMPerSec * KART.barrierBounceShare;
-  let newZ = (velocityZ - outward.z * intoMPerSec) * KART.barrierKeptShare - outward.z * intoMPerSec * KART.barrierBounceShare;
-  kart.forwardMPerSec = newX * ahead.x + newZ * ahead.z;
-  kart.sidewaysMPerSec = newX * right.x + newZ * right.z;
+  const newX = (velocity.x - outward.x * intoMPerSec) * KART.barrierKeptShare - outward.x * intoMPerSec * KART.barrierBounceShare;
+  const newZ = (velocity.z - outward.z * intoMPerSec) * KART.barrierKeptShare - outward.z * intoMPerSec * KART.barrierBounceShare;
+  setVelocity(kart, newX, newZ);
   kart.drift = null;
   kart.place = placeOn(kart.x, kart.z, kart.place.index);
   if (intoMPerSec > 2) kart.events.push("barrier");
@@ -196,42 +205,31 @@ function keepInsideBarrier(kart) {
 
 /** Karts that touch push apart and trade some of their speed, the lighter touch the more they're side by side. */
 export function bumpKarts(karts) {
-  for (let first = 0; first < karts.length; first += 1) {
-    for (let second = first + 1; second < karts.length; second += 1) {
-      const a = karts[first];
-      const b = karts[second];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const distanceM = Math.hypot(dx, dz);
+  for (let firstIndex = 0; firstIndex < karts.length; firstIndex += 1) {
+    for (let secondIndex = firstIndex + 1; secondIndex < karts.length; secondIndex += 1) {
+      const firstKart = karts[firstIndex];
+      const secondKart = karts[secondIndex];
+      const gapX = secondKart.x - firstKart.x;
+      const gapZ = secondKart.z - firstKart.z;
+      const distanceM = Math.hypot(gapX, gapZ);
       const touchM = KART.radiusM * 2;
       if (distanceM >= touchM || distanceM < 1e-6) continue;
-      const normal = { x: dx / distanceM, z: dz / distanceM };
+      const normal = { x: gapX / distanceM, z: gapZ / distanceM };
       const overM = (touchM - distanceM) / 2;
-      a.x -= normal.x * overM;
-      a.z -= normal.z * overM;
-      b.x += normal.x * overM;
-      b.z += normal.z * overM;
-      const velocityOf = (kart) => {
-        const ahead = forwardOf(kart.headingRad);
-        const right = rightOf(kart.headingRad);
-        return { x: ahead.x * kart.forwardMPerSec + right.x * kart.sidewaysMPerSec, z: ahead.z * kart.forwardMPerSec + right.z * kart.sidewaysMPerSec };
-      };
-      const va = velocityOf(a);
-      const vb = velocityOf(b);
-      const closingMPerSec = (va.x - vb.x) * normal.x + (va.z - vb.z) * normal.z;
+      firstKart.x -= normal.x * overM;
+      firstKart.z -= normal.z * overM;
+      secondKart.x += normal.x * overM;
+      secondKart.z += normal.z * overM;
+      const firstVelocity = velocityOf(firstKart);
+      const secondVelocity = velocityOf(secondKart);
+      const closingMPerSec = (firstVelocity.x - secondVelocity.x) * normal.x + (firstVelocity.z - secondVelocity.z) * normal.z;
       if (closingMPerSec <= 0) continue;
-      const kick = closingMPerSec * 0.6;
-      const setVelocity = (kart, vx, vz) => {
-        const ahead = forwardOf(kart.headingRad);
-        const right = rightOf(kart.headingRad);
-        kart.forwardMPerSec = vx * ahead.x + vz * ahead.z;
-        kart.sidewaysMPerSec = vx * right.x + vz * right.z;
-      };
-      setVelocity(a, va.x - normal.x * kick, va.z - normal.z * kick);
-      setVelocity(b, vb.x + normal.x * kick, vb.z + normal.z * kick);
+      const kickMPerSec = closingMPerSec * 0.6;
+      setVelocity(firstKart, firstVelocity.x - normal.x * kickMPerSec, firstVelocity.z - normal.z * kickMPerSec);
+      setVelocity(secondKart, secondVelocity.x + normal.x * kickMPerSec, secondVelocity.z + normal.z * kickMPerSec);
       if (closingMPerSec > 1.5) {
-        a.events.push("bump");
-        b.events.push("bump");
+        firstKart.events.push("bump");
+        secondKart.events.push("bump");
       }
     }
   }

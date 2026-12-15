@@ -7,7 +7,7 @@ import { createSound as createSoundPiece } from "./pieces/@zaisma/sound/index.js
 const query = new URLSearchParams(location.search);
 const isMuted = !query.has("sound") && (query.has("mute") || navigator.webdriver === true);
 /** The engine heard: the kart's speed is sung this many times faster, so a small engine screams like one. */
-const ENGINE_SPEED_SHARE = 1.7;
+const ENGINE_SPEED_SCALE_NUMBER = 1.7;
 /** A drift sliding this fast sideways, metres a second, skids at full. */
 const FULL_SLIP_M_PER_SEC = 5;
 
@@ -68,10 +68,10 @@ export function createSound() {
         const speedMPerSec = Math.hypot(own.forwardMPerSec, own.sidewaysMPerSec);
         const loadPct = own.boostLeftSec > 0 ? 100 : 30 + 70 * Math.max(0, Math.min(1, controls?.gasShare ?? 0));
         for (const id of [ownIds.engine, ownIds.skid, ownIds.roll]) piece.move(id, placeOf(own));
-        piece.set(ownIds.engine, { inputs: { speed_m_per_sec: Math.min(60, speedMPerSec * ENGINE_SPEED_SHARE), load_pct: loadPct } });
-        const slipShare = Math.min(1, Math.abs(own.sidewaysMPerSec) / FULL_SLIP_M_PER_SEC);
-        const isSkidding = own.drift || slipShare > 0.35;
-        piece.set(ownIds.skid, { volumePct: isSkidding && !own.isOnGrass ? 30 + 60 * slipShare : 0, inputs: { slip_pct: 40 + 60 * slipShare } });
+        piece.set(ownIds.engine, { inputs: { speed_m_per_sec: Math.min(60, speedMPerSec * ENGINE_SPEED_SCALE_NUMBER), load_pct: loadPct } });
+        const slipShareNumber = Math.min(1, Math.abs(own.sidewaysMPerSec) / FULL_SLIP_M_PER_SEC);
+        const isSkidding = own.drift || slipShareNumber > 0.35;
+        piece.set(ownIds.skid, { volumePct: isSkidding && !own.isOnGrass ? 30 + 60 * slipShareNumber : 0, inputs: { slip_pct: 40 + 60 * slipShareNumber } });
         piece.set(ownIds.roll, { inputs: { speed_m_per_sec: speedMPerSec, rough_pct: own.isOnGrass ? 80 : 10 } });
         piece.set(ownIds.wind, { inputs: { speed_m_per_sec: speedMPerSec * 1.4 } });
       }
@@ -83,7 +83,7 @@ export function createSound() {
           rivalEngineIds.set(kart, id);
         }
         piece.move(id, placeOf(kart));
-        piece.set(id, { inputs: { speed_m_per_sec: Math.min(60, Math.hypot(kart.forwardMPerSec, kart.sidewaysMPerSec) * ENGINE_SPEED_SHARE), load_pct: 75 } });
+        piece.set(id, { inputs: { speed_m_per_sec: Math.min(60, Math.hypot(kart.forwardMPerSec, kart.sidewaysMPerSec) * ENGINE_SPEED_SCALE_NUMBER), load_pct: 75 } });
       }
     },
     /** Every engine and tyre off: the race is over or left. */

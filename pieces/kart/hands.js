@@ -9,7 +9,7 @@
 const WHEEL_FULL_RAD = (55 * Math.PI) / 180;
 const WHEEL_DEAD_RAD = (2.5 * Math.PI) / 180;
 /** A small turn steers a little less than its share, a big one its whole: finer near the middle. */
-const WHEEL_CURVE_POWER = 1.35;
+const WHEEL_CURVE_POWER_NUMBER = 1.35;
 /** How fast keys and the d-pad turn the wheel to full lock and back, per second. */
 const KEY_STEER_PER_SEC = 4.2;
 const KEY_CENTER_PER_SEC = 7;
@@ -29,10 +29,10 @@ export const POINTER_ACTIONS = {
 /** A vector turned by a rotation { x, y, z, w }. */
 function rotate(rotation, vector) {
   const { x: qx, y: qy, z: qz, w: qw } = rotation;
-  const tx = 2 * (qy * vector.z - qz * vector.y);
-  const ty = 2 * (qz * vector.x - qx * vector.z);
-  const tz = 2 * (qx * vector.y - qy * vector.x);
-  return { x: vector.x + qw * tx + (qy * tz - qz * ty), y: vector.y + qw * ty + (qz * tx - qx * tz), z: vector.z + qw * tz + (qx * ty - qy * tx) };
+  const twiceCrossX = 2 * (qy * vector.z - qz * vector.y);
+  const twiceCrossY = 2 * (qz * vector.x - qx * vector.z);
+  const twiceCrossZ = 2 * (qx * vector.y - qy * vector.x);
+  return { x: vector.x + qw * twiceCrossX + (qy * twiceCrossZ - qz * twiceCrossY), y: vector.y + qw * twiceCrossY + (qz * twiceCrossX - qx * twiceCrossZ), z: vector.z + qw * twiceCrossZ + (qx * twiceCrossY - qy * twiceCrossX) };
 }
 
 /**
@@ -46,23 +46,23 @@ export function wheelTurnOf(rotation) {
   const facing = rotate(rotation, { x: 0, y: 1, z: 0 });
   // The top on the player's left (the top crossed with the screen's facing points up) steers right as it rises.
   const crossY = top.z * facing.x - top.x * facing.z;
-  const side = crossY >= 0 ? 1 : -1;
+  const sideNumber = crossY >= 0 ? 1 : -1;
   // Measured in the wheel's own plane, so a phone tipped back toward the sky turns as far as one held upright: the
   // top's rise over how much of "up" lies in the screen's plane (all of it upright, less as the screen tips back).
-  const upInPlane = Math.max(0.35, Math.sqrt(Math.max(0, 1 - facing.y * facing.y)));
-  return side * Math.asin(Math.max(-1, Math.min(1, top.y / upInPlane)));
+  const upInPlaneNumber = Math.max(0.35, Math.sqrt(Math.max(0, 1 - facing.y * facing.y)));
+  return sideNumber * Math.asin(Math.max(-1, Math.min(1, top.y / upInPlaneNumber)));
 }
 
 /** A turn, radians, as a share of full lock: -1 to 1, with the dead zone and the curve. */
 export function steerShareOf(turnRad) {
   const beyondRad = Math.max(0, Math.abs(turnRad) - WHEEL_DEAD_RAD);
-  const share = Math.min(1, beyondRad / (WHEEL_FULL_RAD - WHEEL_DEAD_RAD));
-  return Math.sign(turnRad) * share ** WHEEL_CURVE_POWER;
+  const shareNumber = Math.min(1, beyondRad / (WHEEL_FULL_RAD - WHEEL_DEAD_RAD));
+  return Math.sign(turnRad) * shareNumber ** WHEEL_CURVE_POWER_NUMBER;
 }
 
 /** One phone's wheel. read(player, heldButtons) once a frame with that phone's motion player and the buttons it holds. */
 export function createPhoneHand() {
-  let steerShare = 0;
+  let steerShareNumber = 0;
   let turnRad = 0;
   return {
     kind: "phone",
@@ -70,10 +70,10 @@ export function createPhoneHand() {
       const hand = player?.right_hand ?? player?.left_hand ?? null;
       if (hand?.rotation) {
         turnRad = wheelTurnOf(hand.rotation);
-        steerShare = steerShareOf(turnRad);
+        steerShareNumber = steerShareOf(turnRad);
       }
       return {
-        steerShare,
+        steerShare: steerShareNumber,
         gasShare: heldButtons.includes(PHONE_GAS_BUTTON_NAME) ? 1 : 0,
         isBraking: heldButtons.includes(PHONE_BRAKE_BUTTON_NAME),
         isDriftHeld: heldButtons.includes(PHONE_DRIFT_BUTTON_NAME),
@@ -90,7 +90,7 @@ export function createPhoneHand() {
  * middle and the kart keeps the gas down on its own; so does a finger, steering with the stick under the left thumb.
  */
 export function createPointerHand(element, input) {
-  let steerShare = 0;
+  let steerShareNumber = 0;
   /** Where the mouse is, and whether it's steering: it does from when it moves until a steering key is pressed. */
   let mouseXPx = null;
   let isMouseSteering = false;
@@ -101,32 +101,32 @@ export function createPointerHand(element, input) {
   });
   return {
     kind: "pointer",
-    read(_player, _heldButtons, deltaSec) {
+    read(player, heldButtons, deltaSec) {
       input.update(performance.now());
       const deviceKind = input.deviceKind;
       const isBraking = input.isHeld("brake");
-      let gasShare = Math.max(input.isHeld("gas") ? 1 : 0, (input.pressedPctOf("gas") ?? 0) / 100);
+      let gasShareNumber = Math.max(input.isHeld("gas") ? 1 : 0, (input.pressedPctOf("gas") ?? 0) / 100);
       // Any key ends the mouse's steering: the keys drive from then on, until the mouse moves again.
       if (deviceKind === "keyboard_mouse" && (Math.abs(input.move.x) > 0.01 || input.wasPressed("gas") || input.wasPressed("brake"))) isMouseSteering = false;
       let isGasOnItsOwn = false;
-      if (deviceKind === "gamepad") steerShare = input.move.x;
+      if (deviceKind === "gamepad") steerShareNumber = input.move.x;
       else if (deviceKind === "touch") {
-        steerShare = input.move.x;
-        gasShare = isBraking ? 0 : 1;
+        steerShareNumber = input.move.x;
+        gasShareNumber = isBraking ? 0 : 1;
         isGasOnItsOwn = true;
       } else if (isMouseSteering && mouseXPx !== null) {
         // The mouse: right of the middle steers right, the whole way a third of the screen across; the gas stays down.
         const box = element.getBoundingClientRect();
-        steerShare = Math.max(-1, Math.min(1, (mouseXPx - (box.left + box.width / 2)) / Math.max(1, box.width / 3)));
-        if (!isBraking) gasShare = 1;
+        steerShareNumber = Math.max(-1, Math.min(1, (mouseXPx - (box.left + box.width / 2)) / Math.max(1, box.width / 3)));
+        if (!isBraking) gasShareNumber = 1;
         isGasOnItsOwn = !input.isHeld("gas");
       } else {
         const wanted = input.move.x;
-        const step = (wanted === 0 ? KEY_CENTER_PER_SEC : KEY_STEER_PER_SEC) * deltaSec;
-        steerShare += Math.max(-step, Math.min(step, wanted - steerShare));
+        const stepShareNumber = (wanted === 0 ? KEY_CENTER_PER_SEC : KEY_STEER_PER_SEC) * deltaSec;
+        steerShareNumber += Math.max(-stepShareNumber, Math.min(stepShareNumber, wanted - steerShareNumber));
       }
       // isGasOnItsOwn: the gas is down by itself (a finger, the mouse), not held by the player, so it's no early start.
-      return { steerShare, gasShare, isBraking, isDriftHeld: input.isHeld("drift"), wheelTurnRad: steerShare * WHEEL_FULL_RAD, isGasOnItsOwn };
+      return { steerShare: steerShareNumber, gasShare: gasShareNumber, isBraking, isDriftHeld: input.isHeld("drift"), wheelTurnRad: steerShareNumber * WHEEL_FULL_RAD, isGasOnItsOwn };
     },
   };
 }

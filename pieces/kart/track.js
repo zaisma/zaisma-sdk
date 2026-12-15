@@ -11,7 +11,7 @@ const SHAPE_POINTS = [
   [-32, 114], [-16, 96],
 ];
 /** Points per stretch between two shape points, and how many times the line is smoothed after. */
-const POINTS_PER_STRETCH = 40;
+const POINT_COUNT_PER_STRETCH = 40;
 const SMOOTHING_PASS_COUNT = 200;
 
 export const TRACK = {
@@ -25,19 +25,21 @@ export const TRACK = {
 
 /** The line: { points: [{ x, z, distanceM, tangentX, tangentZ }], lengthM }, built once. */
 export const LINE = buildLine();
+/** The box the line fits in, metres: { minimumX, maximumX, minimumZ, maximumZ }. */
+export const LINE_BOUNDS = boundsOf(LINE.points);
 
 function buildLine() {
   let points = [];
-  const count = SHAPE_POINTS.length;
-  for (let index = 0; index < count; index += 1) {
-    const [p0, p1, p2, p3] = [-1, 0, 1, 2].map((step) => SHAPE_POINTS[(index + step + count) % count]);
-    for (let stepIndex = 0; stepIndex < POINTS_PER_STRETCH; stepIndex += 1) {
-      const t = stepIndex / POINTS_PER_STRETCH;
-      const along = (axis) => 0.5 * (2 * p1[axis] + (-p0[axis] + p2[axis]) * t + (2 * p0[axis] - 5 * p1[axis] + 4 * p2[axis] - p3[axis]) * t * t + (-p0[axis] + 3 * p1[axis] - 3 * p2[axis] + p3[axis]) * t * t * t);
+  const shapePointCount = SHAPE_POINTS.length;
+  for (let index = 0; index < shapePointCount; index += 1) {
+    const [p0, p1, p2, p3] = [-1, 0, 1, 2].map((offsetNumber) => SHAPE_POINTS[(index + offsetNumber + shapePointCount) % shapePointCount]);
+    for (let pointIndex = 0; pointIndex < POINT_COUNT_PER_STRETCH; pointIndex += 1) {
+      const shareNumber = pointIndex / POINT_COUNT_PER_STRETCH;
+      const along = (axis) => 0.5 * (2 * p1[axis] + (-p0[axis] + p2[axis]) * shareNumber + (2 * p0[axis] - 5 * p1[axis] + 4 * p2[axis] - p3[axis]) * shareNumber * shareNumber + (-p0[axis] + 3 * p1[axis] - 3 * p2[axis] + p3[axis]) * shareNumber * shareNumber * shareNumber);
       points.push([along(0), along(1)]);
     }
   }
-  for (let pass = 0; pass < SMOOTHING_PASS_COUNT; pass += 1) {
+  for (let passIndex = 0; passIndex < SMOOTHING_PASS_COUNT; passIndex += 1) {
     points = points.map((point, index) => {
       const before = points[(index - 1 + points.length) % points.length];
       const after = points[(index + 1) % points.length];
@@ -69,25 +71,39 @@ function buildLine() {
   return { points: line, lengthM: distanceM };
 }
 
+function boundsOf(points) {
+  let minimumX = Infinity;
+  let maximumX = -Infinity;
+  let minimumZ = Infinity;
+  let maximumZ = -Infinity;
+  for (const point of points) {
+    minimumX = Math.min(minimumX, point.x);
+    maximumX = Math.max(maximumX, point.x);
+    minimumZ = Math.min(minimumZ, point.z);
+    maximumZ = Math.max(maximumZ, point.z);
+  }
+  return { minimumX, maximumX, minimumZ, maximumZ };
+}
+
 /** The point on the line this far round from the start, metres (any number: it wraps), between its samples. */
 export function pointAt(distanceM) {
   const { points, lengthM } = LINE;
   const wrappedM = ((distanceM % lengthM) + lengthM) % lengthM;
-  let low = 0;
-  let high = points.length - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (points[middle].distanceM <= wrappedM) low = middle;
-    else high = middle - 1;
+  let lowIndex = 0;
+  let highIndex = points.length - 1;
+  while (lowIndex < highIndex) {
+    const middleIndex = (lowIndex + highIndex + 1) >> 1;
+    if (points[middleIndex].distanceM <= wrappedM) lowIndex = middleIndex;
+    else highIndex = middleIndex - 1;
   }
-  const from = points[low];
-  const to = points[(low + 1) % points.length];
+  const from = points[lowIndex];
+  const to = points[(lowIndex + 1) % points.length];
   const stretchM = (to.distanceM || lengthM) - from.distanceM;
-  const share = stretchM > 0 ? (wrappedM - from.distanceM) / stretchM : 0;
-  const tangentX = from.tangentX + (to.tangentX - from.tangentX) * share;
-  const tangentZ = from.tangentZ + (to.tangentZ - from.tangentZ) * share;
-  const size = Math.hypot(tangentX, tangentZ) || 1;
-  return { x: from.x + (to.x - from.x) * share, z: from.z + (to.z - from.z) * share, distanceM: wrappedM, tangentX: tangentX / size, tangentZ: tangentZ / size };
+  const shareNumber = stretchM > 0 ? (wrappedM - from.distanceM) / stretchM : 0;
+  const tangentX = from.tangentX + (to.tangentX - from.tangentX) * shareNumber;
+  const tangentZ = from.tangentZ + (to.tangentZ - from.tangentZ) * shareNumber;
+  const tangentLengthM = Math.hypot(tangentX, tangentZ) || 1;
+  return { x: from.x + (to.x - from.x) * shareNumber, z: from.z + (to.z - from.z) * shareNumber, distanceM: wrappedM, tangentX: tangentX / tangentLengthM, tangentZ: tangentZ / tangentLengthM };
 }
 
 /**
@@ -97,24 +113,24 @@ export function pointAt(distanceM) {
  */
 export function placeOn(x, z, hintIndex = null) {
   const { points } = LINE;
-  const count = points.length;
+  const pointCount = points.length;
   let bestIndex = 0;
-  let bestSquared = Infinity;
+  let bestSquaredNumber = Infinity;
   const look = (index) => {
-    const point = points[(index + count) % count];
-    const squared = (point.x - x) ** 2 + (point.z - z) ** 2;
-    if (squared < bestSquared) {
-      bestSquared = squared;
-      bestIndex = (index + count) % count;
+    const point = points[(index + pointCount) % pointCount];
+    const squaredNumber = (point.x - x) ** 2 + (point.z - z) ** 2;
+    if (squaredNumber < bestSquaredNumber) {
+      bestSquaredNumber = squaredNumber;
+      bestIndex = (index + pointCount) % pointCount;
     }
   };
-  if (hintIndex === null) for (let index = 0; index < count; index += 1) look(index);
-  else for (let step = -40; step <= 40; step += 1) look(hintIndex + step);
+  if (hintIndex === null) for (let index = 0; index < pointCount; index += 1) look(index);
+  else for (let offsetNumber = -40; offsetNumber <= 40; offsetNumber += 1) look(hintIndex + offsetNumber);
   const point = points[bestIndex];
-  const along = (x - point.x) * point.tangentX + (z - point.z) * point.tangentZ;
+  const alongM = (x - point.x) * point.tangentX + (z - point.z) * point.tangentZ;
   // Right of the way the race goes (rightOf).
   const acrossM = (x - point.x) * -point.tangentZ + (z - point.z) * point.tangentX;
-  return { index: bestIndex, distanceM: point.distanceM + along, acrossM, tangentX: point.tangentX, tangentZ: point.tangentZ };
+  return { index: bestIndex, distanceM: point.distanceM + alongM, acrossM, tangentX: point.tangentX, tangentZ: point.tangentZ };
 }
 
 /** The right of the line at a point, looking the way the race goes: { x, z }. */

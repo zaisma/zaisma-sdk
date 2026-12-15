@@ -20,18 +20,18 @@ const STEADY = { restCutoffPerSec: 1.6, cutoffPerSecPerSharePerSec: 22 };
 
 /** Steadies a point with a one euro filter: smooth(x, y, deltaSec) -> { x, y }. */
 function createSteadier() {
-  let at = null;
+  let steadyPoint = null;
   return {
     smooth(x, y, deltaSec) {
-      if (!at || deltaSec <= 0) {
-        at = { x, y };
-        return { ...at };
+      if (!steadyPoint || deltaSec <= 0) {
+        steadyPoint = { x, y };
+        return { ...steadyPoint };
       }
-      const speed = Math.hypot(x - at.x, y - at.y) / deltaSec;
-      const cutoffPerSec = STEADY.restCutoffPerSec + speed * STEADY.cutoffPerSecPerSharePerSec;
-      const share = 1 - Math.exp(-2 * Math.PI * cutoffPerSec * deltaSec);
-      at = { x: at.x + (x - at.x) * share, y: at.y + (y - at.y) * share };
-      return { ...at };
+      const speedSharePerSec = Math.hypot(x - steadyPoint.x, y - steadyPoint.y) / deltaSec;
+      const cutoffPerSec = STEADY.restCutoffPerSec + speedSharePerSec * STEADY.cutoffPerSecPerSharePerSec;
+      const shareNumber = 1 - Math.exp(-2 * Math.PI * cutoffPerSec * deltaSec);
+      steadyPoint = { x: steadyPoint.x + (x - steadyPoint.x) * shareNumber, y: steadyPoint.y + (y - steadyPoint.y) * shareNumber };
+      return { ...steadyPoint };
     },
   };
 }
@@ -68,8 +68,8 @@ export function createPhoneHand() {
  * aims where it is; a finger fires where it taps; a stick moves the crosshair.
  */
 export function createPointerHand(element, input) {
-  let xShare = 0.5;
-  let yShare = 0.45;
+  let aimShareX = 0.5;
+  let aimShareY = 0.45;
   let tap = null;
   const shareOf = (event) => {
     const box = element.getBoundingClientRect();
@@ -77,7 +77,7 @@ export function createPointerHand(element, input) {
   };
   element.addEventListener("pointermove", (event) => {
     if (event.pointerType !== "mouse") return;
-    ({ x: xShare, y: yShare } = shareOf(event));
+    ({ x: aimShareX, y: aimShareY } = shareOf(event));
   });
   // A finger fires where it lands on the picture itself (not on a button drawn over it).
   element.addEventListener("pointerdown", (event) => {
@@ -86,23 +86,23 @@ export function createPointerHand(element, input) {
   });
   return {
     kind: "pointer",
-    read(_player, _heldButtons, deltaSec) {
+    read(player, heldButtons, deltaSec) {
       input.update(performance.now());
       let isFirePressed = input.wasPressed("fire");
       if (input.deviceKind === "gamepad") {
         const pushX = input.look.x || input.move.x;
         const pushY = input.look.y || input.move.y;
-        xShare += pushX * STICK_AIM_PER_SEC * deltaSec * 0.62;
-        yShare -= pushY * STICK_AIM_PER_SEC * deltaSec;
+        aimShareX += pushX * STICK_AIM_PER_SEC * deltaSec * 0.62;
+        aimShareY -= pushY * STICK_AIM_PER_SEC * deltaSec;
       }
       if (tap) {
-        ({ x: xShare, y: yShare } = tap);
+        ({ x: aimShareX, y: aimShareY } = tap);
         isFirePressed = true;
         tap = null;
       }
-      xShare = Math.max(0, Math.min(1, xShare));
-      yShare = Math.max(0, Math.min(1, yShare));
-      return { xShare, yShare, isOnScreen: true, isFirePressed, isReloadPressed: input.wasPressed("reload") };
+      aimShareX = Math.max(0, Math.min(1, aimShareX));
+      aimShareY = Math.max(0, Math.min(1, aimShareY));
+      return { xShare: aimShareX, yShare: aimShareY, isOnScreen: true, isFirePressed, isReloadPressed: input.wasPressed("reload") };
     },
   };
 }

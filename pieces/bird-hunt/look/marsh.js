@@ -7,9 +7,9 @@ import { createBirdLook } from "./birds.js";
 
 /** A misty autumn dawn, the sun low ahead and to the left; each wave the sun is a little higher and the mist thinner. */
 export function marshLightingFor(waveIndex) {
-  const share = waveIndex / 4;
+  const shareNumber = waveIndex / 4;
   return {
-    timeOfDayHours: 6.05 + share * 1.3,
+    timeOfDayHours: 6.05 + shareNumber * 1.3,
     dayLengthMin: 0,
     sunPeakElevationDeg: 40,
     sunPathTurnDeg: 118,
@@ -24,10 +24,10 @@ export function marshLightingFor(waveIndex) {
     warmthPct: 14,
     vignettePct: 14,
     shadeFloorPct: 18,
-    groundFogPct: Math.round(50 - share * 30),
+    groundFogPct: Math.round(50 - shareNumber * 30),
     groundFogHeightM: 2,
     groundFogFloorM: 0,
-    airThicknessPct: Math.round(105 - share * 35),
+    airThicknessPct: Math.round(105 - shareNumber * 35),
     sunDiscSizePct: 160,
     lightShaftsLevel: "auto",
     lightShaftsStrengthPct: 90,
@@ -40,10 +40,10 @@ export const HUNTER_VIEW = { positionM: { x: 0, y: 1.75, z: 0.6 }, lookAtM: { x:
 
 /** Numbers from a seed, the same every time, so the marsh is always the same marsh. */
 function seeded(seed) {
-  let state = seed >>> 0;
+  let stateNumber = seed >>> 0;
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
+    stateNumber = (Math.imul(stateNumber, 1664525) + 1013904223) >>> 0;
+    return stateNumber / 4294967296;
   };
 }
 
@@ -64,13 +64,13 @@ function reedGeometry(heightM, widthM, bendM) {
   const positions = [];
   const indices = [];
   for (let index = 0; index <= segmentCount; index++) {
-    const share = index / segmentCount;
-    const halfWidth = (widthM / 2) * (1 - share * 0.85);
-    const lean = bendM * share * share;
-    positions.push(-halfWidth, share * heightM, lean, halfWidth, share * heightM, lean);
+    const shareNumber = index / segmentCount;
+    const halfWidthM = (widthM / 2) * (1 - shareNumber * 0.85);
+    const leanM = bendM * shareNumber * shareNumber;
+    positions.push(-halfWidthM, shareNumber * heightM, leanM, halfWidthM, shareNumber * heightM, leanM);
     if (index < segmentCount) {
-      const base = index * 2;
-      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      const baseIndex = index * 2;
+      indices.push(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex + 1, baseIndex + 3, baseIndex + 2);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -125,7 +125,7 @@ export function buildMarsh({ scene, lighting }) {
   const cattailMaterial = new THREE.MeshStandardMaterial({ color: "#5a3a20", roughness: 0.9 });
   const beds = [];
   /** A bed of reeds round x, z: count blades over radiusM, heightShare for its size. */
-  const addBed = (x, z, radiusM, count, heightShare = 1, isDark = false) => beds.push({ x, z, radiusM, count, heightShare, isDark });
+  const addBed = (x, z, radiusM, bladeCount, heightShareNumber = 1, isDark = false) => beds.push({ x, z, radiusM, count: bladeCount, heightShare: heightShareNumber, isDark });
   for (const island of islands) addBed(island.x, island.z, island.radiusM * 0.9, Math.round(island.radiusM * 26), between(0.9, 1.25), random() < 0.3);
   // The far reed belt, and the beds framing the near corners.
   for (let x = -150; x <= 150; x += 9) addBed(x + between(-3, 3), -between(108, 128), 7, 70, between(1.1, 1.6), random() < 0.4);
@@ -141,11 +141,11 @@ export function buildMarsh({ scene, lighting }) {
       const placements = [];
       for (const bed of beds) {
         if (bed.isDark !== isDark) continue;
-        const share = Math.round(bed.count / reedShapes.length);
-        for (let index = 0; index < share; index++) {
-          const angle = random() * Math.PI * 2;
-          const distance = Math.sqrt(random()) * bed.radiusM;
-          placements.push({ x: bed.x + Math.cos(angle) * distance, z: bed.z + Math.sin(angle) * distance * 0.7, scale: bed.heightShare * between(0.7, 1.15) * (1 - (distance / bed.radiusM) * 0.35), turn: random() * Math.PI * 2 });
+        const bladeCountPerShape = Math.round(bed.count / reedShapes.length);
+        for (let index = 0; index < bladeCountPerShape; index++) {
+          const angleRad = random() * Math.PI * 2;
+          const distanceM = Math.sqrt(random()) * bed.radiusM;
+          placements.push({ x: bed.x + Math.cos(angleRad) * distanceM, z: bed.z + Math.sin(angleRad) * distanceM * 0.7, scale: bed.heightShare * between(0.7, 1.15) * (1 - (distanceM / bed.radiusM) * 0.35), turn: random() * Math.PI * 2 });
         }
       }
       const reeds = new THREE.InstancedMesh(shape, isDark ? darkReedMaterial : reedMaterial, placements.length);
@@ -210,10 +210,10 @@ export function buildMarsh({ scene, lighting }) {
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.45, 9, 7), darkWoodMaterial);
   trunk.position.y = 4.5;
   snag.add(trunk);
-  for (const [height, turn, length] of [[5.5, 0.9, 3.4], [6.8, -1.1, 2.6], [7.9, 0.6, 2], [4.2, -0.7, 2.2]]) {
-    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.13, length, 5), darkWoodMaterial);
-    branch.position.set(Math.sin(turn) * length * 0.45, height + length * 0.35, 0);
-    branch.rotation.z = -turn;
+  for (const [heightM, turnRad, lengthM] of [[5.5, 0.9, 3.4], [6.8, -1.1, 2.6], [7.9, 0.6, 2], [4.2, -0.7, 2.2]]) {
+    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.13, lengthM, 5), darkWoodMaterial);
+    branch.position.set(Math.sin(turnRad) * lengthM * 0.45, heightM + lengthM * 0.35, 0);
+    branch.rotation.z = -turnRad;
     snag.add(branch);
   }
   snag.position.set(-38, -0.3, -66);
@@ -233,9 +233,9 @@ export function buildMarsh({ scene, lighting }) {
     stilt.position.set(x, 0.6, z);
     boathouse.add(stilt);
   }
-  const window_ = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1), lighting.surfaces.glow({ color: "#ffb45a", strengthPct: 140 }));
-  window_.position.set(-2, 3.8, 3.51);
-  boathouse.add(window_);
+  const boathouseWindow = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1), lighting.surfaces.glow({ color: "#ffb45a", strengthPct: 140 }));
+  boathouseWindow.position.set(-2, 3.8, 3.51);
+  boathouse.add(boathouseWindow);
   const jetty = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.25, 14), woodMaterial);
   jetty.position.set(0, 1.2, 10);
   boathouse.add(jetty);
@@ -264,11 +264,11 @@ export function buildMarsh({ scene, lighting }) {
 
   // Decoys bobbing on the water in front of the blind: mallards, wings folded.
   const decoys = [];
-  for (const [x, z, turn] of [[-4, -11, 0.4], [-1.5, -13, -0.6], [2.5, -10, 2.4], [5, -14.5, 1.2], [0.5, -17, -2.2], [-6.5, -16, 1.7]]) {
+  for (const [x, z, turnRad] of [[-4, -11, 0.4], [-1.5, -13, -0.6], [2.5, -10, 2.4], [5, -14.5, 1.2], [0.5, -17, -2.2], [-6.5, -16, 1.7]]) {
     const decoy = createBirdLook("mallard");
     decoy.setFlap(0, 0);
     decoy.object.position.set(x, 0.06, z);
-    decoy.object.rotation.y = turn;
+    decoy.object.rotation.y = turnRad;
     decoy.object.scale.setScalar(1.15);
     root.add(decoy.object);
     decoys.push({ decoy, x, z, phaseRad: random() * 6 });
@@ -279,17 +279,17 @@ export function buildMarsh({ scene, lighting }) {
   const plankMaterial = new THREE.MeshStandardMaterial({
     color: "#7d6a55",
     roughness: 0.9,
-    map: picture(512, 64, (context, width, height) => {
-      context.fillStyle = "#8a765f";
-      context.fillRect(0, 0, width, height);
+    map: picture(512, 64, (canvasContext, width, height) => {
+      canvasContext.fillStyle = "#8a765f";
+      canvasContext.fillRect(0, 0, width, height);
       for (let index = 0; index < 70; index++) {
-        context.strokeStyle = `rgba(40, 30, 22, ${0.15 + Math.random() * 0.25})`;
-        context.lineWidth = 1 + Math.random() * 2;
+        canvasContext.strokeStyle = `rgba(40, 30, 22, ${0.15 + Math.random() * 0.25})`;
+        canvasContext.lineWidth = 1 + Math.random() * 2;
         const y = Math.random() * height;
-        context.beginPath();
-        context.moveTo(0, y);
-        context.bezierCurveTo(width * 0.3, y + (Math.random() - 0.5) * 8, width * 0.7, y + (Math.random() - 0.5) * 8, width, y + (Math.random() - 0.5) * 6);
-        context.stroke();
+        canvasContext.beginPath();
+        canvasContext.moveTo(0, y);
+        canvasContext.bezierCurveTo(width * 0.3, y + (Math.random() - 0.5) * 8, width * 0.7, y + (Math.random() - 0.5) * 8, width, y + (Math.random() - 0.5) * 6);
+        canvasContext.stroke();
       }
     }),
   });
@@ -310,10 +310,10 @@ export function buildMarsh({ scene, lighting }) {
   const bundle = new THREE.InstancedMesh(bundleShape, bundleMaterial, 340);
   for (let index = 0; index < bundle.count; index++) {
     // Low along the rail and rising into the corners, so the middle of the view stays open.
-    const sideShare = Math.pow(random(), 0.7);
-    const x = (random() < 0.5 ? -1 : 1) * (0.15 + sideShare * 1.6);
-    const scale = between(0.75, 1.0) * (0.78 + sideShare * sideShare * 0.62);
-    matrix.compose(new THREE.Vector3(x, 0.25, -0.92 + between(-0.08, 0.04)), new THREE.Quaternion().setFromEuler(new THREE.Euler(between(-0.15, 0.1), random() * 3, between(-0.2, 0.2))), new THREE.Vector3(scale, scale, scale));
+    const sideShareNumber = Math.pow(random(), 0.7);
+    const x = (random() < 0.5 ? -1 : 1) * (0.15 + sideShareNumber * 1.6);
+    const scaleNumber = between(0.75, 1.0) * (0.78 + sideShareNumber * sideShareNumber * 0.62);
+    matrix.compose(new THREE.Vector3(x, 0.25, -0.92 + between(-0.08, 0.04)), new THREE.Quaternion().setFromEuler(new THREE.Euler(between(-0.15, 0.1), random() * 3, between(-0.2, 0.2))), new THREE.Vector3(scaleNumber, scaleNumber, scaleNumber));
     bundle.setMatrixAt(index, matrix);
   }
   blind.add(bundle);

@@ -54,13 +54,13 @@ const ESCAPE = { sideM: 95, farM: 185, highM: 48, flightSec: 16 };
 
 /** Numbers from a seed, the same every time: mulberry32. */
 export function randomFrom(seed) {
-  let state = seed >>> 0;
+  let stateNumber = seed >>> 0;
   return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = state;
-    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    stateNumber = (stateNumber + 0x6d2b79f5) >>> 0;
+    let mixedNumber = stateNumber;
+    mixedNumber = Math.imul(mixedNumber ^ (mixedNumber >>> 15), mixedNumber | 1);
+    mixedNumber ^= mixedNumber + Math.imul(mixedNumber ^ (mixedNumber >>> 7), mixedNumber | 61);
+    return ((mixedNumber ^ (mixedNumber >>> 14)) >>> 0) / 4294967296;
   };
 }
 
@@ -86,9 +86,9 @@ export function planWave(waveIndex, random) {
     // Once a wave from the second: a heron drifting through, not to be shot; from the third a golden duck, rare and quick.
     if (waveIndex >= 1 && !hasHeron && atSec > 8 && random() < 0.3) [kindName, entry, hasHeron] = ["heron", "cross", true];
     else if (waveIndex >= 2 && !hasGolden && atSec > 12 && random() < 0.35) [kindName, entry, hasGolden] = ["golden", "flush", true];
-    const count = kindName === "goose" ? 3 + Math.floor(random() * 3) : kindName === "golden" || kindName === "heron" ? 1 : 1 + Math.floor(random() * (waveIndex >= 3 ? 3 : 2));
-    groups.push({ atSec, kindName, count, entry, sideSign: random() < 0.5 ? -1 : 1, x: between(-28, 28), z: -between(20, 50), height: between(13, 24) });
-    atSec += gapSec * between(0.75, 1.3) + (count - 1) * 0.5;
+    const birdCount = kindName === "goose" ? 3 + Math.floor(random() * 3) : kindName === "golden" || kindName === "heron" ? 1 : 1 + Math.floor(random() * (waveIndex >= 3 ? 3 : 2));
+    groups.push({ atSec, kindName, count: birdCount, entry, sideSign: random() < 0.5 ? -1 : 1, x: between(-28, 28), z: -between(20, 50), height: between(13, 24) });
+    atSec += gapSec * between(0.75, 1.3) + (birdCount - 1) * 0.5;
   }
   return groups;
 }
@@ -111,11 +111,11 @@ function flightPlanOf(group, memberIndex, random) {
   // Across from one side to the other, high; a V keeps its shape behind its leader.
   const fromX = -sideSign * 92;
   const behind = entry === "vee" ? Math.ceil(memberIndex / 2) : memberIndex;
-  const wing = entry === "vee" ? (memberIndex % 2 === 0 ? 1 : -1) * behind : 0;
-  const z = group.z - (entry === "vee" ? 30 : 0) + wing * 2.6 + spread(entry === "vee" ? 0 : 4);
+  const wingNumber = entry === "vee" ? (memberIndex % 2 === 0 ? 1 : -1) * behind : 0;
+  const z = group.z - (entry === "vee" ? 30 : 0) + wingNumber * 2.6 + spread(entry === "vee" ? 0 : 4);
   const y = (entry === "vee" ? group.height + 8 : group.height) - behind * (entry === "vee" ? 0.6 : 0) + spread(entry === "vee" ? 0 : 2);
-  const back = -sideSign * behind * (entry === "vee" ? 3.2 : 4);
-  return { start: { x: fromX + back, y, z }, waypoints: [{ x: 0, y: y + spread(3), z: z + spread(8) }, { x: sideSign * 120, y: y + 4, z: z - 10 }] };
+  const backM = -sideSign * behind * (entry === "vee" ? 3.2 : 4);
+  return { start: { x: fromX + backM, y, z }, waypoints: [{ x: 0, y: y + spread(3), z: z + spread(8) }, { x: sideSign * 120, y: y + 4, z: z - 10 }] };
 }
 
 /**
@@ -123,8 +123,8 @@ function flightPlanOf(group, memberIndex, random) {
  * actionsByPlayer), betweenShare() }. actionsByPlayer[i] is { aimOrigin, aimDirection, isFirePressed, isReloadPressed }:
  * a press is true for one step only.
  */
-export function createHunt({ playerCount, seed = 1 }) {
-  const random = randomFrom(seed);
+export function createHunt({ playerCount, seed: seedNumber = 1 }) {
+  const random = randomFrom(seedNumber);
   const players = Array.from({ length: playerCount }, (_, index) => ({ index, score: 0, shellsLeft: HUNT.shellCount, reloadLeftSec: 0, cooldownLeftSec: 0, shotCount: 0, hitCount: 0, streak: 0, bestStreak: 0, downedByKind: {}, waveDownedCount: 0, protectedHitCount: 0 }));
   /** Every bird of the hunt so far: { kindName, x, y, z, previous..., velocity, status (flying, hit, falling, floating, gone, escaped), ... }. */
   const birds = [];
@@ -180,10 +180,10 @@ export function createHunt({ playerCount, seed = 1 }) {
       };
       // Velocity to begin along the way to the first place.
       const first = flight.waypoints[0];
-      const way = Math.hypot(first.x - bird.x, first.y - bird.y, first.z - bird.z) || 1;
-      bird.velocityX = ((first.x - bird.x) / way) * speedMPerSec * 0.6;
-      bird.velocityY = ((first.y - bird.y) / way) * speedMPerSec * 0.6;
-      bird.velocityZ = ((first.z - bird.z) / way) * speedMPerSec * 0.6;
+      const wayM = Math.hypot(first.x - bird.x, first.y - bird.y, first.z - bird.z) || 1;
+      bird.velocityX = ((first.x - bird.x) / wayM) * speedMPerSec * 0.6;
+      bird.velocityY = ((first.y - bird.y) / wayM) * speedMPerSec * 0.6;
+      bird.velocityZ = ((first.z - bird.z) / wayM) * speedMPerSec * 0.6;
       birds.push(bird);
       waveBirdCount += 1;
       if (memberIndex === 0) events.push({ kind: group.entry === "flush" || group.entry === "away" ? "flush" : "arrive", birdIndex: bird.index, kindName: group.kindName, count: group.count });
@@ -202,12 +202,12 @@ export function createHunt({ playerCount, seed = 1 }) {
     const toZ = target.z - bird.z;
     const toM = Math.hypot(toX, toY, toZ) || 1;
     if (toM < 6 && bird.waypointIndex < bird.waypoints.length - 1) bird.waypointIndex += 1;
-    const speed = bird.speedMPerSec * (isLeaving ? 1.5 : 1) * Math.min(1, 0.55 + bird.flightSec * 0.9);
+    const speedMPerSec = bird.speedMPerSec * (isLeaving ? 1.5 : 1) * Math.min(1, 0.55 + bird.flightSec * 0.9);
     // Steering: velocity eases toward the way to the place, quicker for a small bird.
-    const turnShare = Math.min(1, stepSec * (kind.wingspanM < 1 ? 2.6 : 1.4));
-    bird.velocityX += ((toX / toM) * speed - bird.velocityX) * turnShare;
-    bird.velocityY += ((toY / toM) * speed - bird.velocityY) * turnShare;
-    bird.velocityZ += ((toZ / toM) * speed - bird.velocityZ) * turnShare;
+    const turnShareNumber = Math.min(1, stepSec * (kind.wingspanM < 1 ? 2.6 : 1.4));
+    bird.velocityX += ((toX / toM) * speedMPerSec - bird.velocityX) * turnShareNumber;
+    bird.velocityY += ((toY / toM) * speedMPerSec - bird.velocityY) * turnShareNumber;
+    bird.velocityZ += ((toZ / toM) * speedMPerSec - bird.velocityZ) * turnShareNumber;
     // A jink now and then: a sudden sideways dart.
     if (kind.jinkPerSec > 0) {
       bird.jinkLeftSec -= stepSec;
@@ -219,9 +219,9 @@ export function createHunt({ playerCount, seed = 1 }) {
       bird.jinkX *= Math.exp(-stepSec * 3);
       bird.jinkY *= Math.exp(-stepSec * 3);
     }
-    const weave = Math.cos(bird.flightSec * kind.weavePerSec * Math.PI * 2 + bird.weavePhaseRad) * kind.weaveM * kind.weavePerSec * Math.PI * 2;
-    bird.x += (bird.velocityX + bird.jinkX + weave * 0.7) * stepSec;
-    bird.y += (bird.velocityY + bird.jinkY + weave * 0.3) * stepSec;
+    const weaveMPerSec = Math.cos(bird.flightSec * kind.weavePerSec * Math.PI * 2 + bird.weavePhaseRad) * kind.weaveM * kind.weavePerSec * Math.PI * 2;
+    bird.x += (bird.velocityX + bird.jinkX + weaveMPerSec * 0.7) * stepSec;
+    bird.y += (bird.velocityY + bird.jinkY + weaveMPerSec * 0.3) * stepSec;
     bird.z += bird.velocityZ * stepSec;
     bird.y = Math.max(0.3, bird.y);
     const isOut = Math.abs(bird.x) > ESCAPE.sideM || bird.z < -ESCAPE.farM || bird.y > ESCAPE.highM || bird.flightSec > ESCAPE.flightSec;
@@ -267,8 +267,8 @@ export function createHunt({ playerCount, seed = 1 }) {
       const aheadY = bird.y + bird.velocityY * travelSec - origin.y;
       const aheadZ = bird.z + bird.velocityZ * travelSec - origin.z;
       const aheadM = Math.hypot(aheadX, aheadY, aheadZ) || 1;
-      const cosine = (aheadX * direction.x + aheadY * direction.y + aheadZ * direction.z) / aheadM;
-      const offRad = Math.acos(Math.max(-1, Math.min(1, cosine)));
+      const cosineNumber = (aheadX * direction.x + aheadY * direction.y + aheadZ * direction.z) / aheadM;
+      const offRad = Math.acos(Math.max(-1, Math.min(1, cosineNumber)));
       const reachRad = ((HUNT.spreadDeg / 2) * Math.PI) / 180 + Math.atan((BIRD_KINDS[bird.kindName].wingspanM * HUNT.birdSizeShare * 0.5) / aheadM);
       if (offRad <= reachRad) met.push({ bird, travelSec });
     }
@@ -297,14 +297,14 @@ export function createHunt({ playerCount, seed = 1 }) {
     for (const bird of goodBirds) {
       player.streak += 1;
       player.bestStreak = Math.max(player.bestStreak, player.streak);
-      const multiplier = multiplierOf(player);
-      const points = BIRD_KINDS[bird.kindName].points * multiplier;
-      player.score += points;
+      const multiplierNumber = multiplierOf(player);
+      const pointCount = BIRD_KINDS[bird.kindName].points * multiplierNumber;
+      player.score += pointCount;
       player.hitCount += 1;
       player.waveDownedCount += 1;
       player.downedByKind[bird.kindName] = (player.downedByKind[bird.kindName] ?? 0) + 1;
       waveDownedCount += 1;
-      events.push({ kind: "hit", playerIndex: player.index, birdIndex: bird.index, kindName: bird.kindName, points, multiplier, streak: player.streak });
+      events.push({ kind: "hit", playerIndex: player.index, birdIndex: bird.index, kindName: bird.kindName, points: pointCount, multiplier: multiplierNumber, streak: player.streak });
     }
     if (goodBirds.length >= 2) {
       player.score += HUNT.doubleBonusPoints * (goodBirds.length - 1);

@@ -106,7 +106,7 @@ export async function startMarsh({ mount }) {
   let hunt = null;
   let beforeFrame = null;
   let clockSec = 0;
-  let kickShare = 0;
+  let kickShareNumber = 0;
   let lastMs = performance.now();
   const target = new THREE.Vector3();
   const ahead = new THREE.Vector3();
@@ -121,9 +121,9 @@ export async function startMarsh({ mount }) {
       // Facing where it flies, banking into its turns.
       ahead.set(bird.velocityX + bird.jinkX, bird.velocityY + bird.jinkY, bird.velocityZ);
       if (ahead.lengthSq() > 0.01) {
-        const turnRate = look.lastHeadingRad === undefined ? 0 : Math.atan2(Math.sin(Math.atan2(ahead.x, ahead.z) - look.lastHeadingRad), Math.cos(Math.atan2(ahead.x, ahead.z) - look.lastHeadingRad)) / Math.max(deltaSec, 0.001);
+        const turnRadPerSec = look.lastHeadingRad === undefined ? 0 : Math.atan2(Math.sin(Math.atan2(ahead.x, ahead.z) - look.lastHeadingRad), Math.cos(Math.atan2(ahead.x, ahead.z) - look.lastHeadingRad)) / Math.max(deltaSec, 0.001);
         look.lastHeadingRad = Math.atan2(ahead.x, ahead.z);
-        look.bank += (Math.max(-0.9, Math.min(0.9, -turnRate * 0.35)) - look.bank) * Math.min(1, deltaSec * 5);
+        look.bank += (Math.max(-0.9, Math.min(0.9, -turnRadPerSec * 0.35)) - look.bank) * Math.min(1, deltaSec * 5);
         target.copy(object.position).add(ahead);
         object.lookAt(target);
         object.rotateZ(look.bank);
@@ -161,10 +161,10 @@ export async function startMarsh({ mount }) {
       }
     }
     // The view from the blind: still, but for a breath of sway and each shot's kick.
-    kickShare *= Math.exp(-deltaSec * 9);
-    camera.position.set(HUNTER_VIEW.positionM.x + Math.sin(clockSec * 0.31) * 0.03, HUNTER_VIEW.positionM.y + Math.sin(clockSec * 0.47) * 0.02 + kickShare * 0.04, HUNTER_VIEW.positionM.z + kickShare * 0.05);
+    kickShareNumber *= Math.exp(-deltaSec * 9);
+    camera.position.set(HUNTER_VIEW.positionM.x + Math.sin(clockSec * 0.31) * 0.03, HUNTER_VIEW.positionM.y + Math.sin(clockSec * 0.47) * 0.02 + kickShareNumber * 0.04, HUNTER_VIEW.positionM.z + kickShareNumber * 0.05);
     camera.lookAt(lookAt);
-    camera.rotateX(kickShare * 0.012);
+    camera.rotateX(kickShareNumber * 0.012);
     camera.updateMatrixWorld(true);
     gun.update(deltaSec);
     marsh.update(deltaSec, clockSec);
@@ -211,13 +211,13 @@ export async function startMarsh({ mount }) {
       lighting.settings.set(marshLightingFor(waveIndex));
     },
     /** The gun for a hunter alone (shown, and where it aims), or none. */
-    setGun(isShown, xShare = 0.5, yShare = 0.5) {
+    setGun(isShown, aimShareX = 0.5, aimShareY = 0.5) {
       gun.setRaised(isShown);
-      if (isShown) gun.aimAt(xShare, yShare);
+      if (isShown) gun.aimAt(aimShareX, aimShareY);
     },
     /** A shot's kick: the view, and the gun's flash and recoil. */
     kick(isGunShot) {
-      kickShare = 1;
+      kickShareNumber = 1;
       if (isGunShot && gun.isRaised()) {
         gun.fire();
         const tip = gun.muzzleWorld();

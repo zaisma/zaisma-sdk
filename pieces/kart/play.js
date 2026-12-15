@@ -179,8 +179,8 @@ export async function startCircuit({ mount }) {
     let stepRad = wantedRad - cameraHeadingRad;
     stepRad = Math.atan2(Math.sin(stepRad), Math.cos(stepRad));
     cameraHeadingRad += stepRad * (1 - Math.exp(-deltaSec * setting.swingPerSec));
-    const fastShare = Math.min(1, speedMPerSec / setting.fastMPerSec);
-    const backM = setting.backM + fastShare * 0.6;
+    const fastShareNumber = Math.min(1, speedMPerSec / setting.fastMPerSec);
+    const backM = setting.backM + fastShareNumber * 0.6;
     const aheadX = Math.sin(cameraHeadingRad);
     const aheadZ = Math.cos(cameraHeadingRad);
     // Held to the kart (drawn between steps, as the kart is), its swing the only lag, so the kart never shakes in it.
@@ -188,7 +188,7 @@ export async function startCircuit({ mount }) {
     cameraAt.set(kartObject.position.x - aheadX * backM, setting.upM, kartObject.position.z - aheadZ * backM);
     lookAt.set(kartObject.position.x + aheadX * setting.aheadM, setting.lookUpM, kartObject.position.z + aheadZ * setting.aheadM);
     const boostDeg = kart.boostLeftSec > 0 ? 5 : 0;
-    const wantedFieldDeg = setting.fieldDeg + (setting.fastFieldDeg - setting.fieldDeg) * fastShare + boostDeg;
+    const wantedFieldDeg = setting.fieldDeg + (setting.fastFieldDeg - setting.fieldDeg) * fastShareNumber + boostDeg;
     fieldDeg += (wantedFieldDeg - fieldDeg) * (1 - Math.exp(-deltaSec * 4));
     camera.fov = fieldDeg;
     camera.updateProjectionMatrix();
@@ -212,8 +212,8 @@ export async function startCircuit({ mount }) {
 
   /** After the race: round the winner's kart, slowly. */
   function celebrateCamera(kart, deltaSec) {
-    const angle = clockSec * 0.35;
-    const wanted = new THREE.Vector3(kart.x + Math.sin(angle) * 5.5, 2.2, kart.z + Math.cos(angle) * 5.5);
+    const angleRad = clockSec * 0.35;
+    const wanted = new THREE.Vector3(kart.x + Math.sin(angleRad) * 5.5, 2.2, kart.z + Math.cos(angleRad) * 5.5);
     cameraAt.lerp(wanted, 1 - Math.exp(-deltaSec * 2.5));
     lookAt.lerp(new THREE.Vector3(kart.x, 0.7, kart.z), 1 - Math.exp(-deltaSec * 4));
     camera.fov = isTall ? 70 : 50;

@@ -24,10 +24,10 @@ export const BIRD_LOOKS = {
 };
 
 const materialCache = new Map();
-function material(color, sheen = 0.2, glowColor = null) {
-  const key = `${color}|${sheen}|${glowColor}`;
+function material(color, sheenShareNumber = 0.2, glowColor = null) {
+  const key = `${color}|${sheenShareNumber}|${glowColor}`;
   if (!materialCache.has(key)) {
-    const made = new THREE.MeshStandardMaterial({ color, roughness: 1 - sheen * 0.6, metalness: 0, emissive: glowColor ?? "#000000", emissiveIntensity: glowColor ? 0.6 : 0 });
+    const made = new THREE.MeshStandardMaterial({ color, roughness: 1 - sheenShareNumber * 0.6, metalness: 0, emissive: glowColor ?? "#000000", emissiveIntensity: glowColor ? 0.6 : 0 });
     materialCache.set(key, made);
   }
   return materialCache.get(key);
@@ -66,8 +66,8 @@ export function createBirdLook(kindName) {
   const glow = look.glowColor ?? null;
   const object = new THREE.Group();
   const [bodyX, bodyY, bodyZ] = look.body;
-  const add = (geometry, color, scale, position, rotation = null, sheen = look.sheen * 0.4) => {
-    const mesh = new THREE.Mesh(geometry, material(color, sheen, glow));
+  const add = (geometry, color, scale, position, rotation = null, sheenShareNumber = look.sheen * 0.4) => {
+    const mesh = new THREE.Mesh(geometry, material(color, sheenShareNumber, glow));
     mesh.scale.set(...scale);
     mesh.position.set(...position);
     if (rotation) mesh.rotation.set(...rotation);
@@ -81,45 +81,45 @@ export function createBirdLook(kindName) {
   // The neck and head, out ahead and a little up; a heron flies with its neck folded back into an S.
   const [neckReachM, neckRiseM] = look.neck;
   const headAt = kindName === "heron" ? [0, bodyY * 0.9, bodyZ * 0.75] : [0, bodyY * 0.35 + neckRiseM, bodyZ * 0.6 + neckReachM * 0.6];
-  const neckLength = Math.hypot(headAt[1], headAt[2] - bodyZ * 0.5);
-  const neck = add(sphere, kindName === "goose" ? colors.head : colors.body, [look.head * 0.55, look.head * 0.55, neckLength * 0.55], [0, headAt[1] * 0.55, (headAt[2] + bodyZ * 0.5) * 0.5]);
+  const neckLengthM = Math.hypot(headAt[1], headAt[2] - bodyZ * 0.5);
+  const neck = add(sphere, kindName === "goose" ? colors.head : colors.body, [look.head * 0.55, look.head * 0.55, neckLengthM * 0.55], [0, headAt[1] * 0.55, (headAt[2] + bodyZ * 0.5) * 0.5]);
   neck.lookAt(new THREE.Vector3(0, headAt[1] * 2, headAt[2] * 2 - bodyZ * 0.5));
   add(sphere, colors.head, [look.head, look.head * 0.95, look.head * 1.15], headAt, null, look.sheen);
   // A mallard's white collar, a teal's green eye band, a goose's white chin strap, a heron's black crest.
   if (kindName === "mallard") add(sphere, colors.ring, [look.head * 0.7, look.head * 0.25, look.head * 0.7], [0, headAt[1] - look.head * 0.9, headAt[2] - look.head * 0.3]);
-  if (kindName === "teal") for (const side of [-1, 1]) add(sphere, colors.ring, [look.head * 0.12, look.head * 0.35, look.head * 0.7], [side * look.head * 0.86, headAt[1] + look.head * 0.1, headAt[2]]);
+  if (kindName === "teal") for (const sideNumber of [-1, 1]) add(sphere, colors.ring, [look.head * 0.12, look.head * 0.35, look.head * 0.7], [sideNumber * look.head * 0.86, headAt[1] + look.head * 0.1, headAt[2]]);
   if (kindName === "goose") add(sphere, colors.ring, [look.head * 0.95, look.head * 0.5, look.head * 0.55], [0, headAt[1] - look.head * 0.35, headAt[2] - look.head * 0.1]);
   if (kindName === "heron") add(cone, colors.ring, [0.012, 0.012, 0.16], [0, headAt[1] + look.head * 0.5, headAt[2] - look.head * 0.4], [0.35, Math.PI, 0]);
   const [billX, billY, billZ] = look.bill;
   add(kindName === "heron" ? cone : sphere, colors.bill, kindName === "heron" ? [billX, billY, billZ] : [billX, billY, billZ], kindName === "heron" ? [0, headAt[1] - look.head * 0.1, headAt[2] + look.head * 0.9] : [0, headAt[1] - look.head * 0.25, headAt[2] + look.head + billZ * 0.6], null, 0.3);
-  for (const side of [-1, 1]) add(sphere, "#0d0d0d", [look.head * 0.16, look.head * 0.16, look.head * 0.16], [side * look.head * 0.78, headAt[1] + look.head * 0.25, headAt[2] + look.head * 0.45], null, 0.9);
+  for (const sideNumber of [-1, 1]) add(sphere, "#0d0d0d", [look.head * 0.16, look.head * 0.16, look.head * 0.16], [sideNumber * look.head * 0.78, headAt[1] + look.head * 0.25, headAt[2] + look.head * 0.45], null, 0.9);
   // A heron's legs trail out behind.
-  if (look.legsM > 0) for (const side of [-1, 1]) add(sphere, "#2b2b2b", [0.012, 0.012, look.legsM * 0.5], [side * 0.03, -bodyY * 0.4, -bodyZ - look.legsM * 0.45]);
+  if (look.legsM > 0) for (const sideNumber of [-1, 1]) add(sphere, "#2b2b2b", [0.012, 0.012, look.legsM * 0.5], [sideNumber * 0.03, -bodyY * 0.4, -bodyZ - look.legsM * 0.45]);
 
   // The wings: an inner part from the shoulder and an outer part from its end, each beating, the outer lagging.
   const spanHalfM = look.wingspanM / 2 - bodyX * 0.7;
-  const innerLength = spanHalfM * 0.45;
-  const outerLength = spanHalfM * 0.6;
-  const chord = bodyZ * 0.62;
-  const innerGeometry = wingPart(innerLength, chord, INNER_OUTLINE);
-  const outerGeometry = wingPart(outerLength, chord * 0.95, OUTER_OUTLINE);
-  const stripeGeometry = wingPart(innerLength * 0.75, chord * 0.2, [[0, 0.5], [1, 0.5], [1, -0.5], [0, -0.5]]);
-  const wings = [-1, 1].map((side) => {
+  const innerLengthM = spanHalfM * 0.45;
+  const outerLengthM = spanHalfM * 0.6;
+  const chordM = bodyZ * 0.62;
+  const innerGeometry = wingPart(innerLengthM, chordM, INNER_OUTLINE);
+  const outerGeometry = wingPart(outerLengthM, chordM * 0.95, OUTER_OUTLINE);
+  const stripeGeometry = wingPart(innerLengthM * 0.75, chordM * 0.2, [[0, 0.5], [1, 0.5], [1, -0.5], [0, -0.5]]);
+  const wings = [-1, 1].map((sideNumber) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * bodyX * 0.7, bodyY * 0.4, bodyZ * 0.12);
-    shoulder.scale.x = side;
+    shoulder.position.set(sideNumber * bodyX * 0.7, bodyY * 0.4, bodyZ * 0.12);
+    shoulder.scale.x = sideNumber;
     object.add(shoulder);
     const inner = new THREE.Mesh(innerGeometry, material(colors.wing, look.sheen * 0.3, glow));
     shoulder.add(inner);
     const stripe = new THREE.Mesh(stripeGeometry, material(colors.stripe, 0.7, glow));
-    stripe.position.set(innerLength * 0.15, 0.012, -chord * 0.36);
+    stripe.position.set(innerLengthM * 0.15, 0.012, -chordM * 0.36);
     shoulder.add(stripe);
     const elbow = new THREE.Group();
-    elbow.position.x = innerLength * 0.98;
+    elbow.position.x = innerLengthM * 0.98;
     shoulder.add(elbow);
     const outer = new THREE.Mesh(outerGeometry, material(colors.wing, look.sheen * 0.3, glow));
     elbow.add(outer);
-    return { shoulder, elbow, side };
+    return { shoulder, elbow, side: sideNumber };
   });
   object.traverse((part) => {
     if (part.isMesh) part.castShadow = true;
@@ -130,13 +130,13 @@ export function createBirdLook(kindName) {
     wings,
     /** Beats the wings: up and down round phaseRad, spread by openShare (1 flying, 0 folded). */
     setFlap(phaseRad, openShare) {
-      const beat = Math.sin(phaseRad);
+      const beatNumber = Math.sin(phaseRad);
       for (const wing of wings) {
         // Up past level on the upstroke, well down on the downstroke; folded, the wing lies back along the body.
         // The left wing is the right one mirrored after it's turned, so its turns go the other way round.
-        const side = wing.side;
-        wing.shoulder.rotation.z = side * ((beat * 0.85 + 0.15) * openShare + (1 - openShare) * -0.25);
-        wing.shoulder.rotation.y = side * (1 - openShare) * 1.25;
+        const sideNumber = wing.side;
+        wing.shoulder.rotation.z = sideNumber * ((beatNumber * 0.85 + 0.15) * openShare + (1 - openShare) * -0.25);
+        wing.shoulder.rotation.y = sideNumber * (1 - openShare) * 1.25;
         wing.elbow.rotation.z = Math.sin(phaseRad - 0.9) * 0.55 * openShare - (1 - openShare) * 0.3;
         wing.elbow.rotation.y = (1 - openShare) * 1.6;
       }

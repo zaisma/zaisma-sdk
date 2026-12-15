@@ -80,7 +80,7 @@ let current = null;
 let isPaused = false;
 let huntNumber = 0;
 
-let callTimer = 0;
+let callTimerNumber = 0;
 /** A big word in the middle, with smallText under it, on a band of colour or none. */
 function showCall(text, smallText = "", color = null, durationMs = 1400) {
   const band = document.createElement("div");
@@ -95,24 +95,24 @@ function showCall(text, smallText = "", color = null, durationMs = 1400) {
     small.textContent = smallText;
     callLine.append(small);
   }
-  clearTimeout(callTimer);
-  callTimer = setTimeout(() => clearCall(), durationMs);
+  clearTimeout(callTimerNumber);
+  callTimerNumber = setTimeout(() => clearCall(), durationMs);
 }
 /** The call lifts away, then goes. */
 function clearCall() {
-  clearTimeout(callTimer);
+  clearTimeout(callTimerNumber);
   if (!callLine.children.length) return;
   callLine.classList.add("is-leaving");
-  callTimer = setTimeout(() => {
+  callTimerNumber = setTimeout(() => {
     callLine.classList.remove("is-leaving");
     callLine.replaceChildren();
   }, 300);
 }
 
-let hintTimer = 0;
+let hintTimerNumber = 0;
 /** The hint at the bottom: rises in, fades away before it's cleared. */
 function setHint(text) {
-  clearTimeout(hintTimer);
+  clearTimeout(hintTimerNumber);
   if (text) {
     hint.classList.remove("is-leaving");
     hint.textContent = text;
@@ -120,7 +120,7 @@ function setHint(text) {
   }
   if (!hint.textContent) return;
   hint.classList.add("is-leaving");
-  hintTimer = setTimeout(() => {
+  hintTimerNumber = setTimeout(() => {
     hint.textContent = "";
     hint.classList.remove("is-leaving");
   }, 600);
@@ -307,8 +307,8 @@ function onHuntEvent(event) {
       if (bird.kindName === "golden") showCall("Golden duck!", "", "#ffcf3a", 1200);
       break;
     case "shot": {
-      const sideShare = hunters.length > 1 ? (event.playerIndex / (hunters.length - 1)) * 2 - 1 : 0.2;
-      sound.shot(sideShare);
+      const sideShareNumber = hunters.length > 1 ? (event.playerIndex / (hunters.length - 1)) * 2 - 1 : 0.2;
+      sound.shot(sideShareNumber);
       marsh.kick(hunters.length === 1);
       buzz(90, 85);
       hunter.crosshair.classList.remove("is-firing");
@@ -347,9 +347,9 @@ function onHuntEvent(event) {
       sound.splash(bird);
       break;
     case "wave_end": {
-      const share = event.birdCount ? event.downedCount / event.birdCount : 0;
-      sound.waveEnd(share >= 0.5);
-      showCall(share >= 0.9 ? "Clean sweep!" : `${event.downedCount}/${event.birdCount}`, "", share >= 0.9 ? "#ffcf3a" : null, 2000);
+      const shareNumber = event.birdCount ? event.downedCount / event.birdCount : 0;
+      sound.waveEnd(shareNumber >= 0.5);
+      showCall(shareNumber >= 0.9 ? "Clean sweep!" : `${event.downedCount}/${event.birdCount}`, "", shareNumber >= 0.9 ? "#ffcf3a" : null, 2000);
       break;
     }
     case "done":
@@ -378,7 +378,7 @@ function startHunt(hunterHands, { autopilot = null } = {}) {
   gameMenu.settings.set({ menuButtonEnabled: true });
   const isPhone = hunters[0].hand.kind === "phone";
   setHint(isPhone ? "" : isTouch ? "Tap to shoot" : "Click to shoot · R to reload");
-  hintTimer = setTimeout(() => setHint(""), 5000);
+  hintTimerNumber = setTimeout(() => setHint(""), 5000);
   if (isPhone) {
     phones.tellControls();
     phones.hidePointer();
@@ -427,9 +427,9 @@ function huntWithPointer() {
 /** On Zaisma with a phone link: Zaisma's own window joins the phones, then the hunt starts with a hunter for each. */
 async function huntWithPhones() {
   if (!motion?.setUp) return huntWithPointer();
-  const { setup_status } = await motion.setUp({ controls: ["phone_remote"], maximum_person_count: MAXIMUM_HUNTER_COUNT });
+  const { setup_status: setupStatus } = await motion.setUp({ controls: ["phone_remote"], maximum_person_count: MAXIMUM_HUNTER_COUNT });
   const seats = phones.seats().slice(0, MAXIMUM_HUNTER_COUNT);
-  if (setup_status === "ready" && seats.length) startHunt(seats.map((seat) => ({ hand: createPhoneHand(), seatIndex: seat.seat_index })));
+  if (setupStatus === "ready" && seats.length) startHunt(seats.map((seat) => ({ hand: createPhoneHand(), seatIndex: seat.seat_index })));
   else huntWithPointer();
 }
 function huntAgain() {
@@ -477,14 +477,14 @@ function createAutopilot({ skillDeg = 1.2 } = {}) {
       const leadSec = distanceM / HUNT.shotSpeedMPerSec;
       const place = marsh.screenPointOf({ x: bird.x + (bird.velocityX + bird.jinkX) * leadSec, y: bird.y + (bird.velocityY + bird.jinkY) * leadSec, z: bird.z + bird.velocityZ * leadSec });
       if (!place || place.xShare < 0.02 || place.xShare > 0.98 || place.yShare < 0.02 || place.yShare > 0.92) continue;
-      const gap = Math.hypot(place.xShare - aim.xShare, place.yShare - aim.yShare) + hunterIndex * 0.1 * (bird.index % 2);
-      if (!best || gap < best.gap) best = { place, gap };
+      const gapShareNumber = Math.hypot(place.xShare - aim.xShare, place.yShare - aim.yShare) + hunterIndex * 0.1 * (bird.index % 2);
+      if (!best || gapShareNumber < best.gap) best = { place, gap: gapShareNumber };
     }
     if (best) {
-      const wobble = (skillDeg / 56) * 0.5;
-      const share = 1 - Math.exp(-deltaSec * 9);
-      aim.xShare += (best.place.xShare + Math.sin(wanderSec * 3.1 + hunterIndex) * wobble - aim.xShare) * share;
-      aim.yShare += (best.place.yShare + Math.cos(wanderSec * 2.7 + hunterIndex) * wobble - aim.yShare) * share;
+      const wobbleShareNumber = (skillDeg / 56) * 0.5;
+      const shareNumber = 1 - Math.exp(-deltaSec * 9);
+      aim.xShare += (best.place.xShare + Math.sin(wanderSec * 3.1 + hunterIndex) * wobbleShareNumber - aim.xShare) * shareNumber;
+      aim.yShare += (best.place.yShare + Math.cos(wanderSec * 2.7 + hunterIndex) * wobbleShareNumber - aim.yShare) * shareNumber;
     }
     aim.holdSec += deltaSec;
     const isOn = best && best.gap < 0.03 && aim.holdSec > 0.32;

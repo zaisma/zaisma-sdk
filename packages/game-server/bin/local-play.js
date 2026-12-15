@@ -472,7 +472,7 @@ export async function startLocalPlay(givenOptions) {
   const localhostOrigin = (portNumber) => `http://localhost:${portNumber}`;
   const issuerUrl = localhostOrigin(ports.rooms);
   // Over the network the bench speaks HTTPS too (a phone's browser may insist), on the same ports: each origin is the scheme the request came by.
-  const schemeOf = (request) => (request.socket.encrypted ? "https" : "http");
+  const schemeOf = (request) => (request.socket.encrypted || (["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress) && request.headers["x-forwarded-proto"] === "https") ? "https" : "http");
   const originFor = (request, portNumber) => `${schemeOf(request)}://${hostnameOf(request)}:${portNumber}`;
   const hostnameOf = (request) => /^(\[[^\]]+\]|[^:]+)/.exec(request.headers.host ?? "localhost")?.[1] ?? "localhost";
   const isGameOrigin = (origin) => typeof origin === "string" && URL.canParse(origin) && new URL(origin).port === String(ports.game) && ["http:", "https:"].includes(new URL(origin).protocol);

@@ -24,8 +24,6 @@ What keeps a background clear under the glass, each with why. The first four are
 
 The stand-in games' backgrounds, drawn live as a game's own would be. Each source is the whole shader, with the helpers it calls written in, as a game sends it. They're under the MIT license: copy one, hand it to your AI and make it yours.
 
-Each link is the source as plain text.
-
 - [Ashen Crown](https://zaisma.com/developers/backgrounds/ashen-crown.glsl), Dark fantasy: A ruined citadel on a crag against a swollen dying sun, the dusk burning behind it, embers rising and ash falling.
 - [Neon Drift](https://zaisma.com/developers/backgrounds/neon-drift.glsl), Street racing: A rain-slick skyway over a black bay into a towering neon city, light trails streaming both ways.
 - [Hollow Tide](https://zaisma.com/developers/backgrounds/hollow-tide.glsl), Horror: At the waterline: a lighthouse sweeps the sea fog under the moon, and below, the drowned drift past something vast.

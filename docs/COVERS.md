@@ -1,12 +1,12 @@
 # Covers that show your game
 
-The cover guide, also at [zaisma.com/developers/covers](https://zaisma.com/developers/covers) with its pictures (`brand/cover-guide/`). Keep the two in step (`apps/site/src/cover-guide.ts`).
+The cover guide, also at [zaisma.com/developers/covers](https://zaisma.com/developers/covers) with its pictures (`brand/cover-guide/`). Keep the two in step (`apps/site/src/cover-guide.ts`; the sizes come from `LISTING_MEDIA_GUIDE` in `packages/core/src/trailers.ts`).
 
 Your cover is your game's card everywhere players browse, shown alone with no title over or under it. This guide is advice from what tends to work, none of it required: your cover's style, words and look are yours. The only rules for pictures and titles are the content rules and no fake rewards, at the end.
 
 ## Sizes, and where each shows
 
-What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): every card draws the small one, read at a glance, and the big spaces draw the large one, with room for art. Without a small one, the large one is drawn everywhere. The page shows the same list, from `LISTING_MEDIA_GUIDE` in `packages/core/src/trailers.ts`.
+What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): every card draws the small one, read at a glance, and the big spaces draw the large one, with room for art. Without a small one, the large one is drawn everywhere.
 
 ### Cover (large)
 
@@ -108,7 +108,7 @@ Your game page's gallery is yours (`add_image` kind `gallery_picture`, up to 8):
 
 ## Backgrounds
 
-A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. It's separate from your cover and carries no title, logo or words: those go on the cover. Words that are part of the scene, like a sign on a building, are fine. Compose it for the glass: on a wide screen the game page's glass runs across the middle, up to 1680 px wide, with your world round it and clear on both sides of big screens; on a phone the glass takes the whole width. Spread the interest wide and keep it calm where the glass's words sit. Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says what reads well under the glass, with live backgrounds whose sources are open to start from.
+A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. It's separate from your cover and carries no title, logo or words: those go on the cover (words that are part of the scene, like a sign on a building, are fine). Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says how to compose for the glass and what reads well under it, with live backgrounds whose sources are open to start from.
 
 ## Titles
 
@@ -119,7 +119,7 @@ A title that only names the game tends to read best. Tags like [UPDATE] or NEW, 
 Pictures show as soon as image matching has checked them for known abuse material (`add_image`, then `get_game`), and new words at once. Nothing judges their style. What does apply to every picture, title and description:
 
 - **No fake rewards.** Nothing promising free Robux, V-Bucks, gift cards or cash. A title or description with those words is refused when you send it (`fake_reward_words`, quoting them); a picture with them is taken down when a player reports it and a person at Zaisma agrees.
-- **The content rules.** Covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting.
+- **The content rules.** Covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting. The [content rules](https://zaisma.com/content-rules) say the rest.
 - **Screenshot means a capture.** A picture tagged Screenshot that isn't one can be reported, and an upheld report counts against your account's standing.
 
-A new developer's game reaches Zaisma's lists once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands.
+A new developer's game reaches home, All games, browse and search engines once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). Characters, logos and names that belong to someone else aren't checked: Zaisma acts on them only when the owner sends a notice. If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands.

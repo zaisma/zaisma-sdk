@@ -17,7 +17,6 @@ export {
   type Audience,
   type AwayInfo,
   type AwayMode,
-  type AwayReason,
   type RestartReason,
   type BroadcastOptions,
   type Delivery,
@@ -29,8 +28,6 @@ export {
   type ChatAnswer,
   type ChatInfo,
   type JoinInfo,
-  type KickOptions,
-  type LiveRoom,
   type LeaveInfo,
   type LeaveReason,
   type MoveOptions,
@@ -46,13 +43,12 @@ export {
   type RoomInfo,
   type RoomMessage,
   type RoomMessageSenderKind,
-  type RoomPlayer,
-  type RoomSelection,
   type SendOptions,
   type VersionAvailable,
   type VersionUpdate,
 } from "./room.ts";
-export { REQUEST_LIMITS, type RequestErrorCode, type Server } from "./requests.ts";
+export { REQUEST_LIMITS, type RequestErrorCode } from "./requests.ts";
+export type { AwayReason, KickOptions, LiveRoom, RoomPlayer, RoomSelection, Server } from "./server.ts";
 export { SCHEDULE_LIMITS, type Schedule, type ScheduledRun } from "./schedules.ts";
 export { WEBHOOK_LIMITS, verifyWebhook, type WebhookError, type WebhookErrorCode, type WebhookEvent, type WebhookEventKind, type WebhookHeaders } from "./webhooks.ts";
 export { DATABASE_LIMITS, DatabaseError, type DatabaseErrorCode, type DatabaseRow, type DatabaseStatement, type DatabaseValue, type GameDatabase } from "./database.ts";

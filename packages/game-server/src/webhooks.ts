@@ -8,7 +8,7 @@
  * onWebhook, so the code moves unchanged.
  */
 
-import type { Server } from "./requests.ts";
+import type { Server } from "./server.ts";
 
 /**
  * Every kind of event Zaisma sends today. A WebhookEvent's kind is one of these or a kind added later,

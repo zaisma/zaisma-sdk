@@ -12,7 +12,7 @@ import { DatabaseError, type GameDatabase } from "./database.ts";
 import { answersJson, checkDoor, fieldsOf, gameData, integer, listOf, orNothing, realNumber, schemaProblems, text as textUpTo, yesOrNo, type DoorBody, type DoorCaller, type DoorContract, type DoorShape } from "./doors.ts";
 import { isRoomCode, roomCode } from "./names.ts";
 import { chatReachOf, isWithinChatReach, type ChatReach, type PassClaims, type PlayerKind, type PlayerParty, type ReceiptClaims } from "./pass.ts";
-import type { Server } from "./requests.ts";
+import type { AwayReason, KickOptions, LiveRoom, RoomPlayer, RoomSelection, Server } from "./server.ts";
 import { readSchedules, type Schedule, type ScheduledRun } from "./schedules.ts";
 import { roomCallChecks, type CheckedDelivery } from "./room-calls.ts";
 import { JOIN_REPORT_SHAPE, UNUSED_LINK_JOIN_SOURCE_SHAPE } from "./room-reliability.ts";
@@ -338,12 +338,6 @@ export interface JoinInfo {
   isSpectator: boolean;
 }
 
-/**
- * Why a player isn't playing: no input (idle), the game hidden in a real-time room, or lost: their
- * connection dropped, and the room keeps them for reconnectTimeoutSec.
- */
-export type AwayReason = "idle" | "hidden" | "lost";
-
 /** A player as players' games see them: who they are, never what they own (that's the game server's, from the pass). */
 export type ShownPlayer = Omit<Player, "ownedItemNames">;
 
@@ -383,11 +377,6 @@ export interface MoveAsk {
 export interface MoveAnswer {
   movedPlayerIds: string[];
   refusals: { playerId: string; code: RoomErrorCode; message: string }[];
-}
-
-export interface KickOptions {
-  message?: string;
-  keepOut?: boolean;
 }
 
 /** A room made for some players: who, the data its game server starts with, and how it shows. */
@@ -717,38 +706,6 @@ export interface RoomMessage {
   senderKind: RoomMessageSenderKind;
   fromRoomCode: string | null;
   sentAt: string;
-}
-
-/** Which rooms a call means: those holding every label given, like { Map: "Docks" }; leave labels out for every room. */
-export interface RoomSelection {
-  labels?: Record<string, string>;
-}
-
-/** One of the game's live rooms, as listRooms answers it. createdAt is an ISO time; continent is where it runs, like EU, or null. */
-export interface LiveRoom {
-  roomCode: string;
-  name: string | null;
-  labels: Record<string, string>;
-  playerCount: number;
-  maximumPlayerCount: number;
-  spectatorCount: number;
-  isListed: boolean;
-  isOpen: boolean;
-  isKept: boolean;
-  versionId: string | null;
-  continent: string | null;
-  createdAt: string;
-}
-
-/** Someone in a live room, as server.getRoom answers: a player, or a spectator (isSpectator), with why they're away (awayReason) and when they joined (an ISO time). */
-export interface RoomPlayer {
-  playerId: string;
-  name: string;
-  kind: PlayerKind;
-  isAway: boolean;
-  awayReason: AwayReason | null;
-  joinedAt: string;
-  isSpectator: boolean;
 }
 
 /** How rooms reach each other: what a room message may hold, and how many go where. */

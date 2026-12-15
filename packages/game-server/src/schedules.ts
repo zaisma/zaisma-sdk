@@ -9,7 +9,7 @@
  * ranges (1-5), steps (*\/15) and lists (1,15). So a schedule runs at most once a minute.
  */
 
-import type { Server } from "./requests.ts";
+import type { Server } from "./server.ts";
 
 /** One of a game server's schedules: its name, and when it runs. */
 export interface Schedule {

@@ -8,6 +8,7 @@ export * from "./state-sync.ts";
 export * from "./database.ts";
 export * from "./dump.ts";
 export * from "./requests.ts";
+export * from "./server.ts";
 export * from "./outside-calls.ts";
 export * from "./outside-players.ts";
 export * from "./schedules.ts";

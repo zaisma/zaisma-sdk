@@ -2,8 +2,8 @@
 // (a side out). The server serves from the right court when their own score is even, and from the left when odd. First
 // to 11, winning by 2. The rally (rally.js) plays the points; this only counts them.
 
-export const POINTS_TO_WIN = 11;
-export const LEAD_TO_WIN = 2;
+export const POINTS_TO_WIN_COUNT = 11;
+export const LEAD_TO_WIN_COUNT = 2;
 
 /**
  * The game after these rallies, given who served first: rallyWinners is each rally's winning side (0 or 1), in order.
@@ -11,25 +11,25 @@ export const LEAD_TO_WIN = 2;
  * the court the next serve comes from ("right" or "left"), call is the score as it's called (server's first), and
  * winnerSide is null until someone has won.
  */
-export function scoreGame(rallyWinners, firstServerSide = 0) {
+export function scoreGame(rallyWinners, firstServerSideIndex = 0) {
   const scores = [0, 0];
-  let serverSide = firstServerSide;
+  let serverSideIndex = firstServerSideIndex;
   let winnerSide = null;
   for (const winner of rallyWinners) {
     if (winnerSide !== null) break;
-    if (winner === serverSide) {
-      scores[serverSide] += 1;
-      const other = 1 - serverSide;
-      if (scores[serverSide] >= POINTS_TO_WIN && scores[serverSide] - scores[other] >= LEAD_TO_WIN) winnerSide = serverSide;
-    } else serverSide = winner;
+    if (winner === serverSideIndex) {
+      scores[serverSideIndex] += 1;
+      const otherSideIndex = 1 - serverSideIndex;
+      if (scores[serverSideIndex] >= POINTS_TO_WIN_COUNT && scores[serverSideIndex] - scores[otherSideIndex] >= LEAD_TO_WIN_COUNT) winnerSide = serverSideIndex;
+    } else serverSideIndex = winner;
   }
-  const other = 1 - serverSide;
-  const isGamePoint = winnerSide === null && scores[serverSide] + 1 >= POINTS_TO_WIN && scores[serverSide] + 1 - scores[other] >= LEAD_TO_WIN;
+  const otherSideIndex = 1 - serverSideIndex;
+  const isGamePoint = winnerSide === null && scores[serverSideIndex] + 1 >= POINTS_TO_WIN_COUNT && scores[serverSideIndex] + 1 - scores[otherSideIndex] >= LEAD_TO_WIN_COUNT;
   return {
     scores,
-    serverSide,
-    courtSide: scores[serverSide] % 2 === 0 ? "right" : "left",
-    call: `${scores[serverSide]}–${scores[other]}`,
+    serverSide: serverSideIndex,
+    courtSide: scores[serverSideIndex] % 2 === 0 ? "right" : "left",
+    call: `${scores[serverSideIndex]}–${scores[otherSideIndex]}`,
     winnerSide,
     isGamePoint,
   };
@@ -46,39 +46,39 @@ export function scoreGame(rallyWinners, firstServerSide = 0) {
  * where courts[side][memberIndex] is the court ("right" or "left") each player stands in to start the next point, and
  * courtSide is the server's.
  */
-export function scoreDoublesGame(rallyWinners, firstServerSide = 0) {
+export function scoreDoublesGame(rallyWinners, firstServerSideIndex = 0) {
   const scores = [0, 0];
   const courts = [["right", "left"], ["right", "left"]];
   const onRight = (side) => (courts[side][0] === "right" ? 0 : 1);
-  let serverSide = firstServerSide;
+  let serverSideIndex = firstServerSideIndex;
   let serverNumber = 2;
-  let serverMemberIndex = onRight(serverSide);
+  let serverMemberIndex = onRight(serverSideIndex);
   let winnerSide = null;
   for (const winner of rallyWinners) {
     if (winnerSide !== null) break;
-    if (winner === serverSide) {
-      scores[serverSide] += 1;
-      courts[serverSide].reverse();
-      if (scores[serverSide] >= POINTS_TO_WIN && scores[serverSide] - scores[1 - serverSide] >= LEAD_TO_WIN) winnerSide = serverSide;
+    if (winner === serverSideIndex) {
+      scores[serverSideIndex] += 1;
+      courts[serverSideIndex].reverse();
+      if (scores[serverSideIndex] >= POINTS_TO_WIN_COUNT && scores[serverSideIndex] - scores[1 - serverSideIndex] >= LEAD_TO_WIN_COUNT) winnerSide = serverSideIndex;
     } else if (serverNumber === 1) {
       serverNumber = 2;
       serverMemberIndex = 1 - serverMemberIndex;
     } else {
-      serverSide = winner;
+      serverSideIndex = winner;
       serverNumber = 1;
-      serverMemberIndex = onRight(serverSide);
+      serverMemberIndex = onRight(serverSideIndex);
     }
   }
-  const other = 1 - serverSide;
-  const isGamePoint = winnerSide === null && scores[serverSide] + 1 >= POINTS_TO_WIN && scores[serverSide] + 1 - scores[other] >= LEAD_TO_WIN;
+  const otherSideIndex = 1 - serverSideIndex;
+  const isGamePoint = winnerSide === null && scores[serverSideIndex] + 1 >= POINTS_TO_WIN_COUNT && scores[serverSideIndex] + 1 - scores[otherSideIndex] >= LEAD_TO_WIN_COUNT;
   return {
     scores,
-    serverSide,
+    serverSide: serverSideIndex,
     serverMemberIndex,
     serverNumber,
-    courtSide: courts[serverSide][serverMemberIndex],
+    courtSide: courts[serverSideIndex][serverMemberIndex],
     courts: courts.map((pair) => [...pair]),
-    call: `${scores[serverSide]}–${scores[other]}–${serverNumber}`,
+    call: `${scores[serverSideIndex]}–${scores[otherSideIndex]}–${serverNumber}`,
     winnerSide,
     isGamePoint,
   };

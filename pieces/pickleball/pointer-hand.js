@@ -37,11 +37,11 @@ export function createPointerHand(element) {
   let keySwingKind = "forehand";
   let previousWay = null;
   let turnRadPerSec = { x: 0, y: 0, z: 0 };
-  const clampShare = (value) => Math.max(0, Math.min(1, value));
+  const clampShare = (shareNumber) => Math.max(0, Math.min(1, shareNumber));
   return {
     kind: "pointer",
     /** isServing: whether this hand's player is about to serve, so a swing scoops up instead of swinging across. */
-    read(_player, _heldButtons, deltaSec, isServing = false) {
+    read(player, heldButtons, deltaSec, isServing = false) {
       input.update(performance.now());
       let isDropPressed = false;
       if (input.deviceKind === "keyboard_mouse") {
@@ -64,8 +64,8 @@ export function createPointerHand(element) {
       if (keySwingSec !== null) {
         if (keySwingSec < 0) keySwingKind = isServing ? "scoop" : "forehand";
         keySwingSec += deltaSec;
-        const sweepShare = Math.max(0, Math.min(1, keySwingSec / KEY_SWING_DURATION_SEC));
-        way = keySwingKind === "scoop" ? wayOf(1.35, -1.25 + sweepShare * 1.6) : wayOf(-0.5 + sweepShare * 2.7, -0.3 + sweepShare * 0.25);
+        const sweepShareNumber = Math.max(0, Math.min(1, keySwingSec / KEY_SWING_DURATION_SEC));
+        way = keySwingKind === "scoop" ? wayOf(1.35, -1.25 + sweepShareNumber * 1.6) : wayOf(-0.5 + sweepShareNumber * 2.7, -0.3 + sweepShareNumber * 0.25);
         if (keySwingSec > KEY_SWING_RESET_SEC) keySwingSec = null;
       }
       turnRadPerSec = previousWay ? turnBetween(previousWay, way, deltaSec) : { x: 0, y: 0, z: 0 };

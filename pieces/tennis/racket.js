@@ -22,12 +22,12 @@ export const RACKET = {
  * How the arm follows the racket up and down: tipped up, the racket's held at the chest; level, at the waist; pointed
  * down, low by the knees. The arm's pitch is this share of the racket's, less this much, within these bounds.
  */
-const ARM_PITCH_SHARE = 0.5;
+const ARM_PITCH_SHARE_NUMBER = 0.5;
 const ARM_PITCH_DROP_RAD = 0.45;
 const LOWEST_ARM_PITCH_RAD = -1.3;
 const HIGHEST_ARM_PITCH_RAD = 0.4;
 /** How far the arm leans forward of where the racket points across: a racket held straight up is still held in front. */
-const ARM_FORWARD_LEAN = 0.35;
+const ARM_FORWARD_LEAN_NUMBER = 0.35;
 /**
  * Raised to serve: a racket tipped up past this pitch lifts the arm with it, all the way up to this pitch by this much
  * more, and the arm leans this much more forward, so it never swings round behind the head as the racket drops behind.
@@ -35,20 +35,20 @@ const ARM_FORWARD_LEAN = 0.35;
 const SERVE_RAISE_FROM_PITCH_RAD = 0.6;
 const SERVE_RAISE_OVER_RAD = 0.8;
 const SERVE_ARM_PITCH_RAD = 1.25;
-const SERVE_FORWARD_LEAN = 1.5;
+const SERVE_FORWARD_LEAN_NUMBER = 1.5;
 
 /** How much of the ball's speed into the strings comes back off them. */
-const FACE_BOUNCE_SHARE = 0.5;
+const FACE_BOUNCE_SHARE_NUMBER = 0.5;
 /** The fastest a ball leaves the strings, metres a second: a pro's serve. */
 const FASTEST_LEAVING_M_PER_SEC = 40;
 /** How much of the ball's speed along the face is kept through the hit: the rest is the face's grip, and spin. */
-const FACE_SLIDE_SHARE = 0.75;
+const FACE_SLIDE_SHARE_NUMBER = 0.75;
 /**
  * How much of the swing's turn away from straight down the court the face keeps when it sends the ball: a player's
  * wrist holds the face squarer than the arm through the hitting zone, so the ball goes where the swing aims it a
  * little early or late, not wherever the arm happened to point.
  */
-const FACE_TURN_SHARE = 0.3;
+const FACE_TURN_SHARE_NUMBER = 0.3;
 /** How much topspin a face brushing up past the ball gives, per metre a second of brushing. */
 const SPIN_PER_M_PER_SEC = 14;
 /** The most backspin strings give, as spinPct: a slice's. A ball coming up into still strings floats no further. */
@@ -57,22 +57,22 @@ const MOST_BACKSPIN_PCT = -40;
  * The sweet spot: a ball met within this share of the way from the strings' middle to their edge comes off at full
  * pace; further out it loses up to this share of its pace by the frame, the way a mishit dies off a real racket.
  */
-const SWEET_SPOT_SHARE = 0.5;
-const FRAME_PACE_LOSS_SHARE = 0.3;
+const SWEET_SPOT_SHARE_NUMBER = 0.5;
+const FRAME_PACE_LOSS_SHARE_NUMBER = 0.3;
 /** After a hit, the same racket can't hit again for this long, seconds: the ball is on its way. */
 const HIT_COOLDOWN_SEC = 0.25;
 
-const plus = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-const minus = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const times = (a, scale) => ({ x: a.x * scale, y: a.y * scale, z: a.z * scale });
-const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-const cross = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
-const lengthOf = (a) => Math.hypot(a.x, a.y, a.z);
-const unit = (a, fallback = { x: 0, y: 0, z: -1 }) => {
-  const length = lengthOf(a);
-  return length > 1e-9 ? times(a, 1 / length) : { ...fallback };
+const plus = (first, second) => ({ x: first.x + second.x, y: first.y + second.y, z: first.z + second.z });
+const minus = (first, second) => ({ x: first.x - second.x, y: first.y - second.y, z: first.z - second.z });
+const times = (first, scale) => ({ x: first.x * scale, y: first.y * scale, z: first.z * scale });
+const dot = (first, second) => first.x * second.x + first.y * second.y + first.z * second.z;
+const cross = (first, second) => ({ x: first.y * second.z - first.z * second.y, y: first.z * second.x - first.x * second.z, z: first.x * second.y - first.y * second.x });
+const lengthOf = (point) => Math.hypot(point.x, point.y, point.z);
+const unit = (point, fallback = { x: 0, y: 0, z: -1 }) => {
+  const lengthNumber = lengthOf(point);
+  return lengthNumber > 1e-9 ? times(point, 1 / lengthNumber) : { ...fallback };
 };
-const mix = (a, b, share) => plus(a, times(minus(b, a), share));
+const mix = (from, to, share) => plus(from, times(minus(to, from), share));
 export const vector = { plus, minus, times, dot, cross, lengthOf, unit, mix };
 
 /**
@@ -82,13 +82,13 @@ export const vector = { plus, minus, times, dot, cross, lengthOf, unit, mix };
  */
 export function reachOf(along, forwardWay, armFlat = forwardWay) {
   const racketPitchRad = Math.asin(Math.max(-1, Math.min(1, along.y)));
-  const lowArmPitchRad = Math.max(LOWEST_ARM_PITCH_RAD, Math.min(HIGHEST_ARM_PITCH_RAD, racketPitchRad * ARM_PITCH_SHARE - ARM_PITCH_DROP_RAD));
-  const raiseShare = Math.max(0, Math.min(1, (racketPitchRad - SERVE_RAISE_FROM_PITCH_RAD) / SERVE_RAISE_OVER_RAD));
-  const armPitchRad = lowArmPitchRad + (SERVE_ARM_PITCH_RAD - lowArmPitchRad) * raiseShare;
-  const leanShare = ARM_FORWARD_LEAN + SERVE_FORWARD_LEAN * raiseShare;
-  const flat = { x: along.x + forwardWay.x * leanShare, y: 0, z: along.z + forwardWay.z * leanShare };
-  const flatLength = Math.hypot(flat.x, flat.z);
-  const heading = flatLength > 0.15 ? times(flat, 1 / flatLength) : armFlat;
+  const lowArmPitchRad = Math.max(LOWEST_ARM_PITCH_RAD, Math.min(HIGHEST_ARM_PITCH_RAD, racketPitchRad * ARM_PITCH_SHARE_NUMBER - ARM_PITCH_DROP_RAD));
+  const raiseShareNumber = Math.max(0, Math.min(1, (racketPitchRad - SERVE_RAISE_FROM_PITCH_RAD) / SERVE_RAISE_OVER_RAD));
+  const armPitchRad = lowArmPitchRad + (SERVE_ARM_PITCH_RAD - lowArmPitchRad) * raiseShareNumber;
+  const leanNumber = ARM_FORWARD_LEAN_NUMBER + SERVE_FORWARD_LEAN_NUMBER * raiseShareNumber;
+  const flat = { x: along.x + forwardWay.x * leanNumber, y: 0, z: along.z + forwardWay.z * leanNumber };
+  const flatLengthNumber = Math.hypot(flat.x, flat.z);
+  const heading = flatLengthNumber > 0.15 ? times(flat, 1 / flatLengthNumber) : armFlat;
   const arm = { x: heading.x * Math.cos(armPitchRad), y: Math.sin(armPitchRad), z: heading.z * Math.cos(armPitchRad) };
   const handM = times(arm, RACKET.armM);
   return { handM, centerM: plus(handM, times(along, RACKET.gripToFaceM)), armFlat: heading };
@@ -120,12 +120,12 @@ export function createRacket() {
     // The side of the face looking down the court, and the way it sends a ball: that side's heading turned toward forwardWay, its rise kept.
     const forwardNormal = normal.x * forwardWay.x + normal.z * forwardWay.z >= 0 ? normal : times(normal, -1);
     let sendWay = forwardNormal;
-    const flatLength = Math.hypot(forwardNormal.x, forwardNormal.z);
-    if (flatLength > 0.2) {
-      const angleRad = Math.atan2(forwardWay.x * forwardNormal.z - forwardWay.z * forwardNormal.x, forwardWay.x * forwardNormal.x + forwardWay.z * forwardNormal.z) * FACE_TURN_SHARE;
-      const cosine = Math.cos(angleRad);
-      const sine = Math.sin(angleRad);
-      sendWay = unit({ x: (forwardWay.x * cosine - forwardWay.z * sine) * flatLength, y: forwardNormal.y, z: (forwardWay.z * cosine + forwardWay.x * sine) * flatLength });
+    const flatLengthNumber = Math.hypot(forwardNormal.x, forwardNormal.z);
+    if (flatLengthNumber > 0.2) {
+      const angleRad = Math.atan2(forwardWay.x * forwardNormal.z - forwardWay.z * forwardNormal.x, forwardWay.x * forwardNormal.x + forwardWay.z * forwardNormal.z) * FACE_TURN_SHARE_NUMBER;
+      const cosineNumber = Math.cos(angleRad);
+      const sineNumber = Math.sin(angleRad);
+      sendWay = unit({ x: (forwardWay.x * cosineNumber - forwardWay.z * sineNumber) * flatLengthNumber, y: forwardNormal.y, z: (forwardWay.z * cosineNumber + forwardWay.x * sineNumber) * flatLengthNumber });
     }
     return { shoulderM: { ...shoulderM }, handM: plus(shoulderM, reach.handM), along: { ...along }, normal, sendWay, bodyVelocityMPerSec: { ...bodyVelocityMPerSec }, centerM: plus(shoulderM, reach.centerM), velocityMPerSec: { x: 0, y: 0, z: 0 } };
   }
@@ -160,53 +160,53 @@ export function createRacket() {
       const start = poseAt(fromShare);
       const end = poseAt(toShare);
       const normal = unit(mix(start.normal, end.normal, 0.5));
-      const distanceBefore = dot(minus(fromM, start.centerM), normal);
-      const distanceAfter = dot(minus(ball.positionM, end.centerM), normal);
-      const isCrossing = Math.sign(distanceBefore) !== Math.sign(distanceAfter);
-      const isTouching = Math.min(Math.abs(distanceBefore), Math.abs(distanceAfter)) < BALL.radiusM;
+      const distanceBeforeM = dot(minus(fromM, start.centerM), normal);
+      const distanceAfterM = dot(minus(ball.positionM, end.centerM), normal);
+      const isCrossing = Math.sign(distanceBeforeM) !== Math.sign(distanceAfterM);
+      const isTouching = Math.min(Math.abs(distanceBeforeM), Math.abs(distanceAfterM)) < BALL.radiusM;
       if (!isCrossing && !isTouching) return null;
       // Where they meet: the crossing, or the nearer end when the ball only grazes the face.
-      const share = isCrossing ? distanceBefore / (distanceBefore - distanceAfter) : Math.abs(distanceBefore) < Math.abs(distanceAfter) ? 0 : 1;
-      const at = poseAt(fromShare + (toShare - fromShare) * share);
-      const ballAtM = mix(fromM, ball.positionM, share);
-      const offset = minus(ballAtM, at.centerM);
-      const sideWay = unit(cross(at.normal, at.along), { x: 1, y: 0, z: 0 });
-      const isOnFace = Math.abs(dot(offset, at.along)) <= RACKET.faceLengthM / 2 + BALL.radiusM * 0.6 + slackM && Math.abs(dot(offset, sideWay)) <= RACKET.faceWidthM / 2 + BALL.radiusM * 0.6 + slackM;
+      const meetShareNumber = isCrossing ? distanceBeforeM / (distanceBeforeM - distanceAfterM) : Math.abs(distanceBeforeM) < Math.abs(distanceAfterM) ? 0 : 1;
+      const meetPose = poseAt(fromShare + (toShare - fromShare) * meetShareNumber);
+      const ballAtM = mix(fromM, ball.positionM, meetShareNumber);
+      const offset = minus(ballAtM, meetPose.centerM);
+      const sideWay = unit(cross(meetPose.normal, meetPose.along), { x: 1, y: 0, z: 0 });
+      const isOnFace = Math.abs(dot(offset, meetPose.along)) <= RACKET.faceLengthM / 2 + BALL.radiusM * 0.6 + slackM && Math.abs(dot(offset, sideWay)) <= RACKET.faceWidthM / 2 + BALL.radiusM * 0.6 + slackM;
       if (!isOnFace) return null;
       // How far off the middle it's met, 0 in the middle to 1 at the frame.
-      const offShare = Math.min(1, Math.hypot(dot(offset, at.along) / (RACKET.faceLengthM / 2), dot(offset, sideWay) / (RACKET.faceWidthM / 2)));
-      const sweetShare = 1 - Math.max(0, offShare - SWEET_SPOT_SHARE) / (1 - SWEET_SPOT_SHARE);
+      const offShareNumber = Math.min(1, Math.hypot(dot(offset, meetPose.along) / (RACKET.faceLengthM / 2), dot(offset, sideWay) / (RACKET.faceWidthM / 2)));
+      const sweetShareNumber = 1 - Math.max(0, offShareNumber - SWEET_SPOT_SHARE_NUMBER) / (1 - SWEET_SPOT_SHARE_NUMBER);
       // The face's own velocity where the ball meets it.
       const faceVelocity = now.velocityMPerSec;
       const relative = minus(ball.velocityMPerSec, faceVelocity);
-      const intoFace = dot(relative, normal);
+      const intoFaceMPerSec = dot(relative, normal);
       // Only a ball coming at the face, from the side it's on, is hit.
-      const sideSign = Math.sign(distanceBefore) || Math.sign(-intoFace) || 1;
-      if (intoFace * sideSign >= 0) return null;
-      const alongFace = minus(relative, times(normal, intoFace));
-      const after = plus(times(alongFace, FACE_SLIDE_SHARE), times(normal, -intoFace * FACE_BOUNCE_SHARE));
+      const sideSignNumber = Math.sign(distanceBeforeM) || Math.sign(-intoFaceMPerSec) || 1;
+      if (intoFaceMPerSec * sideSignNumber >= 0) return null;
+      const alongFace = minus(relative, times(normal, intoFaceMPerSec));
+      const after = plus(times(alongFace, FACE_SLIDE_SHARE_NUMBER), times(normal, -intoFaceMPerSec * FACE_BOUNCE_SHARE_NUMBER));
       // The face brushing up past the ball spins it forward; brushing down spins it back.
       const brushUpMPerSec = -alongFace.y;
       ball.spinPct = Math.max(MOST_BACKSPIN_PCT, Math.min(100, brushUpMPerSec * SPIN_PER_M_PER_SEC));
       // It leaves as the wrist holds the face: its heading turned by however much squarer the face sends it.
       let leaving = plus(faceVelocity, after);
-      const outNormal = times(normal, -Math.sign(intoFace));
-      const outSend = dot(at.sendWay, outNormal) > 0 ? at.sendWay : times(at.sendWay, -1);
+      const outNormal = times(normal, -Math.sign(intoFaceMPerSec));
+      const outSend = dot(meetPose.sendWay, outNormal) > 0 ? meetPose.sendWay : times(meetPose.sendWay, -1);
       const turnRad = Math.atan2(outSend.x, outSend.z) - Math.atan2(outNormal.x, outNormal.z);
       if (Math.hypot(outNormal.x, outNormal.z) > 0.2 && Math.abs(Math.atan2(Math.sin(turnRad), Math.cos(turnRad))) < 1.2) {
-        const cosine = Math.cos(turnRad);
-        const sine = Math.sin(turnRad);
-        leaving = { x: leaving.x * cosine + leaving.z * sine, y: leaving.y, z: leaving.z * cosine - leaving.x * sine };
+        const cosineNumber = Math.cos(turnRad);
+        const sineNumber = Math.sin(turnRad);
+        leaving = { x: leaving.x * cosineNumber + leaving.z * sineNumber, y: leaving.y, z: leaving.z * cosineNumber - leaving.x * sineNumber };
       }
-      leaving = times(leaving, 1 - FRAME_PACE_LOSS_SHARE * (1 - sweetShare));
-      const leavingSpeed = lengthOf(leaving);
-      if (leavingSpeed > FASTEST_LEAVING_M_PER_SEC) leaving = times(leaving, FASTEST_LEAVING_M_PER_SEC / leavingSpeed);
+      leaving = times(leaving, 1 - FRAME_PACE_LOSS_SHARE_NUMBER * (1 - sweetShareNumber));
+      const leavingSpeedMPerSec = lengthOf(leaving);
+      if (leavingSpeedMPerSec > FASTEST_LEAVING_M_PER_SEC) leaving = times(leaving, FASTEST_LEAVING_M_PER_SEC / leavingSpeedMPerSec);
       ball.velocityMPerSec = leaving;
-      ball.positionM = plus(ballAtM, times(normal, sideSign * (BALL.radiusM + 0.01)));
+      ball.positionM = plus(ballAtM, times(normal, sideSignNumber * (BALL.radiusM + 0.01)));
       ball.bounceCount = 0;
       ball.hasHitNet = false;
       cooldownSec = HIT_COOLDOWN_SEC;
-      return { faceSpeedMPerSec: lengthOf(faceVelocity), contactM: ballAtM, sweetShare };
+      return { faceSpeedMPerSec: lengthOf(faceVelocity), contactM: ballAtM, sweetShare: sweetShareNumber };
     },
   };
 }

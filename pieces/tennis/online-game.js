@@ -50,8 +50,8 @@ export function openOnlineGame({ room, authorityKind = "server", hand, onRallyEv
       if (afterIndex === -1) afterIndex = heardBodies.length - 1;
       const later = heardBodies[afterIndex];
       const earlier = heardBodies[Math.max(0, afterIndex - 1)];
-      const share = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
-      const mix = (from, to) => (from.y === undefined ? { x: from.x + (to.x - from.x) * share, z: from.z + (to.z - from.z) * share } : { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, z: from.z + (to.z - from.z) * share });
+      const mixShareNumber = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
+      const mix = (from, to) => (from.y === undefined ? { x: from.x + (to.x - from.x) * mixShareNumber, z: from.z + (to.z - from.z) * mixShareNumber } : { x: from.x + (to.x - from.x) * mixShareNumber, y: from.y + (to.y - from.y) * mixShareNumber, z: from.z + (to.z - from.z) * mixShareNumber });
       const unit = (vector) => {
         const lengthNumber = Math.hypot(vector.x, vector.y, vector.z) || 1;
         return { x: vector.x / lengthNumber, y: vector.y / lengthNumber, z: vector.z / lengthNumber };
@@ -59,7 +59,7 @@ export function openOnlineGame({ room, authorityKind = "server", hand, onRallyEv
       return {
         positionM: between(mix(earlier.positionM, later.positionM)),
         velocityMPerSec: between(mix(earlier.velocityMPerSec, later.velocityMPerSec)),
-        shoulderHeightM: earlier.shoulderHeightM + (later.shoulderHeightM - earlier.shoulderHeightM) * share,
+        shoulderHeightM: earlier.shoulderHeightM + (later.shoulderHeightM - earlier.shoulderHeightM) * mixShareNumber,
         handSide: later.handSide,
         way: unit(mix(earlier.way, later.way)),
         face: unit(mix(earlier.face, later.face)),
@@ -114,8 +114,8 @@ export function openOnlineGame({ room, authorityKind = "server", hand, onRallyEv
   function drawnBall() {
     const ball = rally.ball();
     if (!ball || !shotEase) return ball;
-    const share = (shotEase.leftSec / SHOT_EASE_SEC) ** 2;
-    return { ...ball, positionM: { x: ball.positionM.x + shotEase.offsetM.x * share, y: Math.max(rally.BALL.radiusM, ball.positionM.y + shotEase.offsetM.y * share), z: ball.positionM.z + shotEase.offsetM.z * share } };
+    const easeShareNumber = (shotEase.leftSec / SHOT_EASE_SEC) ** 2;
+    return { ...ball, positionM: { x: ball.positionM.x + shotEase.offsetM.x * easeShareNumber, y: Math.max(rally.BALL.radiusM, ball.positionM.y + shotEase.offsetM.y * easeShareNumber), z: ball.positionM.z + shotEase.offsetM.z * easeShareNumber } };
   }
 
   /** The judge's word on where the game stands: a new point is served here, a call ends one. */

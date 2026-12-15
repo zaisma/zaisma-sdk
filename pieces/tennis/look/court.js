@@ -37,8 +37,8 @@ const COURT_COLOR = "#3468bd";
 const SURROUND_COLOR = "#2f7a57";
 const LINE_COLOR = "#fbfbf6";
 
-let seed = 23;
-const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+let seedNumber = 23;
+const random = () => ((seedNumber = (seedNumber * 16807) % 2147483647) / 2147483647);
 
 /** The court drawn once: the blue playing surface with every line, on the green surround. */
 function courtPicture() {
@@ -48,39 +48,39 @@ function courtPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(widthM * pxPerM);
   canvas.height = Math.round(lengthM * pxPerM);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
   // Green round the court, blue inside its lines.
-  context.fillStyle = SURROUND_COLOR;
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = COURT_COLOR;
-  context.fillRect(RUN_SIDE_M * pxPerM, RUN_BACK_M * pxPerM, COURT.doublesHalfWidthM * 2 * pxPerM, COURT.halfLengthM * 2 * pxPerM);
+  canvasContext.fillStyle = SURROUND_COLOR;
+  canvasContext.fillRect(0, 0, canvas.width, canvas.height);
+  canvasContext.fillStyle = COURT_COLOR;
+  canvasContext.fillRect(RUN_SIDE_M * pxPerM, RUN_BACK_M * pxPerM, COURT.doublesHalfWidthM * 2 * pxPerM, COURT.halfLengthM * 2 * pxPerM);
   // A faint grain, so the paint reads as a surface and not a flat colour.
   for (let index = 0; index < 9000; index += 1) {
-    context.fillStyle = `rgba(${random() < 0.5 ? "255,255,255" : "0,0,40"}, ${0.015 + random() * 0.03})`;
-    context.fillRect(random() * canvas.width, random() * canvas.height, 2, 2);
+    canvasContext.fillStyle = `rgba(${random() < 0.5 ? "255,255,255" : "0,0,40"}, ${0.015 + random() * 0.03})`;
+    canvasContext.fillRect(random() * canvas.width, random() * canvas.height, 2, 2);
   }
   const toPx = (xM, zM) => [(xM + widthM / 2) * pxPerM, (zM + lengthM / 2) * pxPerM];
   const line = (x1, z1, x2, z2, widthLineM = 0.05) => {
-    const [ax, az] = toPx(x1, z1);
-    const [bx, bz] = toPx(x2, z2);
-    context.strokeStyle = LINE_COLOR;
-    context.lineWidth = widthLineM * pxPerM;
-    context.lineCap = "butt";
-    context.beginPath();
-    context.moveTo(ax, az);
-    context.lineTo(bx, bz);
-    context.stroke();
+    const [fromXPx, fromZPx] = toPx(x1, z1);
+    const [toXPx, toZPx] = toPx(x2, z2);
+    canvasContext.strokeStyle = LINE_COLOR;
+    canvasContext.lineWidth = widthLineM * pxPerM;
+    canvasContext.lineCap = "butt";
+    canvasContext.beginPath();
+    canvasContext.moveTo(fromXPx, fromZPx);
+    canvasContext.lineTo(toXPx, toZPx);
+    canvasContext.stroke();
   };
-  const { halfLengthM: hl, halfWidthM: hw, doublesHalfWidthM: dw, serviceLineM: sl } = COURT;
-  for (const side of [-1, 1]) {
-    line(-dw, side * hl, dw, side * hl, 0.1);
-    line(side * dw, -hl, side * dw, hl);
-    line(side * hw, -hl, side * hw, hl);
-    line(-hw, side * sl, hw, side * sl);
+  const { halfLengthM, halfWidthM, doublesHalfWidthM, serviceLineM } = COURT;
+  for (const sideSignNumber of [-1, 1]) {
+    line(-doublesHalfWidthM, sideSignNumber * halfLengthM, doublesHalfWidthM, sideSignNumber * halfLengthM, 0.1);
+    line(sideSignNumber * doublesHalfWidthM, -halfLengthM, sideSignNumber * doublesHalfWidthM, halfLengthM);
+    line(sideSignNumber * halfWidthM, -halfLengthM, sideSignNumber * halfWidthM, halfLengthM);
+    line(-halfWidthM, sideSignNumber * serviceLineM, halfWidthM, sideSignNumber * serviceLineM);
     // The centre mark on each baseline.
-    line(0, side * hl, 0, side * (hl - 0.1), 0.05);
+    line(0, sideSignNumber * halfLengthM, 0, sideSignNumber * (halfLengthM - 0.1), 0.05);
   }
-  line(0, -sl, 0, sl);
+  line(0, -serviceLineM, 0, serviceLineM);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
@@ -92,16 +92,16 @@ function netPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.strokeStyle = "rgba(20, 22, 26, 0.95)";
-  context.lineWidth = 3;
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  canvasContext.strokeStyle = "rgba(20, 22, 26, 0.95)";
+  canvasContext.lineWidth = 3;
   for (let index = 0; index <= 64; index += 16) {
-    context.beginPath();
-    context.moveTo(index, 0);
-    context.lineTo(index, 64);
-    context.moveTo(0, index);
-    context.lineTo(64, index);
-    context.stroke();
+    canvasContext.beginPath();
+    canvasContext.moveTo(index, 0);
+    canvasContext.lineTo(index, 64);
+    canvasContext.moveTo(0, index);
+    canvasContext.lineTo(64, index);
+    canvasContext.stroke();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
@@ -139,9 +139,9 @@ function buildNet(scene) {
   strap.position.set(0, COURT.netMiddleHeightM / 2, 0);
   group.add(strap);
   const postMaterial = new THREE.MeshStandardMaterial({ color: "#11402f", roughness: 0.35, metalness: 0.55 });
-  for (const side of [-1, 1]) {
+  for (const sideSignNumber of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, COURT.netPostHeightM + 0.06, 12), postMaterial);
-    post.position.set(side * halfM, (COURT.netPostHeightM + 0.06) / 2, 0);
+    post.position.set(sideSignNumber * halfM, (COURT.netPostHeightM + 0.06) / 2, 0);
     post.castShadow = true;
     group.add(post);
   }

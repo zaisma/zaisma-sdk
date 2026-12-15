@@ -6,7 +6,7 @@ import { createLighting } from "./pieces/@zaisma/lighting/index.js";
 import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
 import { BALL, COURT, predictBall } from "./court.js";
 import { BACK_WALL_M, COURT_LIGHTING, SIDE_WALL_M, ballLook, buildCourt, crowdTopAt, markLook } from "./look/court.js";
-import { BODY_SCALE, createPlayerLook } from "./look/players.js";
+import { BODY_SCALE_NUMBER, createPlayerLook } from "./look/players.js";
 import { createSwingTrail } from "./look/effects.js";
 import { createEffects } from "./pieces/@zaisma/effects/index.js";
 
@@ -36,14 +36,14 @@ const NEAR_CAMERA_SIDE_M = 1.05;
  */
 const BALL_FOLLOW_PER_SEC = 4;
 const BALL_HIGH_FROM_M = 2.4;
-const BALL_HIGH_TILT_SHARE = 0.55;
-const BALL_HIGH_LIFT_SHARE = 0.16;
+const BALL_HIGH_TILT_SHARE_NUMBER = 0.55;
+const BALL_HIGH_LIFT_SHARE_NUMBER = 0.16;
 const BALL_HIGH_LIFT_M = 2.4;
-const BALL_IN_FRAME_SHARE = 0.78;
-const FEET_IN_FRAME_SHARE = 0.9;
+const BALL_IN_FRAME_SHARE_NUMBER = 0.78;
+const FEET_IN_FRAME_SHARE_NUMBER = 0.9;
 const MOST_WIDENING_DEG = 26;
 /** Across the court, the near camera turns this share of the way toward the ball, so a wide ball never leaves the picture. */
-const BALL_PAN_SHARE = 0.3;
+const BALL_PAN_SHARE_NUMBER = 0.3;
 /**
  * Stepped far back, the near camera goes on following into the stands, but always this far above the crowd's heads, so
  * none of them is ever in front of it; for each metre it rises, it aims this share nearer the player (at most this
@@ -51,7 +51,7 @@ const BALL_PAN_SHARE = 0.3;
  */
 const NEAR_CAMERA_OVER_CROWD_M = 0.6;
 const NEAR_CAMERA_AIM_NEARER_PER_M = 0.8;
-const NEAR_CAMERA_AIM_NEARER_SHARE = 0.7;
+const NEAR_CAMERA_AIM_NEARER_SHARE_NUMBER = 0.7;
 const TV_CAMERA = { heightM: 10.5, behindM: 10.5, followShare: 0.15, lookAtZM: -1, fieldDeg: 44 };
 /** How many places behind the ball its trail shows, and how fast it must fly for one, metres a second. */
 const TRAIL_COUNT = 6;
@@ -60,14 +60,14 @@ const TRAIL_SPEED_M_PER_SEC = 6;
  * The ball is drawn a little bigger than a real one, the same at every distance; a thin dark rim outlines it, this many
  * times its drawn size, so it stands out against the sky, the crowd and the court.
  */
-const BALL_DRAWN_SCALE = 1.4;
-const BALL_GLOW_SCALE = 1.35;
+const BALL_DRAWN_SCALE_NUMBER = 1.4;
+const BALL_GLOW_SCALE_NUMBER = 1.35;
 /**
  * A ball coming at the near player shows where it will bounce first: a ring on their side of the court, in the ball's
  * colour, that closes in as the ball comes down to it. Head on, it's what says how deep the ball is.
  */
 const LANDING_RING_COLOR = "#e8ff6a";
-const LANDING_RING_OPACITY = 0.75;
+const LANDING_RING_OPACITY_NUMBER = 0.75;
 /**
  * The camera at the hit: out past where the racket meets the ball by sideM, behindM back from it, overM above it and
  * never under lowestM; as the ball comes within fromM, it drops by dropM and closes in by inM. It looks straight down the
@@ -91,7 +91,7 @@ const FORWARD_CAMERA = { whileBeyondZM: -3, forwardM: 2.4, upM: 1.5, outPerSec: 
 /** The camera's room: inside the side walls and the back wall, by this much. */
 const CAMERA_WALL_ROOM_M = 1;
 /** How far toward the picture's sides the player and the ball may sit: this share of the half-width. */
-const ACROSS_IN_FRAME_SHARE = 0.8;
+const ACROSS_IN_FRAME_SHARE_NUMBER = 0.8;
 /** A ball flying faster than this, metres a second, trails hot: a big serve or a flat winner. */
 const HOT_TRAIL_SPEED_M_PER_SEC = 30;
 const HOT_TRAIL_COLOR = "#f4ffb8";
@@ -104,7 +104,7 @@ const CAMERA_KICK_M = 0.09;
 const EFFECT_NAMES = ["hit_light", "hit_critical", "dust_puff", "confetti", "firework_burst"];
 const CAMERA_KICK_SETTLE_PER_SEC = 9;
 /** A winner or an ace, played alone: the ball flies on at this share of its speed for this long, seconds, then speeds back up. */
-const WINNER_SLOW_SHARE = 0.3;
+const WINNER_SLOW_SHARE_NUMBER = 0.3;
 const WINNER_SLOW_DURATION_SEC = 1.1;
 /**
  * Before a match the camera flies in over the stadium: from this far out and high, metres, sweeping this far round,
@@ -118,7 +118,7 @@ const IDLE_ORBIT_DISTANCE_M = 24;
 const IDLE_ORBIT_HEIGHT_M = 8.5;
 const IDLE_ORBIT_RAD_PER_SEC = 0.045;
 /** Circling, the camera keeps this share of its distance across the court, so it stays inside the stands either side. */
-const ORBIT_ACROSS_SHARE = 0.6;
+const ORBIT_ACROSS_SHARE_NUMBER = 0.6;
 /** The match's winner, shown: the camera circles them this far out and high, metres. */
 const WINNER_ORBIT_DISTANCE_M = 5;
 const WINNER_ORBIT_HEIGHT_M = 1.5;
@@ -126,7 +126,7 @@ const WINNER_ORBIT_HEIGHT_M = 1.5;
 const MARK_DURATION_SEC = 1.6;
 /** A standing player's shoulder, metres: lower than this, they lean in and bend to get down to the ball. */
 const STANDING_SHOULDER_HEIGHT_M = 1.36;
-const TORSO_LENGTH_M = 0.36 * BODY_SCALE;
+const TORSO_LENGTH_M = 0.36 * BODY_SCALE_NUMBER;
 
 /** A body's bone by its name, or null. */
 function boneNamed(object, name) {
@@ -197,7 +197,7 @@ export async function startStadium({ mount }) {
   };
   const shake = { leftM: 0, offset: new THREE.Vector3() };
   /** How fast the match's time runs against the clock's: slowed for a winner's last flight. */
-  let timeShare = 1;
+  let timeShareNumber = 1;
   let slowLeftSec = 0;
   /** The flight in before a match: { leftSec, totalSec, resolve }, or null. */
   let intro = null;
@@ -206,15 +206,15 @@ export async function startStadium({ mount }) {
   /** Where the ball now coming to the near player will first bounce: { positionM, atSec } on the rally's clock, or null. */
   let landingAt = null;
   /** How far the near camera has moved in toward a coming ball, from 0 to 1. */
-  let inShare = 0;
+  let inShareNumber = 0;
   /** Which side of the near player the ball will be met: -1 left, 1 right, eased between. */
-  let meetSide = 1;
+  let meetSideNumber = 1;
   const hitPlace = new THREE.Vector3();
   const hitAim = new THREE.Vector3();
   /** How far the near camera has come down behind the server, from 0 to 1. */
-  let serveShare = 0;
+  let serveShareNumber = 0;
   /** How far the near camera has eased forward toward the net, from 0 to 1. */
-  let forwardShare = 0;
+  let forwardShareNumber = 0;
   /** Where the near player stood serving, as they tossed: the serve camera's place, or null. */
   let serveFromM = null;
   const servePlace = new THREE.Vector3();
@@ -299,10 +299,10 @@ export async function startStadium({ mount }) {
     if (!pose) return;
     // The match's winner holds their racket up high, shaking it at the crowd.
     if (celebratedSide === player.side) {
-      const sway = Math.sin(clockSec * 7) * 0.12;
-      const handSign = player.handSide === "left" ? -1 : 1;
-      const along = { x: handSign * 0.15 + sway, y: 0.97, z: 0.1 };
-      pose = { ...pose, handM: { x: pose.shoulderM.x + handSign * 0.08, y: pose.shoulderM.y + 0.6, z: pose.shoulderM.z }, along, normal: { x: 0, y: 0, z: player.side === 0 ? -1 : 1 } };
+      const swayM = Math.sin(clockSec * 7) * 0.12;
+      const handSignNumber = player.handSide === "left" ? -1 : 1;
+      const along = { x: handSignNumber * 0.15 + swayM, y: 0.97, z: 0.1 };
+      pose = { ...pose, handM: { x: pose.shoulderM.x + handSignNumber * 0.08, y: pose.shoulderM.y + 0.6, z: pose.shoulderM.z }, along, normal: { x: 0, y: 0, z: player.side === 0 ? -1 : 1 } };
     }
     const handSide = player.handSide === "left" ? "left" : "right";
     const upper = drawn.bones[`${handSide}_upper_arm`];
@@ -358,17 +358,17 @@ export async function startStadium({ mount }) {
       return;
     }
     ball.position.set(flying.positionM.x, flying.positionM.y, flying.positionM.z);
-    const ballScale = BALL_DRAWN_SCALE;
-    ball.scale.setScalar(ballScale);
+    const ballScaleNumber = BALL_DRAWN_SCALE_NUMBER;
+    ball.scale.setScalar(ballScaleNumber);
     glow.position.copy(ball.position);
     glow.quaternion.copy(camera.quaternion);
-    glow.scale.setScalar(ballScale * BALL_GLOW_SCALE);
+    glow.scale.setScalar(ballScaleNumber * BALL_GLOW_SCALE_NUMBER);
     shadow.position.set(flying.positionM.x, 0.006, flying.positionM.z);
-    const heightShare = Math.min(1, flying.positionM.y / 4);
-    shadow.scale.setScalar(ballScale * (1 + heightShare * 1.4));
-    shadow.material.opacity = 0.5 * (1 - heightShare * 0.6);
-    const speed = Math.hypot(flying.velocityMPerSec.x, flying.velocityMPerSec.y, flying.velocityMPerSec.z);
-    const isHot = speed > HOT_TRAIL_SPEED_M_PER_SEC;
+    const heightShareNumber = Math.min(1, flying.positionM.y / 4);
+    shadow.scale.setScalar(ballScaleNumber * (1 + heightShareNumber * 1.4));
+    shadow.material.opacity = 0.5 * (1 - heightShareNumber * 0.6);
+    const speedMPerSec = Math.hypot(flying.velocityMPerSec.x, flying.velocityMPerSec.y, flying.velocityMPerSec.z);
+    const isHot = speedMPerSec > HOT_TRAIL_SPEED_M_PER_SEC;
     if (trail[0].userData.isHot !== isHot) {
       for (const ghost of trail) {
         ghost.material.color.set(isHot ? HOT_TRAIL_COLOR : "#e8ff6a");
@@ -379,9 +379,9 @@ export async function startStadium({ mount }) {
     if (trailPlaces.length > TRAIL_COUNT * 2) trailPlaces.length = TRAIL_COUNT * 2;
     trail.forEach((ghost, index) => {
       const place = trailPlaces[(index + 1) * 2 - 1];
-      ghost.visible = speed > TRAIL_SPEED_M_PER_SEC && Boolean(place);
+      ghost.visible = speedMPerSec > TRAIL_SPEED_M_PER_SEC && Boolean(place);
       if (place) ghost.position.copy(place);
-      ghost.scale.setScalar(ballScale * ghost.userData.shrinkShare);
+      ghost.scale.setScalar(ballScaleNumber * ghost.userData.shrinkShare);
     });
   }
 
@@ -406,7 +406,7 @@ export async function startStadium({ mount }) {
     landing.visible = true;
     landing.position.set(landingAt.positionM.x, 0.008, landingAt.positionM.z);
     landing.scale.setScalar(1 + Math.min(1.5, leftSec * 1.6));
-    landing.material.opacity = LANDING_RING_OPACITY * Math.min(1, 0.35 + (1 - Math.min(1, leftSec)) * 0.65);
+    landing.material.opacity = LANDING_RING_OPACITY_NUMBER * Math.min(1, 0.35 + (1 - Math.min(1, leftSec)) * 0.65);
   }
 
   const followedBall = new THREE.Vector3(0, 1, 0);
@@ -421,14 +421,14 @@ export async function startStadium({ mount }) {
     let aimRad = elevationOf(aimedAt);
     const feetRad = elevationOf(feetM);
     // A ball still far off comes first: the camera looks up after it, and the feet wait.
-    const lowestAimRad = isBallFirst ? Infinity : feetRad + halfRad * FEET_IN_FRAME_SHARE;
+    const lowestAimRad = isBallFirst ? Infinity : feetRad + halfRad * FEET_IN_FRAME_SHARE_NUMBER;
     let neededRad = 0;
     if (ballM) {
       const ballRad = elevationOf(ballM);
-      const highestAimRad = ballRad - halfRad * BALL_IN_FRAME_SHARE;
+      const highestAimRad = ballRad - halfRad * BALL_IN_FRAME_SHARE_NUMBER;
       if (aimRad < highestAimRad) aimRad = Math.min(highestAimRad, lowestAimRad);
       // Ball above and feet below more than the picture holds: widen to hold both.
-      neededRad = Math.max(0, (ballRad - feetRad) / (BALL_IN_FRAME_SHARE + FEET_IN_FRAME_SHARE) - halfRad);
+      neededRad = Math.max(0, (ballRad - feetRad) / (BALL_IN_FRAME_SHARE_NUMBER + FEET_IN_FRAME_SHARE_NUMBER) - halfRad);
     }
     if (aimRad > lowestAimRad) aimRad = lowestAimRad;
     aimRad = Math.min(MOST_LOOK_UP_RAD, aimRad);
@@ -451,7 +451,7 @@ export async function startStadium({ mount }) {
    * and widens the view if they don't all fit. Answers the widening in degrees.
    */
   function frameAcross(placesM, fieldDeg) {
-    const halfAcrossRad = Math.atan(Math.tan(THREE.MathUtils.degToRad(fieldDeg) / 2) * camera.aspect) * ACROSS_IN_FRAME_SHARE;
+    const halfAcrossRad = Math.atan(Math.tan(THREE.MathUtils.degToRad(fieldDeg) / 2) * camera.aspect) * ACROSS_IN_FRAME_SHARE_NUMBER;
     const forwardRad = Math.atan2(aimedAt.x - camera.position.x, -(aimedAt.z - camera.position.z));
     let leftMostRad = 0;
     let rightMostRad = 0;
@@ -474,7 +474,7 @@ export async function startStadium({ mount }) {
     }
     const spreadRad = rightMostRad - leftMostRad;
     if (spreadRad <= halfAcrossRad * 2) return 0;
-    const neededHalfAcrossRad = spreadRad / 2 / ACROSS_IN_FRAME_SHARE;
+    const neededHalfAcrossRad = spreadRad / 2 / ACROSS_IN_FRAME_SHARE_NUMBER;
     const neededFieldDeg = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(neededHalfAcrossRad) / camera.aspect));
     return Math.min(MOST_WIDENING_DEG, Math.max(0, neededFieldDeg - fieldDeg));
   }
@@ -491,21 +491,21 @@ export async function startStadium({ mount }) {
       if (intro) {
         // On the real clock, so a slow frame never draws the flight out.
         intro.leftSec -= realDeltaSec;
-        const doneShare = 1 - Math.max(0, intro.leftSec) / intro.totalSec;
-        const eased = doneShare * doneShare * (3 - 2 * doneShare);
-        angleRad = (1 - eased) * INTRO_SWEEP_RAD;
+        const doneShareNumber = 1 - Math.max(0, intro.leftSec) / intro.totalSec;
+        const easedShareNumber = doneShareNumber * doneShareNumber * (3 - 2 * doneShareNumber);
+        angleRad = (1 - easedShareNumber) * INTRO_SWEEP_RAD;
         const endZ = COURT.halfLengthM + NEAR_CAMERA.behindM;
-        distanceM = INTRO_FROM_DISTANCE_M + (endZ - INTRO_FROM_DISTANCE_M) * eased;
+        distanceM = INTRO_FROM_DISTANCE_M + (endZ - INTRO_FROM_DISTANCE_M) * easedShareNumber;
         // It comes down late, so it stays above the stands until it's behind the near baseline.
-        heightM = INTRO_FROM_HEIGHT_M + (NEAR_CAMERA.heightM - INTRO_FROM_HEIGHT_M) * eased ** 3;
-        target.set(0, 0.6, NEAR_CAMERA.lookAtZM * eased);
+        heightM = INTRO_FROM_HEIGHT_M + (NEAR_CAMERA.heightM - INTRO_FROM_HEIGHT_M) * easedShareNumber ** 3;
+        target.set(0, 0.6, NEAR_CAMERA.lookAtZM * easedShareNumber);
         if (intro.leftSec <= 0) {
           intro.resolve();
           intro = null;
         }
       }
-      const acrossShare = intro ? ORBIT_ACROSS_SHARE + (1 - ORBIT_ACROSS_SHARE) * (1 - Math.max(0, intro.leftSec) / intro.totalSec) : ORBIT_ACROSS_SHARE;
-      camera.position.set(Math.sin(angleRad) * distanceM * acrossShare, heightM, Math.cos(angleRad) * distanceM);
+      const acrossShareNumber = intro ? ORBIT_ACROSS_SHARE_NUMBER + (1 - ORBIT_ACROSS_SHARE_NUMBER) * (1 - Math.max(0, intro.leftSec) / intro.totalSec) : ORBIT_ACROSS_SHARE_NUMBER;
+      camera.position.set(Math.sin(angleRad) * distanceM * acrossShareNumber, heightM, Math.cos(angleRad) * distanceM);
       aimedAt.copy(target);
       camera.lookAt(aimedAt);
       wasFraming = false;
@@ -523,9 +523,9 @@ export async function startStadium({ mount }) {
       look.position.set(winner.positionM.x + Math.sin(angleRad) * WINNER_ORBIT_DISTANCE_M, WINNER_ORBIT_HEIGHT_M, winner.positionM.z + Math.cos(angleRad) * WINNER_ORBIT_DISTANCE_M);
       // Aimed below their middle, so they stand high in the picture, clear of the result below.
       look.target.set(winner.positionM.x, 0.35, winner.positionM.z);
-      const share = 1 - Math.exp(-deltaSec * 1.6);
-      camera.position.lerp(look.position, share);
-      aimedAt.lerp(look.target, share);
+      const followShareNumber = 1 - Math.exp(-deltaSec * 1.6);
+      camera.position.lerp(look.position, followShareNumber);
+      aimedAt.lerp(look.target, followShareNumber);
       camera.lookAt(aimedAt);
       wasFraming = false;
       return;
@@ -539,89 +539,89 @@ export async function startStadium({ mount }) {
       look.target.set(followX * 0.4, 0.4, setting.lookAtZM);
     } else {
       // Behind the player, a little to their racket side, following them all over the court.
-      const racketSign = near.handSide === "left" ? -1 : 1;
-      const followX = clampCameraX(near.positionM.x + racketSign * NEAR_CAMERA_SIDE_M);
+      const racketSignNumber = near.handSide === "left" ? -1 : 1;
+      const followX = clampCameraX(near.positionM.x + racketSignNumber * NEAR_CAMERA_SIDE_M);
       const followZ = clampCameraZ(near.positionM.z + setting.behindM);
       const heightM = Math.max(setting.heightM, crowdTopAt(followZ) + NEAR_CAMERA_OVER_CROWD_M);
-      const nearer = Math.min(NEAR_CAMERA_AIM_NEARER_SHARE, (heightM - setting.heightM) * NEAR_CAMERA_AIM_NEARER_PER_M);
+      const nearerShareNumber = Math.min(NEAR_CAMERA_AIM_NEARER_SHARE_NUMBER, (heightM - setting.heightM) * NEAR_CAMERA_AIM_NEARER_PER_M);
       look.position.set(followX, heightM, followZ);
-      look.target.set(near.positionM.x * 0.6, 0.7, setting.lookAtZM + (near.positionM.z - setting.lookAtZM) * nearer);
+      look.target.set(near.positionM.x * 0.6, 0.7, setting.lookAtZM + (near.positionM.z - setting.lookAtZM) * nearerShareNumber);
       // A ball on its way: the camera goes ahead of time to where the racket will meet it. Out past that point on its
       // own side, down near its height and close behind it, looking straight down the court: the strings, the player
       // beside them, the ball coming in and the court to aim at, all in the picture.
       const flying = match.rally.ball();
       const meetM = match.rally.comingToSide() === 0 ? near.plan?.contactM ?? null : null;
-      inShare += ((flying && meetM ? 1 : 0) - inShare) * (1 - Math.exp(-deltaSec * (flying && meetM ? HIT_CAMERA_EASE_PER_SEC : 1.2)));
+      inShareNumber += ((flying && meetM ? 1 : 0) - inShareNumber) * (1 - Math.exp(-deltaSec * (flying && meetM ? HIT_CAMERA_EASE_PER_SEC : 1.2)));
       if (meetM) {
         const acrossM = meetM.x - near.positionM.x;
-        const meetSideSign = Math.abs(acrossM) > 0.25 ? Math.sign(acrossM) : racketSign;
-        meetSide += (meetSideSign - meetSide) * (1 - Math.exp(-deltaSec * HIT_CAMERA_EASE_PER_SEC));
+        const meetSideSignNumber = Math.abs(acrossM) > 0.25 ? Math.sign(acrossM) : racketSignNumber;
+        meetSideNumber += (meetSideSignNumber - meetSideNumber) * (1 - Math.exp(-deltaSec * HIT_CAMERA_EASE_PER_SEC));
         const ballToMeetM = flying ? Math.hypot(flying.positionM.x - meetM.x, flying.positionM.z - meetM.z) : 0;
-        const nearShare = Math.max(0, Math.min(1, 1 - ballToMeetM / HIT_CAMERA.fromM));
+        const nearShareNumber = Math.max(0, Math.min(1, 1 - ballToMeetM / HIT_CAMERA.fromM));
         // A tall screen is narrow: there the camera sits behind the gap between player and strings, further back.
-        const tallShare = Math.max(0, Math.min(1, (1 - camera.aspect) / 0.5));
-        const besideX = meetM.x + meetSide * HIT_CAMERA.sideM;
+        const tallShareNumber = Math.max(0, Math.min(1, (1 - camera.aspect) / 0.5));
+        const besideX = meetM.x + meetSideNumber * HIT_CAMERA.sideM;
         const betweenX = (meetM.x + near.positionM.x) / 2;
         hitPlace.set(
-          clampCameraX(besideX + (betweenX - besideX) * tallShare),
-          Math.max(HIT_CAMERA.lowestM, meetM.y + HIT_CAMERA.overM - nearShare * HIT_CAMERA.dropM),
-          clampCameraZ(meetM.z + HIT_CAMERA.behindM + tallShare * HIT_CAMERA.tallBackM - nearShare * HIT_CAMERA.inM),
+          clampCameraX(besideX + (betweenX - besideX) * tallShareNumber),
+          Math.max(HIT_CAMERA.lowestM, meetM.y + HIT_CAMERA.overM - nearShareNumber * HIT_CAMERA.dropM),
+          clampCameraZ(meetM.z + HIT_CAMERA.behindM + tallShareNumber * HIT_CAMERA.tallBackM - nearShareNumber * HIT_CAMERA.inM),
         );
         // Aimed straight ahead down the court, leaning a little to its middle: the court you're hitting into, head on.
         // The meeting point and the player are held in the picture by the framing below.
         hitAim.set(hitPlace.x * (1 - HIT_CAMERA.middleShare), HIT_CAMERA.aimHeightM, meetM.z - HIT_CAMERA.aheadM);
-        look.position.lerp(hitPlace, inShare);
-        look.target.lerp(hitAim, inShare);
+        look.position.lerp(hitPlace, inShareNumber);
+        look.target.lerp(hitAim, inShareNumber);
       }
       // The ball over on the far half: the camera eases forward toward the net and up a little, so the far court and
       // the ball on it are nearer; as the ball comes back over the net it eases back for the hit.
       const isFar = Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
-      forwardShare += ((isFar ? 1 : 0) - forwardShare) * (1 - Math.exp(-deltaSec * (isFar ? FORWARD_CAMERA.outPerSec : FORWARD_CAMERA.backPerSec)));
-      look.position.z -= forwardShare * FORWARD_CAMERA.forwardM;
-      look.position.y += forwardShare * FORWARD_CAMERA.upM;
+      forwardShareNumber += ((isFar ? 1 : 0) - forwardShareNumber) * (1 - Math.exp(-deltaSec * (isFar ? FORWARD_CAMERA.outPerSec : FORWARD_CAMERA.backPerSec)));
+      look.position.z -= forwardShareNumber * FORWARD_CAMERA.forwardM;
+      look.position.y += forwardShareNumber * FORWARD_CAMERA.upM;
       // Serving: down and in behind the server, aimed over the box across the net.
       const stage = match.rally.stage();
       const isServing = near.isServing && (stage === "serve_wait" || stage === "serve_toss");
-      serveShare += ((isServing ? 1 : 0) - serveShare) * (1 - Math.exp(-deltaSec * (isServing ? 2.5 : 1.4)));
+      serveShareNumber += ((isServing ? 1 : 0) - serveShareNumber) * (1 - Math.exp(-deltaSec * (isServing ? 2.5 : 1.4)));
       if (!isServing) serveFromM = null;
-      if (serveShare > 0.001) {
+      if (serveShareNumber > 0.001) {
         const boxX = -Math.sign(near.positionM.x || 1) * COURT.halfWidthM * 0.45;
         // Held where the server stood as they tossed: their step across under the ball moves them, never the camera,
         // so the ball stays put in the picture.
         if (stage === "serve_wait" || !serveFromM) serveFromM = { x: near.positionM.x, z: near.positionM.z };
-        servePlace.set(clampCameraX(serveFromM.x + racketSign * SERVE_CAMERA.sideM), SERVE_CAMERA.heightM, clampCameraZ(serveFromM.z + SERVE_CAMERA.behindM));
+        servePlace.set(clampCameraX(serveFromM.x + racketSignNumber * SERVE_CAMERA.sideM), SERVE_CAMERA.heightM, clampCameraZ(serveFromM.z + SERVE_CAMERA.behindM));
         serveAim.set(servePlace.x + (boxX - servePlace.x) * SERVE_CAMERA.boxShare, SERVE_CAMERA.aimHeightM, serveFromM.z - SERVE_CAMERA.aheadM);
-        look.position.lerp(servePlace, serveShare);
-        look.target.lerp(serveAim, serveShare);
+        look.position.lerp(servePlace, serveShareNumber);
+        look.target.lerp(serveAim, serveShareNumber);
       }
       // Following the ball while it's away: across toward it, and up after it when it goes high.
       if (flying) {
         followedBall.lerp(flying.positionM, 1 - Math.exp(-deltaSec * BALL_FOLLOW_PER_SEC));
-        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M) * (1 - inShare);
-        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE * (1 - inShare);
-        look.target.y += overM * BALL_HIGH_TILT_SHARE;
-        look.position.y += Math.min(BALL_HIGH_LIFT_M, overM * BALL_HIGH_LIFT_SHARE);
+        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M) * (1 - inShareNumber);
+        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE_NUMBER * (1 - inShareNumber);
+        look.target.y += overM * BALL_HIGH_TILT_SHARE_NUMBER;
+        look.position.y += Math.min(BALL_HIGH_LIFT_M, overM * BALL_HIGH_LIFT_SHARE_NUMBER);
       }
     }
     // On a tall screen, widen the view so the whole court stays in.
-    const aspect = camera.aspect;
-    look.fieldDeg = aspect < 1 ? setting.fieldDeg + (1 - aspect) * TALL_SCREEN_WIDENING_DEG : setting.fieldDeg;
+    const aspectNumber = camera.aspect;
+    look.fieldDeg = aspectNumber < 1 ? setting.fieldDeg + (1 - aspectNumber) * TALL_SCREEN_WIDENING_DEG : setting.fieldDeg;
     // Quick enough to keep up with a sprint to the far corner.
-    const share = 1 - Math.exp(-deltaSec * (isTv ? 3 : 3.5));
-    camera.position.lerp(look.position, share);
+    const followShareNumber = 1 - Math.exp(-deltaSec * (isTv ? 3 : 3.5));
+    camera.position.lerp(look.position, followShareNumber);
     if (!wasFraming) {
       plainAim.copy(aimedAt);
       framingShift.set(0, 0, 0);
       wasFraming = true;
     }
-    plainAim.lerp(look.target, share);
+    plainAim.lerp(look.target, followShareNumber);
     aimedAt.copy(plainAim);
     camera.lookAt(aimedAt);
     // The frame: the ball and the near player's feet both in the picture, tilting and then widening if it must.
     const flying = match.rally.ball();
     const ballMeetM = match.rally.comingToSide() === 0 ? near.plan?.contactM ?? near.positionM : near.positionM;
     // Eased forward, the camera looks at the far court and the ball, not down at the player's feet below it.
-    const isBallFirst = (!isTv && forwardShare > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM) || Boolean(flying) && Math.hypot(flying.positionM.x - ballMeetM.x, flying.positionM.z - ballMeetM.z) > BALL_FIRST_FROM_DISTANCE_M;
+    const isBallFirst = (!isTv && forwardShareNumber > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM) || Boolean(flying) && Math.hypot(flying.positionM.x - ballMeetM.x, flying.positionM.z - ballMeetM.z) > BALL_FIRST_FROM_DISTANCE_M;
     look.fieldDeg += frameBallAndFeet(flying ? flying.positionM : null, { x: near.positionM.x, y: 0, z: near.positionM.z }, look.fieldDeg, isBallFirst);
     // Never a broken frame: a place that isn't a number is dropped for where the camera was.
     if (![camera.position.x, camera.position.y, camera.position.z, aimedAt.x, aimedAt.y, aimedAt.z, look.fieldDeg].every(Number.isFinite)) {
@@ -631,7 +631,7 @@ export async function startStadium({ mount }) {
     }
     camera.lookAt(aimedAt);
     // The ball over on the far half is followed first: the player and where they'll meet it wait till it comes back.
-    const isFollowingFarBall = forwardShare > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
+    const isFollowingFarBall = forwardShareNumber > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
     if (!isTv) look.fieldDeg += frameAcross([isFollowingFarBall ? null : { x: near.positionM.x, y: 1, z: near.positionM.z }, !isFollowingFarBall && match.rally.comingToSide() === 0 ? near.plan?.contactM ?? null : null, flying?.positionM ?? null], look.fieldDeg);
     // The framing's turn and tilt, eased: quick enough to follow the ball, never a jump when something new must fit.
     framingShift.lerp(aimedAt.sub(plainAim), 1 - Math.exp(-deltaSec * FRAMING_EASE_PER_SEC));
@@ -659,9 +659,9 @@ export async function startStadium({ mount }) {
     clockSec += deltaSec;
     if (slowLeftSec > 0) {
       slowLeftSec -= deltaSec;
-      timeShare += ((slowLeftSec > 0.25 ? WINNER_SLOW_SHARE : 1) - timeShare) * (1 - Math.exp(-deltaSec * 12));
-    } else timeShare = 1;
-    const matchDeltaSec = deltaSec * timeShare;
+      timeShareNumber += ((slowLeftSec > 0.25 ? WINNER_SLOW_SHARE_NUMBER : 1) - timeShareNumber) * (1 - Math.exp(-deltaSec * 12));
+    } else timeShareNumber = 1;
+    const matchDeltaSec = deltaSec * timeShareNumber;
     if (match) {
       match.rally.update(matchDeltaSec);
       match.rally.players.forEach((player, side) => drawPlayer(player, match.drawn[side], matchDeltaSec));
@@ -707,10 +707,10 @@ export async function startStadium({ mount }) {
     celebrate(side) {
       if (!match) return;
       celebratedSide = side;
-      const at = match.rally.players[side].positionM;
+      const winnerPositionM = match.rally.players[side].positionM;
       const color = match.drawn[side].color.toLowerCase();
       celebrations = [
-        effects.play("confetti", { positionM: { x: at.x, y: 3.5, z: at.z }, scalePct: 140 }),
+        effects.play("confetti", { positionM: { x: winnerPositionM.x, y: 3.5, z: winnerPositionM.z }, scalePct: 140 }),
         effects.play("firework_burst", { positionM: { x: -9, y: 16, z: -6 }, color, scalePct: 160 }),
         effects.play("firework_burst", { positionM: { x: 9, y: 18, z: -10 }, scalePct: 160 }),
       ];
@@ -732,11 +732,11 @@ export async function startStadium({ mount }) {
     onRallyEvent(kind, details) {
       if (kind === "hit" && match) {
         const cleanShare = details.sweetShare ?? 1;
-        const strengthShare = Math.min(1, details.paceMPerSec / 32) * (0.35 + 0.65 * cleanShare);
+        const strengthShareNumber = Math.min(1, details.paceMPerSec / 32) * (0.35 + 0.65 * cleanShare);
         const color = (match.drawn[details.side]?.color ?? "#ffffff").toLowerCase();
-        effects.play(strengthShare > 0.7 ? "hit_critical" : "hit_light", { positionM: details.positionM, direction: details.velocityMPerSec, color, scalePct: 30 + strengthShare * 45, strengthPct: 60 + strengthShare * 90 });
+        effects.play(strengthShareNumber > 0.7 ? "hit_critical" : "hit_light", { positionM: details.positionM, direction: details.velocityMPerSec, color, scalePct: 30 + strengthShareNumber * 45, strengthPct: 60 + strengthShareNumber * 90 });
 
-        if (details.side === 0 && match.cameraKind === "near") shake.leftM = Math.max(shake.leftM, CAMERA_KICK_M * strengthShare);
+        if (details.side === 0 && match.cameraKind === "near") shake.leftM = Math.max(shake.leftM, CAMERA_KICK_M * strengthShareNumber);
       }
       if (kind === "call" && (details.call === "Winner" || details.call === "Ace") && match) {
         if (match.cameraKind === "near") shake.leftM = Math.max(shake.leftM, CAMERA_KICK_M * 1.2);

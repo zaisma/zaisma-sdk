@@ -4,7 +4,7 @@
 // score is rules.js's; who holds which phone, and how, is hands.js's; the look is look/.
 import { startStadium } from "./play.js";
 import { RIVAL_LEVELS, createRally } from "./rally.js";
-import { GAMES_TO_WIN, advantageSide, scoreMatch } from "./rules.js";
+import { GAMES_TO_WIN_COUNT, advantageSide, scoreMatch } from "./rules.js";
 import { COURT } from "./court.js";
 import { POINTER_ACTIONS, createPhoneHand, createPointerHand, listenToPhones } from "./hands.js";
 import { PLAYERS, RIVAL_LOOKS } from "./look/players.js";
@@ -56,8 +56,8 @@ if (motion) motion.open({ maximum_person_count: MAXIMUM_PHONE_COUNT, camera_enab
  */
 async function setUpTrackedRacket() {
   if (!motion?.setUp) return openLineup();
-  const { setup_status } = await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
-  if (setup_status === "ready" && phones.seats().length) playWithPhones();
+  const { setup_status: setupStatus } = await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
+  if (setupStatus === "ready" && phones.seats().length) playWithPhones();
   else openLineup();
 }
 const phones = listenToPhones();
@@ -108,11 +108,11 @@ let stadium = null;
 /** Whether a colour is light enough to want dark writing on it. */
 function isLight(color) {
   const hex = color.replace("#", "");
-  const [red, green, blue] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
-  return 0.299 * red + 0.587 * green + 0.114 * blue > 0.62;
+  const [redNumber, greenNumber, blueNumber] = [0, 2, 4].map((hexIndex) => parseInt(hex.slice(hexIndex, hexIndex + 2), 16) / 255);
+  return 0.299 * redNumber + 0.587 * greenNumber + 0.114 * blueNumber > 0.62;
 }
 
-let callTimer = 0;
+let callTimerNumber = 0;
 /** The umpire's call, big: on a band of color (white is the score, on no band), with smallText under it. */
 function showCall(text, smallText = "", color = "#fff", durationMs = 1500) {
   const band = document.createElement("div");
@@ -135,8 +135,8 @@ function showCall(text, smallText = "", color = "#fff", durationMs = 1500) {
   if (!isPlain && text.length <= 14) {
     screenBannerText = text;
     showOnScreens();
-    clearTimeout(screenTimer);
-    screenTimer = setTimeout(() => {
+    clearTimeout(screenTimerNumber);
+    screenTimerNumber = setTimeout(() => {
       screenBannerText = null;
       showOnScreens();
     }, durationMs + 600);
@@ -144,28 +144,28 @@ function showCall(text, smallText = "", color = "#fff", durationMs = 1500) {
   callLine.classList.remove("shown");
   void callLine.offsetWidth;
   callLine.classList.add("shown");
-  clearTimeout(callTimer);
-  callTimer = setTimeout(() => callLine.classList.remove("shown"), durationMs);
+  clearTimeout(callTimerNumber);
+  callTimerNumber = setTimeout(() => callLine.classList.remove("shown"), durationMs);
 }
 
-let timingTimer = 0;
+let timingTimerNumber = 0;
 function showTiming(text, color) {
   timingLine.textContent = text;
   timingLine.style.color = color;
   timingLine.classList.remove("shown");
   void timingLine.offsetWidth;
   timingLine.classList.add("shown");
-  clearTimeout(timingTimer);
-  timingTimer = setTimeout(() => timingLine.classList.remove("shown"), 900);
+  clearTimeout(timingTimerNumber);
+  timingTimerNumber = setTimeout(() => timingLine.classList.remove("shown"), 900);
 }
 
 /** The point's score for each side as the board shows it: 0, 15, 30, 40, AD, or the tiebreak's count. */
 function pointLabels(scored) {
   if (scored.isTiebreak) return scored.points.map(String);
-  const advantage = advantageSide(scored);
+  const advantageSideIndex = advantageSide(scored);
   const [near, far] = scored.points;
-  if (near >= 3 && far >= 3) return [0, 1].map((side) => (advantage === null ? "40" : advantage === side ? "AD" : ""));
-  return scored.points.map((count) => ["0", "15", "30", "40"][Math.min(3, count)]);
+  if (near >= 3 && far >= 3) return [0, 1].map((sideIndex) => (advantageSideIndex === null ? "40" : advantageSideIndex === sideIndex ? "AD" : ""));
+  return scored.points.map((pointCount) => ["0", "15", "30", "40"][Math.min(3, pointCount)]);
 }
 
 let shownLabels = [];
@@ -192,7 +192,7 @@ function drawBoard() {
 }
 
 let screenBannerText = null;
-let screenTimer = 0;
+let screenTimerNumber = 0;
 /** The stadium's big screens: the score, with the last big call across it for a moment. */
 function showOnScreens(bannerText = screenBannerText) {
   if (!match) return stadium.showScreen({});
@@ -224,14 +224,14 @@ function freshStats() {
   return { sides: [0, 1].map(() => ({ aceCount: 0, winnerCount: 0, doubleFaultCount: 0, fastestServeKmPerHour: 0, cleanHitCount: 0, hitCount: 0 })), longestRallyCount: 0 };
 }
 
-let radarTimer = 0;
+let radarTimerNumber = 0;
 /** The serve's speed off the gun, for a few seconds. */
 function showRadar(kmPerHour) {
   radar.querySelector("b").textContent = Math.round(kmPerHour);
   radar.classList.toggle("is-hot", kmPerHour >= HOT_SERVE_KM_PER_HOUR);
   radar.classList.add("shown");
-  clearTimeout(radarTimer);
-  radarTimer = setTimeout(() => radar.classList.remove("shown"), 2600);
+  clearTimeout(radarTimerNumber);
+  radarTimerNumber = setTimeout(() => radar.classList.remove("shown"), 2600);
 }
 
 /** The rally's count, from its fourth shot; gone when the point's called. */
@@ -310,13 +310,13 @@ function onRallyEvent(kind, details) {
 /** The point about to be played, if it's a big one: { label, side } for a match point or a break point, else null. */
 function pressureOf(points) {
   const scored = scoreMatch(points);
-  for (const side of [0, 1]) {
-    const after = scoreMatch([...points, side]);
-    if (after.winnerSide === side) return { label: "Match point", side };
+  for (const sideIndex of [0, 1]) {
+    const after = scoreMatch([...points, sideIndex]);
+    if (after.winnerSide === sideIndex) return { label: "Match point", side: sideIndex };
   }
-  for (const side of [0, 1]) {
-    const after = scoreMatch([...points, side]);
-    if (side !== scored.serverSide && !scored.isTiebreak && after.games[side] > scored.games[side]) return { label: "Break point", side };
+  for (const sideIndex of [0, 1]) {
+    const after = scoreMatch([...points, sideIndex]);
+    if (sideIndex !== scored.serverSide && !scored.isTiebreak && after.games[sideIndex] > scored.games[sideIndex]) return { label: "Break point", side: sideIndex };
   }
   return null;
 }
@@ -373,8 +373,8 @@ async function playMatch() {
         await wait(1500);
         if (isStopped()) return;
       } else {
-        const advantage = advantageSide(after);
-        const call = advantage !== null ? `Advantage ${match.sides[advantage].title}` : after.call;
+        const advantageSideIndex = advantageSide(after);
+        const call = advantageSideIndex !== null ? `Advantage ${match.sides[advantageSideIndex].title}` : after.call;
         showCall(call, "", "#fff", 1100);
         await wait(900);
         if (isStopped()) return;
@@ -499,7 +499,7 @@ async function startMatch(sides, { isWarmUp = false } = {}) {
   closePanels();
   gameMenu.close();
   show(null);
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   if (sides.some((side) => side.phoneSeatIndex !== null)) window.zaismaPhoneLink?.hidePointer?.();
   const controllers = sides.map((side) => (side.hand ? controllerOf(side) : { kind: "rival", level: levelName }));
@@ -522,7 +522,7 @@ async function playIntro(sides) {
     element.querySelector("small").textContent = tagOf(side);
     element.querySelector("b").textContent = side.title;
   }
-  document.getElementById("matchup-format").textContent = `First to ${GAMES_TO_WIN} games · ${sides[0].title === "You" ? "You serve" : `${sides[0].title} serves`}`;
+  document.getElementById("matchup-format").textContent = `First to ${GAMES_TO_WIN_COUNT} games · ${sides[0].title === "You" ? "You serve" : `${sides[0].title} serves`}`;
   hint.textContent = "";
   coach.hide();
   music.play("build");
@@ -631,7 +631,7 @@ async function openFriendMatch(joinRoom, controller, found = null) {
     openMenu(error.message);
     return;
   }
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   if (phoneSeatIndex !== null) window.zaismaPhoneLink?.hidePointer?.();
   const me = { title: "You", color: PLAYERS[0].color, phoneSeatIndex, hand, look: PLAYERS[0] };
@@ -775,7 +775,7 @@ function drawLineup() {
   phones.tellControls();
 }
 
-let lineupTimer = 0;
+let lineupTimerNumber = 0;
 function openLineup() {
   show(null);
   lineup.hidden = false;
@@ -783,10 +783,10 @@ function openLineup() {
   hint.textContent = "";
   coach.hide();
   window.zaismaPhoneLink?.showPointer?.();
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   drawLevels(document.getElementById("lineup-levels"));
   drawLineup();
-  lineupTimer = setInterval(drawLineup, 400);
+  lineupTimerNumber = setInterval(drawLineup, 400);
 }
 
 const menu = document.getElementById("menu");
@@ -807,7 +807,7 @@ function openTitle() {
   stadium.showScreen({});
   closePanels();
   lineup.hidden = true;
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   board.hidden = true;
   hint.textContent = "";
   coach.hide();
@@ -881,8 +881,8 @@ try {
   // The swish of the racket in your hand, as fast as it moves.
   const swish = () => {
     requestAnimationFrame(swish);
-    const fastest = match ? Math.max(0, ...match.sides.map((side, sideIndex) => (side.hand ? (match.rally.players[sideIndex]?.racket?.speedMPerSec() ?? 0) : 0))) : 0;
-    sound.swing(fastest);
+    const fastestMPerSec = match ? Math.max(0, ...match.sides.map((side, sideIndex) => (side.hand ? (match.rally.players[sideIndex]?.racket?.speedMPerSec() ?? 0) : 0))) : 0;
+    sound.swing(fastestMPerSec);
   };
   requestAnimationFrame(swish);
   // A friend's match: from a room of this player's own, or straight into the one a friend's link names.

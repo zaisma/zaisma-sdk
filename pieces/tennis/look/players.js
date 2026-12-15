@@ -21,7 +21,7 @@ export const RIVAL_LOOKS = {
 };
 
 /** How much the default body is grown, to stand a grown-up's height on the court. */
-export const BODY_SCALE = 1.55;
+export const BODY_SCALE_NUMBER = 1.55;
 
 /** A player, dressed: { body, racket }. The racket is in no hand yet: play.js holds it where the rally says it is. */
 export async function createPlayerLook(look) {
@@ -34,7 +34,7 @@ export async function createPlayerLook(look) {
   body.setPartColors("tee_overshirt", look.shirt);
   body.setPartColors("joggers", { mainColor: "#22232a" });
   body.setPartColors("running_shoes", look.shoes);
-  body.object.scale.setScalar(BODY_SCALE);
+  body.object.scale.setScalar(BODY_SCALE_NUMBER);
   body.object.traverse((mesh) => {
     if (mesh.isMesh) mesh.castShadow = true;
   });
@@ -46,22 +46,22 @@ function stringPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 256;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.strokeStyle = "rgba(248, 248, 238, 0.97)";
-  context.lineWidth = 2.4;
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  canvasContext.strokeStyle = "rgba(248, 248, 238, 0.97)";
+  canvasContext.lineWidth = 2.4;
   for (let index = 0; index < 16; index += 1) {
     const xPx = 8 + index * (240 / 15);
-    context.beginPath();
-    context.moveTo(xPx, 0);
-    context.lineTo(xPx, 256);
-    context.stroke();
+    canvasContext.beginPath();
+    canvasContext.moveTo(xPx, 0);
+    canvasContext.lineTo(xPx, 256);
+    canvasContext.stroke();
   }
   for (let index = 0; index < 19; index += 1) {
     const yPx = 6 + index * (244 / 18);
-    context.beginPath();
-    context.moveTo(0, yPx);
-    context.lineTo(256, yPx);
-    context.stroke();
+    canvasContext.beginPath();
+    canvasContext.moveTo(0, yPx);
+    canvasContext.lineTo(256, yPx);
+    canvasContext.stroke();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = 4;
@@ -73,16 +73,16 @@ function gripPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 32;
   canvas.height = 128;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.fillStyle = "#f3f3ee";
-  context.fillRect(0, 0, 32, 128);
-  context.strokeStyle = "rgba(120, 120, 130, 0.55)";
-  context.lineWidth = 2;
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  canvasContext.fillStyle = "#f3f3ee";
+  canvasContext.fillRect(0, 0, 32, 128);
+  canvasContext.strokeStyle = "rgba(120, 120, 130, 0.55)";
+  canvasContext.lineWidth = 2;
   for (let yPx = -32; yPx < 160; yPx += 14) {
-    context.beginPath();
-    context.moveTo(0, yPx);
-    context.lineTo(32, yPx + 12);
-    context.stroke();
+    canvasContext.beginPath();
+    canvasContext.moveTo(0, yPx);
+    canvasContext.lineTo(32, yPx + 12);
+    canvasContext.stroke();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -122,9 +122,9 @@ export function racketLook(color) {
   bumper.scale.set(1.8, 1, 1);
   racket.add(bumper);
   // The throat: two arms from the handle's end up to either side of the head's foot.
-  for (const side of [-1, 1]) {
-    const footM = headPoint(Math.PI - side * 0.62);
-    const throatCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, side * 0.012, -HANDLE_END_M), new THREE.Vector3(0, side * 0.045, -(HANDLE_END_M + footM.z * -1) / 2 - 0.01), footM]);
+  for (const sideSignNumber of [-1, 1]) {
+    const footM = headPoint(Math.PI - sideSignNumber * 0.62);
+    const throatCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, sideSignNumber * 0.012, -HANDLE_END_M), new THREE.Vector3(0, sideSignNumber * 0.045, -(HANDLE_END_M + footM.z * -1) / 2 - 0.01), footM]);
     const arm = new THREE.Mesh(new THREE.TubeGeometry(throatCurve, 16, 0.0105, 8, false), darkFrameMaterial);
     arm.scale.set(1.4, 1, 1);
     racket.add(arm);

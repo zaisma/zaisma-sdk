@@ -26,15 +26,15 @@ const SPIN_PULL_PER_SEC = 0.08;
 /** The court's bounce: how much of the fall comes back up, and of the speed along the court, by spin. */
 /** Slower than this onto the court is a ball at rest settling, not a bounce. */
 const RESTING_FALL_M_PER_SEC = 0.3;
-const BOUNCE_UP_SHARE = 0.62;
+const BOUNCE_UP_SHARE_NUMBER = 0.62;
 const BOUNCE_ALONG_SHARE = { flat: 0.76, top: 0.84, back: 0.62 };
 /** A ball steps through the air this often, seconds; small enough that it never steps through the net's tape. */
 const STEP_SEC = 1 / 240;
 
 /** The net's height at x: higher toward the posts, as its cord sags in the middle. */
 export function netHeightAt(xM) {
-  const share = Math.min(1, Math.abs(xM) / COURT.netPostXM);
-  return COURT.netMiddleHeightM + (COURT.netPostHeightM - COURT.netMiddleHeightM) * share * share;
+  const shareNumber = Math.min(1, Math.abs(xM) / COURT.netPostXM);
+  return COURT.netMiddleHeightM + (COURT.netPostHeightM - COURT.netMiddleHeightM) * shareNumber * shareNumber;
 }
 
 /** +1 for the near side, -1 for the far: the near side's right is +x and its baseline at +z. */
@@ -57,11 +57,11 @@ export function isInKitchen(zM, side) {
  * receiver's right court, which is the receiver's right too.
  */
 export function isInServiceCourt(xM, zM, side, courtSide) {
-  const sign = signOf(side);
+  const signNumber = signOf(side);
   if (!isInCourt(xM, zM, side)) return false;
-  if (zM * sign <= COURT.kitchenM + BALL.radiusM) return false;
-  const wantSign = courtSide === "right" ? sign : -sign;
-  return xM * wantSign >= -BALL.radiusM;
+  if (zM * signNumber <= COURT.kitchenM + BALL.radiusM) return false;
+  const wantSignNumber = courtSide === "right" ? signNumber : -signNumber;
+  return xM * wantSignNumber >= -BALL.radiusM;
 }
 
 /** A ball in flight: { positionM, velocityMPerSec, spinPct } where spinPct is -100 (backspin) to 100 (topspin). */
@@ -80,11 +80,11 @@ export function stepBall(ball, deltaSec) {
     const stepSec = Math.min(STEP_SEC, leftSec);
     leftSec -= stepSec;
     const { positionM: place, velocityMPerSec: velocity } = ball;
-    const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
-    const alongSpeed = Math.hypot(velocity.x, velocity.z);
-    velocity.x -= DRAG_PER_M * speed * velocity.x * stepSec;
-    velocity.z -= DRAG_PER_M * speed * velocity.z * stepSec;
-    velocity.y -= (GRAVITY_M_PER_SEC_PER_SEC + DRAG_PER_M * speed * velocity.y + SPIN_PULL_PER_SEC * (ball.spinPct / 100) * alongSpeed) * stepSec;
+    const speedMPerSec = Math.hypot(velocity.x, velocity.y, velocity.z);
+    const alongSpeedMPerSec = Math.hypot(velocity.x, velocity.z);
+    velocity.x -= DRAG_PER_M * speedMPerSec * velocity.x * stepSec;
+    velocity.z -= DRAG_PER_M * speedMPerSec * velocity.z * stepSec;
+    velocity.y -= (GRAVITY_M_PER_SEC_PER_SEC + DRAG_PER_M * speedMPerSec * velocity.y + SPIN_PULL_PER_SEC * (ball.spinPct / 100) * alongSpeedMPerSec) * stepSec;
     const previousZ = place.z;
     place.x += velocity.x * stepSec;
     place.y += velocity.y * stepSec;
@@ -115,10 +115,10 @@ export function stepBall(ball, deltaSec) {
     if (place.y < BALL.radiusM && velocity.y < 0) {
       place.y = BALL.radiusM;
       // A dropped serve's first bounce may be livelier (rally.js); every other is the court's.
-      velocity.y = -velocity.y * (ball.bounceCount === 0 && ball.firstBounceUpShare ? ball.firstBounceUpShare : BOUNCE_UP_SHARE);
-      const share = ball.spinPct > 20 ? BOUNCE_ALONG_SHARE.top : ball.spinPct < -20 ? BOUNCE_ALONG_SHARE.back : BOUNCE_ALONG_SHARE.flat;
-      velocity.x *= share;
-      velocity.z *= share;
+      velocity.y = -velocity.y * (ball.bounceCount === 0 && ball.firstBounceUpShare ? ball.firstBounceUpShare : BOUNCE_UP_SHARE_NUMBER);
+      const shareNumber = ball.spinPct > 20 ? BOUNCE_ALONG_SHARE.top : ball.spinPct < -20 ? BOUNCE_ALONG_SHARE.back : BOUNCE_ALONG_SHARE.flat;
+      velocity.x *= shareNumber;
+      velocity.z *= shareNumber;
       ball.spinPct *= 0.4;
       ball.bounceCount += 1;
       // A ball barely rising any more just rolls.
@@ -175,7 +175,7 @@ function clearsNet(fromM, velocityMPerSec, spinPct, clearanceM) {
 export function aimShot(fromM, toM, paceMPerSec, spinPct, clearanceM = 0.2) {
   let pace = paceMPerSec;
   let shot = aimAtPace(fromM, toM, pace, spinPct, clearanceM);
-  for (let round = 0; round < 10 && shot.isLong; round += 1) {
+  for (let roundIndex = 0; roundIndex < 10 && shot.isLong; roundIndex += 1) {
     pace *= 0.88;
     shot = aimAtPace(fromM, toM, pace, spinPct, clearanceM);
   }
@@ -194,16 +194,16 @@ function aimAtPace(fromM, toM, paceMPerSec, spinPct, clearanceM) {
     const bounce = firstBounceOf(fromM, velocityFor(liftMPerSec), spinPct);
     return bounce ? (bounce.positionM.x - fromM.x) * wayX + (bounce.positionM.z - fromM.z) * wayZ : Infinity;
   };
-  let lowLift = -6;
-  let highLift = 14;
-  for (let round = 0; round < 22; round += 1) {
-    const middle = (lowLift + highLift) / 2;
-    if (reachOf(middle) < distanceM) lowLift = middle;
-    else highLift = middle;
+  let lowLiftMPerSec = -6;
+  let highLiftMPerSec = 14;
+  for (let roundIndex = 0; roundIndex < 22; roundIndex += 1) {
+    const middleLiftMPerSec = (lowLiftMPerSec + highLiftMPerSec) / 2;
+    if (reachOf(middleLiftMPerSec) < distanceM) lowLiftMPerSec = middleLiftMPerSec;
+    else highLiftMPerSec = middleLiftMPerSec;
   }
-  let liftMPerSec = (lowLift + highLift) / 2;
+  let liftMPerSec = (lowLiftMPerSec + highLiftMPerSec) / 2;
   if (Math.sign(fromM.z) !== Math.sign(toM.z)) {
-    for (let round = 0; round < 40 && !clearsNet(fromM, velocityFor(liftMPerSec), spinPct, clearanceM); round += 1) liftMPerSec += 0.2;
+    for (let roundIndex = 0; roundIndex < 40 && !clearsNet(fromM, velocityFor(liftMPerSec), spinPct, clearanceM); roundIndex += 1) liftMPerSec += 0.2;
   }
   return { velocityMPerSec: velocityFor(liftMPerSec), isLong: reachOf(liftMPerSec) > distanceM + 0.5 };
 }

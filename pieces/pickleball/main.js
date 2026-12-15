@@ -44,8 +44,8 @@ if (motion) motion.open({ maximum_person_count: MAXIMUM_PHONE_COUNT, camera_enab
  */
 async function setUpTrackedPaddle() {
   if (!motion?.setUp) return openLineup();
-  const { setup_status } = await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
-  if (setup_status === "ready" && phones.seats().length) playWithPhones();
+  const { setup_status: setupStatus } = await motion.setUp({ controls: ["tracked_tool"], maximum_person_count: 1 });
+  if (setupStatus === "ready" && phones.seats().length) playWithPhones();
   else openLineup();
 }
 const phones = listenToPhones();
@@ -110,7 +110,7 @@ function makeMenus(room) {
   sound.piece.bind.menu(gameMenu);
 }
 
-let callTimer = 0;
+let callTimerNumber = 0;
 function showCall(text, smallText = "", color = "#f3ead6", durationMs = 1500) {
   callLine.replaceChildren(text);
   if (smallText) {
@@ -120,17 +120,17 @@ function showCall(text, smallText = "", color = "#f3ead6", durationMs = 1500) {
   }
   callLine.style.color = color;
   callLine.classList.add("shown");
-  clearTimeout(callTimer);
-  callTimer = setTimeout(() => callLine.classList.remove("shown"), durationMs);
+  clearTimeout(callTimerNumber);
+  callTimerNumber = setTimeout(() => callLine.classList.remove("shown"), durationMs);
 }
 
-let timingTimer = 0;
+let timingTimerNumber = 0;
 function showTiming(text, color) {
   timingLine.textContent = text;
   timingLine.style.color = color;
   timingLine.classList.add("shown");
-  clearTimeout(timingTimer);
-  timingTimer = setTimeout(() => timingLine.classList.remove("shown"), 1000);
+  clearTimeout(timingTimerNumber);
+  timingTimerNumber = setTimeout(() => timingLine.classList.remove("shown"), 1000);
 }
 
 /** The game so far, as singles or doubles is scored. */
@@ -257,7 +257,7 @@ async function startGame(sides, partners = null, { isWarmUp = false } = {}) {
   matchNumber += 1;
   closeMenu();
   show(null);
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   // The rally's players, in its order: each side's first, then each side's partner.
   const players = partners ? [...sides, ...partners] : sides;
@@ -397,7 +397,7 @@ async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controlle
   }
   leaveQueue();
   matchNumber += 1;
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   lineup.hidden = true;
   if (phoneSeatIndex !== null) window.zaismaPhoneLink?.hidePointer?.();
   // The rally's players in this game's order, each in their seat's look: this player first.
@@ -407,7 +407,7 @@ async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controlle
     const isMine = playerId === room.me.id;
     players[game.localIndexOf(seatIndex)] = { title: PLAYERS[seatIndex].title, color: PLAYERS[seatIndex].color, phoneSeatIndex: isMine ? phoneSeatIndex : null, hand: isMine ? hand : null, look: PLAYERS[seatIndex], seatIndex };
   });
-  const teams = game.isDoubles ? [0, 1].map((side) => ({ title: "", color: players[side].color, phoneSeatIndex: side === 0 ? phoneSeatIndex : null, hand: side === 0 ? hand : null })) : players;
+  const teams = game.isDoubles ? [0, 1].map((sideIndex) => ({ title: "", color: players[sideIndex].color, phoneSeatIndex: sideIndex === 0 ? phoneSeatIndex : null, hand: sideIndex === 0 ? hand : null })) : players;
   onlineMatch = { room, game, isFound, shownPointNumber: 0, isResultShown: false };
   match = { sides: teams, players, isDoubles: game.isDoubles, rally: game.rally, rallyWinners: [], firstServerSide: 0 };
   nameOnlinePlayers();
@@ -425,7 +425,7 @@ async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controlle
 function nameOnlinePlayers() {
   if (!onlineMatch) return;
   for (const player of match.players) player.title = seatTitle(player.seatIndex) ?? "Waiting";
-  if (match.isDoubles) for (const side of [0, 1]) match.sides[side].title = side === 0 ? `You & ${match.players[2].title}` : `${match.players[1].title} & ${match.players[3].title}`;
+  if (match.isDoubles) for (const sideIndex of [0, 1]) match.sides[sideIndex].title = sideIndex === 0 ? `You & ${match.players[2].title}` : `${match.players[1].title} & ${match.players[3].title}`;
 }
 
 /** Who's in the room, and its link while a seat is empty: two rows in doubles, a team each. */
@@ -446,9 +446,9 @@ function drawRoomBoard() {
     return chip;
   };
   const mySeatIndex = onlineMatch.game.seatIndex();
-  const myTeam = Math.max(0, mySeatIndex) % 2;
+  const myTeamIndex = Math.max(0, mySeatIndex) % 2;
   const teamSeats = (team) => seatIds.map((playerId, seatIndex) => seatIndex).filter((seatIndex) => seatIndex % 2 === team);
-  const rows = [teamSeats(myTeam), teamSeats(1 - myTeam)];
+  const rows = [teamSeats(myTeamIndex), teamSeats(1 - myTeamIndex)];
   roomBoard.querySelector(".players").replaceChildren(...rows.map((seats, rowIndex) => {
     const row = document.createElement("li");
     row.className = "team";
@@ -470,8 +470,8 @@ function drawRoomBoard() {
 /** The judge's word on the game online, as this player sees it: the score, a new point, the end. */
 function onOnlineTold(told, mySeatIndex) {
   if (!onlineMatch) return;
-  const myTeam = Math.max(0, mySeatIndex) % 2;
-  const localSide = (side) => (side - myTeam + 2) % 2;
+  const myTeamIndex = Math.max(0, mySeatIndex) % 2;
+  const localSide = (side) => (side - myTeamIndex + 2) % 2;
   match.rallyWinners = told.rallyWinnerSides.map(localSide);
   match.firstServerSide = localSide(0);
   drawRoomBoard();
@@ -586,7 +586,7 @@ function drawLineup() {
   phones.tellControls();
 }
 
-let lineupTimer = 0;
+let lineupTimerNumber = 0;
 function openLineup() {
   show(null);
   closeMenu();
@@ -594,10 +594,10 @@ function openLineup() {
   board.hidden = true;
   hint.textContent = "";
   window.zaismaPhoneLink?.showPointer?.();
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   drawLevels(document.getElementById("lineup-levels"));
   drawLineup();
-  lineupTimer = setInterval(drawLineup, 400);
+  lineupTimerNumber = setInterval(drawLineup, 400);
 }
 
 function again() {
@@ -646,7 +646,7 @@ function openTitle() {
   gameMenu.settings.set({ menuButtonEnabled: false });
   closeMenu();
   lineup.hidden = true;
-  clearInterval(lineupTimer);
+  clearInterval(lineupTimerNumber);
   board.hidden = true;
   hint.textContent = "";
   show("title");

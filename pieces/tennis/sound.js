@@ -24,22 +24,22 @@ export function createSound() {
     libraries: ["starter", new URL("./sounds/library.js", import.meta.url).href],
   });
   let isReady = false;
-  let murmurId = 0;
-  let swishId = 0;
+  let murmurPlayNumber = 0;
+  let swishPlayNumber = 0;
   let murmurPct = MURMUR_WAITING_PCT;
   let camera = null;
   piece.ready.then(() => {
     isReady = true;
     piece.setEchoArea("open");
-    murmurId = piece.play("crowd_murmur", { inputs: { excitement_pct: murmurPct } });
-    swishId = piece.play("tennis_swish", { inputs: { speed_pct: 0 } });
+    murmurPlayNumber = piece.play("crowd_murmur", { inputs: { excitement_pct: murmurPct } });
+    swishPlayNumber = piece.play("tennis_swish", { inputs: { speed_pct: 0 } });
   });
   const setMurmur = (pct) => {
     murmurPct = pct;
-    if (murmurId) piece.set(murmurId, { inputs: { excitement_pct: pct } });
+    if (murmurPlayNumber) piece.set(murmurPlayNumber, { inputs: { excitement_pct: pct } });
   };
   const play = (name, options) => (isReady ? piece.play(name, options) : 0);
-  const pctOf = (value, full) => Math.max(0, Math.min(100, (value / full) * 100));
+  const pctOf = (amountNumber, fullNumber) => Math.max(0, Math.min(100, (amountNumber / fullNumber) * 100));
   // Heard from the camera, every frame.
   let lastMs = performance.now();
   const listen = (nowMs) => {
@@ -59,15 +59,15 @@ export function createSound() {
     listenFrom(givenCamera) {
       camera = givenCamera;
     },
-    /** The strings meeting the ball at positionM, at paceMPerSec; sweetShare 1 in the sweet spot, down to 0 off the frame. */
-    strike(paceMPerSec, sweetShare = 1, positionM = null) {
+    /** The strings meeting the ball at positionM, at paceMPerSec; sweetShareNumber 1 in the sweet spot, down to 0 off the frame. */
+    strike(paceMPerSec, sweetShareNumber = 1, positionM = null) {
       const pacePct = pctOf(paceMPerSec, FULL_PACE_M_PER_SEC);
-      if (sweetShare < 0.6) play("tennis_strike_frame", { positionM, volumePct: 70 + pacePct * 0.3 });
-      if (sweetShare >= 0.35) play("tennis_strike", { positionM, inputs: { pace_pct: pacePct } });
+      if (sweetShareNumber < 0.6) play("tennis_strike_frame", { positionM, volumePct: 70 + pacePct * 0.3 });
+      if (sweetShareNumber >= 0.35) play("tennis_strike", { positionM, inputs: { pace_pct: pacePct } });
     },
     /** The swish of the near player's racket, moving at speedMPerSec: call it every frame. */
     swing(speedMPerSec) {
-      if (swishId) piece.set(swishId, { inputs: { speed_pct: pctOf(speedMPerSec, FULL_SWISH_M_PER_SEC) } });
+      if (swishPlayNumber) piece.set(swishPlayNumber, { inputs: { speed_pct: pctOf(speedMPerSec, FULL_SWISH_M_PER_SEC) } });
     },
     /** The crowd at a close one: a ball just out, off the tape, or a great get. */
     ooh(sizePct = 60) {

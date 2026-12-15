@@ -22,32 +22,32 @@ const HOLD_TO_SERVE_SEC = 0.3;
 const REST_CUTOFF_PER_SEC = 1.2;
 const CUTOFF_PER_SEC_PER_RAD_PER_SEC = 4;
 
-const quaternionDot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-/** The turn share of the way from a to b, the short way round. */
-function slerp(a, b, share) {
-  let other = b;
-  let cosine = quaternionDot(a, b);
-  if (cosine < 0) {
-    other = { x: -b.x, y: -b.y, z: -b.z, w: -b.w };
-    cosine = -cosine;
+const quaternionDot = (first, second) => first.x * second.x + first.y * second.y + first.z * second.z + first.w * second.w;
+/** The turn share of the way from one rotation to the other (from, to), the short way round. */
+function slerp(from, to, share) {
+  let other = to;
+  let cosineNumber = quaternionDot(from, to);
+  if (cosineNumber < 0) {
+    other = { x: -to.x, y: -to.y, z: -to.z, w: -to.w };
+    cosineNumber = -cosineNumber;
   }
-  if (cosine > 0.9995) {
-    const mixed = { x: a.x + (other.x - a.x) * share, y: a.y + (other.y - a.y) * share, z: a.z + (other.z - a.z) * share, w: a.w + (other.w - a.w) * share };
-    const size = Math.hypot(mixed.x, mixed.y, mixed.z, mixed.w);
-    return { x: mixed.x / size, y: mixed.y / size, z: mixed.z / size, w: mixed.w / size };
+  if (cosineNumber > 0.9995) {
+    const mixed = { x: from.x + (other.x - from.x) * share, y: from.y + (other.y - from.y) * share, z: from.z + (other.z - from.z) * share, w: from.w + (other.w - from.w) * share };
+    const magnitudeNumber = Math.hypot(mixed.x, mixed.y, mixed.z, mixed.w);
+    return { x: mixed.x / magnitudeNumber, y: mixed.y / magnitudeNumber, z: mixed.z / magnitudeNumber, w: mixed.w / magnitudeNumber };
   }
-  const angle = Math.acos(cosine);
-  const first = Math.sin((1 - share) * angle) / Math.sin(angle);
-  const second = Math.sin(share * angle) / Math.sin(angle);
-  return { x: a.x * first + other.x * second, y: a.y * first + other.y * second, z: a.z * first + other.z * second, w: a.w * first + other.w * second };
+  const angleRad = Math.acos(cosineNumber);
+  const fromWeightNumber = Math.sin((1 - share) * angleRad) / Math.sin(angleRad);
+  const toWeightNumber = Math.sin(share * angleRad) / Math.sin(angleRad);
+  return { x: from.x * fromWeightNumber + other.x * toWeightNumber, y: from.y * fromWeightNumber + other.y * toWeightNumber, z: from.z * fromWeightNumber + other.z * toWeightNumber, w: from.w * fromWeightNumber + other.w * toWeightNumber };
 }
 
-/** v turned by the rotation q. */
-function rotated(q, v) {
-  const tx = 2 * (q.y * v.z - q.z * v.y);
-  const ty = 2 * (q.z * v.x - q.x * v.z);
-  const tz = 2 * (q.x * v.y - q.y * v.x);
-  return { x: v.x + q.w * tx + (q.y * tz - q.z * ty), y: v.y + q.w * ty + (q.z * tx - q.x * tz), z: v.z + q.w * tz + (q.x * ty - q.y * tx) };
+/** vector turned by rotation. */
+function rotated(rotation, vector) {
+  const twiceCrossX = 2 * (rotation.y * vector.z - rotation.z * vector.y);
+  const twiceCrossY = 2 * (rotation.z * vector.x - rotation.x * vector.z);
+  const twiceCrossZ = 2 * (rotation.x * vector.y - rotation.y * vector.x);
+  return { x: vector.x + rotation.w * twiceCrossX + (rotation.y * twiceCrossZ - rotation.z * twiceCrossY), y: vector.y + rotation.w * twiceCrossY + (rotation.z * twiceCrossX - rotation.x * twiceCrossZ), z: vector.z + rotation.w * twiceCrossZ + (rotation.x * twiceCrossY - rotation.y * twiceCrossX) };
 }
 
 /** Where the motion body keeps each joint in positions_m, three numbers each: Zaisma's joint order. */
@@ -56,7 +56,7 @@ const ELBOW_INDEX = { left: 5, right: 9 };
 const WRIST_INDEX = { left: 6, right: 10 };
 const HAND_INDEX = { left: 7, right: 11 };
 const jointOf = (positions, jointIndex) => ({ x: positions[jointIndex * 3], y: positions[jointIndex * 3 + 1], z: positions[jointIndex * 3 + 2] });
-const distanceOf = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const distanceOf = (from, to) => Math.hypot(from.x - to.x, from.y - to.y, from.z - to.z);
 
 /** How fast a steadied shoulder follows the camera's, a second. */
 const SHOULDER_CUTOFF_PER_SEC = 3;
@@ -93,8 +93,8 @@ export function handShareOf(player, handSide, steady = null, deltaSec = 0) {
   const hand = steady ? tool.position_m : jointOf(positions, HAND_INDEX[handSide]);
   const share = { x: (hand.x - shoulder.x) / armM, y: (hand.y - shoulder.y) / armM, z: (hand.z - shoulder.z) / armM };
   if (![share.x, share.y, share.z].every(Number.isFinite)) return null;
-  const size = Math.hypot(share.x, share.y, share.z);
-  return size > 1.1 ? { x: (share.x / size) * 1.1, y: (share.y / size) * 1.1, z: (share.z / size) * 1.1 } : share;
+  const magnitudeNumber = Math.hypot(share.x, share.y, share.z);
+  return magnitudeNumber > 1.1 ? { x: (share.x / magnitudeNumber) * 1.1, y: (share.y / magnitudeNumber) * 1.1, z: (share.z / magnitudeNumber) * 1.1 } : share;
 }
 
 /**
@@ -141,8 +141,8 @@ export function createReachSteadier() {
         armM = armM ?? cameraArmM;
         return { shoulder: { ...shoulder }, armM };
       }
-      const follow = 1 - Math.exp(-2 * Math.PI * SHOULDER_CUTOFF_PER_SEC * deltaSec);
-      shoulder = { x: shoulder.x + (cameraShoulder.x - shoulder.x) * follow, y: shoulder.y + (cameraShoulder.y - shoulder.y) * follow, z: shoulder.z + (cameraShoulder.z - shoulder.z) * follow };
+      const followShareNumber = 1 - Math.exp(-2 * Math.PI * SHOULDER_CUTOFF_PER_SEC * deltaSec);
+      shoulder = { x: shoulder.x + (cameraShoulder.x - shoulder.x) * followShareNumber, y: shoulder.y + (cameraShoulder.y - shoulder.y) * followShareNumber, z: shoulder.z + (cameraShoulder.z - shoulder.z) * followShareNumber };
       armM = cameraArmM > armM ? Math.min(cameraArmM, armM + ARM_GROW_M_PER_SEC * deltaSec) : Math.max(cameraArmM, armM - ARM_SETTLE_M_PER_SEC * deltaSec);
       return { shoulder: { ...shoulder }, armM };
     },
@@ -180,34 +180,34 @@ export function createDuckReader() {
 }
 
 /** The way the phone points, in the room: its top. */
-export const pointingOf = (q) => rotated(q, { x: 0, y: 0, z: -1 });
+export const pointingOf = (rotation) => rotated(rotation, { x: 0, y: 0, z: -1 });
 /** The way the phone's screen faces, in the room: the paddle's face. */
-export const faceOf = (q) => rotated(q, { x: 0, y: 1, z: 0 });
+export const faceOf = (rotation) => rotated(rotation, { x: 0, y: 1, z: 0 });
 
-/** q's turn, as a rotation from previous to next, in the room's frame: radians a second about x, y and z. */
+/** The turn from previous to next, in the room's frame: radians a second about x, y and z. */
 function turnRate(previous, next, deltaSec) {
-  const [ax, ay, az, aw] = [next.x, next.y, next.z, next.w];
-  const [bx, by, bz, bw] = [-previous.x, -previous.y, -previous.z, previous.w];
-  let x = aw * bx + ax * bw + ay * bz - az * by;
-  let y = aw * by - ax * bz + ay * bw + az * bx;
-  let z = aw * bz + ax * by - ay * bx + az * bw;
-  let w = aw * bw - ax * bx - ay * by - az * bz;
-  if (w < 0) [x, y, z, w] = [-x, -y, -z, -w];
-  const sine = Math.hypot(x, y, z);
-  if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
-  const angleRad = 2 * Math.atan2(sine, w);
-  const scale = angleRad / sine / deltaSec;
-  return { x: x * scale, y: y * scale, z: z * scale };
+  const [nextX, nextY, nextZ, nextScalarNumber] = [next.x, next.y, next.z, next.w];
+  const [inverseX, inverseY, inverseZ, inverseScalarNumber] = [-previous.x, -previous.y, -previous.z, previous.w];
+  let x = nextScalarNumber * inverseX + nextX * inverseScalarNumber + nextY * inverseZ - nextZ * inverseY;
+  let y = nextScalarNumber * inverseY - nextX * inverseZ + nextY * inverseScalarNumber + nextZ * inverseX;
+  let z = nextScalarNumber * inverseZ + nextX * inverseY - nextY * inverseX + nextZ * inverseScalarNumber;
+  let scalarNumber = nextScalarNumber * inverseScalarNumber - nextX * inverseX - nextY * inverseY - nextZ * inverseZ;
+  if (scalarNumber < 0) [x, y, z, scalarNumber] = [-x, -y, -z, -scalarNumber];
+  const sineNumber = Math.hypot(x, y, z);
+  if (sineNumber < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
+  const angleRad = 2 * Math.atan2(sineNumber, scalarNumber);
+  const scaleNumber = angleRad / sineNumber / deltaSec;
+  return { x: x * scaleNumber, y: y * scaleNumber, z: z * scaleNumber };
 }
 
 /** The turn from one way to the next, as radians a second about an axis (a vector). */
 export function turnBetween(fromWay, toWay, deltaSec) {
   const axis = { x: fromWay.y * toWay.z - fromWay.z * toWay.y, y: fromWay.z * toWay.x - fromWay.x * toWay.z, z: fromWay.x * toWay.y - fromWay.y * toWay.x };
-  const sine = Math.hypot(axis.x, axis.y, axis.z);
-  if (sine < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
-  const angleRad = Math.atan2(sine, fromWay.x * toWay.x + fromWay.y * toWay.y + fromWay.z * toWay.z);
-  const scale = angleRad / sine / deltaSec;
-  return { x: axis.x * scale, y: axis.y * scale, z: axis.z * scale };
+  const sineNumber = Math.hypot(axis.x, axis.y, axis.z);
+  if (sineNumber < 1e-9 || deltaSec <= 0) return { x: 0, y: 0, z: 0 };
+  const angleRad = Math.atan2(sineNumber, fromWay.x * toWay.x + fromWay.y * toWay.y + fromWay.z * toWay.z);
+  const scaleNumber = angleRad / sineNumber / deltaSec;
+  return { x: axis.x * scaleNumber, y: axis.y * scaleNumber, z: axis.z * scaleNumber };
 }
 
 /** A paddle's way from a heading and a pitch: heading 0 points right, a quarter turn straight ahead, a half turn left. */
@@ -218,14 +218,14 @@ export function wayOf(headingRad, pitchRad) {
 /** A face for a paddle pointing along way with no phone to say: looking down the court, tilted up a touch. */
 export function faceFacingForward(way) {
   const forward = { x: 0, y: 0.2, z: -1 };
-  const along = forward.x * way.x + forward.y * way.y + forward.z * way.z;
-  let face = { x: forward.x - way.x * along, y: forward.y - way.y * along, z: forward.z - way.z * along };
-  let size = Math.hypot(face.x, face.y, face.z);
-  if (size < 1e-3) {
+  const alongNumber = forward.x * way.x + forward.y * way.y + forward.z * way.z;
+  let face = { x: forward.x - way.x * alongNumber, y: forward.y - way.y * alongNumber, z: forward.z - way.z * alongNumber };
+  let magnitudeNumber = Math.hypot(face.x, face.y, face.z);
+  if (magnitudeNumber < 1e-3) {
     face = { x: 0, y: 1, z: 0 };
-    size = 1;
+    magnitudeNumber = 1;
   }
-  return { x: face.x / size, y: face.y / size, z: face.z / size };
+  return { x: face.x / magnitudeNumber, y: face.y / magnitudeNumber, z: face.z / magnitudeNumber };
 }
 
 /**
@@ -260,8 +260,8 @@ export function createPhoneHand() {
         turnRadPerSec = given && Number.isFinite(given.x) ? { ...given } : previousRaw ? turnRate(previousRaw, raw, deltaSec) : { x: 0, y: 0, z: 0 };
         const speedRadPerSec = Math.hypot(turnRadPerSec.x, turnRadPerSec.y, turnRadPerSec.z);
         const cutoffPerSec = REST_CUTOFF_PER_SEC + speedRadPerSec * CUTOFF_PER_SEC_PER_RAD_PER_SEC;
-        const share = 1 - Math.exp(-2 * Math.PI * cutoffPerSec * Math.max(deltaSec, 1e-3));
-        rotation = rotation ? slerp(rotation, raw, share) : { ...raw };
+        const shareNumber = 1 - Math.exp(-2 * Math.PI * cutoffPerSec * Math.max(deltaSec, 1e-3));
+        rotation = rotation ? slerp(rotation, raw, shareNumber) : { ...raw };
       } else turnRadPerSec = { x: 0, y: 0, z: 0 };
       previousRaw = raw;
       const isHeld = DROP_BUTTON_NAMES.some((name) => heldButtons.includes(name));

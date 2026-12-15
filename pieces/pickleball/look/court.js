@@ -58,8 +58,8 @@ const BENCH_XS_M = [6.6, 8.3];
 const BENCH_SEAT_Y_M = 1.94;
 const BENCH_ZS_M = [-6, -3.5, -1, 1.5, 4, 6.5];
 
-let seed = 23;
-const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+let seedNumber = 23;
+const random = () => ((seedNumber = (seedNumber * 16807) % 2147483647) / 2147483647);
 
 /** The court drawn once: the blue playing surface with every line, on the green surround. */
 function courtPicture() {
@@ -69,42 +69,42 @@ function courtPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(widthM * pxPerM);
   canvas.height = Math.round(lengthM * pxPerM);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.fillStyle = SURROUND_COLOR;
-  context.fillRect(0, 0, canvas.width, canvas.height);
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  canvasContext.fillStyle = SURROUND_COLOR;
+  canvasContext.fillRect(0, 0, canvas.width, canvas.height);
   // A faint grain, so the paint reads as a surface and not a flat colour.
   for (let index = 0; index < 9000; index += 1) {
-    context.fillStyle = `rgba(${random() < 0.5 ? "255,255,255" : "0,0,40"}, ${0.015 + random() * 0.03})`;
-    context.fillRect(random() * canvas.width, random() * canvas.height, 2, 2);
+    canvasContext.fillStyle = `rgba(${random() < 0.5 ? "255,255,255" : "0,0,40"}, ${0.015 + random() * 0.03})`;
+    canvasContext.fillRect(random() * canvas.width, random() * canvas.height, 2, 2);
   }
   const toPx = (xM, zM) => [(xM + widthM / 2) * pxPerM, (zM + lengthM / 2) * pxPerM];
   const line = (x1, z1, x2, z2, widthLineM = 0.05) => {
-    const [ax, az] = toPx(x1, z1);
-    const [bx, bz] = toPx(x2, z2);
-    context.strokeStyle = LINE_COLOR;
-    context.lineWidth = widthLineM * pxPerM;
-    context.lineCap = "butt";
-    context.beginPath();
-    context.moveTo(ax, az);
-    context.lineTo(bx, bz);
-    context.stroke();
+    const [fromXPx, fromZPx] = toPx(x1, z1);
+    const [toXPx, toZPx] = toPx(x2, z2);
+    canvasContext.strokeStyle = LINE_COLOR;
+    canvasContext.lineWidth = widthLineM * pxPerM;
+    canvasContext.lineCap = "butt";
+    canvasContext.beginPath();
+    canvasContext.moveTo(fromXPx, fromZPx);
+    canvasContext.lineTo(toXPx, toZPx);
+    canvasContext.stroke();
   };
-  const { halfLengthM: hl, halfWidthM: hw, kitchenM: kl } = COURT;
+  const { halfLengthM, halfWidthM, kitchenM } = COURT;
   // The court inside its lines, and each kitchen a shade lighter, then the lines over them.
   const fill = (x1, z1, x2, z2, color) => {
-    const [ax, az] = toPx(x1, z1);
-    const [bx, bz] = toPx(x2, z2);
-    context.fillStyle = color;
-    context.fillRect(Math.min(ax, bx), Math.min(az, bz), Math.abs(bx - ax), Math.abs(bz - az));
+    const [fromXPx, fromZPx] = toPx(x1, z1);
+    const [toXPx, toZPx] = toPx(x2, z2);
+    canvasContext.fillStyle = color;
+    canvasContext.fillRect(Math.min(fromXPx, toXPx), Math.min(fromZPx, toZPx), Math.abs(toXPx - fromXPx), Math.abs(toZPx - fromZPx));
   };
-  fill(-hw, -hl, hw, hl, COURT_COLOR);
-  fill(-hw, -kl, hw, kl, KITCHEN_COLOR);
-  for (const side of [-1, 1]) {
-    line(-hw, side * hl, hw, side * hl);
-    line(side * hw, -hl, side * hw, hl);
-    line(-hw, side * kl, hw, side * kl);
+  fill(-halfWidthM, -halfLengthM, halfWidthM, halfLengthM, COURT_COLOR);
+  fill(-halfWidthM, -kitchenM, halfWidthM, kitchenM, KITCHEN_COLOR);
+  for (const sideSignNumber of [-1, 1]) {
+    line(-halfWidthM, sideSignNumber * halfLengthM, halfWidthM, sideSignNumber * halfLengthM);
+    line(sideSignNumber * halfWidthM, -halfLengthM, sideSignNumber * halfWidthM, halfLengthM);
+    line(-halfWidthM, sideSignNumber * kitchenM, halfWidthM, sideSignNumber * kitchenM);
     // The centre line, from the kitchen line back to the baseline.
-    line(0, side * kl, 0, side * hl);
+    line(0, sideSignNumber * kitchenM, 0, sideSignNumber * halfLengthM);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -117,16 +117,16 @@ function netPicture() {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.strokeStyle = "rgba(20, 22, 26, 0.95)";
-  context.lineWidth = 3;
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  canvasContext.strokeStyle = "rgba(20, 22, 26, 0.95)";
+  canvasContext.lineWidth = 3;
   for (let index = 0; index <= 64; index += 16) {
-    context.beginPath();
-    context.moveTo(index, 0);
-    context.lineTo(index, 64);
-    context.moveTo(0, index);
-    context.lineTo(64, index);
-    context.stroke();
+    canvasContext.beginPath();
+    canvasContext.moveTo(index, 0);
+    canvasContext.lineTo(index, 64);
+    canvasContext.moveTo(0, index);
+    canvasContext.lineTo(64, index);
+    canvasContext.stroke();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
@@ -166,9 +166,9 @@ function buildNet(scene, offsetXM) {
   strap.position.set(0, COURT.netMiddleHeightM / 2, 0);
   group.add(strap);
   const postMaterial = new THREE.MeshStandardMaterial({ color: "#1f3b2e", roughness: 0.4, metalness: 0.5 });
-  for (const side of [-1, 1]) {
+  for (const sideSignNumber of [-1, 1]) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, COURT.netPostHeightM + 0.06, 12), postMaterial);
-    post.position.set(side * halfM, (COURT.netPostHeightM + 0.06) / 2, 0);
+    post.position.set(sideSignNumber * halfM, (COURT.netPostHeightM + 0.06) / 2, 0);
     post.castShadow = true;
     group.add(post);
   }
@@ -201,8 +201,8 @@ function buildMembers(scene) {
   const color = new THREE.Color();
   people.forEach((person, index) => {
     turning.setFromAxisAngle(new THREE.Vector3(0, 1, 0), person.turn);
-    const size = (person.isStanding ? 1.25 : 0.92) + random() * 0.16;
-    scaling.set(size, size, size);
+    const scaleNumber = (person.isStanding ? 1.25 : 0.92) + random() * 0.16;
+    scaling.set(scaleNumber, scaleNumber, scaleNumber);
     placing.compose(new THREE.Vector3(person.x, person.y, person.z), turning, scaling);
     crowdBodies.setMatrixAt(index, placing);
     crowdHeads.setMatrixAt(index, placing);
@@ -222,13 +222,13 @@ export async function buildCourt({ scene, parts }) {
   const place = parts.load(placeFile);
   const picture = courtPicture();
   const courtMaterial = new THREE.MeshStandardMaterial({ map: picture.texture, roughness: 0.62 });
-  for (const courtXM of COURT_XS_M) {
+  for (const courtX of COURT_XS_M) {
     const court = new THREE.Mesh(new THREE.PlaneGeometry(picture.widthM, picture.lengthM), courtMaterial);
     court.rotation.x = -Math.PI / 2;
-    court.position.set(courtXM, 0.012, 0);
+    court.position.set(courtX, 0.012, 0);
     court.receiveShadow = true;
     scene.add(court);
-    buildNet(scene, courtXM);
+    buildNet(scene, courtX);
   }
   const crowd = buildMembers(scene);
 
@@ -302,10 +302,10 @@ export function markLook() {
  * ball coming that mustn't be volleyed.
  */
 export function hintLooks() {
-  const kitchenLines = [1, -1].map((sign) => {
+  const kitchenLines = [1, -1].map((signNumber) => {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(COURT.halfWidthM * 2 + 0.1, 0.16), new THREE.MeshBasicMaterial({ color: "#ffa04a", transparent: true, opacity: 0, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }));
     line.rotation.x = -Math.PI / 2;
-    line.position.set(0, 0.016, sign * COURT.kitchenM);
+    line.position.set(0, 0.016, signNumber * COURT.kitchenM);
     line.visible = false;
     return line;
   });

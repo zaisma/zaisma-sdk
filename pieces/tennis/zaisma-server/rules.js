@@ -3,11 +3,11 @@
 // whatever draws the court, and a game made from this template can change them (a longer set, no-ad scoring) in this
 // one file.
 //
-// A match is one short set: first to GAMES_TO_WIN games, two clear, with a tiebreak at GAMES_TO_WIN all.
+// A match is one short set: first to GAMES_TO_WIN_COUNT games, two clear, with a tiebreak at GAMES_TO_WIN_COUNT all.
 
 /** Games to win the set, and the tiebreak's points to win it; both need two clear. */
-export const GAMES_TO_WIN = 4;
-export const TIEBREAK_POINTS_TO_WIN = 7;
+export const GAMES_TO_WIN_COUNT = 4;
+export const TIEBREAK_POINTS_TO_WIN_COUNT = 7;
 /** Side 0 is the near side (the first player), side 1 the far side. */
 export const SIDE_COUNT = 2;
 
@@ -23,39 +23,39 @@ export function scoreMatch(points) {
   const games = [0, 0];
   let gamePoints = [0, 0];
   let isTiebreak = false;
-  let tiebreakFirstServer = 0;
-  let serverSide = 0;
+  let tiebreakFirstServerSideIndex = 0;
+  let serverSideIndex = 0;
   let winnerSide = null;
   for (const side of points) {
     if (winnerSide !== null) break;
     gamePoints[side] += 1;
-    const [mine, theirs] = [gamePoints[side], gamePoints[1 - side]];
-    const target = isTiebreak ? TIEBREAK_POINTS_TO_WIN : 4;
-    if (mine >= target && mine - theirs >= 2) {
+    const [myPointCount, theirPointCount] = [gamePoints[side], gamePoints[1 - side]];
+    const targetPointCount = isTiebreak ? TIEBREAK_POINTS_TO_WIN_COUNT : 4;
+    if (myPointCount >= targetPointCount && myPointCount - theirPointCount >= 2) {
       games[side] += 1;
       gamePoints = [0, 0];
       if (isTiebreak) {
         winnerSide = side;
         break;
       }
-      serverSide = 1 - serverSide;
-      if (games[side] >= GAMES_TO_WIN && games[side] - games[1 - side] >= 2) winnerSide = side;
-      else if (games[0] === GAMES_TO_WIN && games[1] === GAMES_TO_WIN) {
+      serverSideIndex = 1 - serverSideIndex;
+      if (games[side] >= GAMES_TO_WIN_COUNT && games[side] - games[1 - side] >= 2) winnerSide = side;
+      else if (games[0] === GAMES_TO_WIN_COUNT && games[1] === GAMES_TO_WIN_COUNT) {
         isTiebreak = true;
-        tiebreakFirstServer = serverSide;
+        tiebreakFirstServerSideIndex = serverSideIndex;
       }
     }
   }
   const playedCount = gamePoints[0] + gamePoints[1];
   // In a tiebreak the first server serves one point, then each serves two.
-  if (isTiebreak) serverSide = Math.floor((playedCount + 1) / 2) % 2 === 0 ? tiebreakFirstServer : 1 - tiebreakFirstServer;
+  if (isTiebreak) serverSideIndex = Math.floor((playedCount + 1) / 2) % 2 === 0 ? tiebreakFirstServerSideIndex : 1 - tiebreakFirstServerSideIndex;
   return {
     games,
     points: gamePoints,
     isTiebreak,
-    serverSide,
+    serverSide: serverSideIndex,
     courtSide: playedCount % 2 === 0 ? "deuce" : "ad",
-    call: winnerSide === null ? callOf(gamePoints, serverSide, isTiebreak) : "Game, set and match",
+    call: winnerSide === null ? callOf(gamePoints, serverSideIndex, isTiebreak) : "Game, set and match",
     winnerSide,
     isGamePoint: winnerSide === null && isGamePointOf(gamePoints, isTiebreak),
   };
@@ -69,15 +69,15 @@ function callOf(gamePoints, serverSide, isTiebreak) {
     if (serving === receiving) return "Deuce";
     return "Advantage";
   }
-  const name = (count) => (count === 0 ? "Love" : POINT_CALLS[count]);
+  const name = (pointCount) => (pointCount === 0 ? "Love" : POINT_CALLS[pointCount]);
   if (serving === receiving) return `${name(serving)} all`;
   return `${name(serving)}–${name(receiving)}`;
 }
 
 /** Whether one more point for either side wins the game (or the tiebreak). */
 function isGamePointOf(gamePoints, isTiebreak) {
-  const target = isTiebreak ? TIEBREAK_POINTS_TO_WIN : 4;
-  return [0, 1].some((side) => gamePoints[side] + 1 >= target && gamePoints[side] + 1 - gamePoints[1 - side] >= 2);
+  const targetPointCount = isTiebreak ? TIEBREAK_POINTS_TO_WIN_COUNT : 4;
+  return [0, 1].some((sideIndex) => gamePoints[sideIndex] + 1 >= targetPointCount && gamePoints[sideIndex] + 1 - gamePoints[1 - sideIndex] >= 2);
 }
 
 /** Which side has the advantage in a deuce game, or null. */

@@ -69,7 +69,7 @@ const SERVE_SLACK_M = 0.15;
  * A hand's shot is helped over the net: this share of its flight is taken from the one that, at the same pace and in
  * the same direction, clears the net and lands deep. Where it goes across the court stays the player's.
  */
-const LIFT_HELP_SHARE = 0.55;
+const LIFT_HELP_SHARE_NUMBER = 0.55;
 const LIFT_HELP_CLEARANCE_M = 0.45;
 /** The slowest the help takes a shot down to, so it comes down in, metres a second along the ground. */
 const LIFT_HELP_SLOWEST_M_PER_SEC = 9;
@@ -77,13 +77,13 @@ const LIFT_HELP_SLOWEST_M_PER_SEC = 9;
  * A serve is helped all the way over the net and down into the service box, at the pace and in the direction it was
  * hit: it's the first thing a new player tries, and missing it stops the game. Whether it's in across is the player's.
  */
-const SERVE_LIFT_HELP_SHARE = 1;
+const SERVE_LIFT_HELP_SHARE_NUMBER = 1;
 const SERVE_LIFT_HELP_CLEARANCE_M = 0.15;
 /**
  * A serve's wrist snap: the arm the racket's worked out from leaves out the wrist breaking through at the top, which is
  * most of a real serve's pace, so a serve leaves the strings this much faster, up to this fast, metres a second.
  */
-const SERVE_SNAP_SHARE = 1.35;
+const SERVE_SNAP_SHARE_NUMBER = 1.35;
 const FASTEST_SERVE_M_PER_SEC = 42;
 /** A helped serve comes off the strings with at least this much topspin (spinPct): the kick that brings a hard serve down into the box. */
 const SERVE_KICK_SPIN_PCT = 75;
@@ -113,12 +113,12 @@ const signOf = (side) => (side === 0 ? 1 : -1);
 
 /** A way in a player's own frame (x their right, z toward them) put into the court's, at their end, turned by yawRad. */
 function toCourt(way, side, yawRad = 0) {
-  const sign = signOf(side);
-  const x = way.x * sign;
-  const z = way.z * sign;
-  const cosine = Math.cos(yawRad);
-  const sine = Math.sin(yawRad);
-  return { x: x * cosine + z * sine, y: way.y, z: z * cosine - x * sine };
+  const signNumber = signOf(side);
+  const x = way.x * signNumber;
+  const z = way.z * signNumber;
+  const cosineNumber = Math.cos(yawRad);
+  const sineNumber = Math.sin(yawRad);
+  return { x: x * cosineNumber + z * sineNumber, y: way.y, z: z * cosineNumber - x * sineNumber };
 }
 
 /**
@@ -179,18 +179,18 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
   const levelOf = (player) => RIVAL_LEVELS[player.controller.level];
 
   function readyTarget(player) {
-    const sign = signOf(player.side);
-    return { x: player.positionM.x * 0.35, z: sign * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) };
+    const signNumber = signOf(player.side);
+    return { x: player.positionM.x * 0.35, z: signNumber * (COURT.halfLengthM + READY_BEHIND_BASELINE_M) };
   }
 
   /** The serve's turn: a server faces the service box they serve to, not straight down the court. */
   function serveYawOf(player) {
     if (!point || !player.isServing || (point.stage !== "serve_wait" && point.stage !== "serve_toss")) return 0;
-    const sign = signOf(player.side);
+    const signNumber = signOf(player.side);
     // The receiver's deuce box is on the receiver's right, the server's left: -x for a near server.
-    const boxSign = point.courtSide === "deuce" ? -sign : sign;
-    const target = { x: boxSign * COURT.halfWidthM * 0.5, z: -sign * COURT.serviceLineM * 0.6 };
-    const turnRad = Math.atan2(target.x - player.positionM.x, target.z - player.positionM.z) - Math.atan2(0, -sign);
+    const boxSignNumber = point.courtSide === "deuce" ? -signNumber : signNumber;
+    const target = { x: boxSignNumber * COURT.halfWidthM * 0.5, z: -signNumber * COURT.serviceLineM * 0.6 };
+    const turnRad = Math.atan2(target.x - player.positionM.x, target.z - player.positionM.z) - Math.atan2(0, -signNumber);
     return Math.atan2(Math.sin(turnRad), Math.cos(turnRad));
   }
 
@@ -206,13 +206,13 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
    * lands out, or on the wrong side, and should be let go.
    */
   function planFor(player) {
-    const sign = signOf(player.side);
+    const signNumber = signOf(player.side);
     const samples = predictBall(ball, { durationSec: 3.5 });
     const bounceIndex = samples.findIndex((sample) => sample.bounceCount >= 1);
     if (bounceIndex < 0) return null;
     const bounceAt = samples[bounceIndex].positionM;
     const isServe = point.isServeFlight;
-    const landsIn = Math.sign(bounceAt.z) === sign && (isServe ? isInServiceBox(bounceAt.x, bounceAt.z, player.side, point.courtSide) : isInCourt(bounceAt.x, bounceAt.z, player.side));
+    const landsIn = Math.sign(bounceAt.z) === signNumber && (isServe ? isInServiceBox(bounceAt.x, bounceAt.z, player.side, point.courtSide) : isInCourt(bounceAt.x, bounceAt.z, player.side));
     if (!landsIn) return null;
     const contactHeightM = Math.max(LOWEST_CONTACT_HEIGHT_M, Math.min(HIGHEST_CONTACT_HEIGHT_M, STANDING_SHOULDER_HEIGHT_M + reachFor(player, true).centerM.y));
     let contact = null;
@@ -238,10 +238,10 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     }
     contact ??= samples[peakIndex];
     // Forehand or backhand: which side of the body the ball comes on, in the player's own frame.
-    const handSign = isHand(player) ? handSignOf(player) : 1;
-    const ownAcrossM = (contact.positionM.x - player.positionM.x) * sign;
+    const handSignNumber = isHand(player) ? handSignOf(player) : 1;
+    const ownAcrossM = (contact.positionM.x - player.positionM.x) * signNumber;
     const reactionSec = isRival(player) ? levelOf(player).reactionSec : HAND_REACTION_SEC;
-    const plan = { runFromSec: nowSec + reactionSec, contactSec: nowSec + contact.sec, contactM: { ...contact.positionM }, isForehand: ownAcrossM * handSign >= -0.3, shoulderHeightM: STANDING_SHOULDER_HEIGHT_M, bodyM: null };
+    const plan = { runFromSec: nowSec + reactionSec, contactSec: nowSec + contact.sec, contactM: { ...contact.positionM }, isForehand: ownAcrossM * handSignNumber >= -0.3, shoulderHeightM: STANDING_SHOULDER_HEIGHT_M, bodyM: null };
     placeFor(player, plan);
     return plan;
   }
@@ -252,9 +252,9 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
    * how high and how far out, on that side.
    */
   function reachFor(player, isForehand) {
-    const handSign = isHand(player) ? handSignOf(player) : 1;
+    const handSignNumber = isHand(player) ? handSignOf(player) : 1;
     const pitchRad = isHand(player) ? Math.max(-1.0, Math.min(0.6, player.heldPitchRad)) : CONTACT_PITCH_RAD;
-    const ownHeadingRad = (isForehand ? handSign > 0 : handSign < 0) ? CONTACT_HEADING_RAD : Math.PI - CONTACT_HEADING_RAD;
+    const ownHeadingRad = (isForehand ? handSignNumber > 0 : handSignNumber < 0) ? CONTACT_HEADING_RAD : Math.PI - CONTACT_HEADING_RAD;
     const contactWay = wayOf(ownHeadingRad, pitchRad);
     const reach = reachOf(contactWay, { x: 0, y: 0, z: -1 });
     if (!isHand(player) || !player.heldHandShare) return reach;
@@ -268,20 +268,20 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
    * to date as the hand changes how it holds the racket, until the ball arrives.
    */
   function placeFor(player, plan) {
-    const sign = signOf(player.side);
-    const handSign = isHand(player) ? handSignOf(player) : 1;
+    const signNumber = signOf(player.side);
+    const handSignNumber = isHand(player) ? handSignOf(player) : 1;
     const reach = reachFor(player, plan.isForehand);
     plan.shoulderHeightM = Math.max(LOWEST_SHOULDER_HEIGHT_M, Math.min(HIGHEST_SHOULDER_HEIGHT_M, plan.contactM.y - reach.centerM.y));
     // The body, so the strings' middle comes to the ball: the reach back from it, and the shoulder's own place on the body.
-    const ownBodyAcrossM = -reach.centerM.x - handSign * SHOULDER_SIDE_M;
-    plan.bodyM = { x: plan.contactM.x + ownBodyAcrossM * sign, z: plan.contactM.z - reach.centerM.z * sign };
+    const ownBodyAcrossM = -reach.centerM.x - handSignNumber * SHOULDER_SIDE_M;
+    plan.bodyM = { x: plan.contactM.x + ownBodyAcrossM * signNumber, z: plan.contactM.z - reach.centerM.z * signNumber };
   }
 
   /** Whether a player has got to where the ball's met: near enough to reach it. */
   const isThere = (player) => player.plan && Math.hypot(player.positionM.x - player.plan.bodyM.x, player.positionM.z - player.plan.bodyM.z) < 0.6;
 
   /** A shot's bookkeeping, whoever hit it: who's next, where they go, and the sound of it. */
-  function afterShot(side, isServe, sweetShare = 1) {
+  function afterShot(side, isServe, sweetShareNumber = 1) {
     point.lastHitterSide = side;
     point.isServeFlight = isServe;
     point.shotCount += 1;
@@ -293,8 +293,8 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     const receiver = players[1 - side];
     receiver.plan = planFor(receiver);
     receiver.swingPeak = null;
-    const speed = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
-    onEvent("hit", { side, paceMPerSec: speed, isServe, sweetShare, shotCount: point.shotCount, spinPct: ball.spinPct, positionM: { ...ball.positionM }, velocityMPerSec: { ...ball.velocityMPerSec }, hitterPositionM: { ...hitter.positionM } });
+    const speedMPerSec = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
+    onEvent("hit", { side, paceMPerSec: speedMPerSec, isServe, sweetShare: sweetShareNumber, shotCount: point.shotCount, spinPct: ball.spinPct, positionM: { ...ball.positionM }, velocityMPerSec: { ...ball.velocityMPerSec }, hitterPositionM: { ...hitter.positionM } });
   }
 
   /** A rival's shot from where the ball is now toward target, at pace with spin. */
@@ -308,7 +308,7 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
   /** The rival's shot, when its ball arrives: away from the other player, now and then out. */
   function rivalShot(player) {
     const level = levelOf(player);
-    const sign = signOf(player.side);
+    const signNumber = signOf(player.side);
     const other = players[1 - player.side];
     const isMiss = random() < level.missShare;
     // Away from the other player, and into the open court, deep in the corner, if they're pulled wide.
@@ -336,14 +336,14 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     }
     const paceMPerSec = (level.paceMPerSec + (random() - 0.5) * 2 * level.paceSpreadMPerSec) * (isAngle ? 0.72 : isShortBall ? 1.3 : 1);
     player.lastSwing = { atSec: nowSec, isForehand: player.plan?.isForehand !== false };
-    rivalStrike(player, { x: xM, z: -sign * Math.min(COURT.halfLengthM + 2, depthM) }, paceMPerSec, isAngle ? 85 : 25 + random() * 45);
+    rivalStrike(player, { x: xM, z: -signNumber * Math.min(COURT.halfLengthM + 2, depthM) }, paceMPerSec, isAngle ? 85 : 25 + random() * 45);
   }
 
   function rivalServe(player) {
     const level = levelOf(player);
-    const sign = signOf(player.side);
-    const deuceBoxSign = -sign;
-    const wantSign = point.courtSide === "deuce" ? deuceBoxSign : -deuceBoxSign;
+    const signNumber = signOf(player.side);
+    const deuceBoxSignNumber = -signNumber;
+    const wantSignNumber = point.courtSide === "deuce" ? deuceBoxSignNumber : -deuceBoxSignNumber;
     const isFault = random() < (point.isSecondServe ? level.faultShare * 0.35 : level.faultShare);
     const paceMPerSec = point.isSecondServe ? level.servePaceMPerSec * 0.78 : level.servePaceMPerSec;
     let acrossM = 0.6 + random() * 3;
@@ -353,7 +353,7 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       else depthM = COURT.serviceLineM + 0.4 + random() * 0.8;
     }
     player.lastSwing = { atSec: nowSec, isServe: true };
-    rivalStrike(player, { x: wantSign * acrossM, z: -sign * depthM }, paceMPerSec, 15, { isServe: true, clearanceM: 0.08 });
+    rivalStrike(player, { x: wantSignNumber * acrossM, z: -signNumber * depthM }, paceMPerSec, 15, { isServe: true, clearanceM: 0.08 });
   }
 
   /** Calls the point for side, with the umpire's word; the ball flies on a moment before it's settled. */
@@ -375,25 +375,25 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
   }
 
   /** The ball's bounce, judged. */
-  function judgeBounce(at) {
+  function judgeBounce(bounceAtM) {
     const hitter = point.lastHitterSide;
-    const receiver = 1 - hitter;
-    const isOnReceiverSide = Math.sign(at.z) === signOf(receiver);
+    const receiverSideIndex = 1 - hitter;
+    const isOnReceiverSide = Math.sign(bounceAtM.z) === signOf(receiverSideIndex);
     if (ball.bounceCount === 1) {
       if (point.isServeFlight) {
-        const isIn = isOnReceiverSide && isInServiceBox(at.x, at.z, receiver, point.courtSide);
-        onEvent("bounce", { positionM: at, isIn });
-        if (!isIn && isCalling) return callPoint(receiver, point.isSecondServe ? "Double fault" : "Fault", !point.isSecondServe);
+        const isIn = isOnReceiverSide && isInServiceBox(bounceAtM.x, bounceAtM.z, receiverSideIndex, point.courtSide);
+        onEvent("bounce", { positionM: bounceAtM, isIn });
+        if (!isIn && isCalling) return callPoint(receiverSideIndex, point.isSecondServe ? "Double fault" : "Fault", !point.isSecondServe);
         if (isIn && point.isLet && isCalling) return callLet();
         point.isServeFlight = false;
         return;
       }
-      const isIn = isOnReceiverSide && isInCourt(at.x, at.z, receiver);
-      onEvent("bounce", { positionM: at, isIn });
-      if (!isIn && isCalling) return callPoint(receiver, isOnReceiverSide ? "Out" : "Net");
+      const isIn = isOnReceiverSide && isInCourt(bounceAtM.x, bounceAtM.z, receiverSideIndex);
+      onEvent("bounce", { positionM: bounceAtM, isIn });
+      if (!isIn && isCalling) return callPoint(receiverSideIndex, isOnReceiverSide ? "Out" : "Net");
       return;
     }
-    onEvent("bounce", { positionM: at, isIn: true });
+    onEvent("bounce", { positionM: bounceAtM, isIn: true });
     if (ball.bounceCount === 2 && isCalling) callPoint(hitter, point.shotCount === 1 ? "Ace" : "Winner");
   }
 
@@ -412,32 +412,32 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
 
   /** A hand's shot, helped over the net: its flight drawn toward one that clears it and lands deep, in the direction it was sent. */
   function helpLift(player, isServe) {
-    const sign = signOf(player.side);
+    const signNumber = signOf(player.side);
     const struck = ball.velocityMPerSec;
     const struckPaceMPerSec = Math.hypot(struck.x, struck.y, struck.z);
     // Only a shot heading for the other side, with some pace on it.
-    if (Math.hypot(struck.x, struck.z) < 0.5 || struck.z * sign >= 0 || struckPaceMPerSec < 3) return;
+    if (Math.hypot(struck.x, struck.z) < 0.5 || struck.z * signNumber >= 0 || struckPaceMPerSec < 3) return;
     // A serve gets its wrist snap, and the kick that brings it down.
-    const snapShare = isServe ? Math.max(1, Math.min(FASTEST_SERVE_M_PER_SEC, struckPaceMPerSec * SERVE_SNAP_SHARE) / struckPaceMPerSec) : 1;
+    const snapShareNumber = isServe ? Math.max(1, Math.min(FASTEST_SERVE_M_PER_SEC, struckPaceMPerSec * SERVE_SNAP_SHARE_NUMBER) / struckPaceMPerSec) : 1;
     if (isServe) ball.spinPct = Math.max(ball.spinPct, SERVE_KICK_SPIN_PCT);
-    const velocity = vector.times(struck, snapShare);
-    const flatSpeed = Math.hypot(velocity.x, velocity.z);
-    const paceMPerSec = struckPaceMPerSec * snapShare;
+    const velocity = vector.times(struck, snapShareNumber);
+    const flatSpeedMPerSec = Math.hypot(velocity.x, velocity.z);
+    const paceMPerSec = struckPaceMPerSec * snapShareNumber;
     // A serve comes down in the box, deeper the harder; a shot past the service line, deeper the harder.
     const depthM = isServe ? Math.max(COURT.serviceLineM - 2.6, Math.min(COURT.serviceLineM - 0.5, 2.6 + paceMPerSec * 0.1)) : Math.max(COURT.serviceLineM + 0.5, Math.min(COURT.halfLengthM - 0.6, 5.2 + paceMPerSec * 0.24));
-    const alongSec = (-sign * depthM - ball.positionM.z) / (velocity.z / flatSpeed);
-    const targetM = { x: ball.positionM.x + (velocity.x / flatSpeed) * alongSec, y: 0, z: -sign * depthM };
+    const alongSec = (-signNumber * depthM - ball.positionM.z) / (velocity.z / flatSpeedMPerSec);
+    const targetM = { x: ball.positionM.x + (velocity.x / flatSpeedMPerSec) * alongSec, y: 0, z: -signNumber * depthM };
     // Too hard to come down there over the net from this high, it's taken off a little at a time until it does.
     const deepestM = isServe ? COURT.serviceLineM - 0.2 : COURT.halfLengthM - 0.3;
-    let aimedPaceMPerSec = flatSpeed;
+    let aimedPaceMPerSec = flatSpeedMPerSec;
     let aimed = null;
-    for (let round = 0; round < 10; round += 1) {
+    for (let roundIndex = 0; roundIndex < 10; roundIndex += 1) {
       const shot = aimShot(ball.positionM, targetM, aimedPaceMPerSec, ball.spinPct, isServe ? SERVE_LIFT_HELP_CLEARANCE_M : LIFT_HELP_CLEARANCE_M);
       aimed = shot.velocityMPerSec;
       if (!shot.landsAtM || Math.abs(shot.landsAtM.z) <= deepestM || aimedPaceMPerSec <= LIFT_HELP_SLOWEST_M_PER_SEC) break;
       aimedPaceMPerSec = Math.max(LIFT_HELP_SLOWEST_M_PER_SEC, aimedPaceMPerSec * 0.88);
     }
-    ball.velocityMPerSec = vector.mix(velocity, aimed, isServe ? SERVE_LIFT_HELP_SHARE : LIFT_HELP_SHARE);
+    ball.velocityMPerSec = vector.mix(velocity, aimed, isServe ? SERVE_LIFT_HELP_SHARE_NUMBER : LIFT_HELP_SHARE_NUMBER);
   }
 
   /** A rival's racket this frame: ready, winding up, swinging through, or serving over the top. Answers its way in its own frame. */
@@ -447,17 +447,17 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
     if (serving) {
       if (point.stage === "serve_wait") return wayOf(1.2, -0.9);
       // Up behind the head as the toss rises, then over the top.
-      const riseShare = Math.max(0, Math.min(1, 1 - (point.tossPeakSec - nowSec) / 0.5));
-      return wayOf(Math.PI / 2 - 0.15, -0.9 + riseShare * 3.1);
+      const riseShareNumber = Math.max(0, Math.min(1, 1 - (point.tossPeakSec - nowSec) / 0.5));
+      return wayOf(Math.PI / 2 - 0.15, -0.9 + riseShareNumber * 3.1);
     }
     if (player.lastSwing && nowSec - player.lastSwing.atSec < 0.35) {
-      const share = Math.min(1, (nowSec - player.lastSwing.atSec) / 0.25);
-      if (player.lastSwing.isServe) return wayOf(Math.PI / 2 - 0.15, 2.2 - share * 3.1);
-      return player.lastSwing.isForehand ? wayOf(-0.1 + share * 2.6, -0.2 + share * 0.5) : wayOf(Math.PI + 0.1 - share * 2.6, -0.2 + share * 0.5);
+      const swingShareNumber = Math.min(1, (nowSec - player.lastSwing.atSec) / 0.25);
+      if (player.lastSwing.isServe) return wayOf(Math.PI / 2 - 0.15, 2.2 - swingShareNumber * 3.1);
+      return player.lastSwing.isForehand ? wayOf(-0.1 + swingShareNumber * 2.6, -0.2 + swingShareNumber * 0.5) : wayOf(Math.PI + 0.1 - swingShareNumber * 2.6, -0.2 + swingShareNumber * 0.5);
     }
     if (plan && nowSec >= plan.contactSec - 0.7) {
-      const windShare = Math.min(1, (nowSec - (plan.contactSec - 0.7)) / 0.45);
-      return plan.isForehand ? wayOf(0.95 - windShare * 1.5, -0.15) : wayOf(Math.PI - 0.95 + windShare * 1.5, -0.15);
+      const windShareNumber = Math.min(1, (nowSec - (plan.contactSec - 0.7)) / 0.45);
+      return plan.isForehand ? wayOf(0.95 - windShareNumber * 1.5, -0.15) : wayOf(Math.PI - 0.95 + windShareNumber * 1.5, -0.15);
     }
     return wayOf(1.1, -0.2);
   }
@@ -611,22 +611,22 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
       const wayZ = player.targetM.z - player.positionM.z;
       const distanceM = Math.hypot(wayX, wayZ);
       // Slow down to arrive: never faster than can stop in the distance left.
-      const wantSpeed = Math.min(speedLimit, Math.sqrt(2 * RUN_SPEEDUP_M_PER_SEC_PER_SEC * 0.7 * distanceM));
-      const wantX = distanceM > 0.01 ? (wayX / distanceM) * wantSpeed : 0;
-      const wantZ = distanceM > 0.01 ? (wayZ / distanceM) * wantSpeed : 0;
-      const stepLimit = RUN_SPEEDUP_M_PER_SEC_PER_SEC * deltaSec;
+      const wantSpeedMPerSec = Math.min(speedLimit, Math.sqrt(2 * RUN_SPEEDUP_M_PER_SEC_PER_SEC * 0.7 * distanceM));
+      const wantX = distanceM > 0.01 ? (wayX / distanceM) * wantSpeedMPerSec : 0;
+      const wantZ = distanceM > 0.01 ? (wayZ / distanceM) * wantSpeedMPerSec : 0;
+      const stepLimitMPerSec = RUN_SPEEDUP_M_PER_SEC_PER_SEC * deltaSec;
       const changeX = wantX - player.velocityMPerSec.x;
       const changeZ = wantZ - player.velocityMPerSec.z;
-      const change = Math.hypot(changeX, changeZ);
-      const share = change > stepLimit ? stepLimit / change : 1;
-      player.velocityMPerSec.x += changeX * share;
-      player.velocityMPerSec.z += changeZ * share;
+      const changeMPerSec = Math.hypot(changeX, changeZ);
+      const stepShareNumber = changeMPerSec > stepLimitMPerSec ? stepLimitMPerSec / changeMPerSec : 1;
+      player.velocityMPerSec.x += changeX * stepShareNumber;
+      player.velocityMPerSec.z += changeZ * stepShareNumber;
       player.positionM.x += player.velocityMPerSec.x * deltaSec;
       player.positionM.z += player.velocityMPerSec.z * deltaSec;
       // Never onto the other side of the net, and never past the run-off behind the baseline: the wall's there.
-      const sign = signOf(player.side);
-      if (player.positionM.z * sign < 0.6) player.positionM.z = sign * 0.6;
-      if (player.positionM.z * sign > COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M) player.positionM.z = sign * (COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M);
+      const signNumber = signOf(player.side);
+      if (player.positionM.z * signNumber < 0.6) player.positionM.z = signNumber * 0.6;
+      if (player.positionM.z * signNumber > COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M) player.positionM.z = signNumber * (COURT.halfLengthM + DEEPEST_STANDING_BEHIND_BASELINE_M);
     }
     if (point?.stage === "called" && nowSec - point.calledSec > AFTER_CALL_SEC) {
       const finished = point;
@@ -640,8 +640,8 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
   /** Whether a ball said to be at positionM is where this rally has it, near enough. */
   function isNearBall(positionM) {
     if (!ball) return false;
-    const speed = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
-    return Math.hypot(positionM.x - ball.positionM.x, positionM.y - ball.positionM.y, positionM.z - ball.positionM.z) <= SHOT_REACH_M + speed * SHOT_REACH_PER_M_PER_SEC;
+    const speedMPerSec = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
+    return Math.hypot(positionM.x - ball.positionM.x, positionM.y - ball.positionM.y, positionM.z - ball.positionM.z) <= SHOT_REACH_M + speedMPerSec * SHOT_REACH_PER_M_PER_SEC;
   }
 
   return {
@@ -663,15 +663,15 @@ export function createRally({ sides, onEvent = () => {}, random = Math.random, i
         ball = null;
         point = { serverSide, courtSide, isSecondServe, stage: "serve_wait", startSec: nowSec, lastHitterSide: serverSide, isServeFlight: true, isLet: false, shotCount: 0, resolve, tossPeakSec: 0, tossFromM: null };
         for (const player of players) {
-          const sign = signOf(player.side);
+          const signNumber = signOf(player.side);
           player.plan = null;
           player.swingPeak = null;
           player.lastSwing = null;
           player.recoverFromSec = null;
           player.isServing = player.side === serverSide;
           // Serving from the deuce court is from the server's right; the receiver stands across, on their right too.
-          const rightSign = courtSide === "deuce" ? 1 : -1;
-          const place = player.isServing ? { x: sign * rightSign * 0.75, z: sign * (COURT.halfLengthM + 0.25) } : { x: sign * rightSign * 2.4, z: sign * (COURT.halfLengthM + 0.4) };
+          const rightSignNumber = courtSide === "deuce" ? 1 : -1;
+          const place = player.isServing ? { x: signNumber * rightSignNumber * 0.75, z: signNumber * (COURT.halfLengthM + 0.25) } : { x: signNumber * rightSignNumber * 2.4, z: signNumber * (COURT.halfLengthM + 0.4) };
           if (!isSecondServe || player.isServing) {
             player.positionM = { ...place };
             player.velocityMPerSec = { x: 0, z: 0 };

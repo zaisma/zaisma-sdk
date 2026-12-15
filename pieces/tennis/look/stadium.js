@@ -28,7 +28,7 @@ const STANDS_DEPTH_M = 0.6 + STAND_ROW_COUNT * STAND_ROW_DEPTH_M;
 const TOP_ROW_HEIGHT_M = WALL_HEIGHT_M + (STAND_ROW_COUNT - 1) * STAND_ROW_RISE_M;
 /** A seat's width, metres; this share of seats are empty; an aisle every this many seats. */
 const SEAT_WIDTH_M = 0.55;
-const EMPTY_SEAT_SHARE = 0.12;
+const EMPTY_SEAT_SHARE_NUMBER = 0.12;
 const AISLE_EVERY_SEAT_COUNT = 14;
 /** The shade roofs over the long sides: how high their front edge is and how far over the stands they reach, metres. */
 const ROOF_FRONT_HEIGHT_M = 10.2;
@@ -50,8 +50,8 @@ export function crowdTopAt(distanceM) {
   return WALL_HEIGHT_M + rowIndex * STAND_ROW_RISE_M + 0.12 + SEATED_HEIGHT_M;
 }
 
-let seed = 41;
-const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+let seedNumber = 41;
+const random = () => ((seedNumber = (seedNumber * 16807) % 2147483647) / 2147483647);
 const pick = (list) => list[Math.floor(random() * list.length)];
 
 /** Several shapes made one, so they're drawn at once: each already placed where it goes. */
@@ -60,15 +60,15 @@ function mergeShapes(shapes) {
   const normals = [];
   const uvs = [];
   const indices = [];
-  let offset = 0;
+  let vertexOffsetCount = 0;
   for (const shape of shapes) {
     const indexed = shape.index ? shape : shape.setIndex([...Array(shape.attributes.position.count).keys()]);
     positions.push(...indexed.attributes.position.array);
     normals.push(...indexed.attributes.normal.array);
     if (indexed.attributes.uv) uvs.push(...indexed.attributes.uv.array);
     else uvs.push(...new Array(indexed.attributes.position.count * 2).fill(0));
-    for (const index of indexed.index.array) indices.push(index + offset);
-    offset += indexed.attributes.position.count;
+    for (const index of indexed.index.array) indices.push(index + vertexOffsetCount);
+    vertexOffsetCount += indexed.attributes.position.count;
   }
   const merged = new THREE.BufferGeometry();
   merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -88,8 +88,8 @@ function picture(widthPx, heightPx, draw, { repeat = false } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = widthPx;
   canvas.height = heightPx;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  draw(context, widthPx, heightPx);
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
+  draw(canvasContext, widthPx, heightPx);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
@@ -102,34 +102,34 @@ function picture(widthPx, heightPx, draw, { repeat = false } = {}) {
 
 /** The boards round the court: deep green, a stripe of optic yellow, and the game's name along them. */
 function wallPicture() {
-  return picture(512, 64, (context, widthPx, heightPx) => {
-    context.fillStyle = "#11402f";
-    context.fillRect(0, 0, widthPx, heightPx);
-    context.fillStyle = "#d9f23a";
-    context.fillRect(0, heightPx - 7, widthPx, 3);
-    context.fillStyle = "rgba(255, 255, 255, 0.92)";
-    context.font = "italic 900 30px ui-rounded, 'SF Pro Rounded', Nunito, system-ui, sans-serif";
-    context.textBaseline = "middle";
-    context.fillText("Zaisma Open", 22, heightPx / 2 - 2);
-    context.fillText("Zaisma Open", 278, heightPx / 2 - 2);
-    context.fillStyle = "#d9f23a";
+  return picture(512, 64, (canvasContext, widthPx, heightPx) => {
+    canvasContext.fillStyle = "#11402f";
+    canvasContext.fillRect(0, 0, widthPx, heightPx);
+    canvasContext.fillStyle = "#d9f23a";
+    canvasContext.fillRect(0, heightPx - 7, widthPx, 3);
+    canvasContext.fillStyle = "rgba(255, 255, 255, 0.92)";
+    canvasContext.font = "italic 900 30px ui-rounded, 'SF Pro Rounded', Nunito, system-ui, sans-serif";
+    canvasContext.textBaseline = "middle";
+    canvasContext.fillText("Zaisma Open", 22, heightPx / 2 - 2);
+    canvasContext.fillText("Zaisma Open", 278, heightPx / 2 - 2);
+    canvasContext.fillStyle = "#d9f23a";
     for (const xPx of [236, 492]) {
-      context.beginPath();
-      context.arc(xPx, heightPx / 2 - 2, 9, 0, Math.PI * 2);
-      context.fill();
+      canvasContext.beginPath();
+      canvasContext.arc(xPx, heightPx / 2 - 2, 9, 0, Math.PI * 2);
+      canvasContext.fill();
     }
   }, { repeat: true });
 }
 
 /** A tower's face: floors of windows, some catching the sky and some dark, on its own colour. */
 function windowsPicture({ wallColor, glassColors }) {
-  return picture(64, 128, (context, widthPx, heightPx) => {
-    context.fillStyle = wallColor;
-    context.fillRect(0, 0, widthPx, heightPx);
-    for (let row = 0; row < 8; row += 1) {
-      for (let column = 0; column < 4; column += 1) {
-        context.fillStyle = pick(glassColors);
-        context.fillRect(column * 16 + 2, row * 16 + 3, 12, 11);
+  return picture(64, 128, (canvasContext, widthPx, heightPx) => {
+    canvasContext.fillStyle = wallColor;
+    canvasContext.fillRect(0, 0, widthPx, heightPx);
+    for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
+      for (let columnIndex = 0; columnIndex < 4; columnIndex += 1) {
+        canvasContext.fillStyle = pick(glassColors);
+        canvasContext.fillRect(columnIndex * 16 + 2, rowIndex * 16 + 3, 12, 11);
       }
     }
   }, { repeat: true });
@@ -166,9 +166,9 @@ function buildSkyline(scene) {
   for (let index = 0; index < 64; index += 1) {
     // Round the stadium on an oval, mostly beyond the far end where the near camera looks.
     const angleRad = random() < 0.65 ? Math.PI + (random() - 0.5) * 2.2 : random() * Math.PI * 2;
-    const reachShare = 0.7 + random() * 0.6;
-    const x = Math.sin(angleRad) * 70 * reachShare;
-    const z = Math.cos(angleRad) * 95 * reachShare;
+    const reachShareNumber = 0.7 + random() * 0.6;
+    const x = Math.sin(angleRad) * 70 * reachShareNumber;
+    const z = Math.cos(angleRad) * 95 * reachShareNumber;
     if (Math.abs(x) < 50 && Math.abs(z) < 62) continue;
     const widthM = 10 + random() * 14;
     const depthM = 10 + random() * 12;
@@ -209,7 +209,7 @@ function buildPark(scene, lighting) {
     if (Math.abs(x) < outerHalfWidthM + 7 && Math.abs(z) < outerHalfLengthM + 7) continue;
     const heightM = 4 + random() * 3;
     trunks.push(placed(new THREE.CylinderGeometry(0.18, 0.26, heightM, 6), x, heightM / 2, z));
-    for (let blob = 0; blob < 3; blob += 1) {
+    for (let blobIndex = 0; blobIndex < 3; blobIndex += 1) {
       const radiusM = 1.6 + random() * 1.2;
       canopies.push(placed(new THREE.IcosahedronGeometry(radiusM, 1), x + (random() - 0.5) * 1.6, heightM + 0.6 + random() * 1.4, z + (random() - 0.5) * 1.6));
     }
@@ -271,9 +271,9 @@ function buildStands(scene) {
       const seatCount = Math.floor(rowLengthM / SEAT_WIDTH_M);
       for (let seatIndex = 0; seatIndex < seatCount; seatIndex += 1) {
         if (seatIndex % AISLE_EVERY_SEAT_COUNT === AISLE_EVERY_SEAT_COUNT - 1) continue;
-        const along = -((seatCount - 1) * SEAT_WIDTH_M) / 2 + seatIndex * SEAT_WIDTH_M + (random() - 0.5) * 0.08;
-        const [personX, personZ] = side.place(along, outM);
-        seats.push({ x: personX, y: heightM + 0.12, z: personZ, turn: side.turn, isEmpty: random() < EMPTY_SEAT_SHARE });
+        const alongM = -((seatCount - 1) * SEAT_WIDTH_M) / 2 + seatIndex * SEAT_WIDTH_M + (random() - 0.5) * 0.08;
+        const [personX, personZ] = side.place(alongM, outM);
+        seats.push({ x: personX, y: heightM + 0.12, z: personZ, turn: side.turn, isEmpty: random() < EMPTY_SEAT_SHARE_NUMBER });
       }
     }
     // The back wall behind the top row, with a green band along its top.
@@ -295,13 +295,13 @@ function buildStands(scene) {
     roof.rotation.y = side.turn;
     roof.rotateX(-0.08);
     stands.add(roof);
-    for (let column = 0; column <= 8; column += 1) {
-      const along = -backLengthM / 2 + 1 + (column / 8) * (backLengthM - 2);
+    for (let columnIndex = 0; columnIndex <= 8; columnIndex += 1) {
+      const alongM = -backLengthM / 2 + 1 + (columnIndex / 8) * (backLengthM - 2);
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, ROOF_FRONT_HEIGHT_M + 1.2, 8), steelMaterial);
-      const [pillarX, pillarZ] = side.place(along, STANDS_DEPTH_M + 0.7);
+      const [pillarX, pillarZ] = side.place(alongM, STANDS_DEPTH_M + 0.7);
       pillar.position.set(pillarX, (ROOF_FRONT_HEIGHT_M + 1.2) / 2, pillarZ);
       const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, ROOF_REACH_M), steelMaterial);
-      const [armX, armZ] = side.place(along, STANDS_DEPTH_M - ROOF_REACH_M / 2 + 0.6);
+      const [armX, armZ] = side.place(alongM, STANDS_DEPTH_M - ROOF_REACH_M / 2 + 0.6);
       arm.position.set(armX, ROOF_FRONT_HEIGHT_M + 0.35, armZ);
       arm.rotation.y = side.turn;
       arm.rotateX(-0.08);
@@ -335,8 +335,8 @@ function personShapes() {
   const sunHat = mergeShapes([new THREE.CylinderGeometry(0.09, 0.11, 0.1, 12).translate(0, 0.9, 0), new THREE.CylinderGeometry(0.22, 0.22, 0.012, 16).translate(0, 0.855, 0)]);
   const shades = new THREE.BoxGeometry(0.17, 0.035, 0.02).translate(0, 0.8, 0.1);
   const arm = () => new THREE.CapsuleGeometry(0.045, 0.27, 2, 6);
-  const armsDown = mergeShapes([-1, 1].map((sign) => arm().rotateX(-0.9).rotateZ(sign * 0.15).translate(sign * 0.2, 0.46, 0.1)));
-  const armsUp = mergeShapes([-1, 1].map((sign) => arm().rotateZ(-sign * 0.35).translate(sign * 0.25, 0.95, 0.02)));
+  const armsDown = mergeShapes([-1, 1].map((signNumber) => arm().rotateX(-0.9).rotateZ(signNumber * 0.15).translate(signNumber * 0.2, 0.46, 0.1)));
+  const armsUp = mergeShapes([-1, 1].map((signNumber) => arm().rotateZ(-signNumber * 0.35).translate(signNumber * 0.25, 0.95, 0.02)));
   return { torso, head, shortHair, longHair, cap, sunHat, shades, armsDown, armsUp };
 }
 
@@ -349,14 +349,14 @@ function buildCrowd(scene, seats, staff) {
   const people = [];
   for (const seat of seats) {
     if (seat.isEmpty) continue;
-    const headwear = random();
+    const headwearRollNumber = random();
     people.push({
       ...seat,
       size: 0.92 + random() * 0.16,
       shirtColor: pick(SHIRT_COLORS),
       skinColor: pick(SKIN_COLORS),
       hairColor: pick(HAIR_COLORS),
-      hair: headwear < 0.18 ? "cap" : headwear < 0.27 ? "sunHat" : headwear < 0.62 ? "shortHair" : headwear < 0.95 ? "longHair" : null,
+      hair: headwearRollNumber < 0.18 ? "cap" : headwearRollNumber < 0.27 ? "sunHat" : headwearRollNumber < 0.62 ? "shortHair" : headwearRollNumber < 0.95 ? "longHair" : null,
       hatColor: pick(HAT_COLORS),
       hasShades: random() < 0.3,
       isStaff: false,
@@ -448,17 +448,17 @@ function buildCrowd(scene, seats, staff) {
         waveAngleRad += WAVE_RAD_PER_SEC * deltaSec;
       }
       people.forEach((person, index) => {
-        let lift = cheerSec > 0 ? Math.abs(Math.sin(nowSec * 10 + index * 1.7)) * bob[index] : 0;
+        let liftM = cheerSec > 0 ? Math.abs(Math.sin(nowSec * 10 + index * 1.7)) * bob[index] : 0;
         let isUp = cheerSec > 0 && armsUp[index] === 1;
         if (waveSec > 0 && !person.isStaff) {
           const offRad = Math.atan2(Math.sin(angles[index] - waveAngleRad), Math.cos(angles[index] - waveAngleRad));
-          const share = Math.max(0, 1 - Math.abs(offRad) / WAVE_WIDTH_RAD);
-          if (share > 0) {
-            lift = Math.max(lift, share * 0.32);
-            isUp = isUp || share > 0.35;
+          const waveShareNumber = Math.max(0, 1 - Math.abs(offRad) / WAVE_WIDTH_RAD);
+          if (waveShareNumber > 0) {
+            liftM = Math.max(liftM, waveShareNumber * 0.32);
+            isUp = isUp || waveShareNumber > 0.35;
           }
         }
-        lifts[index] = lift;
+        lifts[index] = liftM;
         if (cheerSec <= 0) armsUp[index] = isUp ? 1 : 0;
         else if (isUp) armsUp[index] = 1;
       });
@@ -470,18 +470,18 @@ function buildCrowd(scene, seats, staff) {
 
 /** Where the line judges and ball kids are, seated or crouched round the court facing it, and the umpire up on the chair. */
 function staffPlaces() {
-  const { halfLengthM: hl, doublesHalfWidthM: dw, netPostXM } = COURT;
+  const { halfLengthM, doublesHalfWidthM, netPostXM: netPostAcrossM } = COURT;
   const facing = (x, z) => Math.atan2(-x, -z);
   const places = [
     ...[-1, 1].flatMap((sideZ) => [-1, 1].map((sideX) => ({ x: sideX * 3.2, y: 0.42, z: sideZ * (BACK_WALL_M - 0.7) }))),
     ...[-1, 1].flatMap((sideX) => [-1, 1].map((sideZ) => ({ x: sideX * (SIDE_WALL_M - 0.7), y: 0.42, z: sideZ * 6.4 }))),
-    { x: -(netPostXM + 0.9), y: -0.2, z: 0.7 },
-    { x: -(netPostXM + 0.9), y: -0.2, z: -0.7 },
-    ...[-1, 1].flatMap((sideZ) => [-1, 1].map((sideX) => ({ x: sideX * (dw + 2.2), y: -0.2, z: sideZ * (hl + 4.6) }))),
+    { x: -(netPostAcrossM + 0.9), y: -0.2, z: 0.7 },
+    { x: -(netPostAcrossM + 0.9), y: -0.2, z: -0.7 },
+    ...[-1, 1].flatMap((sideZ) => [-1, 1].map((sideX) => ({ x: sideX * (doublesHalfWidthM + 2.2), y: -0.2, z: sideZ * (halfLengthM + 4.6) }))),
   ];
   const staff = places.map((place) => ({ ...place, turn: facing(place.x, place.z) }));
   // The umpire, up on the chair by the right-hand post, looking across the court.
-  staff.push({ x: netPostXM + 1.15, y: 2.16, z: 0, turn: -Math.PI / 2 });
+  staff.push({ x: netPostAcrossM + 1.15, y: 2.16, z: 0, turn: -Math.PI / 2 });
   return staff;
 }
 
@@ -577,73 +577,73 @@ function buildScreens(scene) {
   const canvas = document.createElement("canvas");
   canvas.width = 640;
   canvas.height = 326;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const canvasContext = canvas.getContext("2d", { willReadFrequently: true });
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const font = (sizePx, weight = 900) => `italic ${weight} ${sizePx}px ui-rounded, 'SF Pro Rounded', Nunito, system-ui, sans-serif`;
+  const font = (sizePx, weightNumber = 900) => `italic ${weightNumber} ${sizePx}px ui-rounded, 'SF Pro Rounded', Nunito, system-ui, sans-serif`;
   function show({ rows = [], bannerText = null } = {}) {
     const widthPx = canvas.width;
     const heightPx = canvas.height;
-    const sky = context.createLinearGradient(0, 0, 0, heightPx);
+    const sky = canvasContext.createLinearGradient(0, 0, 0, heightPx);
     sky.addColorStop(0, "#14204a");
     sky.addColorStop(1, "#070b1c");
-    context.fillStyle = sky;
-    context.fillRect(0, 0, widthPx, heightPx);
-    context.fillStyle = "#d9f23a";
-    context.fillRect(0, 0, widthPx, 8);
-    context.textBaseline = "middle";
+    canvasContext.fillStyle = sky;
+    canvasContext.fillRect(0, 0, widthPx, heightPx);
+    canvasContext.fillStyle = "#d9f23a";
+    canvasContext.fillRect(0, 0, widthPx, 8);
+    canvasContext.textBaseline = "middle";
     if (!rows.length) {
       // The stadium's own name between matches: Zaisma small over a big Open.
-      context.textAlign = "center";
-      context.fillStyle = "#d9f23a";
-      context.font = font(48, 800);
-      context.fillText("Zaisma", widthPx / 2, heightPx / 2 - 74);
-      context.fillStyle = "#ffffff";
-      context.font = font(140);
-      context.fillText("Open", widthPx / 2, heightPx / 2 + 14);
-      context.fillStyle = "#d9f23a";
-      context.fillRect(widthPx / 2 - 150, heightPx / 2 + 84, 300, 10);
+      canvasContext.textAlign = "center";
+      canvasContext.fillStyle = "#d9f23a";
+      canvasContext.font = font(48, 800);
+      canvasContext.fillText("Zaisma", widthPx / 2, heightPx / 2 - 74);
+      canvasContext.fillStyle = "#ffffff";
+      canvasContext.font = font(140);
+      canvasContext.fillText("Open", widthPx / 2, heightPx / 2 + 14);
+      canvasContext.fillStyle = "#d9f23a";
+      canvasContext.fillRect(widthPx / 2 - 150, heightPx / 2 + 84, 300, 10);
     } else {
       rows.forEach((row, rowIndex) => {
         const topPx = 46 + rowIndex * 118;
-        context.fillStyle = row.color;
-        context.fillRect(28, topPx, 14, 96);
-        context.textAlign = "left";
-        context.fillStyle = "#ffffff";
-        context.font = font(70);
-        context.fillText(row.title, 62, topPx + 50);
+        canvasContext.fillStyle = row.color;
+        canvasContext.fillRect(28, topPx, 14, 96);
+        canvasContext.textAlign = "left";
+        canvasContext.fillStyle = "#ffffff";
+        canvasContext.font = font(70);
+        canvasContext.fillText(row.title, 62, topPx + 50);
         if (row.isServing) {
-          context.fillStyle = "#d9f23a";
-          context.beginPath();
-          context.arc(62 + context.measureText(row.title).width + 34, topPx + 50, 13, 0, Math.PI * 2);
-          context.fill();
+          canvasContext.fillStyle = "#d9f23a";
+          canvasContext.beginPath();
+          canvasContext.arc(62 + canvasContext.measureText(row.title).width + 34, topPx + 50, 13, 0, Math.PI * 2);
+          canvasContext.fill();
         }
-        context.textAlign = "center";
-        context.fillStyle = "rgba(255, 255, 255, 0.12)";
-        context.fillRect(430, topPx, 84, 96);
-        context.fillStyle = "#ffffff";
-        context.font = font(72);
-        context.fillText(String(row.games), 472, topPx + 52);
-        context.fillStyle = "#d9f23a";
-        context.fillRect(522, topPx, 96, 96);
-        context.fillStyle = "#10131f";
-        context.font = font(row.points.length > 2 ? 50 : 66);
-        context.fillText(row.points, 570, topPx + 52);
+        canvasContext.textAlign = "center";
+        canvasContext.fillStyle = "rgba(255, 255, 255, 0.12)";
+        canvasContext.fillRect(430, topPx, 84, 96);
+        canvasContext.fillStyle = "#ffffff";
+        canvasContext.font = font(72);
+        canvasContext.fillText(String(row.games), 472, topPx + 52);
+        canvasContext.fillStyle = "#d9f23a";
+        canvasContext.fillRect(522, topPx, 96, 96);
+        canvasContext.fillStyle = "#10131f";
+        canvasContext.font = font(row.points.length > 2 ? 50 : 66);
+        canvasContext.fillText(row.points, 570, topPx + 52);
       });
     }
     if (bannerText) {
-      context.fillStyle = "rgba(7, 11, 28, 0.72)";
-      context.fillRect(0, 0, widthPx, heightPx);
-      context.save();
-      context.translate(widthPx / 2, heightPx / 2);
-      context.transform(1, 0, -0.21, 1, 0, 0);
-      context.fillStyle = "#d9f23a";
-      context.fillRect(-280, -78, 560, 156);
-      context.restore();
-      context.fillStyle = "#10131f";
-      context.textAlign = "center";
-      context.font = font(bannerText.length > 8 ? 84 : 120);
-      context.fillText(bannerText, widthPx / 2, heightPx / 2 + 4);
+      canvasContext.fillStyle = "rgba(7, 11, 28, 0.72)";
+      canvasContext.fillRect(0, 0, widthPx, heightPx);
+      canvasContext.save();
+      canvasContext.translate(widthPx / 2, heightPx / 2);
+      canvasContext.transform(1, 0, -0.21, 1, 0, 0);
+      canvasContext.fillStyle = "#d9f23a";
+      canvasContext.fillRect(-280, -78, 560, 156);
+      canvasContext.restore();
+      canvasContext.fillStyle = "#10131f";
+      canvasContext.textAlign = "center";
+      canvasContext.font = font(bannerText.length > 8 ? 84 : 120);
+      canvasContext.fillText(bannerText, widthPx / 2, heightPx / 2 + 4);
     }
     texture.needsUpdate = true;
   }

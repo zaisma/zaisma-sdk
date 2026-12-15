@@ -34,7 +34,7 @@ export const RIVAL_PARTNER_LOOKS = {
 };
 
 /** How much the default body is grown, to stand a grown-up's height on the court. */
-export const BODY_SCALE = 1.55;
+export const BODY_SCALE_NUMBER = 1.55;
 
 /** A player, dressed: { body, paddle }. The paddle is in no hand yet: play.js holds it where the rally says it is. */
 export async function createPlayerLook(look) {
@@ -46,7 +46,7 @@ export async function createPlayerLook(look) {
   body.setPartColors("tee_overshirt", look.shirt);
   body.setPartColors("joggers", { mainColor: "#22232a" });
   body.setPartColors("running_shoes", look.shoes);
-  body.object.scale.setScalar(BODY_SCALE);
+  body.object.scale.setScalar(BODY_SCALE_NUMBER);
   body.object.traverse((mesh) => {
     if (mesh.isMesh) mesh.castShadow = true;
   });
@@ -59,17 +59,17 @@ const faceSize = { lengthM: PADDLE.faceLengthM, widthM: PADDLE.faceWidthM };
 /** A rounded rectangle, widthM across and lengthM long, centred on the origin. */
 function roundedShape(widthM, lengthM, cornerM) {
   const shape = new THREE.Shape();
-  const halfWidth = widthM / 2;
-  const halfLength = lengthM / 2;
-  shape.moveTo(-halfWidth + cornerM, -halfLength);
-  shape.lineTo(halfWidth - cornerM, -halfLength);
-  shape.quadraticCurveTo(halfWidth, -halfLength, halfWidth, -halfLength + cornerM);
-  shape.lineTo(halfWidth, halfLength - cornerM);
-  shape.quadraticCurveTo(halfWidth, halfLength, halfWidth - cornerM, halfLength);
-  shape.lineTo(-halfWidth + cornerM, halfLength);
-  shape.quadraticCurveTo(-halfWidth, halfLength, -halfWidth, halfLength - cornerM);
-  shape.lineTo(-halfWidth, -halfLength + cornerM);
-  shape.quadraticCurveTo(-halfWidth, -halfLength, -halfWidth + cornerM, -halfLength);
+  const halfWidthM = widthM / 2;
+  const halfLengthM = lengthM / 2;
+  shape.moveTo(-halfWidthM + cornerM, -halfLengthM);
+  shape.lineTo(halfWidthM - cornerM, -halfLengthM);
+  shape.quadraticCurveTo(halfWidthM, -halfLengthM, halfWidthM, -halfLengthM + cornerM);
+  shape.lineTo(halfWidthM, halfLengthM - cornerM);
+  shape.quadraticCurveTo(halfWidthM, halfLengthM, halfWidthM - cornerM, halfLengthM);
+  shape.lineTo(-halfWidthM + cornerM, halfLengthM);
+  shape.quadraticCurveTo(-halfWidthM, halfLengthM, -halfWidthM, halfLengthM - cornerM);
+  shape.lineTo(-halfWidthM, -halfLengthM + cornerM);
+  shape.quadraticCurveTo(-halfWidthM, -halfLengthM, -halfWidthM + cornerM, -halfLengthM);
   return shape;
 }
 
@@ -77,16 +77,16 @@ function roundedShape(widthM, lengthM, cornerM) {
  * A paddle, its face's middle at the object's origin, the face's length up the object's -z and the handle out the
  * other end, the face itself looking along the object's x: a coloured face with a dark edge guard and a wrapped grip.
  */
-export function paddleLook(color, size = faceSize) {
+export function paddleLook(color, faceMeasures = faceSize) {
   const paddle = new THREE.Group();
-  const faceShape = roundedShape(size.widthM, size.lengthM, 0.07);
+  const faceShape = roundedShape(faceMeasures.widthM, faceMeasures.lengthM, 0.07);
   const face = new THREE.ExtrudeGeometry(faceShape, { depth: 0.014, bevelEnabled: false, curveSegments: 6 });
   face.translate(0, 0, -0.007);
   // Width along y, length along -z, the face looking along x.
   face.rotateX(-Math.PI / 2);
   face.rotateZ(-Math.PI / 2);
   paddle.add(new THREE.Mesh(face, new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.1 })));
-  const guard = new THREE.ExtrudeGeometry(roundedShape(size.widthM + 0.016, size.lengthM + 0.016, 0.075), { depth: 0.02, bevelEnabled: false, curveSegments: 6 });
+  const guard = new THREE.ExtrudeGeometry(roundedShape(faceMeasures.widthM + 0.016, faceMeasures.lengthM + 0.016, 0.075), { depth: 0.02, bevelEnabled: false, curveSegments: 6 });
   guard.translate(0, 0, -0.01);
   guard.rotateX(-Math.PI / 2);
   guard.rotateZ(-Math.PI / 2);

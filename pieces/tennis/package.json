@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/tennis",
   "version": "1.2.4",
-  "description": "Tennis with the phone held like a racket's grip: swing forehands and backhands, toss and serve, and the timing of each swing says where the ball goes. Three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly; real bounces and spin, deuce and a tiebreak, and a stadium crowd. Mouse and touch stand in. Its look in a folder to swap.",
+  "description": "The Zaisma Open: tennis with the phone as the racket's grip, turning on the court exactly as the phone does, the ball coming off its strings as off a real racket. Forehands, backhands and a toss to serve. Three rivals, two phones on one screen, or a friend online from a link; a stadium crowd, and a camera that keeps the ball in sight all the way to the strings. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",

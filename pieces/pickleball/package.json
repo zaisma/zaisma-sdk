@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/pickleball",
   "version": "1.1.4",
-  "description": "Pickleball with the phone as the paddle: the paddle on the court turns exactly as the phone does, and the ball comes off its face as off a real paddle. The two-bounce rule and the kitchen, scoring to 11, three rivals, two phones on one screen, or a friend online from a link, the game server judging fairly. Mouse and touch hold the paddle too. Its look in a folder to swap.",
+  "description": "Paddle Up: pickleball at a golden-hour club with the phone as the paddle, turning on the court as the phone does. Singles, or doubles with a computer partner: the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link, the game server judging. Your body moves your player; the game walks them to the ball. Club, light, sound and look swap by folder.",
   "license": "MIT",
   "repository": {
     "type": "git",

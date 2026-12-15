@@ -71,8 +71,8 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
       if (afterIndex === -1) afterIndex = heard.length - 1;
       const later = heard[afterIndex];
       const earlier = heard[Math.max(0, afterIndex - 1)];
-      const share = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
-      const mix = (from, to) => (from.y === undefined ? { x: from.x + (to.x - from.x) * share, z: from.z + (to.z - from.z) * share } : { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, z: from.z + (to.z - from.z) * share });
+      const shareNumber = later.atMs > earlier.atMs ? Math.max(0, Math.min(1, (atMs - earlier.atMs) / (later.atMs - earlier.atMs))) : 1;
+      const mix = (from, to) => (from.y === undefined ? { x: from.x + (to.x - from.x) * shareNumber, z: from.z + (to.z - from.z) * shareNumber } : { x: from.x + (to.x - from.x) * shareNumber, y: from.y + (to.y - from.y) * shareNumber, z: from.z + (to.z - from.z) * shareNumber });
       const unit = (vector) => {
         const lengthNumber = Math.hypot(vector.x, vector.y, vector.z) || 1;
         return { x: vector.x / lengthNumber, y: vector.y / lengthNumber, z: vector.z / lengthNumber };
@@ -80,7 +80,7 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
       return {
         positionM: between(mix(earlier.positionM, later.positionM)),
         velocityMPerSec: between(mix(earlier.velocityMPerSec, later.velocityMPerSec)),
-        shoulderHeightM: earlier.shoulderHeightM + (later.shoulderHeightM - earlier.shoulderHeightM) * share,
+        shoulderHeightM: earlier.shoulderHeightM + (later.shoulderHeightM - earlier.shoulderHeightM) * shareNumber,
         handSide: later.handSide,
         way: unit(mix(earlier.way, later.way)),
         face: unit(mix(earlier.face, later.face)),
@@ -94,8 +94,8 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
   }
 
   /** The rally, once the judge says how many play. */
-  function makeRally(count) {
-    const isDoubles = count === DOUBLES_SEAT_COUNT;
+  function makeRally(seatCount) {
+    const isDoubles = seatCount === DOUBLES_SEAT_COUNT;
     return createRally({
       sides: [hand, remoteAt(1)],
       partners: isDoubles ? [remoteAt(2), remoteAt(3)] : null,
@@ -138,11 +138,11 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
     const agoSec = Math.max(0, (room.serverTimeMs() - taken.atMs) / 1000);
     const drawnBefore = drawnBall();
     const playerIndex = localIndexOf(taken.seatIndex);
-    const side = playerIndex % 2;
-    if (eventName === DROP_EVENT_NAME) rally.takeDrop({ side, playerIndex, positionM: between(taken.positionM) }, agoSec);
+    const sideIndex = playerIndex % 2;
+    if (eventName === DROP_EVENT_NAME) rally.takeDrop({ side: sideIndex, playerIndex, positionM: between(taken.positionM) }, agoSec);
     else {
-      const isReplacing = side === 0 && rally.comingToSide() === 1 && taken.atMs < ownShotAtMs;
-      rally.takeShot({ side, playerIndex, positionM: between(taken.positionM), velocityMPerSec: between(taken.velocityMPerSec), spinPct: taken.spinPct, isServe: taken.isServe, hitterPositionM: between(taken.hitterPositionM) }, agoSec, isReplacing);
+      const isReplacing = sideIndex === 0 && rally.comingToSide() === 1 && taken.atMs < ownShotAtMs;
+      rally.takeShot({ side: sideIndex, playerIndex, positionM: between(taken.positionM), velocityMPerSec: between(taken.velocityMPerSec), spinPct: taken.spinPct, isServe: taken.isServe, hitterPositionM: between(taken.hitterPositionM) }, agoSec, isReplacing);
     }
     const ball = rally.ball();
     if (eventName === SHOT_EVENT_NAME && drawnBefore && ball) shotEase = { offsetM: { x: drawnBefore.positionM.x - ball.positionM.x, y: drawnBefore.positionM.y - ball.positionM.y, z: drawnBefore.positionM.z - ball.positionM.z }, leftSec: SHOT_EASE_SEC };
@@ -153,8 +153,8 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
   function drawnBall() {
     const ball = rally?.ball() ?? null;
     if (!ball || !shotEase) return ball;
-    const share = (shotEase.leftSec / SHOT_EASE_SEC) ** 2;
-    return { ...ball, positionM: { x: ball.positionM.x + shotEase.offsetM.x * share, y: Math.max(rally.BALL.radiusM, ball.positionM.y + shotEase.offsetM.y * share), z: ball.positionM.z + shotEase.offsetM.z * share } };
+    const shareNumber = (shotEase.leftSec / SHOT_EASE_SEC) ** 2;
+    return { ...ball, positionM: { x: ball.positionM.x + shotEase.offsetM.x * shareNumber, y: Math.max(rally.BALL.radiusM, ball.positionM.y + shotEase.offsetM.y * shareNumber), z: ball.positionM.z + shotEase.offsetM.z * shareNumber } };
   }
 
   /** The judge's word on where the game stands: a new point is served here, a call ends one. */

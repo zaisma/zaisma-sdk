@@ -55,7 +55,7 @@
     },
     {
       "name": "@zaisma/lighting",
-      "version_range": "^5.0.0",
+      "version_range": ">=5.0.0 <7.0.0",
       "kind": "piece"
     },
     {

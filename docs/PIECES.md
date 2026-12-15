@@ -87,6 +87,8 @@ Each piece's `index.d.ts` is its reference, with every call, setting, hook and e
 
 A piece that imports a library's sub-entries adds a line for each (`"three/webgpu": "./pieces/three/build/three.webgpu.js"`), so the map is printed again whenever adding or updating a piece changes it: paste the new one over the old.
 
+**A game with a bundler** (Vite, esbuild, webpack): many pieces load files that sit beside their code (pictures, models, sounds, WebAssembly), found from the piece's own address (`import.meta.url`). Serve `pieces/` as plain files the bundler leaves as they are (with Vite, in `public/`, imported by its address), so every piece finds its files in a build as it does in development.
+
 **Uploading:** `zaisma check` and `zaisma upload` leave every `.d.ts` out of what they check and send, since type files never run. Uploading through the MCP's `upload_files`, leave them out the same way.
 
 ## Pieces that work together

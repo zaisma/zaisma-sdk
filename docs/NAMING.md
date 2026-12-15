@@ -168,12 +168,14 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `piece_feedback_item` (feedback a game's AI gave on a piece: a gap, bug or idea; `piece_feedback_item_id` in its calls) | `piece_feedback_item_…` |
 | `collection` (a named set of pieces on the developer marketplace; calls take its name, `collection_name`) | `collection_…` |
 | `feedback` (what a player told a game's developer from inside the game; `feedback_id` in its calls) | `feedback_…` |
-| `founder_link` (a personal founder link Zaisma's admin made for one invited developer) | `founder_link_…` |
+| `founder_link` (only in the admin MCP) | `founder_link_…` |
 | `outreach_person` (only in the admin MCP) | `outreach_person_…` |
 | `outreach_pitch` (only in the admin MCP) | `outreach_pitch_…` |
 | `outreach_day_line` (only in the admin MCP) | `outreach_day_line_…` |
 | `outreach_post` (only in the admin MCP) | `outreach_post_…` |
 | `outreach_answer` (only in the admin MCP) | `outreach_answer_…` |
+| `outreach_clip` (only in the admin MCP) | `outreach_clip_…` |
+| `outreach_shot` (only in the admin MCP) | `outreach_shot_…` |
 | `saved_card` (a card in a player's Wallet) | `saved_card_…` |
 | `refund_request` (a player asking a developer for a refund) | `refund_request_…` |
 | `chat` (a private chat between two accounts) | `chat_…` |
@@ -321,7 +323,6 @@ One name per concept. The API and MCP column is snake_case; the SDK and game ser
 | Roughly when a player last played a game (a profile never shows a time) | `played_period`: `today`, `this_week`, `this_month`, `earlier` | `playedPeriod` |
 | An account's unique name, as in @username (3 to 20 letters, numbers and underscores, unique ignoring case; it can change, the player ID can't), and the name games show for a player (an account's username; a guest's made-up one) | `username`; `name` | `username`; `name` |
 | An account Zaisma banned, and how far | `banned_at`, `ban_scope`: `developer`, `whole_account` (`GET /access`, the admin MCP's `ban_account`); error `account_banned`; Zaisma's own code: `accounts.banned_at_ms`, `accounts.ban_scope`, `accounts.ban_reason`, `accounts.ban_content_rule`, `BAN_SCOPES` | |
-| A personal founder link for one invited developer, and the founding developer who used it | the admin MCP's `create_founder_link`, `list_founder_links`, `revoke_founder_link`; `founder_link`: `id`, `founder_link_url`, `developer_name`, `founder_link_status` (`waiting`, `used`, `revoked`), `used_by_username`, `used_by_player_id`, `created_at`, `created_by`, `used_at`, `revoked_at`; errors `no_founder_link`, `founder_link_not_waiting`, `founder_places_full`, `founder_offer_closed`, `bad_developer_name`, `bad_founder_link_status`; Zaisma's own code: `founder_links` (`founder_link_code`, `founder_link_code_sha256`, `used_by_account_id`, `used_at_ms`, `revoked_at_ms`), `FOUNDER_LINK_LIMITS` (`maximumFounderCount`, `closingListedGameCount`), `takenFounderPlaceCount`, `listedGameCount`, `isFoundingDeveloper`, `useFounderLink` | |
 | What a ban carries to new accounts | `banned_mark_count`; errors `stripe_account_banned`, `email_banned`; finding `matches_banned_account_files`; a ban match (`ban_match_id`, `decision`: `banned`, `not_the_same_person`); Zaisma's own code: `banned_marks` (`mark_kind`: `card`, `stripe_account`, `email`; `mark_sha256`, `banned_account_id`), `owner_cards` (`card_fingerprint_sha256`, `first_paid_at_ms`), `ban_matches`, `BAN_MARK_KINDS`, `BAN_MATCH_DECISIONS` | |
 | What an account has earned, and what each power needs | `standing` (`GET /access`): `is_established_developer`, `outside_links_enabled`, `search_engines_enabled`, `returning_player_count`, `minimum_returning_player_count`, `account_age_days`, `minimum_account_age_days`, `has_card_or_stripe_account`, `last_ruling_at`, `ruling_wait_ends_at`; the admin MCP's `set_zaisma_account` (`is_zaisma_account`); Zaisma's own code: `game_returning_players` (`first_counted_date`, `last_counted_date`, `counted_day_count`), `accounts.counted_play_day_count`, `accounts.last_counted_play_date`, `owners.last_ruling_at_ms`, `owners.returning_player_count`, `owners.is_established`, `owners.standing_checked_at_ms`, `owners.is_zaisma_account`, `STANDING_LIMITS`, `standingOf`, `recordReturningPlay`, `noteRuling`, `checkStanding`, `isStrangerChatWaiting`, `SEARCH_ENGINES_ENABLED_SQL` | |
 | A link that opens once the developer is established | `who_can_open` `waiting_for_standing` | |

@@ -54,7 +54,7 @@ function playwrightChromes() {
  * test/node/chrome-no-gpu.test.ts holds this, and that nothing else starts a Chrome. With fakeCameraVideoPath, its only camera is that file.
  */
 export function chromeFlags({ isDrawingOnCpu = false, fakeCameraVideoPath = "" } = {}) {
-  // Always muted: a scripted Chrome never plays sound on the Mac it runs on (~/studio/rules/previews.md).
+  // Always muted: a scripted Chrome never plays sound on the Mac it runs on.
   const drawing = isDrawingOnCpu ? ["--disable-gpu"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
   // A test's camera: Chrome plays the file (Motion JPEG) as the only camera there is, over and over, and answers its own camera question
   // with yes, so no real camera is ever opened and no person is asked.

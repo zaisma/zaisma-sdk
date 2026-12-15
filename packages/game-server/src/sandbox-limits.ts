@@ -10,8 +10,7 @@ import { GAME_SERVER_LIMITS } from "./room.ts";
 export const GROUPED_TICK_COUNT = 30;
 /**
  * Calls past their CPU within OVER_BUDGET_WINDOW_MS that stop the game server and end the match, like one that keeps
- * failing (Julius, Nov 13, 2026: the 50 ms a tick has is a budget the room keeps, with Cloudflare's own stop at about
- * 2 s as the backstop).
+ * failing (the 50 ms a tick has is a budget the room keeps, with Cloudflare's own stop at about 2 s as the backstop).
  */
 export const OVER_BUDGET_CALL_COUNT = 20;
 export const OVER_BUDGET_WINDOW_MS = 60_000;

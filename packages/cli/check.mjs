@@ -385,7 +385,7 @@ function findAddresses(text) {
 }
 
 const FEATURES = [
-  // The microphone is the game's to ask for (voice chat, a game played by voice: Julius, Nov 26, 2026); the camera isn't.
+  // The microphone is the game's to ask for (voice chat, a game played by voice); the camera isn't.
   { pattern: /\bgetUserMedia\s*\(\s*\{[^}]*\bvideo\s*:\s*(?!false\b)/, name: "the camera (getUserMedia with video)" },
   { pattern: /\bgetDisplayMedia\b/, name: "screen capture (getDisplayMedia)" },
   { pattern: /\bnavigator\.geolocation\b/, name: "location (navigator.geolocation)" },

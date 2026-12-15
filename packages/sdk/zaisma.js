@@ -2798,7 +2798,7 @@
         // Only a no from the player or the browser is a refusal; no microphone, or one another app holds, says so.
         if (error && error.name === "NotFoundError") throw codedError("voice_unavailable", "No microphone was found. Plug one in, or join to listen.");
         if (error && error.name === "NotReadableError") throw codedError("voice_unavailable", "The microphone is busy in another app. Close it there and try again.");
-        // A no still hears (Julius, Dec 4, 2026): it joins to listen, and the game hears why it can't talk.
+        // A no still hears: it joins to listen, and the game hears why it can't talk.
         if (!isCurrent()) return null;
         voice._isMicrophoneRefused = true;
         var refused = codedError("microphone_refused", "The browser didn't let the game use the microphone, so this player only listens. Allow it for this site, then join again to talk.");

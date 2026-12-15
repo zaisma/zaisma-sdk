@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.48.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.48.0
 
 - zaismaMotion.cameraLagMs(): how late the camera shows a hand on this device, estimated from how fast it reads the camera

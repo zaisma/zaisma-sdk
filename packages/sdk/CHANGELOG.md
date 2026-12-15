@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.29.1
+
+- `Zaisma.player.getAvatar`'s notes say the character piece dresses players in their avatar by default.
+
 ## 1.29.0
 
 - Game voice holds up better: each voice keeps at least 200 ms buffered, so a Wi-Fi stall plays a little late instead of cutting out, and the microphone cancels the echo of everything the computer plays where the browser can (Chrome 141 and newer), the game's sound included.

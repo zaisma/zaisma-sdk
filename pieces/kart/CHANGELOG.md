@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.3
+
+- Works with lighting 5 to 6.
+
 ## 1.0.2
 
 - Drift sparks are a spray of short, falling streaks with a glow at each rear tyre, so a drift reads as sparks in stills and small clips; drawn in one batch.

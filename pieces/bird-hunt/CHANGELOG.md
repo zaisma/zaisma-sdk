@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.2
+
+- Works with lighting 5 to 6.
+
 ## 1.0.1
 
 - Upkeep: nothing a game needs to change.

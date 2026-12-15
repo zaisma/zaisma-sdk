@@ -12536,6 +12536,33 @@ html[data-page-shape="reading"] .sidebar-layout-in { grid-template-columns: var(
   document.addEventListener("fullscreenchange", function () { raiseUrgent(); pump(); });
   // Turned on its side or back, each row takes its corners again, and what was unfolded folds back.
   if (upright.addEventListener) upright.addEventListener("change", function () { entries.forEach(function (entry) { if (entry.isShown && entry.el) { fitCorners(entry.el); unfold(entry.el, false); } }); });
+  // Play starting or ending: a notice made for the page (a strip from the foot) becomes the card out of the Z, and back, so one said as Play was
+  // pressed, or already up, never stays in the page's place over the game. Showing, it's taken down and waits its turn again in its new shape.
+  function isPageShape(entry) { return entry.el.matches(".notice"); }
+  function needsReshape(entry) {
+    if (!entry.el || entry.noticeUrgency === "urgent" || isPageShape(entry) !== isPlaying()) return false;
+    // A page's own strip over a game becomes a card when it only tells; a card a page or the guide made (an inbox notice) is the same shape anywhere.
+    return entry.isMade || (isPageShape(entry) && entry.noticeUrgency === "information");
+  }
+  function reshape(entry) {
+    var el = entry.el;
+    if (!entry.isMade) { var words = el.querySelector(".notice-text"); entry.text = (words || el).textContent.trim(); entry.isMade = true; }
+    clearTimeout(entry.timer);
+    if (el.hidePopover && el.matches(":popover-open")) el.hidePopover();
+    entry.besideHome = null;
+    el.remove();
+    entry.el = null;
+    entry.isShown = false;
+    entry.queuedAtMs = Date.now();
+  }
+  var wasPlaying = isPlaying();
+  if (window.MutationObserver) new MutationObserver(function () {
+    if (isPlaying() === wasPlaying) return;
+    wasPlaying = isPlaying();
+    entries.filter(needsReshape).forEach(reshape);
+    stack();
+    pump();
+  }).observe(root, { attributes: true, attributeFilter: ["class"] });
 
   /* ---- The stack ---- */
 
@@ -16335,11 +16362,11 @@ html.is-playing :is(.zaisma-shard, .sheet, .notice, .playing-card, .dropdown).gl
   body > .phone-bar[hidden] { display: none; }
 }
 /* The phone is a console's screen (html.is-console): what's said comes as the notice card out of the Z. Where the foot bar holds the
-   Z, the card and the connection mark rise from just above it, in the middle, clear of both thumbs; over a held face the strip's Z
+   Z, the card and the connection mark rise from just above it, in the middle, clear of both thumbs (the phone page's bar only, never the site's own phone bar); over a held face the strip's Z
    is in the corner, where they come from anyway. */
 :root:has(.phone-page) :is(.notice-card, .connection-mark) { z-index: 950; }
-:root:has(body > .phone-bar:not([hidden])) .notice-card { top: auto; right: 0; left: 0; bottom: calc(var(--phone-bar-room) + 10px); width: max-content; max-width: calc(100vw - 2 * var(--pad-frame)); margin-inline: auto; }
-:root:has(body > .phone-bar:not([hidden])) .connection-mark { top: auto; right: max(var(--pad-frame), env(safe-area-inset-right)); bottom: calc(var(--phone-bar-room) + 10px); }
+:root:has(.phone-page):has(body > .phone-bar:not([hidden])) .notice-card { top: auto; right: 0; left: 0; bottom: calc(var(--phone-bar-room) + 10px); width: max-content; max-width: calc(100vw - 2 * var(--pad-frame)); margin-inline: auto; }
+:root:has(.phone-page):has(body > .phone-bar:not([hidden])) .connection-mark { top: auto; right: max(var(--pad-frame), env(safe-area-inset-right)); bottom: calc(var(--phone-bar-room) + 10px); }
 :root:has(.phone-page) :where(button, [role="button"]):focus:not(:focus-visible) { outline: none; }
 :root:has(.phone-hold.fills-screen:not([hidden]), .phone-game-screen:not([hidden]), .phone-start-cover:not([hidden])) { overflow: hidden; }
 :root:has(.phone-hold.fills-screen:not([hidden]), .phone-game-screen:not([hidden]), .phone-start-cover:not([hidden])) body { overflow: hidden; overscroll-behavior: none; }

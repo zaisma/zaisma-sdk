@@ -1,5 +1,5 @@
 /**
- * State sync (docs/DECISIONS.md, "Rooms carry PC-grade real-time games"): a game server with
+ * State sync: a game server with
  * stateSyncEnabled sends each player their view of the state, a full copy the first time and after that
  * only what changed, as { type: "state", serverTimeMs, full } and { type: "state", serverTimeMs, changes }.
  * Each change is [path, value] for a set and [path] for a removal: objects are compared key by key,

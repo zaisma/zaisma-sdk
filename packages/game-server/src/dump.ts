@@ -1,5 +1,5 @@
 /**
- * The game database in and out as SQLite's own SQL dump (docs/DECISIONS.md, "Import, export and undo"):
+ * The game database in and out as SQLite's own SQL dump:
  * the CREATE TABLEs and INSERTs that `sqlite3 game.sqlite .dump` writes, so a dump from Zaisma loads into
  * any SQLite (`sqlite3 game.sqlite < dump.sql`, the Node runner's file) and a dump from there loads into
  * Zaisma. Zaisma's database is a Durable Object (apps/rooms/src/database.ts); the upload command keeps a

@@ -1,5 +1,5 @@
 /**
- * QR codes for game and room links (docs/DECISIONS.md, "QR codes"): players get one behind Share,
+ * QR codes for game and room links: players get one behind Share,
  * developers on the dashboard and through the API and MCP. Byte mode, error correction level H, so a
  * small picture over its middle (a game's icon) still leaves it readable, versions 1 to 10 (up to 119
  * bytes, far more than a link needs). Written here rather than taken from a

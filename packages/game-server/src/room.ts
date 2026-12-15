@@ -1257,7 +1257,7 @@ export interface RoomSettings {
  * A game's messages reach players as {type: "message", data, fromPlayerId}: the player the game server
  * says it's from (SendOptions.fromPlayerId), or null.
  *
- * Blocks (docs/DECISIONS.md, "How blocks work"): a player's game sends {type: "block", playerId} for a
+ * Blocks: a player's game sends {type: "block", playerId} for a
  * player in the room it blocked (a guest's, or one just made) and {type: "unblock", playerId} when it
  * takes one back; blocks between accounts the room finds itself. Each player gets {type: "blocks",
  * playerIds}, the players in the room they have a block with, either way, whenever that changes. A
@@ -1265,7 +1265,7 @@ export interface RoomSettings {
  * player away with blocked_player_here when someone they blocked is in it, so quickJoin tries another.
  * Every hello from quickJoin says isQuickJoin: true, so Zaisma knows the game joins players by itself.
  *
- * Players who walk away (docs/DECISIONS.md): clients send the text "ping" every 30 seconds or so (the
+ * Players who walk away: clients send the text "ping" every 30 seconds or so (the
  * room answers "pong"; a connection with no ping or message for about a minute is dropped), and
  * {type: "here"} now and then while the player gives input but the game sends nothing. They send
  * {type: "idle"} when the player didn't answer "Still there?", {type: "hidden"} and {type: "shown"} as
@@ -1279,7 +1279,7 @@ export interface RoomSettings {
  * Zaisma's record itself and hands the player's unhandled purchases to onPurchase, as it does on every
  * join. Each purchase ID counts once per player per room; on your own server, receipt is checked first.
  *
- * Ping and the room's clock (docs/DECISIONS.md, "Rooms under lag"): the room sends {type: "probe",
+ * Ping and the room's clock: the room sends {type: "probe",
  * probeNumber, serverTimeMs, pingDurationMs} right after welcome and again once it's answered (so the
  * client hears its first ping), every welcome.probeIntervalSec while
  * the room ticks (null when it doesn't), and each time ROOM_TUNING.probeSentSizeBytes has gone out to
@@ -2922,8 +2922,7 @@ export class RoomCore<S = any> {
   }
 
   /**
-   * A player's game page just sent another player here a friend request, or accepted theirs (docs/DECISIONS.md,
-   * "Friend requests in games"): the room tells that player's game to have their page look now, rather than at its next check-in.
+   * A player's game page just sent another player here a friend request, or accepted theirs: the room tells that player's game to have their page look now, rather than at its next check-in.
    * Zaisma's record is the request; this says only "look", never who it's from, so a lying client gains nothing.
    */
   private friendRequestTold(playerId: string, message: Record<string, unknown>): RoomErrorCode | null {

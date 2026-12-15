@@ -1,8 +1,7 @@
 /**
  * Webhooks to the game server: a webhook can send Zaisma's events about a game to that game's own
  * game server, whose onWebhook(event, server) turns them into whatever it likes, like a Discord post
- * or a GitHub issue made with the developer's own tokens from server.secrets (docs/DECISIONS.md,
- * "Webhooks to the game server"). Zaisma runs it in the game's own object (apps/rooms/src/game-server.ts)
+ * or a GitHub issue made with the developer's own tokens from server.secrets. Zaisma runs it in the game's own object (apps/rooms/src/game-server.ts)
  * for a webhook whose destination_kind is game_server. On the developer's own server the Node runner
  * (@zaisma/game-server/node) takes the same event as a signed POST at /v1/webhooks, checks it here with the
  * webhook's whsec_ signing secret (Standard Webhooks, standardwebhooks.com) and runs the same

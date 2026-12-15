@@ -1,5 +1,4 @@
-// Notes on a game's files that would make it much smaller for players (docs/DECISIONS.md, "Every version is
-// started in Chrome, and what it finds are notes."): textures that could be KTX2, WAV and AIFF audio, glTF models
+// Notes on a game's files that would make it much smaller for players: textures that could be KTX2, WAV and AIFF audio, glTF models
 // without mesh compression, and engine development builds, each with about what it saves and the fix. They never
 // hold a version. `zaisma check`, check_game and the Chrome run after upload share them. Plain JavaScript with no
 // imports, like check.mjs, so the upload command runs it in Node and the site imports it as it is.

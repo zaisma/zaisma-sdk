@@ -816,7 +816,7 @@
     this._pingAtMs = 0;
     this._pongAtMs = 0;
     this._sentAtMs = 0;
-    // Ping and the room's clock (docs/DECISIONS.md, "Rooms under lag"): the room's probes carry this player's
+    // Ping and the room's clock: the room's probes carry this player's
     // ping and the room's time. The last 8 clock offsets are kept across reconnects, since the room's clock doesn't change.
     this.pingDurationMs = null;
     this._clockOffsetsMs = [];
@@ -4361,7 +4361,7 @@
   }
 
   /*
-   * Players who walk away. Honest clients do the fast part (docs/DECISIONS.md): ping so a dead connection
+   * Players who walk away. Honest clients do the fast part: ping so a dead connection
    * comes back by itself, say "Still there?" after a while without input and tell the room the answer,
    * say when the game is hidden, and say goodbye as the page goes. The room keeps its own slower checks.
    */

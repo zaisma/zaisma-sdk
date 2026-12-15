@@ -6,8 +6,8 @@
 import { MP4_ENCODER_SOURCE } from "./clip-encoder.js";
 
 /** Frames a second a clip is recorded at, and its bitrate: about 3 MB for 6 seconds. */
-export const CLIP_FRAMES_PER_SEC = 30;
-export const CLIP_BITS_PER_SEC = 4_000_000;
+const CLIP_FRAMES_PER_SEC = 30;
+const CLIP_BITS_PER_SEC = 4_000_000;
 /** The seconds a recording may run, and the card it fits inside. */
 export const CLIP_RECORDING = { minimumDurationSec: 2, maximumDurationSec: 6, widthPx: 1200, heightPx: 630 };
 

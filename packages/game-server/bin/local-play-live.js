@@ -18,7 +18,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** How long a page has to answer what the developer's AI asked of it. */
-export const LIVE_ANSWER_TIMEOUT_MS = 10_000;
+const LIVE_ANSWER_TIMEOUT_MS = 10_000;
 /** How many changes GET /bench/api/live answers: the latest. */
 const KEPT_CHANGE_COUNT = 50;
 /** The most a page's message may hold: eight pictures of 2048 pixels a side, as PNGs in base64. */

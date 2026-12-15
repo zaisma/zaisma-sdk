@@ -200,7 +200,7 @@ function without(record) {
  * Every key is snake_case, apart from the ones that are the game's own data (labels, setup_data, join_data, kept_out's IDs).
  * Whether the room is kept is the is_kept column, not part of this.
  */
-export function savedRoomRecord(savedRoom, matchPlayers) {
+function savedRoomRecord(savedRoom, matchPlayers) {
   return without({
     is_listed: savedRoom.isListed,
     is_open: savedRoom.isOpen,
@@ -224,7 +224,7 @@ export function savedRoomRecord(savedRoom, matchPlayers) {
 }
 
 /** The room and the players in its match that savedRoomRecord wrote, as the room takes them; isKept is the is_kept column. */
-export function savedRoomFrom(record, isKept) {
+function savedRoomFrom(record, isKept) {
   const savedRoom = without({
     isListed: record.is_listed,
     isOpen: record.is_open,

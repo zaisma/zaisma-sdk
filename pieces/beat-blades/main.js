@@ -118,7 +118,7 @@ let choosing = false;
 const TITLE_ARM_MS = 900;
 const TITLE_STROKE_MS = 160;
 const TITLE_SLASH_MPER_SEC = 4;
-const TITLE_MIDDLE_SHARE = 0.6;
+const TITLE_MIDDLE_SHARE_NUMBER = 0.6;
 const titleStrokes = { left: { armedAtMs: 0, samples: [] }, right: { armedAtMs: 0, samples: [] } };
 function armTitle() {
   const nowMs = performance.now();
@@ -173,28 +173,28 @@ function stepTitle(deltaSec) {
     for (const [pointIndex, to] of points.entries()) {
       const start = from.points[pointIndex];
       const speedMPerSec = fastestMPerSec;
-      const each = places.find((one) => distanceOf(start, one) > one.radiusM && distanceOf(to, one) > one.radiusM && distanceToSegment(placeOf(one), start, to) < one.radiusM * TITLE_MIDDLE_SHARE);
+      const each = places.find((one) => distanceOf(start, one) > one.radiusM && distanceOf(to, one) > one.radiusM && distanceToSegment(placeOf(one), start, to) < one.radiusM * TITLE_MIDDLE_SHARE_NUMBER);
       if (each) slash = { each, start, to, speedMPerSec };
     }
     if (!slash) continue;
     stroke.samples.length = 0;
-    const dx = slash.to.x - slash.start.x;
-    const dy = slash.to.y - slash.start.y;
-    const lengthM = Math.max(1e-6, Math.hypot(dx, dy));
-    chooseByCut(slash.each.name, { x: dx / lengthM, y: dy / lengthM }, impactShareOf(slash.speedMPerSec), blade.seatIndex ?? null);
+    const gapX = slash.to.x - slash.start.x;
+    const gapY = slash.to.y - slash.start.y;
+    const lengthM = Math.max(1e-6, Math.hypot(gapX, gapY));
+    chooseByCut(slash.each.name, { x: gapX / lengthM, y: gapY / lengthM }, impactShareOf(slash.speedMPerSec), blade.seatIndex ?? null);
     return;
   }
   for (const hand of ["left", "right"]) if (!reads.some((read) => read.hand === hand)) stage.setBlade(hand, { x: 0, y: 0 }, false);
   stage.pointAtChoice(pointed);
 }
 /** A geode cut (or its name pressed): it splits, and its way to play opens a moment later. */
-function chooseByCut(name, swingDirection = { x: 0.2, y: -1 }, impactShare = 0.6, seatIndex = null) {
+function chooseByCut(name, swingDirection = { x: 0.2, y: -1 }, impactShareNumber = 0.6, seatIndex = null) {
   if (choosing) return;
   choosing = true;
-  const cut = { impactShare, centerShare: 0.85, sideSign: 1, isPerfect: impactShare > 0.5 };
+  const cut = { impactShare: impactShareNumber, centerShare: 0.85, sideSign: 1, isPerfect: impactShareNumber > 0.5 };
   stage.cutChoice(name, swingDirection, cut);
   sound.cut(cut, 0);
-  if (seatIndex !== null) phones.buzz(seatIndex, 40 + impactShare * 40, 60 + impactShare * 40);
+  if (seatIndex !== null) phones.buzz(seatIndex, 40 + impactShareNumber * 40, 60 + impactShareNumber * 40);
   setTimeout(() => {
     choosing = false;
     mode = name;
@@ -308,12 +308,12 @@ function popPoints(note, text, color, isBig) {
   setTimeout(() => pop.remove(), 900);
 }
 
-let hintTimer = 0;
+let hintTimerNumber = 0;
 function setHint(text, durationMs = 0) {
-  clearTimeout(hintTimer);
+  clearTimeout(hintTimerNumber);
   hint.classList.toggle("is-leaving", !text);
   if (text) hint.textContent = text;
-  if (durationMs) hintTimer = setTimeout(() => setHint(""), durationMs);
+  if (durationMs) hintTimerNumber = setTimeout(() => setHint(""), durationMs);
 }
 
 // ---- Playing a song ----
@@ -475,13 +475,13 @@ function onRunEvent(event) {
   }
 }
 
-let shownScore = 0;
+let shownScoreNumber = 0;
 function drawHud(isFresh) {
   const { run, chart } = current;
-  if (isFresh) shownScore = 0;
+  if (isFresh) shownScoreNumber = 0;
   // The score counts up to where it is.
-  shownScore += Math.ceil((run.score - shownScore) * 0.25);
-  document.getElementById("score").textContent = shownScore.toLocaleString("en-US");
+  shownScoreNumber += Math.ceil((run.score - shownScoreNumber) * 0.25);
+  document.getElementById("score").textContent = shownScoreNumber.toLocaleString("en-US");
   document.getElementById("combo").textContent = run.combo > 0 ? `${run.combo}` : "";
   const multiplier = document.getElementById("multiplier");
   if (multiplier.dataset.value !== String(run.multiplier)) {
@@ -493,13 +493,13 @@ function drawHud(isFresh) {
   }
   // The ring fills toward the next step.
   let left = run.combo;
-  let step = 1;
-  while (step < 8 && left >= 8 * step) {
-    left -= 8 * step;
-    step *= 2;
+  let stepMultiplierNumber = 1;
+  while (stepMultiplierNumber < 8 && left >= 8 * stepMultiplierNumber) {
+    left -= 8 * stepMultiplierNumber;
+    stepMultiplierNumber *= 2;
   }
-  const fillShare = step >= 8 ? 1 : left / (8 * step);
-  multiplier.style.setProperty("--fill", String(fillShare));
+  const fillShareNumber = stepMultiplierNumber >= 8 ? 1 : left / (8 * stepMultiplierNumber);
+  multiplier.style.setProperty("--fill", String(fillShareNumber));
   document.getElementById("health").style.setProperty("--health", String(run.health / 100));
   document.getElementById("health").classList.toggle("is-low", run.health < 25);
   document.getElementById("progress").style.setProperty("--progress", String(Math.max(0, Math.min(1, sound.songSec() / chart.duration_sec))));
@@ -532,7 +532,7 @@ async function finishSong(isFinished) {
   ];
   // Two players: who cut what, each in their blade's colour.
   if (finished.mode === "together" && finished.blades.length === 2) rows.push(["Amber", String(run.cutCountByHand.right), "right"], ["Teal", String(run.cutCountByHand.left), "left"]);
-  document.getElementById("result-numbers").innerHTML = rows.map(([label, value, hand], index) => `<div style="--row-index:${index}"${hand ? ` class="is-${hand}"` : ""}><small>${label}</small><b>${value}</b></div>`).join("");
+  document.getElementById("result-numbers").innerHTML = rows.map(([label, shownText, hand], index) => `<div style="--row-index:${index}"${hand ? ` class="is-${hand}"` : ""}><small>${label}</small><b>${shownText}</b></div>`).join("");
   document.getElementById("result-credit").textContent = `${song.title} by ${song.artist}, ${song.license}`;
   lastPlay = { song };
   show("result");
@@ -609,10 +609,10 @@ async function start() {
   sound.click();
   if (!motion?.setUp) return playSong(chosenSong, bladesForPointer());
   // The camera is all it asks for; a phone joins whenever someone has one. Turned down, a phone or the mouse plays.
-  const { setup_status } = await motion.setUp({ controls: ["camera"], maximum_person_count: mode === "together" ? 2 : 1 });
+  const { setup_status: setupStatus } = await motion.setUp({ controls: ["camera"], maximum_person_count: mode === "together" ? 2 : 1 });
   // The first reading of the players can take a moment after the window closes.
   let blades = bladesForMotion();
-  for (let tryIndex = 0; setup_status === "ready" && !blades && tryIndex < 20; tryIndex += 1) {
+  for (let tryIndex = 0; setupStatus === "ready" && !blades && tryIndex < 20; tryIndex += 1) {
     blades = bladesForMotion();
     if (!blades) await wait(100);
   }
@@ -643,7 +643,7 @@ function openTitle() {
  * way on its moment, or drives into a stab target; skillShare from 0 to 1 is how often it's on time. It answers
  * { tip, handM, thrust } as a hand in front of the camera would.
  */
-function createAutopilot({ skillShare = 0.95 } = {}) {
+function createAutopilot({ skillShare: skillShareNumber = 0.95 } = {}) {
   const misses = new Set();
   const decided = new Set();
   return (hand, songSec) => {
@@ -665,22 +665,22 @@ function createAutopilot({ skillShare = 0.95 } = {}) {
     if (!next) return answer(rest, restReachM, null);
     if (!decided.has(next.index)) {
       decided.add(next.index);
-      if (Math.random() > skillShare) misses.add(next.index);
+      if (Math.random() > skillShareNumber) misses.add(next.index);
     }
     const leftSec = next.time_sec - songSec;
     if (next.cut_direction === "stab") {
       // Drawn back in front of it, then driven in over the last fifth of a second.
-      const share = Math.max(0, Math.min(1, 1 - leftSec / 0.2));
-      const thrust = misses.has(next.index) ? null : { forwardM: share * 0.4, sideM: 0 };
-      return answer({ x: next.place.x, y: next.place.y }, restReachM + share * 0.3, thrust);
+      const driveShareNumber = Math.max(0, Math.min(1, 1 - leftSec / 0.2));
+      const thrust = misses.has(next.index) ? null : { forwardM: driveShareNumber * 0.4, sideM: 0 };
+      return answer({ x: next.place.x, y: next.place.y }, restReachM + driveShareNumber * 0.3, thrust);
     }
     const way = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0], up_left: [-0.71, 0.71], up_right: [0.71, 0.71], down_left: [-0.71, -0.71], down_right: [0.71, -0.71] }[next.cut_direction];
     const swingSec = 0.14;
     if (misses.has(next.index)) return answer({ x: next.place.x + way[1] * 0.6, y: next.place.y - way[0] * 0.6 }, restReachM, null);
     // Wound up behind the target, then through it, centred on its moment.
-    const share = Math.max(-1, Math.min(1, -leftSec / swingSec));
+    const swingShareNumber = Math.max(-1, Math.min(1, -leftSec / swingSec));
     const reachM = 0.55;
-    return answer({ x: next.place.x + way[0] * reachM * share, y: next.place.y + way[1] * reachM * share }, restReachM + 0.15 * (1 - Math.abs(share)), null);
+    return answer({ x: next.place.x + way[0] * reachM * swingShareNumber, y: next.place.y + way[1] * reachM * swingShareNumber }, restReachM + 0.15 * (1 - Math.abs(swingShareNumber)), null);
   };
 }
 
@@ -721,11 +721,11 @@ try {
     current: () => current,
     stage: () => stage,
     /** A song played by the robot, for checks and pictures: by its name, with one blade or two. */
-    playOnAutopilot(songName = "dead_space", { bladeCount = 2, skillShare = 0.95, atSec = null, difficultyName = null } = {}) {
+    playOnAutopilot(songName = "dead_space", { bladeCount = 2, skillShare: skillShareNumber = 0.95, atSec = null, difficultyName = null } = {}) {
       if (difficultyName) difficulty = difficultyName;
       const song = SONGS.find((each) => each.name === songName);
       const blades = bladeCount === 2 ? [createPhoneBlade("right", null), createPhoneBlade("left", null)] : [createPhoneBlade("right", null)];
-      return playSong(song, blades, { autopilot: createAutopilot({ skillShare }) }).then(() => {
+      return playSong(song, blades, { autopilot: createAutopilot({ skillShare: skillShareNumber }) }).then(() => {
         if (atSec === null) return;
         for (const note of current.run.notes) if (note.time_sec < atSec) note.status = "cut";
         sound.startSong(songUrlOf(song), atSec);
@@ -735,7 +735,7 @@ try {
     openSongs,
     slowMotion: (share) => stage.setTimeShare(share),
     /** Cuts a title geode as a swing would: its name, and how hard, 0 to 1. */
-    cutChoice: (name, impactShare = 0.8) => chooseByCut(name, { x: 0.6, y: -0.8 }, impactShare),
+    cutChoice: (name, impactShareNumber = 0.8) => chooseByCut(name, { x: 0.6, y: -0.8 }, impactShareNumber),
     soundReport: () => sound.piece.report(),
     songSec: () => sound.songSec(),
   };

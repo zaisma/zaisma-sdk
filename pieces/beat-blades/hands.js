@@ -7,7 +7,7 @@
 import { RULES, swordOf } from "./game.js";
 
 /** How far past the plane's edges a phone's pointer reaches when it points at the screen's edge. */
-const POINTER_REACH_SHARE = 1.25;
+const POINTER_REACH_SHARE_NUMBER = 1.25;
 
 /** One blade on a phone: tipOf(player) -> { x, y } on the plane, or the last place while the phone is silent. */
 export function createPhoneBlade(hand, seatIndex) {
@@ -20,7 +20,7 @@ export function createPhoneBlade(hand, seatIndex) {
     isOnScreenOf: (player) => Boolean(player?.pointer?.is_on_screen),
     tipOf(player) {
       const pointer = player?.pointer ?? null;
-      if (pointer) last = { x: pointer.x * RULES.halfWidthM * POINTER_REACH_SHARE, y: RULES.middleHeightM + pointer.y * RULES.halfHeightM * POINTER_REACH_SHARE };
+      if (pointer) last = { x: pointer.x * RULES.halfWidthM * POINTER_REACH_SHARE_NUMBER, y: RULES.middleHeightM + pointer.y * RULES.halfHeightM * POINTER_REACH_SHARE_NUMBER };
       return last;
     },
   };
@@ -132,8 +132,8 @@ export function createMotionBlade(hand, player, side) {
       };
       const armLengthM = Math.hypot(arm.x, arm.y, arm.z);
       const goal = { x: arm.x / armLengthM, y: arm.y / armLengthM, z: arm.z / armLengthM };
-      const followShare = way ? Math.min(1, ((nowMs - wayAtMs) / 1000) * WAY_FOLLOW_PER_SEC) : 1;
-      way = way ? { x: way.x + (goal.x - way.x) * followShare, y: way.y + (goal.y - way.y) * followShare, z: way.z + (goal.z - way.z) * followShare } : goal;
+      const followShareNumber = way ? Math.min(1, ((nowMs - wayAtMs) / 1000) * WAY_FOLLOW_PER_SEC) : 1;
+      way = way ? { x: way.x + (goal.x - way.x) * followShareNumber, y: way.y + (goal.y - way.y) * followShareNumber, z: way.z + (goal.z - way.z) * followShareNumber } : goal;
       const wayLengthM = Math.hypot(way.x, way.y, way.z);
       way = { x: way.x / wayLengthM, y: way.y / wayLengthM, z: way.z / wayLengthM };
       wayAtMs = nowMs;

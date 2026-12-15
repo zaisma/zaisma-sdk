@@ -102,7 +102,7 @@ export function placeOnPlane(note) {
 /** How long a target is in sight before its moment, and how fast it comes, metres a second: slower the easier the song. */
 export const APPROACH_BY_DIFFICULTY = { easy: { sec: 2.6, mPerSec: 8 }, normal: { sec: 2.3, mPerSec: 11 }, hard: { sec: 2, mPerSec: 15 } };
 /** How far a far-off target is drawn in toward the tunnel's middle, as a share of its place, as it first comes. */
-const FAR_SPREAD_SHARE = 0.4;
+const FAR_SPREAD_SHARE_NUMBER = 0.4;
 
 /**
  * Where a target is songSec into the song, metres ({ x, y, z, share }: z from the plane toward the player, share of its
@@ -112,22 +112,22 @@ const FAR_SPREAD_SHARE = 0.4;
 export function targetPlaceAt(note, songSec, difficulty) {
   const approach = APPROACH_BY_DIFFICULTY[difficulty] ?? APPROACH_BY_DIFFICULTY.normal;
   const leftSec = note.time_sec - songSec;
-  const share = Math.max(0, leftSec / approach.sec);
-  const spread = 1 - share ** 2 * FAR_SPREAD_SHARE;
+  const approachShareNumber = Math.max(0, leftSec / approach.sec);
+  const spreadShareNumber = 1 - approachShareNumber ** 2 * FAR_SPREAD_SHARE_NUMBER;
   // Past its moment it doesn't fly on at the player: it slows to hang just past the plane for HOLD_SEC (a camera's
   // sword shows a little after the hand moves, and still finds it there), then falls away past them.
   let pastM = 0;
   if (leftSec < 0) {
     const pastSec = -leftSec;
     const settleSec = HOLD_PAST_PLANE_M / approach.mPerSec;
-    pastM = HOLD_PAST_PLANE_M * (1 - Math.exp(-pastSec / settleSec)) + 0.5 * LEAVE_M_PER_SEC_SQUARED * Math.max(0, pastSec - HOLD_SEC) ** 2;
+    pastM = HOLD_PAST_PLANE_M * (1 - Math.exp(-pastSec / settleSec)) + 0.5 * LEAVE_M_PER_SEC_PER_SEC * Math.max(0, pastSec - HOLD_SEC) ** 2;
   }
-  return { x: note.place.x * spread, y: RULES.middleHeightM + (note.place.y - RULES.middleHeightM) * spread, z: -RULES.cutPlaneDistanceM - Math.max(0, leftSec) * approach.mPerSec + pastM, share };
+  return { x: note.place.x * spreadShareNumber, y: RULES.middleHeightM + (note.place.y - RULES.middleHeightM) * spreadShareNumber, z: -RULES.cutPlaneDistanceM - Math.max(0, leftSec) * approach.mPerSec + pastM, share: approachShareNumber };
 }
 /** How long a target hangs past the plane after its moment, how far past it, and how fast it then falls away toward the player. */
 const HOLD_SEC = 0.35;
 const HOLD_PAST_PLANE_M = 0.3;
-const LEAVE_M_PER_SEC_SQUARED = 80;
+const LEAVE_M_PER_SEC_PER_SEC = 80;
 
 /**
  * A sword held in front of the camera: hiltSeen is where its hilt shows (a point on the cut plane, as the eyes see it),
@@ -139,14 +139,14 @@ export function swordOf(hiltSeen, way, pushM = 0) {
   // Answers points too: the edge's places in the room, hilt first, where the cut is judged.
   const eye = RULES.eyeM;
   const depthM = RULES.swordHiltDepthM + pushM;
-  const share = depthM / (eye.z + RULES.cutPlaneDistanceM);
-  const hilt = { x: eye.x + (hiltSeen.x - eye.x) * share, y: eye.y + (hiltSeen.y - eye.y) * share, z: eye.z - depthM };
+  const depthShareNumber = depthM / (eye.z + RULES.cutPlaneDistanceM);
+  const hilt = { x: eye.x + (hiltSeen.x - eye.x) * depthShareNumber, y: eye.y + (hiltSeen.y - eye.y) * depthShareNumber, z: eye.z - depthM };
   const tip = { x: hilt.x + way.x * RULES.swordLengthM, y: hilt.y + way.y * RULES.swordLengthM, z: hilt.z + way.z * RULES.swordLengthM };
   const edge = [];
   const points = [];
   for (let i = 0; i < RULES.swordEdgePointCount; i += 1) {
-    const along = i / (RULES.swordEdgePointCount - 1);
-    const point = { x: hilt.x + (tip.x - hilt.x) * along, y: hilt.y + (tip.y - hilt.y) * along, z: hilt.z + (tip.z - hilt.z) * along };
+    const alongShareNumber = i / (RULES.swordEdgePointCount - 1);
+    const point = { x: hilt.x + (tip.x - hilt.x) * alongShareNumber, y: hilt.y + (tip.y - hilt.y) * alongShareNumber, z: hilt.z + (tip.z - hilt.z) * alongShareNumber };
     points.push(point);
     edge.push(seenPlaceOf(point) ?? { x: point.x, y: point.y });
   }
@@ -154,23 +154,23 @@ export function swordOf(hiltSeen, way, pushM = 0) {
 }
 
 /** How much bigger than its own size a target is drawn far off, so its mark reads early, settling to its own size within a sword's reach. */
-const FAR_GROW_SHARE = 1.6;
+const FAR_GROW_SHARE_NUMBER = 1.6;
 const OWN_SIZE_WITHIN_M = 1;
 /** How big a target is drawn, songSec into the song, as a share of its own size (stage.js draws it so). */
 export function targetSizeShareAt(note, songSec, difficulty) {
   const approach = APPROACH_BY_DIFFICULTY[difficulty] ?? APPROACH_BY_DIFFICULTY.normal;
   const outM = (note.time_sec - songSec) * approach.mPerSec;
-  const farShare = Math.max(0, (outM - OWN_SIZE_WITHIN_M) / (approach.sec * approach.mPerSec - OWN_SIZE_WITHIN_M));
-  const nearShare = Math.max(0, 1 - Math.abs(note.time_sec - songSec) / 0.5);
-  return (1 + FAR_GROW_SHARE * Math.sqrt(farShare)) * (1 + nearShare * 0.08);
+  const farShareNumber = Math.max(0, (outM - OWN_SIZE_WITHIN_M) / (approach.sec * approach.mPerSec - OWN_SIZE_WITHIN_M));
+  const nearShareNumber = Math.max(0, 1 - Math.abs(note.time_sec - songSec) / 0.5);
+  return (1 + FAR_GROW_SHARE_NUMBER * Math.sqrt(farShareNumber)) * (1 + nearShareNumber * 0.08);
 }
 
 /** Where a place looks from the eyes, carried along their line onto the cut plane: { x, y }, or null for one too close to the eyes to cut. */
 export function seenPlaceOf(place) {
   const eye = RULES.eyeM;
   if (place.z > eye.z - RULES.nearestSeenM) return null;
-  const share = (-RULES.cutPlaneDistanceM - eye.z) / (place.z - eye.z);
-  return { x: eye.x + (place.x - eye.x) * share, y: eye.y + (place.y - eye.y) * share };
+  const stretchNumber = (-RULES.cutPlaneDistanceM - eye.z) / (place.z - eye.z);
+  return { x: eye.x + (place.x - eye.x) * stretchNumber, y: eye.y + (place.y - eye.y) * stretchNumber };
 }
 
 /**
@@ -179,17 +179,17 @@ export function seenPlaceOf(place) {
  */
 export function musicAt(chart, songSec) {
   const beatSec = 60 / chart.beats_per_min;
-  const beats = (songSec - chart.first_beat_sec) / beatSec;
-  const beatIndex = Math.floor(beats);
+  const elapsedBeatCount = (songSec - chart.first_beat_sec) / beatSec;
+  const beatIndex = Math.floor(elapsedBeatCount);
   let section = chart.sections[0];
   for (const each of chart.sections) if (each.start_sec <= songSec) section = each;
   // A drop lights up for two bars after it lands.
   const sinceSectionSec = songSec - section.start_sec;
-  const dropShare = section.is_drop ? Math.max(0, 1 - sinceSectionSec / (beatSec * 8)) : 0;
+  const dropShareNumber = section.is_drop ? Math.max(0, 1 - sinceSectionSec / (beatSec * 8)) : 0;
   const nextDrop = chart.sections.find((each) => each.is_drop && each.start_sec > songSec);
   const buildSec = beatSec * 16;
-  const buildShare = nextDrop ? Math.max(0, 1 - (nextDrop.start_sec - songSec) / buildSec) : 0;
-  return { beatIndex, beatShare: beats - beatIndex, energyLevel: section.energy_level, isDrop: section.is_drop, dropShare, buildShare, beatSec };
+  const buildShareNumber = nextDrop ? Math.max(0, 1 - (nextDrop.start_sec - songSec) / buildSec) : 0;
+  return { beatIndex, beatShare: elapsedBeatCount - beatIndex, energyLevel: section.energy_level, isDrop: section.is_drop, dropShare: dropShareNumber, buildShare: buildShareNumber, beatSec };
 }
 
 /**
@@ -245,13 +245,13 @@ export function createRun({ chart, difficulty = "normal", isOneBlade = false }) 
   const radiusM = RULES.targetRadiusM * (difficulty === "easy" ? RULES.easyRadiusShare : 1);
 
   function multiplierFor(combo) {
-    let multiplier = 1;
+    let multiplierNumber = 1;
     let left = combo;
-    while (multiplier < RULES.maximumMultiplier && left >= RULES.comboStepCount * multiplier) {
-      left -= RULES.comboStepCount * multiplier;
-      multiplier *= 2;
+    while (multiplierNumber < RULES.maximumMultiplier && left >= RULES.comboStepCount * multiplierNumber) {
+      left -= RULES.comboStepCount * multiplierNumber;
+      multiplierNumber *= 2;
     }
-    return multiplier;
+    return multiplierNumber;
   }
   function changeHealth(amount) {
     run.health = Math.max(0, Math.min(100, run.health + amount));
@@ -267,20 +267,20 @@ export function createRun({ chart, difficulty = "normal", isOneBlade = false }) 
   }
 
   function scoreCut(note, index, hand, { timingShare, lineShare, centerShare, impactShare, swingDirection, sideSign, isStab }) {
-    const points = Math.round(RULES.cutPoints * (0.55 + 0.25 * timingShare + 0.2 * lineShare));
+    const pointCount = Math.round(RULES.cutPoints * (0.55 + 0.25 * timingShare + 0.2 * lineShare));
     run.combo += 1;
     run.bestCombo = Math.max(run.bestCombo, run.combo);
-    const multiplier = multiplierFor(run.combo);
-    if (multiplier > run.multiplier) events.push({ kind: "multiplier_up", multiplier });
-    run.multiplier = multiplier;
-    run.score += points * multiplier;
+    const multiplierNumber = multiplierFor(run.combo);
+    if (multiplierNumber > run.multiplier) events.push({ kind: "multiplier_up", multiplier: multiplierNumber });
+    run.multiplier = multiplierNumber;
+    run.score += pointCount * multiplierNumber;
     run.cutCount += 1;
     const scoringHand = run.isOneBlade ? note.hand : hand;
     run.cutCountByHand[scoringHand] += 1;
-    run.scoreByHand[scoringHand] += points * multiplier;
+    run.scoreByHand[scoringHand] += pointCount * multiplierNumber;
     note.status = "cut";
     changeHealth(RULES.cutHealth);
-    events.push({ kind: "cut", noteIndex: index, hand, points: points * multiplier, isPerfect: timingShare > 0.6 && lineShare > 0.55 && centerShare > 0.35, swingDirection, impactShare, centerShare, sideSign, multiplier, isStab });
+    events.push({ kind: "cut", noteIndex: index, hand, points: pointCount * multiplierNumber, isPerfect: timingShare > 0.6 && lineShare > 0.55 && centerShare > 0.35, swingDirection, impactShare, centerShare, sideSign, multiplier: multiplierNumber, isStab });
   }
   /** Whether a note is due near songSec and this hand's blade may cut it. */
   const isOpenTo = (note, songSec, hand) => note.status === "coming" && note.time_sec >= songSec - RULES.lateSec && (run.isOneBlade || note.hand === hand);
@@ -366,20 +366,20 @@ export function createRun({ chart, difficulty = "normal", isOneBlade = false }) 
         }
         if (!nearest || nearest.distanceM > reachM) continue;
         const { from, distanceM } = nearest;
-        const dx = nearest.to.x - from.x;
-        const dy = nearest.to.y - from.y;
-        const lengthM = Math.hypot(dx, dy);
+        const gapX = nearest.to.x - from.x;
+        const gapY = nearest.to.y - from.y;
+        const lengthM = Math.hypot(gapX, gapY);
         const isAnyWay = run.isAnyWay || isStabTarget;
-        const way = CUT_DIRECTIONS[note.cut_direction] ?? { x: dx / lengthM, y: dy / lengthM };
-        const alignment = (dx * way.x + dy * way.y) / lengthM;
-        const offDeg = (Math.acos(Math.max(-1, Math.min(1, alignment))) * 180) / Math.PI;
+        const way = CUT_DIRECTIONS[note.cut_direction] ?? { x: gapX / lengthM, y: gapY / lengthM };
+        const alignmentNumber = (gapX * way.x + gapY * way.y) / lengthM;
+        const offDeg = (Math.acos(Math.max(-1, Math.min(1, alignmentNumber))) * 180) / Math.PI;
         if (!isAnyWay && offDeg > RULES.rightWayDeg) {
           if (Math.abs(madeSec - note.time_sec) > RULES.wrongWayWithinSec) continue;
           note.status = "broken";
           run.wrongWayCount += 1;
           breakCombo();
           changeHealth(-RULES.wrongWayHealth);
-          events.push({ kind: "wrong_way", noteIndex: index, hand: swing.hand, swingDirection: { x: dx / lengthM, y: dy / lengthM }, impactShare: impactShareOf(nearest.speedMPerSec) });
+          events.push({ kind: "wrong_way", noteIndex: index, hand: swing.hand, swingDirection: { x: gapX / lengthM, y: gapY / lengthM }, impactShare: impactShareOf(nearest.speedMPerSec) });
           continue;
         }
         // How near the middle the line ran (1 dead centre), and which side of the middle it passed: the far side's half is the bigger.
@@ -388,8 +388,8 @@ export function createRun({ chart, difficulty = "normal", isOneBlade = false }) 
           lineShare: isAnyWay ? 1 : 1 - offDeg / RULES.rightWayDeg,
           centerShare: Math.max(0, 1 - distanceM / reachM),
           impactShare: impactShareOf(nearest.speedMPerSec),
-          swingDirection: { x: dx / lengthM, y: dy / lengthM },
-          sideSign: Math.sign((target.x - from.x) * dy - (target.y - from.y) * dx) || 1,
+          swingDirection: { x: gapX / lengthM, y: gapY / lengthM },
+          sideSign: Math.sign((target.x - from.x) * gapY - (target.y - from.y) * gapX) || 1,
           isStab: false,
         });
       }
@@ -404,8 +404,8 @@ export function createRun({ chart, difficulty = "normal", isOneBlade = false }) 
 
 /** The rank a finished song earns by how many of its targets were cut: S, A, B, C or D. */
 export function rankOf(run) {
-  const share = run.notes.length ? run.cutCount / run.notes.length : 0;
-  return share >= 0.95 ? "S" : share >= 0.85 ? "A" : share >= 0.7 ? "B" : share >= 0.5 ? "C" : "D";
+  const cutShareNumber = run.notes.length ? run.cutCount / run.notes.length : 0;
+  return cutShareNumber >= 0.95 ? "S" : cutShareNumber >= 0.85 ? "A" : cutShareNumber >= 0.7 ? "B" : cutShareNumber >= 0.5 ? "C" : "D";
 }
 
 /** How hard a swing hits, 0 (just fast enough) to 1 (as hard as counts), from its speed. */
@@ -415,11 +415,11 @@ export function impactShareOf(speedMPerSec) {
 
 /** How far a point is from a swing's path, metres: on the plane, or in the room where all three have a z. */
 export function distanceToSegment(point, from, to) {
-  const dz = (to.z ?? 0) - (from.z ?? 0);
-  const pz = (point.z ?? 0) - (from.z ?? 0);
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const lengthSquared = dx * dx + dy * dy + dz * dz;
-  const share = lengthSquared ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy + pz * dz) / lengthSquared)) : 0;
-  return Math.hypot(point.x - (from.x + share * dx), point.y - (from.y + share * dy), pz - share * dz);
+  const gapZ = (to.z ?? 0) - (from.z ?? 0);
+  const pointGapZ = (point.z ?? 0) - (from.z ?? 0);
+  const gapX = to.x - from.x;
+  const gapY = to.y - from.y;
+  const lengthSquaredNumber = gapX * gapX + gapY * gapY + gapZ * gapZ;
+  const alongShareNumber = lengthSquaredNumber ? Math.max(0, Math.min(1, ((point.x - from.x) * gapX + (point.y - from.y) * gapY + pointGapZ * gapZ) / lengthSquaredNumber)) : 0;
+  return Math.hypot(point.x - (from.x + alongShareNumber * gapX), point.y - (from.y + alongShareNumber * gapY), pointGapZ - alongShareNumber * gapZ);
 }

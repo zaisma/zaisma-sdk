@@ -143,20 +143,20 @@ export function buildCavern({ scene, lighting }) {
       const quaternion = new THREE.Quaternion();
       const up = new THREE.Vector3(0, 1, 0);
       let columnIndex = 0;
-      for (let cluster = 0; cluster < clusterCount; cluster += 1) {
+      for (let clusterIndex = 0; clusterIndex < clusterCount; clusterIndex += 1) {
         // Round the tunnel's wall, never in the water or straight ahead of the player.
         const angleRad = -0.2 + Math.random() * (Math.PI + 0.4);
-        const along = (Math.random() - 0.5) * SEGMENT_LENGTH_M;
+        const alongM = (Math.random() - 0.5) * SEGMENT_LENGTH_M;
         const reachM = TUNNEL_RADIUS_M * 0.95;
-        const root = new THREE.Vector3(Math.cos(angleRad) * reachM, Math.max(-0.2, Math.sin(angleRad) * reachM), along);
+        const root = new THREE.Vector3(Math.cos(angleRad) * reachM, Math.max(-0.2, Math.sin(angleRad) * reachM), alongM);
         const inward = new THREE.Vector3(-Math.cos(angleRad), -Math.sin(angleRad), 0).normalize();
-        const sizeShare = 0.45 + Math.random() ** 1.5 * 1.05;
-        for (let column = 0; column < 5; column += 1, columnIndex += 1) {
+        const sizeShareNumber = 0.45 + Math.random() ** 1.5 * 1.05;
+        for (let clusterColumnIndex = 0; clusterColumnIndex < 5; clusterColumnIndex += 1, columnIndex += 1) {
           const lean = new THREE.Vector3((Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 1.1);
           const direction = inward.clone().add(lean).normalize();
           quaternion.setFromUnitVectors(up, direction);
-          const lengthM = sizeShare * (column === 0 ? 3.2 : 1 + Math.random() * 1.8);
-          const widthM = sizeShare * (column === 0 ? 0.55 : 0.25 + Math.random() * 0.3);
+          const lengthM = sizeShareNumber * (clusterColumnIndex === 0 ? 3.2 : 1 + Math.random() * 1.8);
+          const widthM = sizeShareNumber * (clusterColumnIndex === 0 ? 0.55 : 0.25 + Math.random() * 0.3);
           matrix.compose(root, quaternion, new THREE.Vector3(widthM, lengthM, widthM));
           shafts.setMatrixAt(columnIndex, matrix);
           tips.setMatrixAt(columnIndex, matrix);
@@ -248,12 +248,12 @@ export function buildCavern({ scene, lighting }) {
     const ringMaterial = ringOf[hand].clone();
     const deadStone = new THREE.Color("#1c1822");
     const liveStone = stone.color.clone();
-    for (const side of [1, -1]) {
+    for (const sideNumber of [1, -1]) {
       const half = new THREE.Group();
       half.add(new THREE.Mesh(halves.shell, stone));
       half.add(new THREE.Mesh(halves.face, inside));
       half.add(new THREE.Mesh(halves.core, coreOf[hand]));
-      half.rotation.y = side === 1 ? 0 : Math.PI;
+      half.rotation.y = sideNumber === 1 ? 0 : Math.PI;
       object.add(half);
       parts.push(half);
     }
@@ -269,10 +269,10 @@ export function buildCavern({ scene, lighting }) {
     const seam = new THREE.Mesh(seamGeometry, arrowMaterial);
     seam.position.z = 0.99;
     object.add(seam);
-    function glow({ stoneShare = 1, insideShare = 1, isDead = false } = {}) {
-      stone.emissiveIntensity = isDead ? 0 : 0.9 * stoneShare;
+    function glow({ stoneShare: stoneShareNumber = 1, insideShare: insideShareNumber = 1, isDead = false } = {}) {
+      stone.emissiveIntensity = isDead ? 0 : 0.9 * stoneShareNumber;
       stone.color.copy(isDead ? deadStone : liveStone);
-      inside.emissiveIntensity = isDead ? 0.05 : 0.9 * insideShare;
+      inside.emissiveIntensity = isDead ? 0.05 : 0.9 * insideShareNumber;
       arrowMaterial.opacity = isDead ? 0.15 : 1;
       arrowMaterial.transparent = isDead;
       ringMaterial.opacity = isDead ? 0.1 : 0.9;
@@ -320,11 +320,11 @@ export function buildCavern({ scene, lighting }) {
   // at the drop it wakes: the crystals burn magenta and white, the rock's veins light, the dust races. It stays awake
   // while the song stays loud, and settles back as it quietens.
   let scrollM = 0;
-  let flareShare = 0;
-  let awakeShare = 0;
+  let flareShareNumber = 0;
+  let awakeShareNumber = 0;
   let lastBeatIndex = -1;
   let lastHalfBeatIndex = -1;
-  let pulseShare = 0;
+  let pulseShareNumber = 0;
   const asleep = { violet: new THREE.Color("#8f4dff"), teal: new THREE.Color("#2fe6d2"), rock: new THREE.Color("#160c24") };
   const awake = { violet: new THREE.Color("#ff3fb4"), teal: new THREE.Color("#7dfff0"), rock: new THREE.Color("#3a0f3a") };
   const white = new THREE.Color("#ffffff");
@@ -340,14 +340,14 @@ export function buildCavern({ scene, lighting }) {
     /** Each frame: music is musicAt's answer (or null on the title, when the cavern idles on its own). */
     update(deltaSec, music, flowMPerSec) {
       // The tunnel streams past: faster as the song gets louder.
-      scrollM += deltaSec * flowMPerSec * (1 + awakeShare * 0.6);
+      scrollM += deltaSec * flowMPerSec * (1 + awakeShareNumber * 0.6);
       for (const [index, segment] of segments.entries()) {
         const z = ((scrollM + index * SEGMENT_LENGTH_M) % (SEGMENT_LENGTH_M * 2)) - SEGMENT_LENGTH_M * 1.5 + 10;
         segment.position.z = z;
       }
       const positions = motes.geometry.attributes.position;
       for (let i = 0; i < positions.count; i += 1) {
-        let z = positions.getZ(i) + deltaSec * flowMPerSec * (1.3 + awakeShare * 2);
+        let z = positions.getZ(i) + deltaSec * flowMPerSec * (1.3 + awakeShareNumber * 2);
         if (z > 3) z -= 93;
         positions.setZ(i, z);
       }
@@ -358,35 +358,35 @@ export function buildCavern({ scene, lighting }) {
         const halfBeatIndex = Math.floor((music.beatIndex + music.beatShare) * 2);
         if (music.beatIndex !== lastBeatIndex) {
           lastBeatIndex = music.beatIndex;
-          pulseShare = music.beatIndex % 4 === 0 ? 1 : 0.65;
-        } else if (buildShare > 0.5 && halfBeatIndex !== lastHalfBeatIndex) pulseShare = 0.5;
+          pulseShareNumber = music.beatIndex % 4 === 0 ? 1 : 0.65;
+        } else if (buildShare > 0.5 && halfBeatIndex !== lastHalfBeatIndex) pulseShareNumber = 0.5;
         lastHalfBeatIndex = halfBeatIndex;
       }
-      pulseShare = Math.max(0, pulseShare - deltaSec * (3.2 + buildShare * 4));
-      flareShare = Math.max(music?.dropShare ?? 0, flareShare - deltaSec * 0.8);
-      const energy = music ? music.energyLevel / 3 : 0.25;
-      const awakeGoal = music && music.energyLevel >= 2 && (awakeShare > 0.05 || music.dropShare > 0) ? 1 : 0;
-      awakeShare += (awakeGoal - awakeShare) * Math.min(1, deltaSec * (awakeGoal ? 6 : 0.25));
-      const hold = 1 - buildShare * 0.75;
-      const glow = ((0.35 + energy * 0.6 + awakeShare * 0.5) * hold + pulseShare * (0.35 + energy * 0.8) + flareShare * 1.1) * 0.65;
-      crystalMaterials.violet.emissiveIntensity = glow;
-      crystalMaterials.teal.emissiveIntensity = glow * 0.85;
-      crystalMaterials.violetShaft.emissiveIntensity = 0.25 * hold + glow * 0.18;
-      crystalMaterials.tealShaft.emissiveIntensity = 0.2 * hold + glow * 0.16;
-      crystalMaterials.violet.emissive.copy(asleep.violet).lerp(awake.violet, awakeShare).lerp(white, flareShare * 0.35);
-      crystalMaterials.violetShaft.emissive.copy(asleep.violet).lerp(awake.violet, awakeShare).multiplyScalar(0.6);
-      crystalMaterials.teal.emissive.copy(asleep.teal).lerp(awake.teal, awakeShare);
-      rock.emissive.copy(asleep.rock).lerp(awake.rock, awakeShare).multiplyScalar(1 + pulseShare * awakeShare * 0.8);
-      motes.material.size = 0.06 + awakeShare * 0.05;
-      motes.material.color.set("#c9a8ff").lerp(awake.violet, awakeShare * 0.6);
+      pulseShareNumber = Math.max(0, pulseShareNumber - deltaSec * (3.2 + buildShare * 4));
+      flareShareNumber = Math.max(music?.dropShare ?? 0, flareShareNumber - deltaSec * 0.8);
+      const energyShareNumber = music ? music.energyLevel / 3 : 0.25;
+      const awakeGoalNumber = music && music.energyLevel >= 2 && (awakeShareNumber > 0.05 || music.dropShare > 0) ? 1 : 0;
+      awakeShareNumber += (awakeGoalNumber - awakeShareNumber) * Math.min(1, deltaSec * (awakeGoalNumber ? 6 : 0.25));
+      const holdShareNumber = 1 - buildShare * 0.75;
+      const glowIntensityNumber = ((0.35 + energyShareNumber * 0.6 + awakeShareNumber * 0.5) * holdShareNumber + pulseShareNumber * (0.35 + energyShareNumber * 0.8) + flareShareNumber * 1.1) * 0.65;
+      crystalMaterials.violet.emissiveIntensity = glowIntensityNumber;
+      crystalMaterials.teal.emissiveIntensity = glowIntensityNumber * 0.85;
+      crystalMaterials.violetShaft.emissiveIntensity = 0.25 * holdShareNumber + glowIntensityNumber * 0.18;
+      crystalMaterials.tealShaft.emissiveIntensity = 0.2 * holdShareNumber + glowIntensityNumber * 0.16;
+      crystalMaterials.violet.emissive.copy(asleep.violet).lerp(awake.violet, awakeShareNumber).lerp(white, flareShareNumber * 0.35);
+      crystalMaterials.violetShaft.emissive.copy(asleep.violet).lerp(awake.violet, awakeShareNumber).multiplyScalar(0.6);
+      crystalMaterials.teal.emissive.copy(asleep.teal).lerp(awake.teal, awakeShareNumber);
+      rock.emissive.copy(asleep.rock).lerp(awake.rock, awakeShareNumber).multiplyScalar(1 + pulseShareNumber * awakeShareNumber * 0.8);
+      motes.material.size = 0.06 + awakeShareNumber * 0.05;
+      motes.material.color.set("#c9a8ff").lerp(awake.violet, awakeShareNumber * 0.6);
       for (const [index, each] of lamps.entries()) {
-        each.lamp.set({ strengthLux: each.baseLux * ((0.6 + energy * 0.8) * hold + pulseShare * 0.6 + flareShare * 1.5 + awakeShare * 0.4), color: index % 2 ? each.color : `#${asleep.violet.clone().lerp(awake.violet, awakeShare).getHexString()}` });
+        each.lamp.set({ strengthLux: each.baseLux * ((0.6 + energyShareNumber * 0.8) * holdShareNumber + pulseShareNumber * 0.6 + flareShareNumber * 1.5 + awakeShareNumber * 0.4), color: index % 2 ? each.color : `#${asleep.violet.clone().lerp(awake.violet, awakeShareNumber).getHexString()}` });
       }
     },
     /** The drop's moment: a flash down the tunnel. */
     drop() {
-      flareShare = 1;
-      awakeShare = Math.max(awakeShare, 0.6);
+      flareShareNumber = 1;
+      awakeShareNumber = Math.max(awakeShareNumber, 0.6);
       lighting.lights.flash({ positionM: { x: 0, y: 4, z: -12 }, color: "#e8d8ff", strengthLux: 80, rangeM: 30, durationSec: 0.4 });
     },
     remove() {

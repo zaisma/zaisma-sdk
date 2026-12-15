@@ -26,7 +26,7 @@ const MAXIMUM_BLADE_M = 1.2;
 /** How far a resting blade is tipped off the eyes' line to its tip: in toward the middle (x, for the left hand) and up. */
 const BLADE_REST_WAY = { x: 0.1, y: 0.28 };
 /** How far a hand driven toward the screen carries the hilt with it, for each metre it reaches past REST_REACH_M. */
-const STAB_CARRY_SHARE = 1.6;
+const STAB_CARRY_SHARE_NUMBER = 1.6;
 /** How far a blade reaches from its hand: just past the plane, toward its tip. */
 const BLADE_PAST_PLANE_M = 0.45;
 /** How far in front of the chest a hand rests: reaching past it drives the blade toward the plane (a stab). */
@@ -157,7 +157,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
     if (!each.leanWay) each.leanWay = leanGoal.clone();
     else each.leanWay.lerp(leanGoal, Math.min(1, deltaSec * LEAN_FOLLOW_PER_SEC)).normalize();
     // A hand driven toward the screen past its rest carries the hilt forward with it: a stab drives the blade through.
-    const forwardM = handM ? Math.max(0, -handM.z - REST_REACH_M) * STAB_CARRY_SHARE : 0;
+    const forwardM = handM ? Math.max(0, -handM.z - REST_REACH_M) * STAB_CARRY_SHARE_NUMBER : 0;
     const hiltZ = Math.max(PLANE_Z_M + 0.3, EYE_M.z - HILT_DEPTH_M - forwardM);
     const reachM = Math.min(MAXIMUM_BLADE_M, (hiltZ - PLANE_Z_M) / Math.max(0.3, -each.leanWay.z));
     const handPlace = target.clone().addScaledVector(each.leanWay, -reachM);
@@ -175,19 +175,19 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const movedM = lastPoint ? Math.hypot(each.tip.x - lastPoint.x, each.tip.y - lastPoint.y) : 0;
     if (movedM > 0.4) each.history.length = 0;
     // The faster the swing, the brighter and wider its trail.
-    const speedGoal = Math.min(1, movedM / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
-    each.speedShare += (speedGoal - each.speedShare) * Math.min(1, deltaSec * (speedGoal > each.speedShare ? 30 : 8));
+    const speedGoalShareNumber = Math.min(1, movedM / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
+    each.speedShare += (speedGoalShareNumber - each.speedShare) * Math.min(1, deltaSec * (speedGoalShareNumber > each.speedShare ? 30 : 8));
     each.history.unshift({ x: each.tip.x, y: each.tip.y, handX: handPlace.x, handY: handPlace.y, handZ: handPlace.z });
     each.history.length = Math.min(each.history.length, TRAIL_POINT_COUNT);
     for (let i = 0; i < TRAIL_POINT_COUNT; i += 1) {
       const point = each.history[Math.min(i, each.history.length - 1)];
-      const inner = 0.78 - each.speedShare * 0.12;
-      const innerX = point.handX + (point.x - point.handX) * inner;
-      const innerY = point.handY + (point.y - point.handY) * inner;
-      each.trailPositions.set([point.x, point.y, PLANE_Z_M + 0.02, innerX, innerY, point.handZ + (PLANE_Z_M - point.handZ) * inner], i * 6);
-      const fade = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
-      const strength = (0.14 + each.speedShare * 0.3) * fade;
-      each.trailColors.set([each.trailColor.r * strength, each.trailColor.g * strength, each.trailColor.b * strength, 0, 0, 0], i * 6);
+      const innerShareNumber = 0.78 - each.speedShare * 0.12;
+      const innerX = point.handX + (point.x - point.handX) * innerShareNumber;
+      const innerY = point.handY + (point.y - point.handY) * innerShareNumber;
+      each.trailPositions.set([point.x, point.y, PLANE_Z_M + 0.02, innerX, innerY, point.handZ + (PLANE_Z_M - point.handZ) * innerShareNumber], i * 6);
+      const fadeShareNumber = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
+      const strengthNumber = (0.14 + each.speedShare * 0.3) * fadeShareNumber;
+      each.trailColors.set([each.trailColor.r * strengthNumber, each.trailColor.g * strengthNumber, each.trailColor.b * strengthNumber, 0, 0, 0], i * 6);
     }
     each.trail.geometry.attributes.position.needsUpdate = true;
     each.trail.geometry.attributes.color.needsUpdate = true;
@@ -208,17 +208,17 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const lastPoint = each.history[0];
     const movedM = lastPoint ? Math.hypot(tip.x - lastPoint.x, tip.y - lastPoint.y, tip.z - lastPoint.z) : 0;
     if (movedM > 0.4) each.history.length = 0;
-    const speedGoal = Math.min(1, (movedM * 2.4) / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
-    each.speedShare += (speedGoal - each.speedShare) * Math.min(1, deltaSec * (speedGoal > each.speedShare ? 30 : 8));
+    const speedGoalShareNumber = Math.min(1, (movedM * 2.4) / Math.max(0.001, deltaSec) / RULES.heavySwingMPerSec);
+    each.speedShare += (speedGoalShareNumber - each.speedShare) * Math.min(1, deltaSec * (speedGoalShareNumber > each.speedShare ? 30 : 8));
     each.history.unshift({ x: tip.x, y: tip.y, z: tip.z, handX: hilt.x, handY: hilt.y, handZ: hilt.z });
     each.history.length = Math.min(each.history.length, TRAIL_POINT_COUNT);
     for (let i = 0; i < TRAIL_POINT_COUNT; i += 1) {
       const point = each.history[Math.min(i, each.history.length - 1)];
-      const inner = 0.45 - each.speedShare * 0.2;
-      each.trailPositions.set([point.x, point.y, point.z, point.x + (point.handX - point.x) * (1 - inner), point.y + (point.handY - point.y) * (1 - inner), point.z + (point.handZ - point.z) * (1 - inner)], i * 6);
-      const fade = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
-      const strength = (0.14 + each.speedShare * 0.3) * fade;
-      each.trailColors.set([each.trailColor.r * strength, each.trailColor.g * strength, each.trailColor.b * strength, 0, 0, 0], i * 6);
+      const innerShareNumber = 0.45 - each.speedShare * 0.2;
+      each.trailPositions.set([point.x, point.y, point.z, point.x + (point.handX - point.x) * (1 - innerShareNumber), point.y + (point.handY - point.y) * (1 - innerShareNumber), point.z + (point.handZ - point.z) * (1 - innerShareNumber)], i * 6);
+      const fadeShareNumber = (1 - i / (TRAIL_POINT_COUNT - 1)) ** 1.6;
+      const strengthNumber = (0.14 + each.speedShare * 0.3) * fadeShareNumber;
+      each.trailColors.set([each.trailColor.r * strengthNumber, each.trailColor.g * strengthNumber, each.trailColor.b * strengthNumber, 0, 0, 0], i * 6);
     }
     each.trail.geometry.attributes.position.needsUpdate = true;
     each.trail.geometry.attributes.color.needsUpdate = true;
@@ -230,14 +230,14 @@ export async function startStage({ mount, worldName = "cavern" }) {
   const drawnByKey = new Map();
   const idle = { left: [], right: [] };
   const flying = [];
-  function lookFor(key, hand, sizeShare = 1) {
+  function lookFor(key, hand, sizeShareNumber = 1) {
     let drawn = drawnByKey.get(key);
     if (drawn) return drawn;
     drawn = idle[hand].pop() ?? { ...world.makeTarget(hand), hand };
     if (!drawn.object.parent) scene.add(drawn.object);
     drawn.object.visible = true;
-    drawn.sizeShare = sizeShare;
-    drawn.object.scale.setScalar((typeof key === "string" ? world.choiceSizeM : world.targetSizeM) * sizeShare);
+    drawn.sizeShare = sizeShareNumber;
+    drawn.object.scale.setScalar((typeof key === "string" ? world.choiceSizeM : world.targetSizeM) * sizeShareNumber);
     for (const half of drawn.halves) {
       half.position.set(0, 0, 0);
       half.quaternion.identity();
@@ -282,15 +282,15 @@ export async function startStage({ mount, worldName = "cavern" }) {
       const way = CUT_DIRECTIONS[note.cut_direction] ?? { x: 0, y: 1 };
       // It tumbles out of the dark and settles early, its arrow showing the way to cut for most of its way in.
       const settledRad = Math.atan2(-way.x, way.y);
-      const tumbleShare = Math.max(0, (place.share - 0.6) / 0.4) ** 2;
-      drawn.object.rotation.set(tumbleShare * 1.2, tumbleShare * drawn.spinRad, settledRad + tumbleShare * drawn.spinRad);
+      const tumbleShareNumber = Math.max(0, (place.share - 0.6) / 0.4) ** 2;
+      drawn.object.rotation.set(tumbleShareNumber * 1.2, tumbleShareNumber * drawn.spinRad, settledRad + tumbleShareNumber * drawn.spinRad);
       // Its glow swells as its moment comes. Far off it's drawn bigger than it is, so its mark reads early from a couple of
       // metres back on a laptop; within a sword's reach of the plane it's its own size, so what's seen is what's cut.
       // Its size is game.js's, so a sword cuts it just where it shows.
-      const nearShare = Math.max(0, 1 - Math.abs(note.time_sec - songSec) / 0.5);
+      const nearShareNumber = Math.max(0, 1 - Math.abs(note.time_sec - songSec) / 0.5);
       drawn.object.scale.setScalar(world.targetSizeM * targetSizeShareAt(note, songSec, run.difficulty));
       // Its cracks stay low until its moment, so the arrow on its face reads from far off.
-      drawn.glow({ stoneShare: 0.5 + nearShare * 1.3, insideShare: 1 });
+      drawn.glow({ stoneShare: 0.5 + nearShareNumber * 1.3, insideShare: 1 });
     }
     // Missed ones go dark and drift past, then go.
     for (const [key, drawn] of drawnByKey) {
@@ -325,10 +325,10 @@ export async function startStage({ mount, worldName = "cavern" }) {
       piece.velocity.y -= 9 * deltaSec;
       piece.velocity.multiplyScalar(Math.exp(-deltaSec * 0.8));
       piece.object.rotateOnAxis(piece.spinAxis, piece.spinRadPerSec * deltaSec);
-      const fade = Math.max(0, 1 - piece.ageSec / piece.lifeSec);
+      const fadeShareNumber = Math.max(0, 1 - piece.ageSec / piece.lifeSec);
       // Nothing flies into the player's face: pieces shrink away as they near the eyes.
-      const nearShare = Math.max(0, Math.min(1, (-piece.object.position.z - 0.15) / 0.6));
-      piece.object.scale.setScalar(piece.baseScale * fade ** 0.6 * nearShare);
+      const nearShareNumber = Math.max(0, Math.min(1, (-piece.object.position.z - 0.15) / 0.6));
+      piece.object.scale.setScalar(piece.baseScale * fadeShareNumber ** 0.6 * nearShareNumber);
       piece.onAge?.(piece.ageSec);
       if (piece.ageSec >= piece.lifeSec) {
         piece.done();
@@ -340,7 +340,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
   /** Shockwaves: a ring of light spreading from a hard or perfect cut. */
   const rings = [];
   const ringShape = new THREE.RingGeometry(0.93, 1, 56);
-  function shockwave(at, color, sizeM, durationSec) {
+  function shockwave(placeM, color, sizeM, durationSec) {
     let ring = rings.find((each) => !each.mesh.visible);
     if (!ring) {
       ring = { mesh: new THREE.Mesh(ringShape, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide })) };
@@ -348,7 +348,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
       rings.push(ring);
     }
     ring.mesh.visible = true;
-    ring.mesh.position.set(at.x, at.y, at.z + 0.02);
+    ring.mesh.position.set(placeM.x, placeM.y, placeM.z + 0.02);
     ring.mesh.material.color.set(color);
     Object.assign(ring, { ageSec: 0, sizeM, durationSec });
   }
@@ -356,10 +356,10 @@ export async function startStage({ mount, worldName = "cavern" }) {
     for (const ring of rings) {
       if (!ring.mesh.visible) continue;
       ring.ageSec += deltaSec;
-      const share = Math.min(1, ring.ageSec / ring.durationSec);
-      ring.mesh.scale.setScalar(ring.sizeM * (0.15 + (1 - (1 - share) ** 3) * 0.85));
-      ring.mesh.material.opacity = (1 - share) ** 1.5 * 0.7;
-      if (share >= 1) ring.mesh.visible = false;
+      const ageShareNumber = Math.min(1, ring.ageSec / ring.durationSec);
+      ring.mesh.scale.setScalar(ring.sizeM * (0.15 + (1 - (1 - ageShareNumber) ** 3) * 0.85));
+      ring.mesh.material.opacity = (1 - ageShareNumber) ** 1.5 * 0.7;
+      if (ageShareNumber >= 1) ring.mesh.visible = false;
     }
   }
 
@@ -377,7 +377,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const { hand } = drawn;
     const isChoice = typeof key === "string";
     const impact = cut.impactShare;
-    const offShare = 1 - Math.max(0, Math.min(1, cut.centerShare));
+    const offCenterShareNumber = 1 - Math.max(0, Math.min(1, cut.centerShare));
     const center = drawn.object.position.clone();
     const baseScale = drawn.object.scale.x;
     // Turn it so its split runs along the swing.
@@ -390,25 +390,25 @@ export async function startStage({ mount, worldName = "cavern" }) {
     const along = new THREE.Vector3(swingDirection.x, swingDirection.y, 0);
     const across = new THREE.Vector3(swingDirection.y, -swingDirection.x, 0);
     for (const [halfIndex, half] of drawn.halves.entries()) {
-      const side = halfIndex === 0 ? 1 : -1;
+      const sideNumber = halfIndex === 0 ? 1 : -1;
       // The half on the far side of the line from the middle is the big one.
-      const isBig = side === cut.sideSign;
-      const sizeShare = isBig ? 1 + offShare * 0.12 : 1 - offShare * 0.5;
+      const isBig = sideNumber === cut.sideSign;
+      const halfSizeShareNumber = isBig ? 1 + offCenterShareNumber * 0.12 : 1 - offCenterShareNumber * 0.5;
       const object = new THREE.Group();
       scene.add(object);
-      object.position.copy(center).addScaledVector(across, side * 0.012);
+      object.position.copy(center).addScaledVector(across, sideNumber * 0.012);
       object.quaternion.copy(drawn.object.quaternion);
       const keepPosition = half.position.clone();
       const keepQuaternion = half.quaternion.clone();
       object.add(half);
-      half.scale.setScalar(sizeShare);
-      const lightness = isBig ? 1 : 1 + offShare * 1.2;
-      const velocity = across.clone().multiplyScalar(side * (0.7 + impact * 3.2) * lightness).addScaledVector(along, 0.6 + impact * 3.4);
+      half.scale.setScalar(halfSizeShareNumber);
+      const lightnessNumber = isBig ? 1 : 1 + offCenterShareNumber * 1.2;
+      const velocity = across.clone().multiplyScalar(sideNumber * (0.7 + impact * 3.2) * lightnessNumber).addScaledVector(along, 0.6 + impact * 3.4);
       velocity.y += 0.4 + impact * 0.8;
       // A target keeps coming as it splits; a title geode just floats, so its halves leave sideways.
       velocity.z = isChoice ? 0.2 + impact * 0.3 : 1 + impact * 1.5;
       if (cut.isStab) {
-        velocity.copy(across).multiplyScalar(side * (1.2 + impact * 2.4));
+        velocity.copy(across).multiplyScalar(sideNumber * (1.2 + impact * 2.4));
         velocity.y += 0.3;
         velocity.z = -(4 + impact * 6);
       }
@@ -419,7 +419,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
         holdSec,
         lifeSec: HALF_LIFE_SEC * (0.8 + impact * 0.4),
         spinAxis: along.clone().normalize(),
-        spinRadPerSec: side * (3 + impact * 10) * lightness,
+        spinRadPerSec: sideNumber * (3 + impact * 10) * lightnessNumber,
         ageSec: 0,
         // The open face burns bright at the cut and cools as it flies.
         onAge: halfIndex === 0 ? (ageSec) => drawn.glow({ stoneShare: 0.6, insideShare: 1 + (0.8 + impact * 1.2) * Math.max(0, 1 - ageSec / 0.3) }) : null,
@@ -439,19 +439,19 @@ export async function startStage({ mount, worldName = "cavern" }) {
     }
     drawn.glow({ stoneShare: 0.6, insideShare: 1.8 + impact * 1.2 });
     drawn.object.visible = true;
-    const at = { x: center.x, y: center.y, z: center.z };
+    const placeM = { x: center.x, y: center.y, z: center.z };
     const color = world.bladeColors[hand];
     // A big title geode bursts bigger, but not as much bigger as it is.
-    const sizeShare = Math.sqrt(drawn.sizeShare ?? 1);
-    effects.play(shardNames[hand], { positionM: at, direction: cut.isStab ? { x: 0, y: 0.2, z: -1 } : { x: swingDirection.x, y: swingDirection.y, z: 0.4 }, scalePct: Math.round((50 + impact * 75 + (cut.isPerfect ? 20 : 0) + (cut.isStab ? 25 : 0)) * sizeShare) });
-    if (cut.isStab) shockwave(at, color, (0.3 + impact * 0.3) * sizeShare, 0.24);
-    lighting.lights.flash({ positionM: at, color, strengthLux: 20 + impact * 40 + (cut.isPerfect ? 20 : 0), rangeM: 1.5 + impact * 1.5, durationSec: 0.16 + impact * 0.14 });
+    const burstSizeShareNumber = Math.sqrt(drawn.sizeShare ?? 1);
+    effects.play(shardNames[hand], { positionM: placeM, direction: cut.isStab ? { x: 0, y: 0.2, z: -1 } : { x: swingDirection.x, y: swingDirection.y, z: 0.4 }, scalePct: Math.round((50 + impact * 75 + (cut.isPerfect ? 20 : 0) + (cut.isStab ? 25 : 0)) * burstSizeShareNumber) });
+    if (cut.isStab) shockwave(placeM, color, (0.3 + impact * 0.3) * burstSizeShareNumber, 0.24);
+    lighting.lights.flash({ positionM: placeM, color, strengthLux: 20 + impact * 40 + (cut.isPerfect ? 20 : 0), rangeM: 1.5 + impact * 1.5, durationSec: 0.16 + impact * 0.14 });
     if (cut.isPerfect) {
-      effects.play("sparks_burst", { positionM: at, direction: { x: swingDirection.x, y: swingDirection.y, z: 0.3 }, scalePct: 45 });
-      shockwave(at, "#ffffff", 0.34 * sizeShare, 0.28);
+      effects.play("sparks_burst", { positionM: placeM, direction: { x: swingDirection.x, y: swingDirection.y, z: 0.3 }, scalePct: 45 });
+      shockwave(placeM, "#ffffff", 0.34 * burstSizeShareNumber, 0.28);
     }
     if (impact > 0.55) {
-      shockwave(at, color, (0.2 + impact * 0.3) * sizeShare, 0.22 + impact * 0.1);
+      shockwave(placeM, color, (0.2 + impact * 0.3) * burstSizeShareNumber, 0.22 + impact * 0.1);
       // The view takes the hit: a nudge along the swing that springs back.
       kick.x += swingDirection.x * impact * 0.03;
       kick.y += swingDirection.y * impact * 0.03;
@@ -465,14 +465,14 @@ export async function startStage({ mount, worldName = "cavern" }) {
     if (!drawn) return;
     drawnByKey.delete(key);
     const { hand } = drawn;
-    const at = drawn.object.position.clone();
+    const placeM = drawn.object.position.clone();
     drawn.isDead = true;
     drawn.glow({ isDead: true });
     drawn.arrow.visible = false;
     drawn.ring.visible = false;
     const holder = new THREE.Group();
     scene.add(holder);
-    holder.position.copy(at);
+    holder.position.copy(placeM);
     holder.quaternion.copy(drawn.object.quaternion);
     drawn.object.position.set(0, 0, 0);
     drawn.object.quaternion.identity();
@@ -494,7 +494,7 @@ export async function startStage({ mount, worldName = "cavern" }) {
       },
     });
     blades[hand].shudderSec = 0.2;
-    shakeShare = Math.max(shakeShare, 0.35);
+    shakeShareNumber = Math.max(shakeShareNumber, 0.35);
   }
 
   // ---- Choices: big geodes on the title, cut to choose ----
@@ -518,18 +518,18 @@ export async function startStage({ mount, worldName = "cavern" }) {
   function drawChoices(deltaSec) {
     choiceClockSec += deltaSec;
     // They throb gently on a slow beat, bob and turn, and grow in when they come.
-    const beatShare = (choiceClockSec / 0.5) % 1;
-    const throb = Math.max(0, 1 - beatShare * 3);
+    const beatShareNumber = (choiceClockSec / 0.5) % 1;
+    const throbNumber = Math.max(0, 1 - beatShareNumber * 3);
     for (const [name, choice] of choices) {
       const { drawn } = choice;
       if (drawnByKey.get(`choice:${name}`) !== drawn) continue;
       choice.appearSec += deltaSec;
-      const appear = Math.max(0, Math.min(1, choice.appearSec / 0.5));
-      const grow = appear < 1 ? 1 - (1 - appear) ** 3 * 1 : 1;
+      const appearShareNumber = Math.max(0, Math.min(1, choice.appearSec / 0.5));
+      const growShareNumber = appearShareNumber < 1 ? 1 - (1 - appearShareNumber) ** 3 * 1 : 1;
       drawn.object.position.set(choice.place.x, choice.place.y + Math.sin(choiceClockSec * 1.6 + choice.phaseRad) * 0.025, PLANE_Z_M);
       drawn.object.rotation.set(Math.sin(choiceClockSec * 0.7 + choice.phaseRad) * 0.25, choiceClockSec * 0.5 + choice.phaseRad, Math.sin(choiceClockSec * 0.9) * 0.1);
-      drawn.object.scale.setScalar(world.choiceSizeM * choice.sizeShare * grow * (1 + throb * 0.035 + (choice.isPointed ? 0.08 : 0)));
-      drawn.glow({ stoneShare: 1.1 + throb * 0.7 + (choice.isPointed ? 1.1 : 0), insideShare: 1 });
+      drawn.object.scale.setScalar(world.choiceSizeM * choice.sizeShare * growShareNumber * (1 + throbNumber * 0.035 + (choice.isPointed ? 0.08 : 0)));
+      drawn.glow({ stoneShare: 1.1 + throbNumber * 0.7 + (choice.isPointed ? 1.1 : 0), insideShare: 1 });
     }
   }
 
@@ -552,32 +552,32 @@ export async function startStage({ mount, worldName = "cavern" }) {
   let beforeFrame = null;
   let music = null;
   let songSec = 0;
-  let shakeShare = 0;
+  let shakeShareNumber = 0;
   const kick = { x: 0, y: 0 };
   let lastMs = performance.now();
   let flowMPerSec = 6;
   /** How fast the stage's time runs: 1, or less for slow motion (pictures of a cut). */
-  let timeShare = 1;
+  let timeShareNumber = 1;
   let stageMs = performance.now();
   function frame(realMs) {
     requestAnimationFrame(frame);
     const realDeltaSec = Math.min(0.05, (realMs - lastMs) / 1000);
-    const deltaSec = realDeltaSec * timeShare;
+    const deltaSec = realDeltaSec * timeShareNumber;
     lastMs = realMs;
     stageMs += deltaSec * 1000;
     const nowMs = stageMs;
     // The game runs on real time; only what's drawn slows.
     beforeFrame?.(realDeltaSec);
-    const wantedFlow = music ? 5 + music.energyLevel * 4 + music.dropShare * 10 : 4;
-    flowMPerSec += (wantedFlow - flowMPerSec) * Math.min(1, deltaSec * 1.5);
+    const wantedFlowMPerSec = music ? 5 + music.energyLevel * 4 + music.dropShare * 10 : 4;
+    flowMPerSec += (wantedFlowMPerSec - flowMPerSec) * Math.min(1, deltaSec * 1.5);
     world.update(deltaSec, music, flowMPerSec);
     drawTargets(songSec, deltaSec);
     for (const hand of ["left", "right"]) drawBlade(hand, deltaSec);
-    shakeShare = Math.max(0, shakeShare - deltaSec * 2.5);
-    const kickFade = Math.exp(-deltaSec * 16);
-    kick.x *= kickFade;
-    kick.y *= kickFade;
-    camera.position.set(EYE_M.x + kick.x + (Math.random() - 0.5) * shakeShare * 0.05, EYE_M.y + kick.y + (Math.random() - 0.5) * shakeShare * 0.05, EYE_M.z);
+    shakeShareNumber = Math.max(0, shakeShareNumber - deltaSec * 2.5);
+    const kickFadeNumber = Math.exp(-deltaSec * 16);
+    kick.x *= kickFadeNumber;
+    kick.y *= kickFadeNumber;
+    camera.position.set(EYE_M.x + kick.x + (Math.random() - 0.5) * shakeShareNumber * 0.05, EYE_M.y + kick.y + (Math.random() - 0.5) * shakeShareNumber * 0.05, EYE_M.z);
     effects.update(camera, nowMs);
     lighting.render(camera, nowMs);
   }
@@ -632,16 +632,16 @@ export async function startStage({ mount, worldName = "cavern" }) {
       if (!run) return;
       if (event.kind === "cut") split(event.noteIndex, event.swingDirection, event);
       if (event.kind === "wrong_way") knock(event.noteIndex, event.swingDirection, event.impactShare);
-      if (event.kind === "miss") shakeShare = Math.max(shakeShare, 0.25);
+      if (event.kind === "miss") shakeShareNumber = Math.max(shakeShareNumber, 0.25);
     },
     /** The drop: the world transforms, the view shakes. */
     drop() {
       world.drop();
-      shakeShare = 1;
+      shakeShareNumber = 1;
     },
     /** Slow motion for pictures and checks: 1 is real time. */
     setTimeShare(share) {
-      timeShare = share;
+      timeShareNumber = share;
     },
     /** Settles once frames come steadily, so the song starts smooth. */
     whenSmooth: () => lighting.engine.whenSmooth(),

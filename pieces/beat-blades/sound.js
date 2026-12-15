@@ -7,7 +7,7 @@ import { createSound as createSoundPiece } from "./pieces/@zaisma/sound/index.js
 const query = new URLSearchParams(location.search);
 const isMuted = !query.has("sound") && (query.has("mute") || navigator.webdriver === true);
 /** How loud the song plays against the cuts, 0 to 1. */
-const SONG_VOLUME = 0.82;
+const SONG_VOLUME_SHARE_NUMBER = 0.82;
 
 export function createSound() {
   const piece = createSoundPiece({ settings: { soundEnabled: !isMuted }, libraries: ["starter"] });
@@ -22,38 +22,38 @@ export function createSound() {
     requestAnimationFrame(tick);
     piece.update(Math.min(0.1, (nowMs - lastMs) / 1000));
     lastMs = nowMs;
-    if (songGain) songGain.gain.value = piece.settings.get("soundEnabled") ? SONG_VOLUME * volumeShare() : 0;
+    if (songGain) songGain.gain.value = piece.settings.get("soundEnabled") ? SONG_VOLUME_SHARE_NUMBER * volumeShare() : 0;
   };
   requestAnimationFrame(tick);
 
   const decoded = new Map();
   let previewSource = null;
   let previewGain = null;
-  let previewToken = 0;
+  let latestPreviewNumber = 0;
   /** The audio context when sound may play now; null when muted or not yet allowed. */
   const soundContext = () => (piece.settings.get("soundEnabled") && piece.audioContext?.state === "running" ? piece.audioContext : null);
   const volumeShare = () => (piece.settings.get("volumePct") ?? 100) / 100;
   /** A thump of bass under a hard cut: a low sine falling in pitch, felt more than heard. */
   function thump(strengthShare) {
-    const context = soundContext();
-    if (!context) return;
-    const now = context.currentTime;
-    const oscillator = context.createOscillator();
+    const audioContext = soundContext();
+    if (!audioContext) return;
+    const now = audioContext.currentTime;
+    const oscillator = audioContext.createOscillator();
     oscillator.frequency.setValueAtTime(95, now);
     oscillator.frequency.exponentialRampToValueAtTime(42, now + 0.16);
-    const gain = context.createGain();
+    const gain = audioContext.createGain();
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(0.32 * strengthShare * volumeShare() + 0.0002, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    oscillator.connect(gain).connect(context.destination);
+    oscillator.connect(gain).connect(audioContext.destination);
     oscillator.start(now);
     oscillator.stop(now + 0.25);
   }
   let noise = null;
   /** A second of white noise, made once: the air of a whoosh. */
-  function noiseOf(context) {
+  function noiseOf(audioContext) {
     if (noise) return noise;
-    noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
+    noise = audioContext.createBuffer(1, audioContext.sampleRate, audioContext.sampleRate);
     const samples = noise.getChannelData(0);
     for (let i = 0; i < samples.length; i += 1) samples[i] = Math.random() * 2 - 1;
     return noise;
@@ -63,34 +63,34 @@ export function createSound() {
   /** The song's clock: on the audio clock while sound plays, on the page's clock otherwise. */
   let clock = null;
   const contextOf = () => (piece.audioContext && piece.audioContext.state === "running" ? piece.audioContext : null);
-  const delaySec = (context) => (context.outputLatency || 0) + (context.baseLatency || 0);
+  const delaySec = (audioContext) => (audioContext.outputLatency || 0) + (audioContext.baseLatency || 0);
 
   return {
     piece,
     /** Reads and decodes a song ahead of playing it. Answers whether it's ready; without sound it needs nothing. */
     async load(url) {
       if (decoded.has(url)) return true;
-      const context = piece.audioContext;
-      if (!context) return true;
+      const audioContext = piece.audioContext;
+      if (!audioContext) return true;
       const bytes = await (await fetch(url)).arrayBuffer();
-      decoded.set(url, await context.decodeAudioData(bytes));
+      decoded.set(url, await audioContext.decodeAudioData(bytes));
       return true;
     },
     /** Plays a song from atSec (negative: its start waits that long). */
     startSong(url, atSec = 0) {
       this.stopSong();
-      const context = contextOf();
+      const audioContext = contextOf();
       const buffer = decoded.get(url);
-      if (context && buffer) {
-        songGain = context.createGain();
-        songGain.gain.value = piece.settings.get("soundEnabled") ? SONG_VOLUME : 0;
-        songGain.connect(context.destination);
-        songSource = context.createBufferSource();
+      if (audioContext && buffer) {
+        songGain = audioContext.createGain();
+        songGain.gain.value = piece.settings.get("soundEnabled") ? SONG_VOLUME_SHARE_NUMBER : 0;
+        songGain.connect(audioContext.destination);
+        songSource = audioContext.createBufferSource();
         songSource.buffer = buffer;
         songSource.connect(songGain);
-        const startAt = context.currentTime + Math.max(0, -atSec);
+        const startAt = audioContext.currentTime + Math.max(0, -atSec);
         songSource.start(startAt, Math.max(0, atSec));
-        clock = { context, zeroSec: startAt - Math.max(0, atSec) };
+        clock = { context: audioContext, zeroSec: startAt - Math.max(0, atSec) };
       } else {
         clock = { context: null, zeroMs: performance.now() - atSec * 1000 };
       }
@@ -134,57 +134,57 @@ export function createSound() {
      * A clean cut, by how it landed: { impactShare, isPerfect }. A light cut is a high, thin crack of crystal; a hard one
      * splits lower and fuller over a thump of bass; a perfect one rings out on top.
      */
-    cut({ impactShare, isPerfect }, sideShare = 0) {
+    cut({ impactShare, isPerfect }, sideShareNumber = 0) {
       play("break_glass", { volumePct: 40 + impactShare * 45, pitchPct: 150 - impactShare * 45 + Math.random() * 15 });
-      play("spell_hit_ice", { volumePct: 28 + impactShare * 25 + (isPerfect ? 15 : 0), pitchPct: 150 - impactShare * 25 + sideShare * 10 });
+      play("spell_hit_ice", { volumePct: 28 + impactShare * 25 + (isPerfect ? 15 : 0), pitchPct: 150 - impactShare * 25 + sideShareNumber * 10 });
       if (impactShare > 0.45) thump(0.35 + impactShare * 0.65);
       if (isPerfect) play("ui_reward", { volumePct: 22, pitchPct: 140 });
     },
     /** A wrong way: stone knocked, no crystal; harder, the harder the swing. */
-    wrongWay(impactShare = 0.5) {
-      play("impact_stone", { volumePct: 70 + impactShare * 30, pitchPct: 85 - impactShare * 15 });
+    wrongWay(impactShareNumber = 0.5) {
+      play("impact_stone", { volumePct: 70 + impactShareNumber * 30, pitchPct: 85 - impactShareNumber * 15 });
       play("ui_deny", { volumePct: 30, pitchPct: 80 });
     },
     /** A swing through the air: a rush of air, louder and higher the faster; panned to its side. */
     whoosh(speedShare, panShare) {
-      const context = soundContext();
-      if (!context) return;
+      const audioContext = soundContext();
+      if (!audioContext) return;
       const durationSec = 0.16 + speedShare * 0.14;
-      const now = context.currentTime;
-      const source = context.createBufferSource();
-      source.buffer = noiseOf(context);
-      const filter = context.createBiquadFilter();
+      const now = audioContext.currentTime;
+      const source = audioContext.createBufferSource();
+      source.buffer = noiseOf(audioContext);
+      const filter = audioContext.createBiquadFilter();
       filter.type = "bandpass";
       filter.Q.value = 1.4;
       filter.frequency.setValueAtTime(500 + speedShare * 600, now);
       filter.frequency.exponentialRampToValueAtTime(1400 + speedShare * 2600, now + durationSec * 0.45);
       filter.frequency.exponentialRampToValueAtTime(600, now + durationSec);
-      const gain = context.createGain();
-      const peak = (0.05 + speedShare * 0.16) * volumeShare();
+      const gain = audioContext.createGain();
+      const peakGainNumber = (0.05 + speedShare * 0.16) * volumeShare();
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), now + durationSec * 0.4);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGainNumber), now + durationSec * 0.4);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-      const pan = context.createStereoPanner();
+      const pan = audioContext.createStereoPanner();
       pan.pan.value = Math.max(-1, Math.min(1, panShare));
-      source.connect(filter).connect(gain).connect(pan).connect(context.destination);
+      source.connect(filter).connect(gain).connect(pan).connect(audioContext.destination);
       source.start(now, Math.random() * 0.5, durationSec + 0.05);
     },
     /** A few seconds of a song while it's chosen: from its first drop, faded in, quieter than play. */
     async preview(url, atSec) {
-      const token = (previewToken += 1);
+      const previewNumber = (latestPreviewNumber += 1);
       this.stopPreview();
-      const context = soundContext();
-      if (!context) return;
+      const audioContext = soundContext();
+      if (!audioContext) return;
       await this.load(url);
-      if (token !== previewToken) return;
+      if (previewNumber !== latestPreviewNumber) return;
       const buffer = decoded.get(url);
       if (!buffer) return;
-      const now = context.currentTime;
-      previewGain = context.createGain();
+      const now = audioContext.currentTime;
+      previewGain = audioContext.createGain();
       previewGain.gain.setValueAtTime(0.0001, now);
       previewGain.gain.exponentialRampToValueAtTime(0.5 * volumeShare() + 0.0001, now + 0.6);
-      previewGain.connect(context.destination);
-      previewSource = context.createBufferSource();
+      previewGain.connect(audioContext.destination);
+      previewSource = audioContext.createBufferSource();
       previewSource.buffer = buffer;
       previewSource.loop = true;
       previewSource.loopStart = Math.max(0, atSec);
@@ -194,13 +194,13 @@ export function createSound() {
     },
     stopPreview() {
       if (!previewSource) return;
-      const context = previewSource.context;
+      const audioContext = previewSource.context;
       const source = previewSource;
       const gain = previewGain;
-      gain.gain.cancelScheduledValues(context.currentTime);
-      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.3);
-      source.stop(context.currentTime + 0.32);
+      gain.gain.cancelScheduledValues(audioContext.currentTime);
+      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.3);
+      source.stop(audioContext.currentTime + 0.32);
       setTimeout(() => gain.disconnect(), 400);
       previewSource = null;
       previewGain = null;

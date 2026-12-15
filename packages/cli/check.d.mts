@@ -89,4 +89,12 @@ export function extensionOf(path: string): string;
 export function isEngineOutput(path: string, lowercasePaths: Set<string>): boolean;
 export function findOutsideReferences(text: string, fileKind: "html" | "css" | "module", options?: { baseUrl?: string | null }): OutsideReference[];
 export function buildHasThreads(files: Pick<CheckedFile, "path" | "contentText">[]): boolean;
-export function checkGameFiles(files: CheckedFile[], options?: { slug?: string | null; ownServerUrls?: readonly string[] | null }): GameCheck;
+export function fixedChecksBody(files: readonly { path: string; text: string }[]): Uint8Array;
+
+/** A refusal from the server's half of the fixed checks, for one file. */
+export interface RefusingFinding {
+  code: string;
+  message: string;
+  quote?: string | null;
+}
+export function checkGameFiles(files: CheckedFile[], options?: { slug?: string | null; ownServerUrls?: readonly string[] | null; refusingFindings?: (path: string, text: string) => readonly RefusingFinding[] }): GameCheck;

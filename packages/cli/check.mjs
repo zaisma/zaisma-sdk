@@ -4,7 +4,6 @@
 // the upload command runs it in Node and the site imports it as it is.
 // Docs: https://github.com/zaisma/zaisma-sdk/blob/main/docs/DEVELOPER-API.md#checking-a-game
 import { findAssetNotes } from "./performance.mjs";
-import { runFixedChecks } from "./fixed-checks.mjs";
 import { codeParseProblem } from "./piece-version-check.mjs";
 
 /** Every file type a game may contain: the extensions in CONTENT_TYPES (packages/core/src/mime.ts), in its order. */
@@ -20,6 +19,25 @@ export const UPLOAD_LIMITS = { maximumFileSizeBytes: 500 * 1024 * 1024, maximumF
 
 /** The files whose text the check reads; for every other file it needs only the path and size. */
 export const CHECKED_TEXT_EXTENSIONS = ["html", "htm", "js", "mjs", "css"];
+
+/**
+ * What zaisma check sends Zaisma's server for the checks that run only there (POST /api/fixed-checks), before it's
+ * gzip-compressed: a first line {"files":[{"path","size_bytes"}, …]}, then each file's bytes in that order. Takes
+ * { path, text } each, HTML, JavaScript and CSS only.
+ */
+export function fixedChecksBody(files) {
+  const encoder = new TextEncoder();
+  const encoded = files.map((file) => ({ path: file.path, bytes: encoder.encode(file.text) }));
+  const list = encoder.encode(`${JSON.stringify({ files: encoded.map((file) => ({ path: file.path, size_bytes: file.bytes.length })) })}\n`);
+  const body = new Uint8Array(list.length + encoded.reduce((sizeBytes, file) => sizeBytes + file.bytes.length, 0));
+  body.set(list, 0);
+  let filledSizeBytes = list.length;
+  for (const file of encoded) {
+    body.set(file.bytes, filledSizeBytes);
+    filledSizeBytes += file.bytes.length;
+  }
+  return body;
+}
 
 /** Files a pre-compressed build has, which the upload command unpacks. */
 export const PRECOMPRESSED_EXTENSIONS = ["gz", "br", "unityweb"];
@@ -52,7 +70,7 @@ export const CHECK_PROBLEM_CODES = {
   blocked_feature: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "Camera, screen capture, location, payments, USB, serial, Bluetooth, HID or a service worker, which games on Zaisma can't use." },
   piece_code_unparsed: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "A JavaScript file of one of the game's pieces doesn't parse, so the game fails as it loads it." },
   sdk_not_loaded: { problemKind: "broken", isFixedByUploadCommand: false, meaning: "The code calls Zaisma's SDK (Zaisma.…), and no page of the game loads it (_zaisma/v1.js), so those calls fail or do nothing." },
-  // Zaisma's fixed checks (fixed-checks.mjs): the scan refuses a version with any of these, the same answer every time.
+  // Zaisma's fixed checks that refuse a version: they run only on Zaisma's server, the same answer every time, and zaisma check asks it for them.
   crypto_miner: { problemKind: "refused", isFixedByUploadCommand: false, meaning: "The code mines cryptocurrency." },
   disguised_code: { problemKind: "refused", isFixedByUploadCommand: false, meaning: "The code runs text it decodes (base64, character codes or bytes) as code, which hides what it runs." },
   password_field: { problemKind: "refused", isFixedByUploadCommand: false, meaning: "The game has a password field." },
@@ -422,8 +440,10 @@ export function buildHasThreads(files) {
  * servers, which the code may connect to (null when they aren't known). Answers the API's answer, snake_case:
  * { file_count, size_bytes, problems, omitted_problem_count, performance_notes, engine_export }, each problem { code,
  * problem_kind, is_fixed_by_upload_command, message, path, quote, fix }; performance_notes and engine_export never stop an upload.
+ * refusingFindings(path, text) answers the server's fixed checks' refusals for one file ({ code, message, quote } each):
+ * the site runs them itself, and the upload command passes on what Zaisma's server answered (none when it couldn't ask).
  */
-export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}) {
+export function checkGameFiles(files, { slug = null, ownServerUrls = null, refusingFindings = () => [] } = {}) {
   const game = slug ?? "<slug>";
   const ownHosts = new Set((ownServerUrls ?? []).map((ownServerUrl) => { try { return new URL(ownServerUrl).hostname.toLowerCase(); } catch { return ""; } }));
   const problems = [];
@@ -529,8 +549,7 @@ export function checkGameFiles(files, { slug = null, ownServerUrls = null } = {}
     const threadsMatch = THREADS_PATTERNS.map((pattern) => pattern.exec(text)).find(Boolean);
     if (threadsMatch) addThreads(COI_SERVICE_WORKER_PATTERN.test(path) ? coiServiceWorkerMessage(path) : `${path} is from a build that needs threads (SharedArrayBuffer), which only Chrome and Edge give games on Zaisma.`, lineAround(text, threadsMatch.index), path);
 
-    for (const finding of runFixedChecks([{ path, text }]).findings) {
-      if (finding.severity !== "reject") continue;
+    for (const finding of refusingFindings(path, text)) {
       add(finding.code, { message: `${path}: ${finding.message}`, path, quote: finding.quote ?? null, fix: FIXED_CHECK_FIXES[finding.code] });
     }
 

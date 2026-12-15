@@ -25,15 +25,7 @@ export interface FixedCheckFinding {
   quote?: string;
 }
 
-export const MINER_PATTERN: RegExp;
 export const IGNORED_HOSTS: Set<string>;
-export const MINER_SEARCH_PIECE_SIZE_BYTES: number;
-export const MINER_SEARCH_OVERLAP_SIZE_BYTES: number;
 export const FIXED_CHECKS: FixedCheck[];
 export const REFUSING_CHECK_CODES: string[];
-export function isMinerPiece(bytes: Uint8Array): boolean;
-export function isMinerModule(bytes: Uint8Array): boolean;
-export function isWasmModule(bytes: Uint8Array): boolean;
-export function embeddedWasmModules(text: string): { index: number; isMinerLike: boolean }[];
-export function runFixedChecks(files: FixedCheckFile[], ownServerHosts?: readonly string[]): { findings: FixedCheckFinding[]; outsideHosts: string[] };
-export function wasmFileFindings(path: string, bytes: Uint8Array): FixedCheckFinding[];
+export function runFixedChecks(files: FixedCheckFile[], ownServerHosts?: readonly string[], refusingChecks?: readonly FixedCheck[]): { findings: FixedCheckFinding[]; outsideHosts: string[] };

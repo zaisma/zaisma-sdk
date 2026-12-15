@@ -4,7 +4,7 @@ Upload and publish browser games on [Zaisma](https://zaisma.com) from the comman
 
 Run it with `npx @zaisma/cli <command>`, or install it once with `npm install -g @zaisma/cli` and run `zaisma <command>`.
 
-Before anything else, `zaisma check ./build` lists anything in the game Zaisma would refuse or that won't work on Zaisma (threaded engine builds, `alert()`, forms, servers the game hasn't listed…), each with how to fix it. It needs no key and sends nothing.
+Before anything else, `zaisma check ./build` lists anything in the game Zaisma would refuse or that won't work on Zaisma (threaded engine builds, `alert()`, forms, servers the game hasn't listed…), each with how to fix it. It needs no key. The file checks run on your computer; the checks for malware, crypto miners, hidden code, password fields and wallet requests run only on Zaisma's server, so it sends the game's HTML, JavaScript and CSS there for them, and Zaisma keeps none of it. With no connection it runs the rest and says those weren't checked; the upload's scan runs them either way.
 
 To play a multiplayer game on your own computer before uploading it, run `zaisma play-locally` in its folder: the game and its game server run here, and the test bench's Add a player opens another tab as a new player, each on Zaisma's own game page. It needs no key and no internet. To test online play with nobody else, `zaisma play-locally --bot-player-count 4` is a bot match: the game opened as four players in the Chrome on this computer with nobody at the keys, each played by a bot where the game gives its player to one ([`@zaisma/bots`](https://www.npmjs.com/package/@zaisma/bots)), and what each saw when it's over, ending `PASS` or `FAIL`.
 

@@ -10,8 +10,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { createBrotliDecompress, createGunzip } from "node:zlib";
-import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences } from "./check.mjs";
+import { createBrotliDecompress, createGunzip, gzipSync } from "node:zlib";
+import { CHECKED_TEXT_EXTENSIONS, GAME_FILE_EXTENSIONS, PRECOMPRESSED_EXTENSIONS, checkGameFiles, extensionOf, findOutsideReferences, fixedChecksBody } from "./check.mjs";
 import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
@@ -897,17 +897,72 @@ async function readGameFolder(folder) {
   return { files, hiddenPaths };
 }
 
+/** How much code one request to Zaisma's server sends, before compressing; a bigger file goes alone, up to what the server reads. */
+const SERVER_CHECK_BATCH_SIZE_BYTES = 8 * 1024 * 1024;
+const SERVER_CHECK_MAXIMUM_FILE_SIZE_BYTES = 40 * 1024 * 1024;
+const SERVER_CHECK_TIMEOUT_SEC = 120;
+/** Whether zaisma check reached Zaisma's server for the checks that run only there. */
+const SERVER_CHECK_STATUSES = { checked: "checked", not_reached: "not_reached" };
+
+/**
+ * The refusals from the fixed checks that run only on Zaisma's server (malware and crypto miners, code that runs text it
+ * decodes, password fields, asking for a wallet's seed phrase), by path, for the folder's HTML, JavaScript and CSS: sent
+ * with no key and kept nowhere (POST /api/fixed-checks). Null when the server can't be reached.
+ */
+async function serverRefusals(files) {
+  const sent = files.filter((file) => typeof file.contentText === "string" && Buffer.byteLength(file.contentText) <= SERVER_CHECK_MAXIMUM_FILE_SIZE_BYTES);
+  const batches = [];
+  let batch = [];
+  let batchSizeBytes = 0;
+  for (const file of sent) {
+    const sizeBytes = Buffer.byteLength(file.contentText);
+    if (batch.length && (batchSizeBytes + sizeBytes > SERVER_CHECK_BATCH_SIZE_BYTES || batch.length >= 5000)) {
+      batches.push(batch);
+      batch = [];
+      batchSizeBytes = 0;
+    }
+    batch.push({ path: file.path, text: file.contentText });
+    batchSizeBytes += sizeBytes;
+  }
+  if (batch.length) batches.push(batch);
+  const refusals = new Map();
+  for (const batchFiles of batches) {
+    let answer;
+    try {
+      const response = await fetch(`${API}/api/fixed-checks`, {
+        method: "POST",
+        headers: { "content-type": "application/gzip", "x-zaisma-client": "cli", "user-agent": `zaisma-cli/${CLI_VERSION}` },
+        body: gzipSync(fixedChecksBody(batchFiles)),
+        signal: AbortSignal.timeout(SERVER_CHECK_TIMEOUT_SEC * 1000),
+      });
+      if (!response.ok) return null;
+      answer = await response.json();
+    } catch {
+      return null;
+    }
+    for (const finding of answer.findings ?? []) {
+      if (!refusals.has(finding.path)) refusals.set(finding.path, []);
+      refusals.get(finding.path).push(finding);
+    }
+  }
+  return refusals;
+}
+
 /**
  * The check on a folder's files (hidden ones included, so it can say they're left out). With the game named
- * and a key set, a game that connects to outside addresses is checked against its own servers too; with no
- * key, nothing is sent.
+ * and a key set, a game that connects to outside addresses is checked against its own servers too. With
+ * isAskingServer, its code goes to Zaisma's server for the checks that run only there (with no key, kept nowhere);
+ * the upload leaves that to the scan, which runs them on what it sends.
  */
-async function checkGame({ files, hiddenPaths }, slug) {
+async function checkGame({ files, hiddenPaths }, slug, { isAskingServer = false } = {}) {
   const checked = [...files, ...hiddenPaths.map((path) => ({ path, sizeBytes: 0, contentText: null }))];
-  const answer = checkGameFiles(checked, { slug });
-  if (!slug || !KEY || !answer.problems.some((problem) => problem.code === "outside_address")) return answer;
+  const refusals = isAskingServer ? await serverRefusals(files) : new Map();
+  const serverCheckStatus = refusals ? SERVER_CHECK_STATUSES.checked : SERVER_CHECK_STATUSES.not_reached;
+  const options = { slug, refusingFindings: (path) => refusals?.get(path) ?? [] };
+  const answer = checkGameFiles(checked, options);
+  if (!slug || !KEY || !answer.problems.some((problem) => problem.code === "outside_address")) return { ...answer, server_check_status: serverCheckStatus };
   const { game } = await api("GET", `/games/${slug}`);
-  return checkGameFiles(checked, { slug, ownServerUrls: game.own_server_urls });
+  return { ...checkGameFiles(checked, { ...options, ownServerUrls: game.own_server_urls }), server_check_status: serverCheckStatus };
 }
 
 const PROBLEM_GROUPS = [
@@ -982,7 +1037,7 @@ async function checkFolder({ folder }, flags) {
   for (const name of ["screen", "draw-on-zaisma"]) {
     if (flags[name]) refuse("unknown_field", { message: `--${name} is only for a shader's folder, and ${folder} has no image.glsl.`, field: `--${name}`, fix: `Leave --${name} out to check a game's folder, or give a shader's folder (zaisma help shows one).` });
   }
-  const checked = await checkGame(await readGameFolder(folder), flags.game ?? null);
+  const checked = await checkGame(await readGameFolder(folder), flags.game ?? null, { isAskingServer: true });
   const answer = { ...checked, piece_notes: await pieceNotesOf(folder) };
   const hasProblems = answer.problems.some((problem) => !problem.is_fixed_by_upload_command);
   if (isJson) printJson(answer);
@@ -992,6 +1047,9 @@ async function checkFolder({ folder }, flags) {
     printSmallerNotes(answer.performance_notes);
     printEngineExport(answer.engine_export);
     printPieceNotes(answer.piece_notes);
+    if (answer.server_check_status === SERVER_CHECK_STATUSES.not_reached) {
+      say("Not checked: malware, crypto miners, hidden code, password fields and wallet requests. Those checks run on Zaisma's server, which couldn't be reached; check again with a connection to see them before you upload (the upload's scan runs them either way).");
+    }
     console.log(
       hasProblems
         ? "Fix what's above, then check again."

@@ -487,6 +487,10 @@
         playedGames: profile.played_games.map(game),
         playingNow: profile.playing_now ? game(profile.playing_now) : null,
         avatar: profile.avatar ? avatarOfData(profile.avatar) : guestAvatar(profile.id),
+        // The avatar items in that look, already in avatar as their wardrobe parts: what each is and the game it came from.
+        wornAvatarItems: (profile.worn_avatar_items || []).map(function (worn) {
+          return { id: worn.id, itemName: worn.item_name, label: worn.label, slotName: worn.slot_name, partItemName: worn.part_item_name, mainColor: worn.main_color, accentColor: worn.accent_color, game: worn.game ? game(worn.game) : null };
+        }),
         headshotUrl: profile.headshot_url || null,
       };
     });
@@ -3987,6 +3991,86 @@
   };
 
   /*
+   * Avatar items (zaisma.d.ts: Zaisma.avatarItems): what a player earns in this game and wears on their avatar in every
+   * game on Zaisma, this game credited beside it. Only accounts own them: nothing of a guest is kept. The page is the
+   * player's own browser, so it grants only an item whose developer switched page grants on for it; a game server or
+   * the developer's own server grants the rest.
+   */
+  var AVATAR_ITEM_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+  function avatarItemOf(given) {
+    return { id: given.id, itemName: given.itemName, label: given.label, slotName: given.slotName, partItemName: given.partItemName, mainColor: given.mainColor, accentColor: given.accentColor };
+  }
+  function ownedAvatarItems() {
+    if (!config.rooms) return Promise.reject(notOnZaisma("Avatar items are kept by Zaisma, so they work only in games played on Zaisma."));
+    return getPass().then(function (mine) {
+      if (mine.kind !== "account") return [];
+      return post("/v1/avatar-items/owned", { gameSlug: config.game, pass: mine.pass }).then(function (answer) { return answer.avatarItems.map(avatarItemOf); });
+    });
+  }
+  function grantAvatarItem(itemName) {
+    if (typeof itemName !== "string" || !AVATAR_ITEM_NAME.test(itemName)) return Promise.reject(codedError("bad_avatar_item_name", "itemName isn't an avatar item's name, like \"dragon_slayer_cape\": list_avatar_items names the game's avatar items."));
+    if (!config.rooms) return Promise.reject(notOnZaisma("Avatar items are kept by Zaisma, so they work only in games played on Zaisma."));
+    return getPass().then(function (mine) {
+      if (mine.kind !== "account") throw codedError("account_needed", "Avatar items are kept by players signed in to Zaisma: show what they earned with Zaisma.avatarItems.showEarned, which offers signing in, then grant it again.");
+      return post("/v1/avatar-items/grant", { gameSlug: config.game, pass: mine.pass, itemName: itemName });
+    }).then(function (answer) {
+      return { avatarItem: avatarItemOf(answer.avatarItem), isAlreadyOwned: answer.isAlreadyOwned === true };
+    });
+  }
+
+  /** The "You earned" card, in the Steel look, over the top of the game: one at a time. Games can restyle #zaisma-avatar-item-earned. */
+  var EARNED_SHOWN_MS = 6000;
+  var earnedCard = null;
+  function showEarned(avatarItem) {
+    if (!avatarItem || typeof avatarItem.label !== "string" || !avatarItem.label) return Promise.reject(codedError("bad_avatar_item", "showEarned needs the avatar item, as Zaisma.avatarItems.grant answers it, or at least { label }."));
+    var kind = config.rooms ? getPass().then(function (mine) { return mine.kind; }, function () { return null; }) : Promise.resolve(null);
+    return kind.then(function (playerKind) {
+      return new Promise(function (resolve) {
+        if (earnedCard) earnedCard.close(false);
+        var isGuest = playerKind === "guest" && Boolean(config.site) && window.parent !== window;
+        var card = document.createElement("div");
+        card.id = "zaisma-avatar-item-earned";
+        card.setAttribute("role", "status");
+        card.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;gap:14px;align-items:center;max-width:calc(100vw - 32px);box-sizing:border-box;padding:12px 14px;font:15px/1.4 system-ui,-apple-system,sans-serif;color:#eceef0;background:linear-gradient(180deg,#262a31,#1b1e23);box-shadow:inset 1px 1px 0 rgba(255,255,255,.09),inset -1px -1px 0 rgba(0,0,0,.7),0 14px 32px rgba(0,0,0,.42);clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%)";
+        var text = document.createElement("div");
+        var title = document.createElement("strong");
+        title.textContent = (isGuest ? "Earned: " : "You earned ") + avatarItem.label;
+        var note = document.createElement("div");
+        note.textContent = isGuest ? "Sign in to keep it and wear it on your avatar in every game." : "Wear it on your avatar in every game on Zaisma.";
+        note.style.cssText = "color:#969ba4;font-size:13px";
+        text.append(title, note);
+        card.append(text);
+        var timer = null;
+        var shown = {
+          close: function (isSignedIn) {
+            if (earnedCard !== shown) return;
+            earnedCard = null;
+            clearTimeout(timer);
+            card.remove();
+            resolve({ isSignedIn: isSignedIn });
+          },
+        };
+        if (isGuest) {
+          var signInButton = document.createElement("button");
+          signInButton.type = "button";
+          signInButton.textContent = "Sign in";
+          signInButton.style.cssText = "font:inherit;font-size:13px;font-weight:600;min-height:36px;padding:0 14px;border:0;background:linear-gradient(180deg,#eef0f2 0%,#b9bcc1 46%,#7d8086 100%);box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #000;clip-path:polygon(0 0,calc(100% - 7px) 0,100% 7px,100% 100%,0 100%);color:#0b0b0c;cursor:pointer;flex:none";
+          signInButton.onclick = function () {
+            clearTimeout(timer);
+            signIn().then(function () { shown.close(true); }, function () { shown.close(false); });
+          };
+          card.append(signInButton);
+        }
+        earnedCard = shown;
+        document.body.appendChild(card);
+        timer = setTimeout(function () { shown.close(false); }, isGuest ? EARNED_SHOWN_MS * 2 : EARNED_SHOWN_MS);
+      });
+    });
+  }
+
+  var avatarItems = { owned: ownedAvatarItems, grant: grantAvatarItem, showEarned: showEarned };
+
+  /*
    * A version the developer published "now", for a game that isn't in a match (single-player, or a menu):
    * the page beside it notices, and a game listening switches when it says (update.apply()); otherwise the
    * page offers Update beside the game. Never forced. Matches hear it from their room ("versionUpdate").
@@ -4831,7 +4915,7 @@
   };
 
   var friends = { list: listFriends, setRoom: setOwnRoom, sendRequest: sendFriendRequest };
-  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, items: items, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
+  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, items: items, avatarItems: avatarItems, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
 
   /**
    * Locked once loaded: window.Zaisma, every namespace and every call under it can't be replaced, redefined,

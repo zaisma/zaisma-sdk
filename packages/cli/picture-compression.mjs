@@ -129,7 +129,7 @@ export function readGlb(bytes) {
 }
 
 /** A .glb of this JSON and binary chunk. */
-function writeGlb(gltf, bin) {
+export function writeGlb(gltf, bin) {
   const padded = (bytes, padByte) => {
     const sizeBytes = Math.ceil(bytes.length / 4) * 4;
     const out = Buffer.alloc(sizeBytes, padByte);

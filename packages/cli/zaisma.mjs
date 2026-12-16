@@ -17,6 +17,7 @@ import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
+import { addModelCopies } from "./model-copies.mjs";
 import { PICTURE_COMPRESSION_MODES, compressPictures } from "./picture-compression.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
@@ -266,7 +267,9 @@ const COMMANDS = {
     },
   },
   upload: {
-    about: "Upload a version; only changed files are sent. It runs the check first, and downloads files the game loads from outside sites and unpacks pre-compressed builds in what it sends, never in the folder",
+    about:
+      "Upload a version; only changed files are sent. It runs the check first, and downloads files the game loads from outside sites and unpacks pre-compressed builds in what it sends, never in the folder; " +
+      "for a game on @zaisma/engine 1.26 or newer, its models carry their meshes' simpler copies, made by the game's engine",
     arguments: [{ name: "folder" }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game to upload to" },
@@ -1771,6 +1774,9 @@ async function upload({ folder }, flags) {
     const compressed = await compressPictures(fixed.files, { temporaryFolder: fixed.temporaryFolder, compressionMode: flags["picture-compression"] ?? "high_quality", progress: (text) => (hasShownProgress = true) && showProgress(text) });
     fixed.files = compressed.files;
     fixed.changes.push(...compressed.changes);
+    const copied = await addModelCopies(fixed.files, { temporaryFolder: fixed.temporaryFolder, progress: (text) => (hasShownProgress = true) && showProgress(text) });
+    fixed.files = copied.files;
+    fixed.changes.push(...copied.changes);
     if (hasShownProgress && !isJson) process.stdout.write("\n");
     if (fixed.changes.length) {
       say("Changed in this upload only (your folder stays as it is):");

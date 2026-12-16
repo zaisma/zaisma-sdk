@@ -97,6 +97,7 @@ export default {
 // room.setListed(false), room.setOpen(false), room.reserve({ playerIds, setupData }),
 // await room.database.query(sql, values), await room.database.batch([{ sql, values }])  (the game database, below)
 // await room.verifyReceipt(receipt)  (a purchase's signed receipt, checked; server.verifyReceipt the same)
+// await room.grantAvatarItem(playerId, "dragon_slayer_cape")  (an avatar item the player earned; server.grantAvatarItem the same; below)
 // room.readDataFile("maps/docks.bin")  (a data file beside the code, an ArrayBuffer; server.readDataFile the same; below)
 ```
 
@@ -450,6 +451,29 @@ npx @zaisma/cli secrets set <slug> DISCORD_WEBHOOK_URL   # asks for the value; n
 - **Hosts:** `game_server_allowed_hosts`, up to 20 host names like `api.github.com`, or `"*.example.com"` for every name under example.com. Every call is https, never to an IP address or Zaisma's own domains, sends up to 5 MB and gets 10 seconds; redirects come back to your code rather than being followed, and a game makes up to about 600 calls a minute in each place. Live within a minute, with no approval by Zaisma; players don't see the list. A call to anything else throws an `OutsideCallError` with a `code` (like `host_not_allowed`) and a `fix`, and `get_stats` shows every refused call with your other errors, whether or not your code catches it.
 - **Secrets:** names like `DISCORD_WEBHOOK_URL` (capitals, digits and underscores) with up to 8 KB of text, up to 50 a game, set with `set_secret`, the API or the upload command and never shown again, to anyone. Your game server reads them as `server.secrets` in `onRequest` and `onSchedule` and `room.secrets` in rooms; running rooms get a new value within a minute. Since your code reads them, anyone who can publish the game's code can use them. Never put a secret in the game's own files: players can read those.
 - **On your own server** the Node runner calls out freely, and `server.secrets` is its environment variables, so the same code runs with `DISCORD_WEBHOOK_URL=… npx @zaisma/game-server …`.
+
+#### Avatar items players earn
+
+A player can earn an avatar item in your game and wear it on their avatar in every game on Zaisma, your game credited beside it ("from Frostbound"). Declare each with `set_avatar_item`: a name, a label, and one of the starter wardrobe's parts in your colours. Then grant it when the player earns it:
+
+```ts
+onMessage(state, player, room, message) {
+  if (message.type === "boss_down") {
+    room.grantAvatarItem(player.id, "dragon_slayer_cape").then(
+      ({ avatarItem, isAlreadyOwned }) => { if (!isAlreadyOwned) room.send(player.id, { type: "earned", label: avatarItem.label }); },
+      (error) => { if (error.name === "AvatarItemError" && error.code === "account_needed") room.send(player.id, { type: "sign_in_to_keep" }); },
+    );
+  }
+  return state;
+},
+```
+
+- **Safe to repeat:** granting one the player owns already changes nothing and answers `isAlreadyOwned: true`.
+- **Only accounts own:** nothing of a guest is kept, so for a guest (`player.kind` isn't `"account"`) it rejects with an `AvatarItemError` whose `code` is `account_needed`. The game's page shows what they earned with `Zaisma.avatarItems.showEarned({ label })`, which offers signing in; grant again once they have.
+- **Only your own:** a game grants only its own items, by name; other codes are `no_avatar_item`, `bad_player_id`, `slow_down` and `unavailable`. Check `error.name` and `error.code`, not `instanceof`. `canJoin`, `stateView` and `onChat` can't grant.
+- `server.grantAvatarItem(playerId, itemName)` does the same outside a room, in `onRequest`, `onSchedule` and `onWebhook`.
+- **On your own server** the Node runner grants through the developer API: start it with an API key with `purchase_access` `write` for the game as `ZAISMA_KEY` (or `zaismaKey`), the same key `onPurchase` uses. Without one, a grant rejects with `unavailable`. Any server of yours can also call `grant_avatar_item` itself.
+- **From the game's page:** `Zaisma.avatarItems.grant(itemName)` works only for an item you set `page_grants_enabled` for, since anyone can call the page's code by hand. Keep it for items that are fine for anyone to have.
 
 #### Play it on your own computer
 

@@ -29,6 +29,18 @@
     "./gait.js": {
       "types": "./gait.d.ts",
       "default": "./gait.js"
+    },
+    "./layers.js": {
+      "types": "./layers.d.ts",
+      "default": "./layers.js"
+    },
+    "./ground.js": {
+      "types": "./ground.d.ts",
+      "default": "./ground.js"
+    },
+    "./hands.js": {
+      "types": "./hands.d.ts",
+      "default": "./hands.js"
     }
   },
   "files": [
@@ -43,7 +55,15 @@
     "piece.json",
     "skeleton.glb",
     "skeleton.json",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "layers.js",
+    "layers.d.ts",
+    "stance.js",
+    "ground.js",
+    "ground.d.ts",
+    "hands.js",
+    "hands.d.ts",
+    "RELEASE-NOTES.md"
   ],
   "publishConfig": {
     "access": "public"

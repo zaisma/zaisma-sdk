@@ -130,8 +130,8 @@ export function matchBones(rigBoneNames, boneMap = BONE_MAPS.mixamo) {
 
 /** The rotation that does second, then first. */
 export function multiplyRotations(first, second) {
-  const [ax, ay, az, aw] = first;
-  const [bx, by, bz, bw] = second;
+  const ax = first[0], ay = first[1], az = first[2], aw = first[3];
+  const bx = second[0], by = second[1], bz = second[2], bw = second[3];
   return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
 }
 
@@ -141,8 +141,9 @@ export function invertRotation([x, y, z, real]) {
 }
 
 /** A point turned by a rotation. */
-export function rotatePoint(rotation, [px, py, pz]) {
-  const [x, y, z, real] = rotation;
+export function rotatePoint(rotation, point) {
+  const px = point[0], py = point[1], pz = point[2];
+  const x = rotation[0], y = rotation[1], z = rotation[2], real = rotation[3];
   const crossX = 2 * (y * pz - z * py);
   const crossY = 2 * (z * px - x * pz);
   const crossZ = 2 * (x * py - y * px);

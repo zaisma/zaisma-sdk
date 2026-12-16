@@ -1,6 +1,7 @@
 // Zaisma's own use of the game server package: everything in src, and what only Zaisma does (signing passes).
 // Never published or locked: games and developers' servers use the package's index.
 export * from "./room.ts";
+export * from "./avatar-items.ts";
 export * from "./room-calls.ts";
 export * from "./room-reliability.ts";
 export * from "./sandbox-limits.ts";

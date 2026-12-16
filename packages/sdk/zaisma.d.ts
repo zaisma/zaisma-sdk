@@ -537,6 +537,78 @@ declare namespace Zaisma {
     markHandled(purchaseId: string): Promise<void>;
   }
 
+  /**
+   * Avatar items: what a player earns in this game and wears on their avatar in every game on Zaisma, your game
+   * credited beside it. Declare them with set_avatar_item (each is one of the starter wardrobe's parts in your
+   * colours, with your label); grant one when the player earns it. Only players signed in to Zaisma own them:
+   * nothing of a guest is kept.
+   */
+  const avatarItems: AvatarItems;
+
+  /** The game's avatar items ({@link avatarItems}). */
+  interface AvatarItems {
+    /** This game's avatar items the player owns, newest first; [] for guests. Fails with error.code not_on_zaisma, bad_pass, slow_down and request_failed. */
+    owned(): Promise<AvatarItem[]>;
+    /**
+     * Give the player one of this game's avatar items, from the game's page. The page is the player's own browser,
+     * so anyone can call this by hand: it works only for an item you set page_grants_enabled true for. Grant
+     * anything that should be earned from your game server (room.grantAvatarItem) or your own server (the
+     * developer API's grant_avatar_item). Granting one the player owns already changes nothing and answers
+     * isAlreadyOwned true. Fails with error.code account_needed (a guest: show {@link AvatarItems.showEarned},
+     * which offers signing in, then grant again), bad_avatar_item_name, no_avatar_item (the game has none by that
+     * name), page_grants_off, bad_pass, slow_down, not_on_zaisma and request_failed.
+     *
+     * @example
+     * try {
+     *   const { avatarItem } = await Zaisma.avatarItems.grant("first_flight_wings");
+     *   Zaisma.avatarItems.showEarned(avatarItem);
+     * } catch (error) {
+     *   if (error.code === "account_needed") Zaisma.avatarItems.showEarned({ label: "First flight wings" });
+     * }
+     */
+    grant(itemName: string): Promise<AvatarItemGrantResult>;
+    /**
+     * Show the player what they just earned: a small card over the top of the game for a few seconds. For a guest
+     * on the game's zaisma.com page it says to sign in to keep it, with a Sign in button; it resolves isSignedIn
+     * true once they did, and then the game grants the item again. Restyle it through #zaisma-avatar-item-earned.
+     *
+     * @example
+     * const { isSignedIn } = await Zaisma.avatarItems.showEarned({ label: "First flight wings" });
+     * if (isSignedIn) await Zaisma.avatarItems.grant("first_flight_wings");
+     */
+    showEarned(avatarItem: { label: string }): Promise<{ isSignedIn: boolean }>;
+  }
+
+  /** One of the game's avatar items, as {@link AvatarItems} answers it. */
+  interface AvatarItem {
+    /** The item's ID, the same in every game: "avatar_item_…". */
+    id: string;
+    /** Its name in this game, like "dragon_slayer_cape". */
+    itemName: string;
+    /** What players see it called. */
+    label: string;
+    /** The wear slot it's worn in, like "back". */
+    slotName: string;
+    /** The starter wardrobe's part that draws it (@zaisma/character's AVATAR_ITEMS), like "adventurer_cloak". */
+    partItemName: string;
+    /** "#rrggbb", the part's main colour on this item; null for a part with none to set. */
+    mainColor: string | null;
+    /** "#rrggbb", the part's accent on this item; null for a part with none. */
+    accentColor: string | null;
+  }
+
+  /** What {@link AvatarItems.grant} answers: the item, and whether the player owned it already (then nothing new was made). */
+  interface AvatarItemGrantResult {
+    avatarItem: AvatarItem;
+    isAlreadyOwned: boolean;
+  }
+
+  /** An avatar item in a player's look ({@link PlayerProfile.wornAvatarItems}), with the game it came from. */
+  interface WornAvatarItem extends AvatarItem {
+    /** The game it came from, to credit it; null for Zaisma's own items. */
+    game: ProfileGame | null;
+  }
+
   /** The events of {@link items}, each with what its listener gets. */
   interface ItemsEvents {
     /** A completed purchase the game hasn't handled yet: mark it handled, then add what it bought. */
@@ -2010,6 +2082,12 @@ declare namespace Zaisma {
     playingNow: ProfileGame | null;
     /** Their avatar's look, which @zaisma/character dresses them in unless a game switches it off ({@link player.getAvatar}). */
     avatar: Avatar;
+    /**
+     * The avatar items in that look that they earned in games, each already in avatar as its wardrobe part in its
+     * colours, so the game draws it without knowing it: what it is, and the game it came from (null: Zaisma's own).
+     * Show the credit where you show the item, like "Dragon slayer's cape, from Frostbound".
+     */
+    wornAvatarItems: WornAvatarItem[];
     /** Their headshot, a WebP picture Zaisma takes of their avatar in 3D: the picture Zaisma shows for them. Null on the local bench. */
     headshotUrl: string | null;
   }
@@ -2305,6 +2383,7 @@ declare namespace Zaisma {
    * - bad_item_name, no_item, not_for_sale, bad_item_count, bad_game_account_id, bad_owned_count: {@link Items} was given an item name that isn't one, an item the game doesn't have or doesn't sell, or a count or game account ID it doesn't take; set_item lists the game's items.
    * - stripe_not_connected, stripe_cannot_take_payments: the game sells through Stripe, but the developer's Stripe account isn't connected or can't take payments yet (connect_stripe_account, then finish setting it up on Stripe).
    * - bad_purchase_id, no_purchase, already_handled, handled_by_server: {@link Items.markHandled} was given something that isn't a purchase ID, a purchase that isn't this player's or isn't paid, one another tab or device already marked, or one the game server marks (purchase_delivery isn't "game").
+   * - bad_avatar_item_name, bad_avatar_item, no_avatar_item, page_grants_off: {@link AvatarItems} was given something that isn't an avatar item's name or an item to show, a name the game has no avatar item by, or an item whose page grants are off (set_avatar_item's page_grants_enabled).
    * - And a request's ({@link RequestErrorCode}).
    *
    * More values may come; treat an unknown one as "request_failed".
@@ -2360,6 +2439,10 @@ declare namespace Zaisma {
     | "no_purchase"
     | "already_handled"
     | "handled_by_server"
+    | "bad_avatar_item_name"
+    | "bad_avatar_item"
+    | "no_avatar_item"
+    | "page_grants_off"
     | "bad_link_query"
     | "bad_own_site_url"
     | "needs_player_tap"

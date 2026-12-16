@@ -8,7 +8,7 @@
   "license": "MIT",
   "entry_path": "index.js",
   "server_entry_path": null,
-  "file_paths": ["index.js", "index.d.ts", "gait.js", "gait.d.ts", "gait-standard.js", "skeleton.json", "animations.json", "skeleton.glb", "README.md", "LICENSE.txt", "CHANGELOG.md"],
+  "file_paths": ["index.js", "index.d.ts", "gait.js", "gait.d.ts", "gait-standard.js", "skeleton.json", "animations.json", "skeleton.glb", "layers.js", "layers.d.ts", "stance.js", "ground.js", "ground.d.ts", "hands.js", "hands.d.ts", "README.md", "RELEASE-NOTES.md", "LICENSE.txt", "CHANGELOG.md"],
   "server_file_paths": [],
   "needs": [],
   "settings": [],

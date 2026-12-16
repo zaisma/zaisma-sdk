@@ -53,6 +53,7 @@
     "bot-match.d.mts",
     "pictures.mjs",
     "pictures.d.mts",
+    "model-copies.mjs",
     "picture-compression.mjs",
     "picture-compression-worker.mjs",
     "vendor/basis/",

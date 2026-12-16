@@ -342,6 +342,16 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `account_requirement_locked` (HTTP 400): A game that sells itself (full_game_item_name) needs account_requirement whole_game, since only accounts own it. Fix: Keep account_requirement whole_game, or stop selling the game with full_game_item_name null first. https://zaisma.com/developers/errors/account_requirement_locked
 - `full_game_not_owned` (HTTP 403): The game sells itself, and the player's account doesn't own it: buy it on its game page. Fix: Let the player buy the game on its game page, or grant it with grant_item. https://zaisma.com/developers/errors/full_game_not_owned
 
+## Avatar items
+
+- `bad_avatar_item` (HTTP 400): An avatar item's name, label, part, colours or page_grants_enabled isn't one set_avatar_item takes; field says which. Fix: Fix the avatar item's field named in field, as set_avatar_item's input schema says; list_avatar_items lists the wardrobe parts and the colours each takes. https://zaisma.com/developers/errors/bad_avatar_item
+- `no_avatar_item` (HTTP 404): The game has no avatar item by that name. A game grants only its own. Fix: Call list_avatar_items for the game's avatar item names, then call again with one of them. https://zaisma.com/developers/errors/no_avatar_item
+- `too_many_avatar_items` (HTTP 400): The game has 200 avatar items, the most it can have. Fix: Remove avatar items nobody owns with remove_avatar_item first. https://zaisma.com/developers/errors/too_many_avatar_items
+- `avatar_item_has_owners` (HTTP 409): Players own the avatar item, so it can't be removed. Fix: Keep the avatar item; or take each grant back with take_back_avatar_item (list_avatar_item_grants lists them), then remove it. https://zaisma.com/developers/errors/avatar_item_has_owners
+- `no_avatar_item_grant` (HTTP 404): The game has no avatar item grant with that ID. Fix: Call list_avatar_item_grants for the game's grant IDs, then call again with one of them. https://zaisma.com/developers/errors/no_avatar_item_grant
+- `already_taken_back` (HTTP 409): The avatar item grant was taken back already. Fix: Nothing to do: the player no longer owns the item. grant_avatar_item gives it again. https://zaisma.com/developers/errors/already_taken_back
+- `bad_grant_status` (HTTP 400): grant_status isn't active or taken_back. Fix: Give grant_status as active or taken_back. https://zaisma.com/developers/errors/bad_grant_status
+
 ## Cloud saves
 
 - `no_save` (HTTP 404): The player has no save in the game. Fix: Check the player ID, and that the player has played the game signed in with cloud saves on. https://zaisma.com/developers/errors/no_save

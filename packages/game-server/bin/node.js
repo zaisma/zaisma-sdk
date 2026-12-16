@@ -26,7 +26,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { AvatarItemError, CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
@@ -75,7 +75,7 @@ const CATCH_UP_MS = 50;
  * environment variables), webhookSigningSecret (the whsec_ secret of the webhook whose events come to
  * /v1/webhooks; by default the ZAISMA_WEBHOOK_SIGNING_SECRET environment variable), roomStateFile (where
  * rooms save their states, so a restart brings matches back; by default zaisma-room-states.sqlite, null to keep none),
- * zaismaKey (an API key with purchase_access write for this game, which onPurchase and onRefund need; by default
+ * zaismaKey (an API key with purchase_access write for this game, which onPurchase, onRefund and grantAvatarItem need; by default
  * the ZAISMA_KEY environment variable) and developerApiUrl (Zaisma's developer API; by default https://zaisma.com/api/dev).
  * webtransportPort (a UDP port), certificatePath and certificateKeyPath (the server's certificate and its key,
  * PEM files), all three or none, also serve the fast lane (WebTransport) beside the WebSocket.
@@ -123,7 +123,9 @@ export function startServer(options) {
   const stateSaveIntervalMs = (definition.stateSaveIntervalSec ?? ROOM_LIMITS.defaultStateSaveIntervalSec) * 1000;
   // Schedules run while this server is up; one that's down when a run is due misses that run.
   // What onRequest, onSchedule and onWebhook get: the game's database, secrets, receipt checks and this server's rooms.
-  const server = newServer({ database, secrets, verifyReceipt: receiptClaims, findDataFile }, roomReachFrom(null));
+  // room.grantAvatarItem and server.grantAvatarItem: Zaisma keeps who owns what, so the grant goes through the developer API with the key.
+  const grantAvatarItem = zaismaKey ? ownServerAvatarItemGrants(gameSlug, zaismaKey, developerApiUrl) : undefined;
+  const server = newServer({ database, secrets, verifyReceipt: receiptClaims, grantAvatarItem, findDataFile }, roomReachFrom(null));
   const schedules = startSchedules(definition, server, (run, failure) => console.error(`Game server error in onSchedule ("${run.name}", due ${run.scheduledAt}):`, failure));
   const rooms = new Map(); // code -> { core, sockets: Map<playerId, ws>, timer }
   // When the game last sent to every room, within the last minute (ROOM_MESSAGE_LIMITS.maximumEveryRoomSendsPerMin).
@@ -339,6 +341,7 @@ export function startServer(options) {
         secrets,
         findDataFile,
         verifyReceipt: receiptClaims,
+        grantAvatarItem,
         purchaseHandling,
         roomReach: roomReachFrom(code),
         // Only the local bench plays version updates (POST /bench/api/version-updates); on your own server these do nothing, as on Zaisma's docs.
@@ -1002,6 +1005,30 @@ const HANDLING_LEASE_MS = 60 * 1000;
 const HANDLED_KEPT_MS = 10 * 60 * 1000;
 /** How long this server keeps the game's purchase_delivery before reading it again. */
 const DELIVERY_KEPT_MS = 60 * 1000;
+
+/**
+ * room.grantAvatarItem and server.grantAvatarItem on your own server: the developer API's grant_avatar_item with the
+ * key, answered as Zaisma's rooms answer it. The API's errors become the same AvatarItemError codes: a guest's or a
+ * deleted account's player ID is account_needed, and a key that can't grant, or an API that can't be reached, unavailable.
+ */
+function ownServerAvatarItemGrants(gameSlug, zaismaKey, developerApiUrl) {
+  const CODES = { no_player: "account_needed", no_avatar_item: "no_avatar_item", bad_avatar_item: "no_avatar_item", bad_player_id: "bad_player_id", wrong_id_kind: "bad_player_id" };
+  return async (playerId, itemName) => {
+    let response;
+    try {
+      response = await fetch(`${developerApiUrl}/games/${encodeURIComponent(gameSlug)}/avatar-item-grants`, { method: "POST", headers: { authorization: `Bearer ${zaismaKey}`, "content-type": "application/json" }, body: JSON.stringify({ player_id: playerId, item_name: itemName }) });
+    } catch (error) {
+      throw new AvatarItemError("unavailable", `Zaisma's developer API couldn't be reached (${error instanceof Error ? error.message : String(error)}).`, "Try the grant again later.");
+    }
+    const answer = await response.json().catch(() => null);
+    if (response.ok && answer?.avatar_item) {
+      const answeredItem = answer.avatar_item;
+      return { avatarItem: { id: answeredItem.id, itemName: answeredItem.item_name, label: answeredItem.label, slotName: answeredItem.slot_name, partItemName: answeredItem.part_item_name, mainColor: answeredItem.main_color, accentColor: answeredItem.accent_color }, isAlreadyOwned: answer.is_already_owned === true };
+    }
+    const code = response.status === 429 ? "slow_down" : CODES[answer?.error?.code] ?? "unavailable";
+    throw new AvatarItemError(code, answer?.error?.message ?? `Zaisma's developer API answered ${response.status}.`, answer?.error?.fix ?? "Try the grant again later.");
+  };
+}
 
 /** A purchase from the developer API, as onPurchase and onRefund get it. */
 function purchaseOf(answered) {

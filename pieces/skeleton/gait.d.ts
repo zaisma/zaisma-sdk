@@ -156,8 +156,21 @@ export declare function poseJoints(pose: GaitPose, measures?: GaitMeasures): Rec
 /** A pose part of the way from one to another: blendPct 0 is from, 100 is to. */
 export declare function blendPoses(from: GaitPose, to: GaitPose, blendPct: number): GaitPose;
 
-/** How long one cycle of two steps takes at a speed, in seconds: advance stridePct by 100 times deltaSec over this. */
-export declare function cycleDurationSec(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures): number;
+/** A foot as solveLegs takes it: a PoseFoot that may be turned as a whole, yawDeg to the body's left. */
+export interface PlacedFoot extends PoseFoot {
+  yawDeg?: number;
+}
+/**
+ * The legs' six rotations for hips at a place and turned a way, and each foot where it's told: what solvePose gives
+ * the legs. A pose whose hips or feet are moved afterwards (set on real ground, held where they stood) has its legs
+ * solved again with this. With one foot left out, only the other leg is solved.
+ */
+export declare function solveLegs(hipsPositionM: Point, hipsRotation: Rotation, feet: { left?: PlacedFoot; right?: PlacedFoot }, measures?: GaitMeasures): Partial<Record<BoneName, Rotation>>;
+/** Where a pose's feet are, as solvePose takes feet: each foot's joint, how far its toes are turned to the body's left (yawDeg) and its pitch. */
+export declare function poseFeet(pose: GaitPose, measures?: GaitMeasures): { left: Required<Pick<PlacedFoot, "positionM" | "yawDeg" | "pitchDeg">>; right: Required<Pick<PlacedFoot, "positionM" | "yawDeg" | "pitchDeg">> };
+
+/** How long one cycle of two steps takes at a speed, in seconds, going moveDirectionDeg from where it faces (0 ahead, the default): advance stridePct by 100 times deltaSec over this. */
+export declare function cycleDurationSec(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures, moveDirectionDeg?: number): number;
 
 export interface GaitTiming {
   cycleDurationSec: number;
@@ -169,7 +182,7 @@ export interface GaitTiming {
   movePct: number;
 }
 /** How a speed is moved at. */
-export declare function gaitTiming(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures): GaitTiming;
+export declare function gaitTiming(speedMPerSec: number, settings?: Gait, measures?: GaitMeasures, moveDirectionDeg?: number): GaitTiming;
 
 export interface MovingPoseGiven {
   /** How fast the character moves along the ground, in metres a second. Default 0: it stands. */
@@ -182,6 +195,13 @@ export interface MovingPoseGiven {
   dipPct?: number;
   /** How far it leans to its left from the feet up (below zero, its right), in degrees, as a turn leans it. Default 0. */
   leanDeg?: number;
+  /** How far it leans forward (below zero, back), in degrees, as speeding up and slowing down lean it. Default 0. */
+  forwardLeanDeg?: number;
+  /**
+   * Where it goes against the way it faces, degrees: 0 ahead (the default), 90 to its left, -90 to its right, 180 behind.
+   * Its feet travel that way exactly, with a stride made for it; past sideways it backs up (play stridePct backwards then).
+   */
+  moveDirectionDeg?: number;
   settings?: Gait;
   measures?: GaitMeasures;
 }
@@ -256,8 +276,14 @@ export interface Movement {
   riseSpeedMPerSec?: number;
   /** How fast it turns, in degrees a second, to its left (below zero, to its right): it leans into the turn. Default 0. */
   turnSpeedDegPerSec?: number;
-  /** Whether it's backing up, facing away from where it goes: the stride plays backwards. Default false. */
+  /** Whether it's backing up, facing away from where it goes: the stride plays backwards. Default false. Stands for moveDirectionDeg 180 when that's left out. */
   isBackward?: boolean;
+  /**
+   * Where it goes against the way it faces, degrees: 0 ahead, 90 to its left, -90 to its right, 180 behind. It steps off
+   * to the side and backs up with strides made for that, its feet travelling exactly where it goes. Default 0 (180
+   * with isBackward).
+   */
+  moveDirectionDeg?: number;
 }
 
 /** What the body is doing: standing, walking, jogging, running or in the air, or off its feet on a ladder, in water, on a seat or down. */
@@ -275,6 +301,10 @@ export interface Mover {
   readonly movementName: MovementName;
   /** Whether it stands on something: false in the air and off its feet. */
   readonly isOnGround: boolean;
+  /** Whether it stands on feet that stay where they are (stopped, or turning where it stands) instead of striding. */
+  readonly isStanding: boolean;
+  /** Which foot is in the air stepping while it stands ("left" or "right"), or null. */
+  readonly steppingFootName: "left" | "right" | null;
   /** The ways of moving this mover plays: what a movement's movementMode takes. */
   readonly movementModes: readonly MovementMode[];
   /** Starts over, standing: nothing of how it was moving is kept, so its next pose is blended from nothing. */
@@ -283,7 +313,9 @@ export interface Mover {
    * Call every frame with the seconds since the last one and how the character is moving. Answers the pose:
    * standing, walking, jogging or running at the speed, in the air when it leaves the ground, and sinking into
    * the landing when it comes back down, harder the faster it fell; and by its movementMode, climbing, swimming,
-   * sitting or down, turning smoothly from one into the next. Throws "bad_movement".
+   * sitting or down. It strides in any direction (moveDirectionDeg), leans into starts, stops and turns, plants its
+   * feet where they are when it stops and steps them together, takes a sharp turn back on the foot that's down, and
+   * turning where it stands steps round. Every change is carried over, never cross-faded. Throws "bad_movement".
    */
   update(deltaSec: number, movement?: Movement): GaitPose;
 }

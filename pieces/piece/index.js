@@ -458,3 +458,417 @@ export function seenDistanceM(centerM, radiusM) {
   }
   return hasView ? nearestM : 0;
 }
+
+// ---- The game clock ----
+//
+// One clock for the page, read by every piece: slow motion, a hit-stop, a freeze or a pause is set once here and
+// physics, characters, animation, effects, sound and the camera all follow. It keeps two lines of time. What's seen
+// and heard always follows the time scale. The fixed steps follow it while the game plays alone; in a room they keep
+// the room's pace, so only what this player sees and hears slows, unless the game shares its time scale (then
+// whoever is in charge slows the room's steps and every player's game follows the same pace).
+//
+// A piece never counts time of its own: it passes the time it's given through seenTimeMs or stepTimeMs, and a
+// length of time through seenDurationSec. While nothing has asked the clock for anything, those answer exactly
+// what they were given.
+
+const GAME_CLOCK_KEY = Symbol.for("zaisma.game_clock");
+const CLOCK_PIECE_NAME = "@zaisma/piece";
+/** The fastest the game clock runs, in percent. */
+export const MAXIMUM_TIME_SCALE_PCT = 400;
+/** How far behind the room what's seen may fall while this player's time runs slower than the room's. */
+export const MAXIMUM_SEEN_LAG_SEC = 3;
+/** A given frame's time further than this from the device's clock is on another clock: the device's is used instead. */
+const CLOCK_FRAME_NEAR_MS = 1000;
+/** The longest stretch a changing time scale is summed over in one go. */
+const CLOCK_SUM_STRETCH_MS = 4;
+const CLOCK_MAXIMUM_STRETCH_COUNT = 256;
+/** Catching up with the room: how much faster than the room what's seen runs at most, how fast that eases in, and the lag it eases out over. */
+const CATCH_UP_MAXIMUM_RATE_NUMBER = 1;
+const CATCH_UP_RATE_CHANGE_PER_SEC = 4;
+const CATCH_UP_EASE_OUT_MS = 250;
+/** The slowest the last of a lag is caught up at, so it ends instead of creeping towards the room for seconds. */
+const CATCH_UP_LEAST_RATE_NUMBER = 0.05;
+const ROOM_PACE_MODES = ["alone", "in_charge", "own_view", "room"];
+const LONGEST_CLOCK_DURATION_SEC = 600;
+
+const refuseClock = (message, field, fix) => {
+  throw new PieceError(CLOCK_PIECE_NAME, "bad_argument", { message, field, fix });
+};
+const smoothShare = (shareNumber) => (shareNumber <= 0 ? 0 : shareNumber >= 1 ? 1 : shareNumber * shareNumber * (3 - 2 * shareNumber));
+
+function checkedClockOptions(given, known, what) {
+  if (!isPlainObject(given)) refuseClock(`${what} takes an object.`, null, `Give { ${known.join(", ")} }.`);
+  for (const name of Object.keys(given)) if (!known.includes(name)) refuseClock(`${what} has no "${name}".`, name, `It takes: ${known.join(", ")}.`);
+  return given;
+}
+function checkedTimeScalePct(timeScalePct, what) {
+  if (typeof timeScalePct !== "number" || !(timeScalePct >= 0 && timeScalePct <= MAXIMUM_TIME_SCALE_PCT)) refuseClock(`${what}'s timeScalePct is ${JSON.stringify(timeScalePct) ?? String(timeScalePct)}.`, "timeScalePct", `Give a number from 0 to ${MAXIMUM_TIME_SCALE_PCT}: 100 is the game's own pace, 25 a quarter of it, 0 stands still.`);
+  return timeScalePct;
+}
+function checkedDurationSec(durationSec, field, what, minimumSec = 0) {
+  if (typeof durationSec !== "number" || !(durationSec >= minimumSec && durationSec <= LONGEST_CLOCK_DURATION_SEC)) refuseClock(`${what}'s ${field} is ${JSON.stringify(durationSec) ?? String(durationSec)}.`, field, `Give seconds from ${minimumSec} to ${LONGEST_CLOCK_DURATION_SEC}.`);
+  return durationSec;
+}
+
+/**
+ * Makes a game clock of its own: for a test, or a game that runs two worlds. A game reads the page's with
+ * gameClock(). readRealMs answers the device's clock in milliseconds (performance.now() left out); a test gives
+ * its own and moves the clock with advance(realMs).
+ */
+export function createGameClock(given = {}) {
+  checkedClockOptions(given, ["readRealMs", "isFrameHeld"], "createGameClock");
+  const readRealMs = given.readRealMs ?? (() => globalThis.performance.now());
+  if (typeof readRealMs !== "function") refuseClock("readRealMs isn't a function.", "readRealMs", "Give a function answering the device's clock in milliseconds, or leave it out.");
+  /** The page's clock moves once a frame, whichever piece asks first: a frame stays open until the page's code has run. */
+  const isFrameHeld = given.isFrameHeld === true;
+
+  let lastRealMs = null;
+  let isFrameOpen = false;
+  let openedAtDeviceMs = 0;
+  /** Time the game was played, in milliseconds: the device's, less every pause. What a hit-stop and slow motion last by. */
+  let playMs = 0;
+  let seenOffsetMs = 0;
+  let stepOffsetMs = 0;
+  let frameSeenRateNumber = 1;
+  let frameStepRateNumber = 1;
+  let seenLagMs = 0;
+  let catchUpRateNumber = 0;
+  let wasStandingStill = false;
+
+  // What the game asked for.
+  const base = { fromPct: 100, toPct: 100, startedPlayMs: 0, easeDurationMs: 0 };
+  let slow = null;
+  let hitStopUntilPlayMs = -Infinity;
+  let isFrozen = false;
+  /** Who holds the clock paused, each with whether its hold only counts while the game plays alone. */
+  const pauseHolders = new Map();
+  let roomPace = null;
+  const listeners = new Set();
+  let toldTimeScalePct = 100;
+  let toldIsPaused = false;
+
+  const paceMode = () => {
+    if (roomPace === null) return "alone";
+    const mode = roomPace.paceMode();
+    return ROOM_PACE_MODES.includes(mode) ? mode : "own_view";
+  };
+  const isAloneNow = () => paceMode() === "alone";
+  const isPausedNow = () => {
+    if (pauseHolders.size === 0) return false;
+    const isAlone = isAloneNow();
+    for (const isAloneOnly of pauseHolders.values()) if (!isAloneOnly || isAlone) return true;
+    return false;
+  };
+  /** Whether nothing asks the clock for anything: time passes as given, to the last bit. */
+  const isPlain = () => base.toPct === 100 && base.fromPct === 100 && slow === null && !isFrozen && hitStopUntilPlayMs <= playMs && pauseHolders.size === 0;
+
+  const basePctAt = (atPlayMs) => {
+    if (base.easeDurationMs <= 0 || atPlayMs >= base.startedPlayMs + base.easeDurationMs) return base.toPct;
+    return base.fromPct + (base.toPct - base.fromPct) * smoothShare((atPlayMs - base.startedPlayMs) / base.easeDurationMs);
+  };
+  /** The time scale the game's requests come to at a moment, hit-stops and a freeze left out: what sound follows. */
+  const heardPctAt = (atPlayMs) => {
+    const basePct = basePctAt(atPlayMs);
+    if (slow === null || atPlayMs >= slow.startedPlayMs + slow.durationMs) return basePct;
+    const sinceMs = atPlayMs - slow.startedPlayMs;
+    if (slow.easeDurationMs <= 0) return slow.timeScalePct;
+    if (sinceMs < slow.easeDurationMs) return slow.fromPct + (slow.timeScalePct - slow.fromPct) * smoothShare(sinceMs / slow.easeDurationMs);
+    const leftMs = slow.durationMs - sinceMs;
+    return leftMs >= slow.easeDurationMs ? slow.timeScalePct : basePct + (slow.timeScalePct - basePct) * smoothShare(leftMs / slow.easeDurationMs);
+  };
+  const ownPctAt = (atPlayMs) => (isFrozen || atPlayMs < hitStopUntilPlayMs ? 0 : heardPctAt(atPlayMs));
+  /** Requests that are over are dropped, so a clock nothing asks anything of is plain again. */
+  const settle = () => {
+    if (slow !== null && playMs >= slow.startedPlayMs + slow.durationMs) slow = null;
+    if (base.easeDurationMs > 0 && playMs >= base.startedPlayMs + base.easeDurationMs) {
+      base.fromPct = base.toPct;
+      base.easeDurationMs = 0;
+    }
+    if (base.easeDurationMs <= 0) base.fromPct = base.toPct;
+  };
+
+  /** How much of the game's own time passes in the next durationMs of play, in milliseconds: the time scale summed over it. */
+  function ownScaledMs(durationMs) {
+    const stretchCount = Math.min(Math.max(Math.ceil(durationMs / CLOCK_SUM_STRETCH_MS), 1), CLOCK_MAXIMUM_STRETCH_COUNT);
+    const stretchMs = durationMs / stretchCount;
+    let scaledMs = 0;
+    for (let stretchIndex = 0; stretchIndex < stretchCount; stretchIndex += 1) {
+      const fromPlayMs = playMs + stretchIndex * stretchMs;
+      // A hit-stop that ends inside a stretch stops only its own part of it.
+      const stoppedMs = isFrozen ? stretchMs : Math.min(Math.max(hitStopUntilPlayMs - fromPlayMs, 0), stretchMs);
+      if (stoppedMs < stretchMs) scaledMs += (heardPctAt(fromPlayMs + (stoppedMs + stretchMs) / 2) / 100) * (stretchMs - stoppedMs);
+    }
+    return scaledMs;
+  }
+
+  function tellChange() {
+    const timeScalePct = clock.timeScalePct;
+    const isPaused = isPausedNow();
+    if (timeScalePct === toldTimeScalePct && isPaused === toldIsPaused) return;
+    const change = { timeScalePct, earlierTimeScalePct: toldTimeScalePct, isPaused };
+    toldTimeScalePct = timeScalePct;
+    toldIsPaused = isPaused;
+    for (const listener of [...listeners]) callSafely(CLOCK_PIECE_NAME, "a listener of the game clock", listener, [change]);
+  }
+
+  /** Moves both lines of time on by durationMs of the device's clock. */
+  function pass(durationMs) {
+    const mode = paceMode();
+    const isDriving = mode === "alone" || mode === "in_charge";
+    const isPaused = isPausedNow();
+    if (isPlain() && isDriving && seenLagMs === 0) {
+      playMs += durationMs;
+      frameSeenRateNumber = 1;
+      frameStepRateNumber = 1;
+      wasStandingStill = false;
+      return;
+    }
+    // The game's own requests, as a share of this stretch: nothing while paused, and none of them where the room's pace is whoever is in charge's.
+    const ownRateNumber = isPaused ? 0 : mode === "room" ? 1 : isPlain() ? 1 : ownScaledMs(durationMs) / durationMs;
+    if (!isPaused) playMs += durationMs;
+    settle();
+    const roomRateNumber = isDriving ? ownRateNumber : Math.min(Math.max(roomPace.roomTimeScalePct() / 100, 0), MAXIMUM_TIME_SCALE_PCT / 100);
+    const stepMs = durationMs * roomRateNumber;
+    let seenMs;
+    if (isDriving) {
+      // The steps are this clock's own: what's seen runs with them, and catches up whatever it fell behind a room before.
+      seenMs = stepMs;
+      if (seenLagMs > 0) {
+        const caughtUpMs = Math.min(seenLagMs, durationMs * 2);
+        seenMs += caughtUpMs;
+        seenLagMs -= caughtUpMs;
+      }
+    } else if (ownRateNumber < 1) {
+      // Slower than the room: what's seen falls behind it, as far as MAXIMUM_SEEN_LAG_SEC; standing still, it holds.
+      if (ownRateNumber > 0 && wasStandingStill) seenLagMs = Math.min(seenLagMs, MAXIMUM_SEEN_LAG_SEC * 1000);
+      seenMs = ownRateNumber > 0 && seenLagMs >= MAXIMUM_SEEN_LAG_SEC * 1000 ? stepMs : stepMs * ownRateNumber;
+      seenLagMs += stepMs - seenMs;
+      catchUpRateNumber = 0;
+    } else {
+      // Back at the room's pace: what's seen catches the room up, a little faster than it and never with a jump.
+      if (wasStandingStill) seenLagMs = Math.min(seenLagMs, MAXIMUM_SEEN_LAG_SEC * 1000);
+      seenMs = stepMs;
+      if (seenLagMs > 0 && stepMs > 0) {
+        const wantedRateNumber = Math.min(CATCH_UP_MAXIMUM_RATE_NUMBER, Math.max(seenLagMs / CATCH_UP_EASE_OUT_MS, CATCH_UP_LEAST_RATE_NUMBER));
+        const mostChangeNumber = (CATCH_UP_RATE_CHANGE_PER_SEC * durationMs) / 1000;
+        catchUpRateNumber += Math.min(Math.max(wantedRateNumber - catchUpRateNumber, -mostChangeNumber), mostChangeNumber);
+        // The last hundredth of a millisecond is taken whole: nothing is left to creep up on.
+        const caughtUpMs = seenLagMs < 0.01 ? seenLagMs : Math.min(seenLagMs, stepMs * catchUpRateNumber);
+        seenMs += caughtUpMs;
+        seenLagMs -= caughtUpMs;
+      } else if (seenLagMs <= 0) catchUpRateNumber = 0;
+    }
+    wasStandingStill = !isDriving && ownRateNumber <= 0;
+    seenOffsetMs += seenMs - durationMs;
+    stepOffsetMs += stepMs - durationMs;
+    frameSeenRateNumber = seenMs / durationMs;
+    frameStepRateNumber = stepMs / durationMs;
+  }
+
+  const closeFrame = () => {
+    isFrameOpen = false;
+  };
+
+  const clock = {
+    /**
+     * Moves the clock to the frame's time on the device's clock (requestAnimationFrame's timestamp; left out, the
+     * time now). Every piece calls it as it updates and only the first call of a frame moves it, so a game needn't.
+     */
+    advance(realMs) {
+      const deviceMs = readRealMs();
+      const isGivenNear = typeof realMs === "number" && Math.abs(realMs - deviceMs) < CLOCK_FRAME_NEAR_MS;
+      if (isFrameHeld) {
+        // The same frame until the page's code has run, or a later frame's own time is given.
+        if (isFrameOpen && !(isGivenNear && realMs > openedAtDeviceMs)) return;
+        isFrameOpen = true;
+        openedAtDeviceMs = deviceMs;
+        const timer = globalThis.setTimeout?.(closeFrame, 0);
+        if (timer === undefined) isFrameOpen = false;
+        else timer.unref?.();
+      }
+      const nowRealMs = isGivenNear ? realMs : deviceMs;
+      if (lastRealMs === null) lastRealMs = nowRealMs;
+      else if (nowRealMs > lastRealMs) {
+        const durationMs = nowRealMs - lastRealMs;
+        lastRealMs = nowRealMs;
+        pass(durationMs);
+      }
+      tellChange();
+    },
+
+    /** The time scale in force now for what's seen, in percent: 100 the game's own pace, 0 while paused, frozen or in a hit-stop. */
+    get timeScalePct() {
+      if (isPausedNow()) return 0;
+      const mode = paceMode();
+      const ownPct = mode === "room" ? 100 : ownPctAt(playMs);
+      return mode === "alone" || mode === "in_charge" ? ownPct : (ownPct * Math.min(Math.max(roomPace.roomTimeScalePct(), 0), MAXIMUM_TIME_SCALE_PCT)) / 100;
+    },
+    /** The time scale what's heard follows, in percent: the same with hit-stops left out (a hit's own sound plays through its stop). */
+    get heardTimeScalePct() {
+      if (isPausedNow() || isFrozen) return 0;
+      const mode = paceMode();
+      const ownPct = mode === "room" ? 100 : heardPctAt(playMs);
+      return mode === "alone" || mode === "in_charge" ? ownPct : (ownPct * Math.min(Math.max(roomPace.roomTimeScalePct(), 0), MAXIMUM_TIME_SCALE_PCT)) / 100;
+    },
+    /** How fast the fixed steps ran over the newest frame, in percent of the device's clock. */
+    get stepRatePct() {
+      return frameStepRateNumber * 100;
+    },
+    /** How fast what's seen ran over the newest frame, in percent of the device's clock: past the time scale while it catches a room up. */
+    get seenRatePct() {
+      return frameSeenRateNumber * 100;
+    },
+    /** How far behind the room what's seen is, in seconds: above 0 only in a room, while this player's time ran slower than the room's and until it has caught up. */
+    get seenLagSec() {
+      return seenLagMs / 1000;
+    },
+    /** Whether what's seen stands still in a room that runs on: the picture holds where it is. */
+    get isSeenHeld() {
+      return seenLagMs > 0 && frameSeenRateNumber === 0;
+    },
+    get isPaused() {
+      return isPausedNow();
+    },
+    /** Whether the game plays alone: in no room, or in one nobody else is in that this game is in charge of. */
+    get isAlone() {
+      return isAloneNow();
+    },
+    /** Whether something that joined a room has said how its pace and this clock go together (followRoom): the online core does. */
+    get isInRoom() {
+      return roomPace !== null;
+    },
+
+    /** Sets the game's time scale, from now on: { timeScalePct, easeDurationSec }. easeDurationSec (0 left out) eases to it. */
+    setTimeScale(change) {
+      const { timeScalePct, easeDurationSec = 0 } = checkedClockOptions(change, ["timeScalePct", "easeDurationSec"], "setTimeScale");
+      checkedTimeScalePct(timeScalePct, "setTimeScale");
+      checkedDurationSec(easeDurationSec, "easeDurationSec", "setTimeScale");
+      base.fromPct = basePctAt(playMs);
+      base.toPct = timeScalePct;
+      base.startedPlayMs = playMs;
+      base.easeDurationMs = easeDurationSec * 1000;
+      settle();
+      tellChange();
+    },
+    /**
+     * Pauses the game: time stands still until every holder has resumed. { holderName, isAloneOnly }: holderName
+     * ("game" left out) says who holds it, so a menu's pause and the game's own never undo each other; isAloneOnly
+     * holds it only while the game plays alone, as a menu does.
+     */
+    pause(hold = {}) {
+      const { holderName = "game", isAloneOnly = false } = checkedClockOptions(hold, ["holderName", "isAloneOnly"], "pause");
+      if (typeof holderName !== "string" || holderName.length === 0 || holderName.length > 64) refuseClock("pause's holderName isn't a name.", "holderName", 'Give a short name of who pauses, like "cutscene", or leave it out.');
+      if (typeof isAloneOnly !== "boolean") refuseClock("pause's isAloneOnly isn't true or false.", "isAloneOnly", "Give true for a pause that only counts while the game plays alone, or leave it out.");
+      pauseHolders.set(holderName, isAloneOnly);
+      tellChange();
+    },
+    /** Lets a holder's pause go: { holderName } ("game" left out). */
+    resume(hold = {}) {
+      const { holderName = "game" } = checkedClockOptions(hold, ["holderName"], "resume");
+      pauseHolders.delete(holderName);
+      tellChange();
+    },
+    /** A hit-stop: time stands still for durationSec of the device's clock, then goes on as it was (in slow motion, if it was). */
+    hitStop(stop) {
+      const { durationSec } = checkedClockOptions(stop, ["durationSec"], "hitStop");
+      checkedDurationSec(durationSec, "durationSec", "hitStop");
+      hitStopUntilPlayMs = Math.max(hitStopUntilPlayMs, playMs + durationSec * 1000);
+      tellChange();
+    },
+    /**
+     * Slow motion for a while: { timeScalePct, durationSec, easeDurationSec }. Time eases to timeScalePct, stays, and
+     * eases back to the game's time scale, durationSec of the device's clock in all. A new one takes over from where
+     * the last one is.
+     */
+    slowMotion(motion) {
+      const { timeScalePct, durationSec, easeDurationSec = 0.2 } = checkedClockOptions(motion, ["timeScalePct", "durationSec", "easeDurationSec"], "slowMotion");
+      checkedTimeScalePct(timeScalePct, "slowMotion");
+      checkedDurationSec(durationSec, "durationSec", "slowMotion", 0.001);
+      checkedDurationSec(easeDurationSec, "easeDurationSec", "slowMotion");
+      slow = { timeScalePct, fromPct: heardPctAt(playMs), startedPlayMs: playMs, durationMs: durationSec * 1000, easeDurationMs: Math.min(easeDurationSec, durationSec / 2) * 1000 };
+      tellChange();
+    },
+    /** Freezes time until unfreeze(): a game's own stop (a time-stop power), apart from a pause. */
+    freeze() {
+      isFrozen = true;
+      tellChange();
+    },
+    unfreeze() {
+      isFrozen = false;
+      tellChange();
+    },
+    /** Drops everything asked of the clock: no pause, freeze, hit-stop or slow motion, and the time scale back at 100. Time itself never jumps. */
+    reset() {
+      slow = null;
+      isFrozen = false;
+      hitStopUntilPlayMs = -Infinity;
+      pauseHolders.clear();
+      Object.assign(base, { fromPct: 100, toPct: 100, startedPlayMs: playMs, easeDurationMs: 0 });
+      tellChange();
+    },
+    /** Calls listener({ timeScalePct, earlierTimeScalePct, isPaused }) whenever the time scale in force changes. Answers a function that stops it. */
+    onTimeScaleChanged(listener) {
+      if (typeof listener !== "function") refuseClock("onTimeScaleChanged takes a function.", "listener", "Give a function: it's called with { timeScalePct, earlierTimeScalePct, isPaused }.");
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    /**
+     * A time on the device's clock (or any clock that runs with it), as what's seen has it: for animation, effects and
+     * anything drawn. Left out, the frame's own. The first call of a frame moves the clock.
+     */
+    seenTimeMs(realMs) {
+      clock.advance(realMs);
+      return (typeof realMs === "number" ? realMs : lastRealMs) + seenOffsetMs;
+    },
+    /** A length of the device's time over the newest frame, as what's seen has it: a frame's deltaSec, scaled. */
+    seenDurationSec(durationSec) {
+      clock.advance();
+      return durationSec * frameSeenRateNumber;
+    },
+    /** A time on the device's clock, as the fixed steps have it: what a piece that counts its own steps counts them by. */
+    stepTimeMs(realMs) {
+      clock.advance(realMs);
+      return (typeof realMs === "number" ? realMs : lastRealMs) + stepOffsetMs;
+    },
+    /** A length of the device's time over the newest frame, as the fixed steps have it. */
+    stepDurationSec(durationSec) {
+      clock.advance();
+      return durationSec * frameStepRateNumber;
+    },
+
+    /**
+     * For whatever joins a room (the online core does): says how the room's pace and this clock go together.
+     * pace is { paceMode(), roomTimeScalePct() }. paceMode answers "alone" (nobody else is in the room and this game
+     * is in charge: the clock is the room's), "in_charge" (the game shares its time scale and this game is in charge),
+     * "own_view" (the room keeps its pace and this clock slows only what this player sees and hears) or "room" (the
+     * room's pace is whoever is in charge's, and this game's own requests wait). roomTimeScalePct answers the room's
+     * pace where this clock doesn't set it. Answers a function that leaves the room.
+     */
+    followRoom(pace) {
+      if (!isPlainObject(pace) || typeof pace.paceMode !== "function" || typeof pace.roomTimeScalePct !== "function") refuseClock("followRoom takes { paceMode, roomTimeScalePct }, both functions.", "pace", "Give paceMode() answering one of " + quoted(ROOM_PACE_MODES) + " and roomTimeScalePct() answering the room's pace in percent.");
+      roomPace = pace;
+      tellChange();
+      return () => {
+        if (roomPace !== pace) return;
+        roomPace = null;
+        tellChange();
+      };
+    },
+  };
+  return clock;
+}
+
+/** The page's game clock: one for the page, whatever copies of this file the page holds. */
+export function gameClock() {
+  return (globalThis[GAME_CLOCK_KEY] ??= createGameClock({ isFrameHeld: true }));
+}
+
+/** A time on the device's clock as what's seen has it, by the page's game clock: gameClock().seenTimeMs. */
+export const seenTimeMs = (realMs) => gameClock().seenTimeMs(realMs);
+/** A frame's length as what's seen has it, by the page's game clock: gameClock().seenDurationSec. */
+export const seenDurationSec = (durationSec) => gameClock().seenDurationSec(durationSec);
+/** A time on the device's clock as the fixed steps have it, by the page's game clock: gameClock().stepTimeMs. */
+export const stepTimeMs = (realMs) => gameClock().stepTimeMs(realMs);
+/** A frame's length as the fixed steps have it, by the page's game clock: gameClock().stepDurationSec. */
+export const stepDurationSec = (durationSec) => gameClock().stepDurationSec(durationSec);

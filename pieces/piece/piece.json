@@ -8,7 +8,7 @@
   "license": "MIT",
   "entry_path": "index.js",
   "server_entry_path": "index.js",
-  "file_paths": ["index.js", "index.d.ts", "README.md", "LICENSE.txt", "CHANGELOG.md"],
+  "file_paths": ["index.js", "index.d.ts", "README.md", "LICENSE.txt", "CHANGELOG.md", "RELEASE-NOTES.md"],
   "server_file_paths": ["index.js", "index.d.ts"],
   "needs": [],
   "settings": [],

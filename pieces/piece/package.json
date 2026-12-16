@@ -30,7 +30,8 @@
     "index.d.ts",
     "index.js",
     "piece.json",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "RELEASE-NOTES.md"
   ],
   "publishConfig": {
     "access": "public"

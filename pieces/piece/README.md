@@ -79,6 +79,45 @@ if (distanceM === Infinity) return; // in no camera's view: skip this frame's po
 
 `Infinity` is in no view; `0` is when nothing has said what it sees, so a piece never eases off on a guess. In view isn't seen (a wall may stand between), so what's far can ease off too. The default body works its pose out every frame up close, every third frame past 60 m and six times less often out of view. Whatever draws a game without the engine says its own with `showView(viewKey, planes, eyeM)`.
 
+## The game clock
+
+One clock for the whole game, read by every piece: slow motion, a hit-stop, a freeze or a pause is set once and physics, characters, animation, effects, sound and the camera all follow.
+
+```js
+import { gameClock } from "./pieces/@zaisma/piece/index.js";
+
+const clock = gameClock(); // the page's one clock
+clock.hitStop({ durationSec: 0.08 }); // a sword lands: everything stands still for a moment
+clock.slowMotion({ timeScalePct: 25, durationSec: 2, easeDurationSec: 0.3 }); // the last hit of the round
+clock.setTimeScale({ timeScalePct: 50 }); // half speed until it's set again
+clock.pause(); // the game's own pause: wins over everything
+clock.resume();
+clock.freeze(); // a time-stop power, until unfreeze()
+clock.unfreeze();
+const stop = clock.onTimeScaleChanged(({ timeScalePct, isPaused }) => showPauseScreen(isPaused));
+```
+
+- **Requests stack as a player expects.** A hit-stop during slow motion returns to the slow motion. A pause holds everything, the slow motion's own length included, and it's held by name (`pause({ holderName: "cutscene" })`), so the game menu's pause and the game's own never undo each other. `reset()` drops everything asked.
+- **Two lines of time.** What's seen and heard (animation, effects, sound, the camera, everything drawn) always follows the time scale. The fixed steps (characters, physics, the online core, the engine's rules) follow it while the game plays alone: slowed steps are the very same steps, later, so the world after a hundred steps is the same world.
+- **In a room the shared game keeps going.** Only what this player sees and hears slows: the picture falls behind the room, up to 3 seconds (`MAXIMUM_SEEN_LAG_SEC`; a pause holds it still), and catches up a little faster than the room once the time scale is back, never with a jump. A game that wants the whole game to slow says so on the online core (`roomTimeScaleEnabled`: the clock of the game in charge is the room's, and every player's game follows the same pace) or, with a game server, in the server's own code (`setRoomTimeScale`). Alone in a room it's in charge of, a game's clock is the room's.
+- **A game changes nothing else.** Each piece moves the clock as it updates (the first of a frame does) and passes the times a game gives it through the clock, so a game that passes `requestAnimationFrame`'s timestamp and its `deltaSec` as before follows the clock too. A game's own code reads `clock.seenTimeMs(nowMs)` and `clock.seenDurationSec(deltaSec)` where it animates something itself. Input, the game menu and what counts a frame's cost stay on the device's clock.
+- **On a game server** there is no page and no clock to set: a room's pace is kept in the room's own state.
+
+In a piece, pass the time through before using it; while nothing is asked of the clock, each answers exactly what it was given:
+
+```js
+import { seenDurationSec, seenTimeMs, stepTimeMs } from "../piece/index.js";
+
+function update(deltaSec, nowMs) {
+  const seenSec = seenDurationSec(deltaSec); // what animates and shows
+  const dueTickIndex = Math.floor(stepTimeMs(nowMs) / tickDurationMs); // a piece that counts fixed steps of its own
+}
+```
+
+A piece that calls another piece's `update` gives it the time it was given itself, never the scaled one: each piece scales once, at its own door. `createGameClock({ readRealMs })` makes a clock of its own for a test, moved with `advance()`.
+
+Where each piece's time comes from: net, character, physics (and physics-party through it), tools and parts' working links step by the steps' time; body (and the skeleton and moves through it), camera, effects, lighting (and the engine's own moving looks it draws), breaking's debris, combat's swings and sound follow what's seen and heard. A game that drives the engine itself, with no lighting, passes the clock's times on: `world.advance(clock.stepTimeMs(nowMs))` and `engine.draw(scene, camera, clock.seenTimeMs(nowMs))`. Bots and the game server's pieces read no clock: a room's pace is the server's.
+
 ## In a game
 
 Every piece made this way is changed the same way:

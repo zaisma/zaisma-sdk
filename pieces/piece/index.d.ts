@@ -302,3 +302,129 @@ export declare function showView(viewKey: unknown, planes: ArrayLike<number>, ey
  */
 export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number): number;
 
+
+/** The fastest the game clock runs, in percent: 400. */
+export declare const MAXIMUM_TIME_SCALE_PCT: number;
+/** How far behind the room what's seen may fall while this player's time runs slower than the room's, in seconds: 3. */
+export declare const MAXIMUM_SEEN_LAG_SEC: number;
+
+/** What a listener of the game clock is told when the time scale in force changes. */
+export interface TimeScaleChange {
+  /** The time scale in force now for what's seen, in percent: 0 while paused, frozen or in a hit-stop. */
+  timeScalePct: number;
+  earlierTimeScalePct: number;
+  isPaused: boolean;
+}
+
+/**
+ * How a room's pace and a game clock go together, said by whatever joins the room (the online core does):
+ * "alone" nobody else is in the room and this game is in charge, so the clock is the room's; "in_charge" the game
+ * shares its time scale and this game is in charge; "own_view" the room keeps its pace and the clock slows only
+ * what this player sees and hears; "room" the room's pace is whoever is in charge's and this game's own requests wait.
+ */
+export type RoomPaceMode = "alone" | "in_charge" | "own_view" | "room";
+
+/** What followRoom takes. */
+export interface RoomPace {
+  paceMode(): RoomPaceMode;
+  /** The room's pace in percent, where this clock doesn't set it. */
+  roomTimeScalePct(): number;
+}
+
+/**
+ * The game clock: one clock every piece reads, so slow motion, a hit-stop, a freeze or a pause is set once and
+ * physics, characters, animation, effects, sound and the camera all follow. It keeps two lines of time. What's
+ * seen and heard always follows the time scale. The fixed steps follow it while the game plays alone; in a room
+ * they keep the room's pace, so only what this player sees and hears slows and the picture falls up to
+ * MAXIMUM_SEEN_LAG_SEC behind the room, then catches up, unless the game shares its time scale (the online
+ * core's roomTimeScaleEnabled, or a game server's setRoomTimeScale): then the room's steps slow for everyone.
+ *
+ * @example
+ * const clock = gameClock();
+ * clock.hitStop({ durationSec: 0.08 }); // a sword lands
+ * clock.slowMotion({ timeScalePct: 25, durationSec: 2 }); // the last hit of the round
+ * clock.pause(); // the game's own pause
+ * clock.resume();
+ */
+export interface GameClock {
+  /** The time scale in force now for what's seen, in percent: 100 the game's own pace, 0 while paused, frozen or in a hit-stop. */
+  readonly timeScalePct: number;
+  /** The time scale what's heard follows, in percent: the same with hit-stops left out, so a hit's own sound plays through its stop. */
+  readonly heardTimeScalePct: number;
+  /** How fast the fixed steps ran over the newest frame, in percent of the device's clock. */
+  readonly stepRatePct: number;
+  /** How fast what's seen ran over the newest frame, in percent of the device's clock: past the time scale while it catches a room up. */
+  readonly seenRatePct: number;
+  /** How far behind the room what's seen is, in seconds: above 0 only in a room, while this player's time ran slower than the room's and until it has caught up. */
+  readonly seenLagSec: number;
+  /** Whether what's seen stands still in a room that runs on: the picture holds where it is. */
+  readonly isSeenHeld: boolean;
+  readonly isPaused: boolean;
+  /** Whether the game plays alone: in no room, or in one nobody else is in that this game is in charge of. */
+  readonly isAlone: boolean;
+  /** Whether something that joined a room has said how its pace and this clock go together (followRoom): the online core does. */
+  readonly isInRoom: boolean;
+
+  /** Sets the game's time scale from now on. timeScalePct is 0 to MAXIMUM_TIME_SCALE_PCT; easeDurationSec (0 left out) eases to it. Throws PieceError "bad_argument". */
+  setTimeScale(change: { timeScalePct: number; easeDurationSec?: number }): void;
+  /**
+   * Pauses the game: time stands still until every holder has resumed, whatever else is asked. holderName ("game"
+   * left out) says who holds it, so a menu's pause and the game's own never undo each other. isAloneOnly holds it
+   * only while the game plays alone, as a menu's does.
+   */
+  pause(hold?: { holderName?: string; isAloneOnly?: boolean }): void;
+  /** Lets a holder's pause go ("game" left out). */
+  resume(hold?: { holderName?: string }): void;
+  /** A hit-stop: time stands still for durationSec of the device's clock, then goes on as it was (in slow motion, if it was). */
+  hitStop(stop: { durationSec: number }): void;
+  /**
+   * Slow motion for a while: time eases to timeScalePct over easeDurationSec (0.2 left out), stays, and eases back
+   * to the game's time scale, durationSec of the device's clock in all. A new one takes over from where the last is.
+   */
+  slowMotion(motion: { timeScalePct: number; durationSec: number; easeDurationSec?: number }): void;
+  /** Freezes time until unfreeze(): a game's own stop (a time-stop power), apart from a pause. */
+  freeze(): void;
+  unfreeze(): void;
+  /** Drops everything asked of the clock: no pause, freeze, hit-stop or slow motion, and the time scale back at 100. Time itself never jumps. */
+  reset(): void;
+  /** Calls listener whenever the time scale in force changes. Answers a function that stops it. */
+  onTimeScaleChanged(listener: (change: TimeScaleChange) => void): () => void;
+
+  /**
+   * Moves the clock to the frame's time on the device's clock (requestAnimationFrame's timestamp; left out, the
+   * time now). Every piece calls it as it updates and only the first call of a frame moves it, so a game needn't.
+   */
+  advance(realMs?: number): void;
+  /**
+   * A time on the device's clock (or any clock that runs with it), as what's seen has it: for animation, effects
+   * and anything drawn. Left out, the frame's own. Exactly what it's given while nothing is asked of the clock.
+   */
+  seenTimeMs(realMs?: number): number;
+  /** A length of the device's time over the newest frame, as what's seen has it: a frame's deltaSec, scaled. */
+  seenDurationSec(durationSec: number): number;
+  /** A time on the device's clock, as the fixed steps have it: what a piece that counts its own steps counts them by. */
+  stepTimeMs(realMs?: number): number;
+  /** A length of the device's time over the newest frame, as the fixed steps have it. */
+  stepDurationSec(durationSec: number): number;
+  /** For whatever joins a room: says how the room's pace and this clock go together. Answers a function that leaves the room. */
+  followRoom(pace: RoomPace): () => void;
+}
+
+/** The page's game clock: one for the page, whatever copies of this file the page holds. A game server has none to set: a room's pace is its own (the online core's setRoomTimeScale). */
+export declare function gameClock(): GameClock;
+
+/**
+ * Makes a game clock of its own, for a test or a game that runs a second world. readRealMs answers the device's
+ * clock in milliseconds (performance.now() left out): a test gives its own and moves the clock with advance().
+ * isFrameHeld (false left out) moves it once for each turn of the page's code, as the page's own clock does.
+ */
+export declare function createGameClock(options?: { readRealMs?: () => number; isFrameHeld?: boolean }): GameClock;
+
+/** A time on the device's clock as what's seen has it, by the page's game clock: gameClock().seenTimeMs. What a piece passes the frame's time through before it animates anything. */
+export declare function seenTimeMs(realMs?: number): number;
+/** A frame's length as what's seen has it, by the page's game clock: gameClock().seenDurationSec. */
+export declare function seenDurationSec(durationSec: number): number;
+/** A time on the device's clock as the fixed steps have it, by the page's game clock: gameClock().stepTimeMs. */
+export declare function stepTimeMs(realMs?: number): number;
+/** A frame's length as the fixed steps have it, by the page's game clock: gameClock().stepDurationSec. */
+export declare function stepDurationSec(durationSec: number): number;

@@ -470,7 +470,7 @@ function createTrail(scene, color) {
  */
 export async function startFight({ mount, players, pointer, controls = null, rival = null, versus = null, views = null, online = null, isManual = false, isPaused = false, isBehind = false, onChange = () => {}, onEvent = () => {}, random = Math.random }) {
   listenForAway();
-  const net = online ? createNet(online.room, { authorityKind: online.authorityKind ?? "server" }) : null;
+  const net = online ? createNet(online.room, { authorityKind: online.authorityKind ?? "server", ticksPerSec: 30 }) : null;
   const motion = net ? net.use(motionKind(fightMotion)) : null;
   const words = net ? net.use(eventsKind({ eventNames: EVENT_NAMES })) : null;
   const toldFight = net ? createToldFight() : null;

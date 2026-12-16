@@ -78,7 +78,7 @@ function createTag(overlay, className, html) {
  * follows, which main.js takes. Answers { whenSmooth, setWaiting(text), stop }.
  */
 export async function startLobby({ mount, room, controls, lookName = "hero", onRing = () => {}, isReady = () => true }) {
-  const net = room ? createNet(room, { authorityKind: "server" }) : null;
+  const net = room ? createNet(room, { authorityKind: "server", ticksPerSec: 30 }) : null;
   if (net) net.use(motionKind(fightMotion));
   const words = net ? net.use(eventsKind({ eventNames: EVENT_NAMES })) : null;
 

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.3
+
+- The game asks for 30 steps a second, as its game server does, now that the online core's default is 60.
+
 ## 1.5.2
 
 - Upkeep: nothing a game needs to change.

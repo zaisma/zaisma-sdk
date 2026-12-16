@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.32.0
+
+- Zaisma.avatarItems: list the avatar items a player owns in your game, grant one from the page where you switched page grants on, and show what they earned (showEarned offers a guest signing in); a profile carries the avatar items worn in its look (wornAvatarItems).
+
 ## 1.31.0
 
 - Guests buy items too: Zaisma.items.owns, owned and the purchase event work for a guest who bought in that browser, with no change to a game.

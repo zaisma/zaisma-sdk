@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.50.0
+
+- room.grantAvatarItem and server.grantAvatarItem give a player one of your game's avatar items, safe to repeat; a guest is refused with AvatarItemError account_needed. On your own server the Node runner grants with ZAISMA_KEY.
+
 ## 2.49.0
 
 - onPurchase and onRefund hand a guest who bought on Zaisma their purchases, as an account's: a guest who buys keeps one player ID in that browser.

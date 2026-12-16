@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.192.0
+
+- zaisma upload makes a game's models' simpler copies with the game's own engine, for a game on @zaisma/engine 1.26 or newer: each big mesh carries them in its primitive's extras.simpler_copies, so far things are drawn with fewer triangles from their first frame.
+- zaisma upload compresses a game's pictures for the graphics card, for a game on @zaisma/engine 1.25 or newer: a KTX2 copy beside each, listed in zaisma-pictures.json, a model's stand-in of its colour; --picture-compression high_quality (the default), small or off.
+- The skill's references cover avatar items.
+
 ## 0.191.19
 
 - The skill's references say guests buy items too, and keep them in that browser.

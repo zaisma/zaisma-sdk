@@ -17,6 +17,7 @@ import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
+import { PICTURE_COMPRESSION_MODES, compressPictures } from "./picture-compression.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
 import { SHADER_CHECK_PAGE, SHADER_LIMITS, isShaderCheckPassing, shaderCheckPageExpressions, shaderDraftAnswer, shaderRenderFromPage, shaderRenderInputOf } from "./shader-check.mjs";
 import { isOpenLicense, licenseWords } from "./piece-statement.mjs";
@@ -273,6 +274,13 @@ const COMMANDS = {
       "publish-when-approved": { hasValue: false, about: "Go live as soon as it passes the scan" },
       "big-update": { hasValue: false, about: "With --publish-when-approved and --patch-notes: mark it a big update; left out, it goes live as a quiet patch" },
       "match-update-mode": { hasValue: true, choices: MATCH_UPDATE_MODES, about: "With --publish-when-approved: when running matches get it: next_match (they finish on the version they started; the default), now (every live match hears it's coming and switches within seconds, in the same room) or at_once (every live match switches right away, in the same room)" },
+      "picture-compression": {
+        hasValue: true,
+        choices: PICTURE_COMPRESSION_MODES,
+        about:
+          "For a game on @zaisma/engine: how its pictures are compressed for the graphics card, in what's sent (KTX2 copies beside them; a model carries a stand-in of each picture's colour). " +
+          "high_quality (close to the picture, a quarter of the graphics memory; the default), small (an eighth, a much smaller download, softer; normal maps stay as they are) or off",
+      },
     },
   },
   shader: {
@@ -1759,6 +1767,11 @@ async function upload({ folder }, flags) {
 
   const fixed = await fixUpload(gameFolder.files);
   try {
+    let hasShownProgress = false;
+    const compressed = await compressPictures(fixed.files, { temporaryFolder: fixed.temporaryFolder, compressionMode: flags["picture-compression"] ?? "high_quality", progress: (text) => (hasShownProgress = true) && showProgress(text) });
+    fixed.files = compressed.files;
+    fixed.changes.push(...compressed.changes);
+    if (hasShownProgress && !isJson) process.stdout.write("\n");
     if (fixed.changes.length) {
       say("Changed in this upload only (your folder stays as it is):");
       for (const change of fixed.changes) say(`  ${change}`);

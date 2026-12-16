@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.49.0
+
+- onPurchase and onRefund hand a guest who bought on Zaisma their purchases, as an account's: a guest who buys keeps one player ID in that browser.
+
 ## 2.48.5
 
 - Upkeep: nothing a game needs to change.

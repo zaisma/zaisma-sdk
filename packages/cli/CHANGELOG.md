@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.191.19
+
+- The skill's references say guests buy items too, and keep them in that browser.
+
 ## 0.191.18
 
 - Upkeep: nothing a game needs to change.

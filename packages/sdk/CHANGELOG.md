@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.31.0
+
+- Guests buy items too: Zaisma.items.owns, owned and the purchase event work for a guest who bought in that browser, with no change to a game.
+
 ## 1.30.2
 
 - Upkeep: nothing a game needs to change.

@@ -83,7 +83,7 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 
 ## Players
 
-- `no_player` (HTTP 404): No account has that player ID: a guest's, or a deleted account's. Fix: Use a player ID from an account, like one from list_purchases or the game server's player pass, not a guest's. https://zaisma.com/developers/errors/no_player
+- `no_player` (HTTP 404): No account has that player ID (for items, no guest who bought either): a guest's, or a deleted account's. Fix: Use a player ID from an account, like one from list_purchases or the game server's player pass, not a guest's; for items, a guest who bought has one too. https://zaisma.com/developers/errors/no_player
 
 ## Covers, gallery pictures, backgrounds and other images
 

@@ -330,7 +330,8 @@
           if (event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:room-key") return;
           removeEventListener("message", onMessage);
           clearTimeout(timer);
-          if (typeof event.data.key === "string") resolve({ key: event.data.key, playerKind: event.data.playerKind === "account" ? "account" : "guest" });
+          // A guest who bought in this browser has a lasting guest player ID, so a pass this tab kept for another guest isn't theirs.
+          if (typeof event.data.key === "string") resolve({ key: event.data.key, playerKind: event.data.playerKind === "account" ? "account" : "guest", guestPlayerId: typeof event.data.guestPlayerId === "string" ? event.data.guestPlayerId : null });
           // A preview of a version players don't have yet has no key on purpose, and the page says so, instead of the browser check.
           else if (event.data.code === "no_online_play_in_preview") failInPreview(typeof event.data.message === "string" && event.data.message ? event.data.message.slice(0, 300) : NO_ONLINE_PLAY_IN_PREVIEW);
           else fail(UNCHECKED);
@@ -429,9 +430,10 @@
       passPromise = roomKey().then(function (given) {
         // A guest keeps their pass, so a reload is the same guest. An account gets a new one with each page's key: the key is for
         // whoever is signed in now (another account than the kept pass's, maybe), and its pass brings their chat settings, friends
-        // and blocks as they are now; the account's player ID is the same either way.
+        // and blocks as they are now; the account's player ID is the same either way. So does a guest who bought in this browser:
+        // their ID lasts anyway, and the pass brings what they own now (a code from another browser may have moved purchases).
         var kept = keptPass();
-        if (kept && kept.kind === "guest" && given.playerKind === "guest") return kept;
+        if (kept && kept.kind === "guest" && given.playerKind === "guest" && !given.guestPlayerId) return kept;
         return passFromKey(given, false).then(function (answer) {
           isKeySpent = false;
           var mine = { id: answer.player.id, name: answer.player.name, kind: answer.player.kind, pass: answer.pass, expiresAt: answer.expiresAt };

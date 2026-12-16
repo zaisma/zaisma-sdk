@@ -83,8 +83,9 @@ export interface PassClaims {
   /** Whether this account leads its party, with party_tag_id: the one whose room the party follows. */
   is_party_leader?: boolean;
   /**
-   * The permanent items an account owns in this game (bought or granted, not refunded), by item_name, as
-   * they were when the pass was made: [] for guests and when the player owns nothing here. Consumables are
+   * The permanent items the player owns in this game (bought or granted, not refunded), by item_name, as
+   * they were when the pass was made: an account's, or a guest's who bought on Zaisma (a guest who buys keeps
+   * one player ID in that browser); [] for other guests and when the player owns nothing here. Consumables are
    * never listed: they're delivered once and then they're the game's to count.
    */
   owned_item_names: string[];

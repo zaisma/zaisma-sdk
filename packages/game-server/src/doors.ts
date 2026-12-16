@@ -68,7 +68,11 @@ export type DoorTrust =
   /** The weekly email's stop link: it stops that account's weekly email and reads nothing else. */
   | "weekly_email_link"
   /** A phone link's screen key or seat key: the device that opened the link, or the phone that took the seat. */
-  | "phone_link_key";
+  | "phone_link_key"
+  /** A guest buyer's cookie on zaisma.com: the browser a guest bought in, which owns what they bought there. */
+  | "guest_buyer"
+  /** A guest receipt's restore link: it brings that guest's purchases to the browser, or account, that opens it. */
+  | "receipt_restore_link";
 
 /** The function that proves a caller; a test checks it exists. */
 export interface DoorProof {

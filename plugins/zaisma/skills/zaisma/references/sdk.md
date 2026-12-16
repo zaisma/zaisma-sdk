@@ -85,7 +85,8 @@ const player: {
   /**
    * This tab's player, with their player pass: the signed-in Zaisma account, with the same player ID in
    * every game, or a guest. joinRoom gets one by itself; call this to let the player into a server of
-   * your own. A guest's is kept for the tab, so a guest who reloads stays the same guest, and renewed when
+   * your own. A guest's is kept for the tab, so a guest who reloads stays the same guest (and a guest who
+   * bought something keeps one player ID in that browser, in every pass, with what they own), and renewed when
    * it has under 10 minutes left or the player signs in; an account gets a new one each time the game
    * loads, for whoever is signed in then. Fails with error.code "unchecked" when the
    * game isn't played on its zaisma.com page, "not_on_zaisma" when it isn't hosted on Zaisma, and
@@ -647,7 +648,8 @@ interface Demo {
 interface Items {
   /**
    * Whether the player owns a permanent item (bought or granted, not refunded), by its item_name, as their
-   * player pass says: a new pass (at most a day old) brings new items. false for guests, who own nothing.
+   * player pass says: a new pass (at most a day old) brings new items. A guest can buy too, and owns what they
+   * bought in that browser, as an account does; false for a guest who hasn't.
    * Fails with error.code bad_item_name, not_on_zaisma, unchecked, account_needed and request_failed, as
    * Zaisma.player.getPass() does.
    *
@@ -655,7 +657,7 @@ interface Items {
    * if (await Zaisma.items.owns("skin_red-dragon")) unlockSkin("red-dragon");
    */
   owns(itemName: string): Promise<boolean>;
-  /** Every permanent item the player owns, by item_name; [] for guests. Fails as {@link Items.owns} does. */
+  /** Every permanent item the player owns, by item_name; [] for a guest who bought nothing. Fails as {@link Items.owns} does. */
   owned(): Promise<string[]>;
   /**
    * The items the game sells, at the price this player pays: in their currency when the game set a price
@@ -671,7 +673,8 @@ interface Items {
    * Buy an item through Zaisma's buy sheet: on the game's zaisma.com page it opens centered over the game, which
    * keeps running; on your own site a zaisma.com window opens. Open it from your shop or a menu, where the player
    * chose to buy, never in the middle of a fight. The player pays you through your own Stripe
-   * account (get_stripe_account), with no cut. Call it from a tap or key press handler. Every player outcome
+   * account (get_stripe_account), with no cut. A guest buys too, with Apple Pay, Google Pay or a card, and keeps it
+   * in that browser under one player ID; nothing changes for your game. Call it from a tap or key press handler. Every player outcome
    * resolves: "bought" (the player's pass owns it at once; pass purchase.receipt to your server to check),
    * "cancelled" (nothing was charged: the player closed the sheet, or already owned the item) or "failed"
    * (declined, or still settling when the sheet closed: a "purchase" event follows if it completes later).
@@ -707,7 +710,7 @@ interface Items {
   /**
    * The player's purchases the game hasn't marked handled, oldest first: each
    * completed one, and each taken back (purchaseStatus "refunded" or "charged_back") after it was
-   * handled; at most 50 purchases and 50 refunds at a time. [] for guests, who buy nothing. Fails as {@link Items.owns} does, and with "slow_down".
+   * handled; at most 50 purchases and 50 refunds at a time. [] for a guest who bought nothing. Fails as {@link Items.owns} does, and with "slow_down".
    */
   unhandled(): Promise<Purchase[]>;
   /**

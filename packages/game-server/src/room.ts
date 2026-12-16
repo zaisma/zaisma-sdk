@@ -27,9 +27,10 @@ export interface Player {
   /** A signed-in Zaisma account, a guest, or a player your own server let in from outside Zaisma (outside_zaisma). */
   kind: PlayerKind;
   /**
-   * The permanent items the account owns in this game, by item_name, from the pass it joined with (its
-   * owned_item_names): check one with player.ownedItemNames?.includes("skin_red-dragon"). Absent for guests
-   * and when the player owns nothing here. Only the game server sees it; other players' games never do.
+   * The permanent items the player owns in this game, by item_name, from the pass they joined with (its
+   * owned_item_names): an account's, or a guest's who bought on Zaisma, who keeps one player ID in that
+   * browser. Check one with player.ownedItemNames?.includes("skin_red-dragon"). Absent for other guests and
+   * when the player owns nothing here. Only the game server sees it; other players' games never do.
    */
   ownedItemNames?: string[];
 }
@@ -4582,8 +4583,10 @@ export class RoomCore<S = any> {
   private deliverPurchases(playerId: string): void {
     const handling = this.transport.purchaseHandling;
     if (!handling || (!this.server.onPurchase && !this.server.onRefund)) return;
-    // Guests own nothing: their IDs last only for their pass.
-    if (this.players.get(playerId)?.kind !== "account") return;
+    // Zaisma's players, by player ID: an account's, or a guest's (a guest who bought on Zaisma keeps theirs in that browser; other
+    // guests' last only for their pass, so they have none). A player from outside Zaisma has an ID of the developer's own.
+    const kind = this.players.get(playerId)?.kind;
+    if (kind !== "account" && kind !== "guest") return;
     if (this.purchasePlayerIds.has(playerId)) {
       this.purchaseAgainPlayerIds.add(playerId);
       return;

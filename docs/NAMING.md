@@ -189,8 +189,9 @@ Every ID Zaisma makes says its kind in its value: `<kind>_<random>`, the kind in
 | `party_tag` (a party as one game sees it: the same for its members in that game, meaningless anywhere else) | `party_tag_…` |
 | `group_chat` (a chat of 3 to 16 people in the guide's Chats, on private messages' rules) | `group_chat_…` |
 | `group_chat_message` (a message in a group chat) | `group_chat_message_…` |
+| `guest_buyer_browser` (a browser that holds a guest buyer's player ID, by its cookie; never shown outside Zaisma) | `guest_buyer_browser_…` |
 
-`ID_KINDS` (`packages/core/src/ids.ts`) is this list, and a test keeps the two in step; a new kind is added to both in the same change. Accounts' and guests' player IDs are both `player_…`, in their passes and everywhere the SDK and game server show them; an account's never changes, and Zaisma's own account ID (the sign-in's) never leaves Zaisma. The developer API and MCP still name a game by its `slug`, the link name developers know. Not IDs, and kept as they are: a `slug`, a `room_code` (six letters players type), API keys (`zsk_…`, a format secret scanners know), connected apps' access and refresh tokens (`zat_…`, `zrt_…`), webhook signing secrets (`whsec_…`, Standard Webhooks' form) and file hashes (`sha256`).
+`ID_KINDS` (`packages/core/src/ids.ts`) is this list, and a test keeps the two in step; a new kind is added to both in the same change. Accounts' and guests' player IDs are both `player_…`, in their passes and everywhere the SDK and game server show them; an account's never changes, a guest's lasts for one pass until they buy and then for as long as that browser keeps it (a guest buyer's, until an account takes its purchases), and Zaisma's own account ID (the sign-in's) never leaves Zaisma. The developer API and MCP still name a game by its `slug`, the link name developers know. Not IDs, and kept as they are: a `slug`, a `room_code` (six letters players type), API keys (`zsk_…`, a format secret scanners know), connected apps' access and refresh tokens (`zat_…`, `zrt_…`), webhook signing secrets (`whsec_…`, Standard Webhooks' form) and file hashes (`sha256`).
 
 ## Inputs
 

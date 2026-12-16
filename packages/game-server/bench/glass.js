@@ -25418,10 +25418,12 @@ const check = () => new Promise((done) => {
 `;var TICKET_MS=6*36e5;var PLAYING_NOW_WINDOW_MS=6*6e4;var MINIMUM_PLAYING_NOW_PLAYER_COUNT=3;var PLAY_COUNTER_SCRIPT=pageScript("play-counter",`// The key to player passes the check gives a checked browser in a multiplayer game, for the game to ask for (zaisma:room-key),
 // and whose passes it gives: the signed-in account's, or a guest's. A guest who signs in while playing gets the account's instead.
 let gotKey;
-let roomKey =new Promise((done) => (gotKey = (r) => done(r && r.key ? { key: r.key, playerKind: r.playerKind } : null)));
+// A guest who bought in this browser has a lasting guest player ID too, so the game keeps no pass of another guest.
+const keyOf = (r) => (r && r.key ? { key: r.key, playerKind: r.playerKind, guestPlayerId: r.guestPlayerId || null } : null);
+let roomKey =new Promise((done) => (gotKey = (r) => done(keyOf(r))));
 // Once Play has started: a fresh key, for a game whose last one gave no pass (the check refused it, or its passes ran out), as roomKey.
 let askRoomKeyAgain = null;
-const freshRoomKey = (ask) => { roomKey = new Promise((done) => (gotKey = (r) => done(r && r.key ? { key: r.key, playerKind: r.playerKind } : null))); ask(); return roomKey; };
+const freshRoomKey = (ask) => { roomKey = new Promise((done) => (gotKey = (r) => done(keyOf(r)))); ask(); return roomKey; };
 ${ARRIVAL_SOURCE_PART}
 const countPlay = (() => {
 const api = "/api/plays/" + gamePage.slug, KEY = "zaisma:plays", SLUG = gamePage.slug, SITE_KEY = gamePage.turnstile_site_key, TESTER = gamePage.tester_token || "", OWN_PREVIEW = gamePage.is_own_preview === true;
@@ -25560,7 +25562,7 @@ if (accountPlayed) {
 if (!document.querySelector("[data-first-visit]") || document.cookie.includes(${JSON.stringify(PLAYED_COOKIE)}) || !played.length) return;
 keepPlayedCookie([...played].sort((first, second) => second.played_at_ms - first.played_at_ms));
 if (document.cookie.includes(${JSON.stringify(PLAYED_COOKIE)})) location.reload();
-})();`);var coverPriceText=(game,ownedGameIds)=>game.full_game_price&&!ownedGameIds.has(game.id)?priceText(game.full_game_price.currencyCode,game.full_game_price.priceMinorUnits):void 0;var BUY_SAMPLE={joinHref:"#",signInHref:"#",cover:STAND_IN_COVER_PICTURES["hollow-tide"],soldItem:{name:"Revive",priceText:"$1.99",description:"Back with half your health.",sellerName:"Preview Studio"},cardWords:"Visa ending 4242"};var GONE_FROM_BUYING=["buy-go"];var buySheet=gallerySheet({name:"Buy sheet",slug:"buy-sheet",summary:"Buying over a game or in Zaisma's window, on a store panel. Its script fills in the item, the card and each moment.",states:[{stateValue:"one-press",label:"One press: the saved card, and Buy carrying the price",options:BUY_SAMPLE,shownIds:["buy-other-card"]},{stateValue:"getting-the-price",label:"Getting the price",options:{joinHref:"#",signInHref:"#",cover:BUY_SAMPLE.cover}},{stateValue:"wallet",label:"With Apple Pay or Google Pay, and the line the EU's law asks for",options:BUY_SAMPLE,shownIds:["buy-wallet-stand-in","buy-other-card","buy-eu"]},{stateValue:"you-have",label:"Ready, with what the game says you already have",options:{...BUY_SAMPLE,ownedText:"You have 3"},shownIds:["buy-other-card"]},{stateValue:"pick-card",label:"Change: the Wallet's cards, and Add a card",options:BUY_SAMPLE,shownIds:["buy-pick"],hiddenIds:GONE_FROM_BUYING},{stateValue:"choose",label:"No saved card: how to pay, chosen first",options:BUY_SAMPLE,shownIds:["buy-wallet-stand-in","buy-add-card"],hiddenIds:GONE_FROM_BUYING},{stateValue:"first-card",label:"A first card, once a card is chosen",options:BUY_SAMPLE,shownIds:["buy-card","buy-test-card"],words:{"buy-card-words":"It's kept in your Wallet, so your next buy is one press."}},{stateValue:"new-card",label:"A new card, beside saved ones",options:BUY_SAMPLE,shownIds:["buy-card","buy-test-card","buy-keep-card"],words:{"buy-card-words":"A new card for this buy. It's kept in your Wallet and pays for your next buys too."}},{stateValue:"guest",label:"As a guest",options:BUY_SAMPLE,shownIds:["buy-guest","buy-guest-buttons"],hiddenIds:GONE_FROM_BUYING,words:{"buy-sheet-title":"Make a free account to buy"}},{stateValue:"cant-be-bought",label:"Can't be bought",options:BUY_SAMPLE,shownIds:["buy-message","buy-back"],hiddenIds:GONE_FROM_BUYING,words:{"buy-sheet-title":"This item can't be bought right now.","buy-message":"Nothing was charged."}},{stateValue:"already-owned",label:"Owned: no Buy",options:{...BUY_SAMPLE,ownedText:"Owned"},shownIds:["buy-back"],hiddenIds:GONE_FROM_BUYING},{stateValue:"declined",label:"Declined: the other saved card in one press, or Try again",options:{...BUY_SAMPLE,problem:{title:"The payment didn't go through",text:"Your card was declined. Nothing was charged."},goWords:"Try again",otherCardWords:"Pay with Mastercard ending 5100"},shownIds:["buy-problem","buy-other-saved"]},{stateValue:"over-limit",label:"Over the player's own monthly limit",options:BUY_SAMPLE,shownIds:["buy-limit","buy-back"],hiddenIds:GONE_FROM_BUYING,words:{"buy-limit-words":"This would take you past your $50.00 limit for the month. Nothing was charged."}},{stateValue:"bought",label:"Bought",options:{...BUY_SAMPLE,doneText:"Revive is yours. The receipt is on its way to your account's email."},shownIds:["buy-done","buy-back"],hiddenIds:GONE_FROM_BUYING}],partsOnlyLive:{"buy-wallet":"Stripe's own frame; Apple Pay's stand-in shows its place","buy-wallet-frame":"Stripe's own frame","buy-card-frame":"Stripe's own frame; the test card shows its place"},make:(options,isShown)=>{const momentItems=[{kind:"block",id:"buy-loading",isHidden:Boolean(options.soldItem),markup:progress({label:"Getting the price"})},{kind:"block",id:"buy-card",isHidden:true,markup:stack({items:[{kind:"words",id:"buy-card-words",markup:html`<p></p>`},{kind:"control",id:"buy-card-name",markup:cutField({name:"billing_name",id:"buy-card-name-field",label:"Name on card",type:"text",autocomplete:"cc-name"})},{kind:"block",id:"buy-card-form",markup:stripeFrame({id:"buy-card-frame",title:"Card details"})},{kind:"control",id:"buy-test-card",isHidden:true,markup:cutField({name:"test_card_number",id:"buy-test-card-field",label:"Card number",type:"text",text:"4242 4242 4242 4242",isReadOnly:true,autocomplete:"off",hint:"The preview's test card. On zaisma.com, Stripe's card form is here."})},{kind:"control",id:"buy-keep-card",isHidden:true,markup:tertiaryButton("Keep your saved card",{type:"button"})}]})},{kind:"block",id:"buy-guest",isHidden:true,markup:stack({items:[{kind:"words",markup:html`<p id="buy-guest-text">Your game keeps running while you make one or sign in, and you come back to this.</p>`}]})},{kind:"block",id:"buy-pick",isHidden:true,markup:stack({items:[{kind:"control",id:"buy-pick-card",markup:secondaryButton(options.cardWords??"",{type:"button",isFullWidth:true})},{kind:"control",markup:tertiaryButton("Add a card",{id:"buy-pick-add",type:"button"})}]})},{kind:"block",id:"buy-limit",isHidden:true,markup:stack({items:[{kind:"words",id:"buy-limit-words",markup:html`<p></p>`},{kind:"control",id:"buy-open-wallet",markup:secondaryButton("Open your Wallet",{type:"button",isFullWidth:true})}]})},{kind:"words",id:"buy-message",isHidden:true,markup:html`<p></p>`},{kind:"block",id:"buy-problem",isHidden:true,markup:stateNote({stateKind:"problem",title:options.problem?.title??"",text:options.problem?.text??""})},{kind:"block",id:"buy-done",isHidden:true,markup:stateNote({stateKind:"done",title:"Bought",text:options.doneText??"",mark:storeBoughtMark()})}];const footItems=[{kind:"block",id:"buy-wallet",isHidden:true,markup:stripeFrame({id:"buy-wallet-frame",title:"Apple Pay or Google Pay"})},{kind:"control",id:"buy-wallet-stand-in",isHidden:true,markup:secondaryButton("Apple Pay",{type:"button",wayIn:"apple_pay",isFullWidth:true})},{kind:"control",id:"buy-other-card",isHidden:true,markup:cardRow(options.cardWords??"",{type:"button",hiddenText:"Pay with another card",changeText:"Change"})},{kind:"control",id:"buy-add-card",isHidden:true,markup:cardRow("Pay with a card",{type:"button"})},{kind:"control",id:"buy-other-saved",isHidden:true,markup:secondaryButton(options.otherCardWords??"Pay with another card",{type:"button",isFullWidth:true})},{kind:"words",id:"buy-eu",isHidden:true,markup:html`<p>You get it now, so you can't cancel it in the next 14 days.</p>`},{kind:"control",markup:primaryButton(options.goWords??action("buy"),{id:"buy-go",type:"button",busyLabel:"Buying",isFullWidth:true,trailingText:options.soldItem?.priceText??"",isHidden:!options.soldItem})},{kind:"block",id:"buy-guest-buttons",isHidden:true,markup:row({widths:"equal",items:[{kind:"control",markup:secondaryButton(action("signIn"),{id:"buy-sign-in",href:options.signInHref,dataAttributes:{"buy-sign-in":"/signin"}})},{kind:"control",markup:primaryButton("Make an account",{id:"buy-join",href:options.joinHref,dataAttributes:{"buy-sign-in":"/join"}})}]})},{kind:"control",markup:secondaryButton("Back to the game",{id:"buy-back",type:"submit",formMethod:"dialog",isFullWidth:true,isHidden:true})}];return storePanel({id:"buy-sheet",closeLabel:"Close",whereText:"Shop",ownedText:options.ownedText,isShown,soldItem:{picture:options.cover??null,name:options.soldItem?.name??"Buy",priceText:options.soldItem?.priceText??"",description:options.soldItem?.description,sellerName:options.soldItem?.sellerName},momentItems,footItems})}});function buySheetParts(options){const signedOut=notice({placement:"over-everything",id:"buy-signed-out",title:"You've been signed out",text:"Nothing was charged. Sign in again to buy.",buttons:[primaryButton(action("signIn"),{href:options.signInHref,isSmall:true})],sheetsToClose:["buy-sheet","buy-confirm-you"]});const unreachable=notice({placement:"over-everything",id:"buy-unreachable",title:"Couldn't reach Zaisma",text:"If you were charged, the item arrives when you're back."});return html`${buySheet(options)}${confirmItsYouSheet({id:"buy-confirm-you"})}${stripeFrame({id:"buy-check-frame",title:"Your bank's check"})}${signedOut}${unreachable}`}var BUY_SHEET_SCRIPT=pageScript("buy-sheet",String.raw`(function () {
+})();`);var coverPriceText=(game,ownedGameIds)=>game.full_game_price&&!ownedGameIds.has(game.id)?priceText(game.full_game_price.currencyCode,game.full_game_price.priceMinorUnits):void 0;var BUY_SAMPLE={joinHref:"#",signInHref:"#",cover:STAND_IN_COVER_PICTURES["hollow-tide"],soldItem:{name:"Revive",priceText:"$1.99",description:"Back with half your health.",sellerName:"Preview Studio"},cardWords:"Visa ending 4242"};var GONE_FROM_BUYING=["buy-go"];var GUEST_CARD_WORDS="For this buy only: nothing is saved. The receipt goes to your email, which Zaisma doesn't keep.";var buySheet=gallerySheet({name:"Buy sheet",slug:"buy-sheet",summary:"Buying over a game or in Zaisma's window, on a store panel. Its script fills in the item, the card and each moment.",states:[{stateValue:"one-press",label:"One press: the saved card, and Buy carrying the price",options:BUY_SAMPLE,shownIds:["buy-other-card"]},{stateValue:"getting-the-price",label:"Getting the price",options:{joinHref:"#",signInHref:"#",cover:BUY_SAMPLE.cover}},{stateValue:"wallet",label:"With Apple Pay or Google Pay, and the line the EU's law asks for",options:BUY_SAMPLE,shownIds:["buy-wallet-stand-in","buy-other-card","buy-eu"]},{stateValue:"you-have",label:"Ready, with what the game says you already have",options:{...BUY_SAMPLE,ownedText:"You have 3"},shownIds:["buy-other-card"]},{stateValue:"pick-card",label:"Change: the Wallet's cards, and Add a card",options:BUY_SAMPLE,shownIds:["buy-pick"],hiddenIds:GONE_FROM_BUYING},{stateValue:"choose",label:"No saved card: how to pay, chosen first",options:BUY_SAMPLE,shownIds:["buy-wallet-stand-in","buy-add-card"],hiddenIds:GONE_FROM_BUYING},{stateValue:"first-card",label:"A first card, once a card is chosen",options:BUY_SAMPLE,shownIds:["buy-card","buy-test-card"],words:{"buy-card-words":"It's kept in your Wallet, so your next buy is one press."}},{stateValue:"new-card",label:"A new card, beside saved ones",options:BUY_SAMPLE,shownIds:["buy-card","buy-test-card","buy-keep-card"],words:{"buy-card-words":"A new card for this buy. It's kept in your Wallet and pays for your next buys too."}},{stateValue:"guest",label:"As a guest",options:BUY_SAMPLE,shownIds:["buy-guest","buy-guest-buttons"],hiddenIds:GONE_FROM_BUYING,words:{"buy-sheet-title":"Make a free account to buy"}},{stateValue:"cant-be-bought",label:"Can't be bought",options:BUY_SAMPLE,shownIds:["buy-message","buy-back"],hiddenIds:GONE_FROM_BUYING,words:{"buy-sheet-title":"This item can't be bought right now.","buy-message":"Nothing was charged."}},{stateValue:"already-owned",label:"Owned: no Buy",options:{...BUY_SAMPLE,ownedText:"Owned"},shownIds:["buy-back"],hiddenIds:GONE_FROM_BUYING},{stateValue:"declined",label:"Declined: the other saved card in one press, or Try again",options:{...BUY_SAMPLE,problem:{title:"The payment didn't go through",text:"Your card was declined. Nothing was charged."},goWords:"Try again",otherCardWords:"Pay with Mastercard ending 5100"},shownIds:["buy-problem","buy-other-saved"]},{stateValue:"over-limit",label:"Over the player's own monthly limit",options:BUY_SAMPLE,shownIds:["buy-limit","buy-back"],hiddenIds:GONE_FROM_BUYING,words:{"buy-limit-words":"This would take you past your $50.00 limit for the month. Nothing was charged."}},{stateValue:"bought",label:"Bought",options:{...BUY_SAMPLE,doneText:"Revive is yours. The receipt is on its way to your account's email."},shownIds:["buy-done","buy-back"],hiddenIds:GONE_FROM_BUYING},{stateValue:"guest-choose",label:"A guest: how to pay",options:BUY_SAMPLE,shownIds:["buy-wallet-stand-in","buy-add-card"],hiddenIds:GONE_FROM_BUYING},{stateValue:"guest-card",label:"A guest's card, for this buy alone, and the email for its receipt",options:BUY_SAMPLE,shownIds:["buy-card","buy-test-card","buy-card-email"],words:{"buy-card-words":GUEST_CARD_WORDS}},{stateValue:"guest-bought",label:"A guest bought: kept in this browser, and the one offer of an account",options:{...BUY_SAMPLE,doneText:"Revive is yours, kept in this browser. The receipt is on its way by email."},shownIds:["buy-done","buy-offer","buy-back"],hiddenIds:GONE_FROM_BUYING}],partsOnlyLive:{"buy-wallet":"Stripe's own frame; Apple Pay's stand-in shows its place","buy-wallet-frame":"Stripe's own frame","buy-card-frame":"Stripe's own frame; the test card shows its place"},make:(options,isShown)=>{const momentItems=[{kind:"block",id:"buy-loading",isHidden:Boolean(options.soldItem),markup:progress({label:"Getting the price"})},{kind:"block",id:"buy-card",isHidden:true,markup:stack({items:[{kind:"words",id:"buy-card-words",markup:html`<p></p>`},{kind:"control",id:"buy-card-name",markup:cutField({name:"billing_name",id:"buy-card-name-field",label:"Name on card",type:"text",autocomplete:"cc-name"})},{kind:"control",id:"buy-card-email",isHidden:true,markup:cutField({name:"receipt_email",id:"buy-card-email-field",label:"Email for your receipt",type:"email",autocomplete:"email"})},{kind:"block",id:"buy-card-form",markup:stripeFrame({id:"buy-card-frame",title:"Card details"})},{kind:"control",id:"buy-test-card",isHidden:true,markup:cutField({name:"test_card_number",id:"buy-test-card-field",label:"Card number",type:"text",text:"4242 4242 4242 4242",isReadOnly:true,autocomplete:"off",hint:"The preview's test card. On zaisma.com, Stripe's card form is here."})},{kind:"control",id:"buy-keep-card",isHidden:true,markup:tertiaryButton("Keep your saved card",{type:"button"})}]})},{kind:"block",id:"buy-guest",isHidden:true,markup:stack({items:[{kind:"words",markup:html`<p id="buy-guest-text">Your game keeps running while you make one or sign in, and you come back to this.</p>`}]})},{kind:"block",id:"buy-pick",isHidden:true,markup:stack({items:[{kind:"control",id:"buy-pick-card",markup:secondaryButton(options.cardWords??"",{type:"button",isFullWidth:true})},{kind:"control",markup:tertiaryButton("Add a card",{id:"buy-pick-add",type:"button"})}]})},{kind:"block",id:"buy-limit",isHidden:true,markup:stack({items:[{kind:"words",id:"buy-limit-words",markup:html`<p></p>`},{kind:"control",id:"buy-open-wallet",markup:secondaryButton("Open your Wallet",{type:"button",isFullWidth:true})}]})},{kind:"words",id:"buy-message",isHidden:true,markup:html`<p></p>`},{kind:"block",id:"buy-problem",isHidden:true,markup:stateNote({stateKind:"problem",title:options.problem?.title??"",text:options.problem?.text??""})},{kind:"block",id:"buy-done",isHidden:true,markup:stateNote({stateKind:"done",title:"Bought",text:options.doneText??"",mark:storeBoughtMark()})},{kind:"block",id:"buy-offer",isHidden:true,markup:stack({items:[{kind:"words",markup:html`<p>Want it on every device? Make a free account and everything you bought here moves into it.</p>`},{kind:"control",markup:primaryButton("Make an account",{id:"buy-offer-join",isFullWidth:true,href:options.joinHref,dataAttributes:{"buy-sign-in":"/join"}})}]})}];const footItems=[{kind:"block",id:"buy-wallet",isHidden:true,markup:stripeFrame({id:"buy-wallet-frame",title:"Apple Pay or Google Pay"})},{kind:"control",id:"buy-wallet-stand-in",isHidden:true,markup:secondaryButton("Apple Pay",{type:"button",wayIn:"apple_pay",isFullWidth:true})},{kind:"control",id:"buy-other-card",isHidden:true,markup:cardRow(options.cardWords??"",{type:"button",hiddenText:"Pay with another card",changeText:"Change"})},{kind:"control",id:"buy-add-card",isHidden:true,markup:cardRow("Pay with a card",{type:"button"})},{kind:"control",id:"buy-other-saved",isHidden:true,markup:secondaryButton(options.otherCardWords??"Pay with another card",{type:"button",isFullWidth:true})},{kind:"words",id:"buy-eu",isHidden:true,markup:html`<p>You get it now, so you can't cancel it in the next 14 days.</p>`},{kind:"control",markup:primaryButton(options.goWords??action("buy"),{id:"buy-go",type:"button",busyLabel:"Buying",isFullWidth:true,trailingText:options.soldItem?.priceText??"",isHidden:!options.soldItem})},{kind:"block",id:"buy-guest-buttons",isHidden:true,markup:row({widths:"equal",items:[{kind:"control",markup:secondaryButton(action("signIn"),{id:"buy-sign-in",href:options.signInHref,dataAttributes:{"buy-sign-in":"/signin"}})},{kind:"control",markup:primaryButton("Make an account",{id:"buy-join",href:options.joinHref,dataAttributes:{"buy-sign-in":"/join"}})}]})},{kind:"control",markup:secondaryButton("Back to the game",{id:"buy-back",type:"submit",formMethod:"dialog",isFullWidth:true,isHidden:true})}];return storePanel({id:"buy-sheet",closeLabel:"Close",whereText:"Shop",ownedText:options.ownedText,isShown,soldItem:{picture:options.cover??null,name:options.soldItem?.name??"Buy",priceText:options.soldItem?.priceText??"",description:options.soldItem?.description,sellerName:options.soldItem?.sellerName},momentItems,footItems})}});function buySheetParts(options){const signedOut=notice({placement:"over-everything",id:"buy-signed-out",title:"You've been signed out",text:"Nothing was charged. Sign in again to buy.",buttons:[primaryButton(action("signIn"),{href:options.signInHref,isSmall:true})],sheetsToClose:["buy-sheet","buy-confirm-you"]});const unreachable=notice({placement:"over-everything",id:"buy-unreachable",title:"Couldn't reach Zaisma",text:"If you were charged, the item arrives when you're back."});return html`${buySheet(options)}${confirmItsYouSheet({id:"buy-confirm-you"})}${stripeFrame({id:"buy-check-frame",title:"Your bank's check"})}${signedOut}${unreachable}`}var BUY_SHEET_SCRIPT=pageScript("buy-sheet",String.raw`(function () {
 const buyData = JSON.parse(document.getElementById("buy-sheet-data").textContent);
 const buySheet = document.getElementById("buy-sheet");
 const byId = (id) => document.getElementById(id);
@@ -25571,7 +25573,7 @@ const goPrice = go.querySelector(".run-trailing");
 const back = byId("buy-back");
 const owned = byId("buy-sheet-item-owned");
 // The body's moments and the foot's parts, each shown or hidden by showCells.
-const CELLS = ["buy-loading", "buy-card", "buy-pick", "buy-limit", "buy-guest", "buy-message", "buy-problem", "buy-done", "buy-wallet", "buy-wallet-stand-in", "buy-other-card", "buy-add-card", "buy-other-saved", "buy-eu", "buy-guest-buttons"];
+const CELLS = ["buy-loading", "buy-card", "buy-pick", "buy-limit", "buy-guest", "buy-message", "buy-problem", "buy-done", "buy-offer", "buy-wallet", "buy-wallet-stand-in", "buy-other-card", "buy-add-card", "buy-other-saved", "buy-eu", "buy-guest-buttons"];
 // The developer's mistakes, which the game hears as an error once the player closes the sheet; the player only sees it can't be bought.
 const DEVELOPER_MISTAKES = ["no_game", "bad_item_name", "no_item", "not_for_sale", "stripe_not_connected", "stripe_cannot_take_payments", "bad_item_count", "bad_game_account_id"];
 // Buy stays unpressable this long after the sheet draws it, so the tap that was meant for the game can't land on it.
@@ -25610,6 +25612,15 @@ let declinedCardId = null;
 let openTimer = 0;
 // Where the wallet's own sheet (Apple's, Google's) was opened from, to go back to if the player cancels it.
 let momentBeforeWallet = null;
+// A guest's card form is the developer's Stripe's, made for one purchase: which one it's for, so another purchase gets a fresh one.
+let cardFormPurchaseId = null;
+// The one offer of an account, after a guest's first purchase: the server says so once (buy.ts, is_account_offered), and never again.
+let isAccountOffered = false;
+// A guest's sheet (buy.ts, startGuestBuying): their guest buyer's ID is in the start answer, and they pay with no saved card.
+const isGuestSale = () => Boolean(sale && sale.guest_player_id);
+const GUEST_CARD_WORDS = ${JSON.stringify(GUEST_CARD_WORDS)};
+// The game page's key to passes (plays.ts, roomKey) when it has one now, so a guest's is named for their guest buyer as they buy.
+const pageRoomKey = () => (typeof roomKey === "undefined" || !roomKey ? Promise.resolve(null) : Promise.race([roomKey, new Promise((resolve) => setTimeout(() => resolve(null), 300))]));
 
 function tell(asked, status, extra) {
   asked.tell(Object.assign({ type: "zaisma:buy", requestNumber: asked.requestNumber, status: status }, extra || {}));
@@ -25795,6 +25806,7 @@ function cardFormAnswer() {
 // A card form that failed is dropped with its frame, so the next try loads both fresh.
 function dropCardForm() {
   cardForm = null;
+  cardFormPurchaseId = null;
   delete frameLoads["buy-card-frame"];
   delete frameWaiters["buy-card-frame"];
 }
@@ -25831,6 +25843,7 @@ function open(asked) {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   chosenCardId = null;
   declinedCardId = null;
+  isAccountOffered = false;
   // What the game says the player already has of it (Zaisma.items.buy's ownedCount): "You have 3".
   owned.textContent = typeof asked.ownedCount === "number" && asked.ownedCount > 0 ? "You have " + asked.ownedCount : "";
   // Shown once the price is in (start), or after a moment with "Getting the price"; its picture starts coming now, beside the price.
@@ -25862,10 +25875,15 @@ async function start(thenPay) {
   if (buyData.is_preview && /^[A-Z]{2}$/.test(query.get("preview_country") || "")) body.preview_country_code = query.get("preview_country");
   const key = await buyingKey();
   if (key) body.buying_public_key_base64 = key.publicKey;
+  // A guest's key: once they buy, the game's next pass is their guest buyer's and owns what they bought.
+  const pageKey = await pageRoomKey();
+  if (pageKey && pageKey.playerKind === "guest") body.room_key = pageKey.key;
   const answer = await call("/api/buy/" + buyData.slug + "/start", body);
   if (asking !== asked) return;
   if (answer.error) return refused(answer.error);
   sale = answer;
+  // Named for the guest buyer now: the page hands the game the lasting ID with its key, so the game keeps no pass of another guest.
+  if (sale.guest_player_id && body.room_key && typeof roomKey !== "undefined") roomKey = Promise.resolve({ key: body.room_key, playerKind: "guest", guestPlayerId: sale.guest_player_id });
   title.textContent = sale.item.title + (sale.item_count > 1 ? " × " + sale.item_count : "");
   byId("buy-sheet-where").textContent = sale.game_title + " · Shop";
   byId("buy-sheet-item-price").textContent = sale.price.price_text;
@@ -25899,6 +25917,12 @@ function refused(error) {
     // A permanent item already theirs: Owned, with no Buy.
     title.textContent = "Already yours";
     owned.textContent = "Owned";
+    setText("buy-message", error.message + " Nothing was charged.");
+    showCells(["buy-message"]);
+    return showButtons(["back"]);
+  }
+  if (error.code === "guest_limit_reached") {
+    title.textContent = "Over what a guest can spend";
     setText("buy-message", error.message + " Nothing was charged.");
     showCells(["buy-message"]);
     return showButtons(["back"]);
@@ -26087,7 +26111,7 @@ async function paid(answer) {
     // The connection went while paying: whether it went through isn't known here, so the sheet stays and says so too.
     if (answer.error.code === "request_failed") zaismaLayers.say({ cardId: "buy-unreachable" });
     if (answer.error.code === "payment_declined") return declined(answer.error.message);
-    if (answer.error.code === "spend_limit_reached") return refused(answer.error);
+    if (answer.error.code === "spend_limit_reached" || answer.error.code === "guest_limit_reached") return refused(answer.error);
     return problem("Couldn't buy it", answer.error.message);
   }
   if (answer.purchase) latestPurchase = answer.purchase;
@@ -26120,6 +26144,7 @@ async function settle() {
   for (let tryIndex = 0; tryIndex < SETTLE_TRY_COUNT; tryIndex += 1) {
     const answer = await call("/api/buy/purchases/" + sale.purchase_id, null, "GET");
     if (asking !== asked) return;
+    if (answer.is_account_offered) isAccountOffered = true;
     const purchase = answer.purchase;
     if (purchase) latestPurchase = purchase;
     if (purchase && purchase.purchase_status === "completed") return bought(purchase);
@@ -26165,9 +26190,11 @@ function bought(purchase) {
   moment = "bought";
   busy(false);
   ended = { status: "bought", purchase: purchase || null, error: null };
-  const receiptWords = isWalletPayment ? "The receipt is on its way by email." : sale.has_account_email ? "The receipt is on its way to your account's email." : "Add an email to your account to get receipts.";
-  byId("buy-done").querySelector(".state-text").textContent = sale.item.title + " is yours. " + receiptWords;
-  showCells(["buy-done"]);
+  const receiptWords = isWalletPayment || isGuestSale() ? "The receipt is on its way by email." : sale.has_account_email ? "The receipt is on its way to your account's email." : "Add an email to your account to get receipts.";
+  // A guest's is kept in this browser: another one takes a code from here, and the one offer of an account comes once.
+  byId("buy-done").querySelector(".state-text").textContent = sale.item.title + (isGuestSale() ? " is yours, kept in this browser. " : " is yours. ") + receiptWords;
+  // A guest's one offer of an account: Back to the game is its "not now".
+  showCells(["buy-done"].concat(isGuestSale() && isAccountOffered ? ["buy-offer"] : []));
   showButtons(["back"]);
   // The moment it's theirs: Bought's check is set down on the spring (the store panel's is-bought). It stays until the player closes it.
   buySheet.classList.remove("is-bought");
@@ -26193,6 +26220,10 @@ const isWalletOffered = () => Boolean((wallet && sale && wallet.purchaseId === s
 // A card chosen: Stripe's card form; the card is saved to the player's Zaisma account (Stripe keeps it), then paid with like any saved
 // card. Its way back is the saved card, or with none the other ways to pay when there are any.
 function enterCard() {
+  if (isGuestSale()) return enterGuestCard();
+  // A guest's form (for one purchase, on the developer's Stripe) isn't an account's: the account's loads fresh.
+  if (cardFormPurchaseId) dropCardForm();
+  byId("buy-card-email").hidden = true;
   moment = "card";
   busy(false);
   const shown = ["buy-card"];
@@ -26260,6 +26291,67 @@ async function saveCard() {
 }
 byId("buy-keep-card").querySelector("button").addEventListener("click", () => (chosenCard() ? ready() : choose()));
 
+// A guest's card: Stripe's form on the developer's account, for this purchase alone, beside the name on it and the email its receipt
+// goes to. Nothing is saved, so there's nothing to confirm: Buy pays.
+function enterGuestCard() {
+  moment = "card";
+  busy(false);
+  const shown = ["buy-card"];
+  byId("buy-card-form").hidden = buyData.stripe_mode !== "stripe";
+  byId("buy-test-card").hidden = buyData.stripe_mode !== "stand_in";
+  setText("buy-card-words", GUEST_CARD_WORDS);
+  byId("buy-card-name").hidden = buyData.stripe_mode !== "stripe";
+  byId("buy-card-email").hidden = false;
+  byId("buy-keep-card").hidden = !isWalletOffered();
+  byId("buy-keep-card").querySelector(".tertiary-label").textContent = "Other ways to pay";
+  if (sale.is_eu_withdrawal_line_shown) shown.push("buy-eu");
+  showCells(shown);
+  goLabel.textContent = "Buy";
+  showButtons(["go"]);
+  if (buyData.stripe_mode === "stripe" && sale.wallet && cardFormPurchaseId !== sale.purchase_id) {
+    dropCardForm();
+    cardFormPurchaseId = sale.purchase_id;
+    byId("buy-card-frame").hidden = false;
+    const formAnswer = cardFormAnswer();
+    cardForm = askFrame("buy-card-frame", { kind: "guest_card", stripe_account_id: sale.wallet.stripe_account_id, price_minor_units: sale.price.price_minor_units, currency_code: sale.price.currency_code, country_code: sale.country_code, appearance: stripeLook() }).then((isAsked) => (isAsked ? formAnswer : { kind: "card_problem", message: FRAME_UNREACHABLE_WORDS }));
+    const asked = cardForm;
+    asked.then((form) => { if (form.kind === "card_problem" && cardForm === asked) { dropCardForm(); if (moment === "card" && !isBusy) problem("Couldn't take a card", form.message); } });
+  }
+}
+
+// Buy on a guest's card: the frame makes the card a payment method on the developer's account with the name and email, and Zaisma
+// charges it once; a bank's check goes to the check frame, as a saved card's does.
+async function payGuestCard() {
+  busy(true);
+  isWalletPayment = false;
+  const emailField = byId("buy-card-email-field");
+  const email = emailField.value.trim();
+  const ask = (words, field) => { busy(false); setText("buy-message", words); byId("buy-message").hidden = false; field.focus(); };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return ask("Add the email for your receipt: its link brings this back if this browser is lost.", emailField);
+  // The local preview's stand-in Stripe has no form: Stripe's own test card stands in for one.
+  let paymentMethodId = "pm_card_visa";
+  if (buyData.stripe_mode === "stripe") {
+    const form = cardForm ? await cardForm : { kind: "card_problem", message: FRAME_UNREACHABLE_WORDS };
+    if (form.kind === "card_problem") { dropCardForm(); return problem("Couldn't take a card", form.message); }
+    const nameField = byId("buy-card-name-field");
+    if (!nameField.value.trim()) return ask("Add the name on the card.", nameField);
+    byId("buy-message").hidden = true;
+    const answered = waitForFrame("buy-card-frame", ["card_method", "card_incomplete", "card_problem", "card_not_ready"]);
+    askFrame("buy-card-frame", { kind: "guest_card_method", billing_name: nameField.value.trim(), receipt_email: email });
+    const said = await answered;
+    if (said.kind === "card_problem") return problem("Couldn't take your card", said.message);
+    if (said.kind === "card_not_ready") { dropCardForm(); return problem("Couldn't take a card", FRAME_UNREACHABLE_WORDS); }
+    if (said.kind !== "card_method") return busy(false);
+    paymentMethodId = said.payment_method_id;
+  }
+  byId("buy-message").hidden = true;
+  const answer = await call("/api/buy/purchases/" + sale.purchase_id + "/pay-with-card", { payment_method_id: paymentMethodId });
+  if (answer.is_account_offered) isAccountOffered = true;
+  paid(answer);
+}
+
+
+
 // Apple Pay and Google Pay, on the developer's account: the wallet asks for Face ID or a fingerprint itself, so Zaisma doesn't, and its
 // email gets the receipt. The local preview can't show them, so ?preview_wallet=1 draws their place.
 function showWallet(shown) {
@@ -26300,7 +26392,7 @@ byId("buy-wallet-stand-in").querySelector("button").addEventListener("click", ()
 go.addEventListener("click", () => {
   if (isBusy || isHeld) return;
   if (moment === "ready") return buyWithSavedCard();
-  if (moment === "card") return saveCard();
+  if (moment === "card") return isGuestSale() ? payGuestCard() : saveCard();
   if (moment === "problem") return start();
 });
 // Enter in a field is Buy, never the sheet's first button (Cancel).
@@ -26377,6 +26469,9 @@ if (buyData.is_preview) {
     // Buy pressed once, as a player would: it opens the Confirm it's you dialog where the account asks for one (and charges at once where it
     // doesn't, so the check only presses it for an account that asks). A first card is saved with the stand-in's test card first.
     if (name === "press_buy") { isHeld = false; syncGo(); return go.click(); }
+    // A guest's moments: the card typed for this buy, bought with the one offer of an account, and a code from another browser.
+    if (name === "guest_card") return enterCard();
+    if (name === "guest_bought") { isAccountOffered = true; return bought(null); }
   };
 }
 })();`);var STRIPE_FRAME_SCRIPT=pageScript("stripe-frame",String.raw`(function () {
@@ -26399,6 +26494,7 @@ async function call(path, body) {
 const hasStripe = typeof window.Stripe === "function";
 const NO_STRIPE_WORDS = "Stripe's card form couldn't load here. Something in this browser or network may be blocking js.stripe.com: allow it, then try again.";
 let card = null;
+let guestStripe = null;
 let cardProblem = hasStripe ? null : NO_STRIPE_WORDS;
 const jobs = {
   // The card form, on Zaisma's platform: saving it makes the setup, confirms it with Stripe (a bank may check), and says which setup it was.
@@ -26430,6 +26526,38 @@ const jobs = {
       const confirmed = await stripeFor(null).confirmSetup({ elements: card, clientSecret: setup.client_secret, confirmParams: { return_url: message.return_url, payment_method_data: { billing_details: { name: message.billing_name || "" } } }, redirect: "if_required" });
       if (confirmed.error) return tell(confirmed.error.type === "validation_error" ? { kind: "card_incomplete" } : { kind: "card_problem", message: confirmed.error.message });
       tell({ kind: "card_set_up", setup_intent_id: setup.setup_intent_id });
+    } catch (error) {
+      tell({ kind: "card_problem", message: (error && error.message) || "Stripe didn't answer. Check your connection and try again." });
+    }
+  },
+  // A guest's card, on the developer's account for one purchase: nothing is saved anywhere, so it's the payment form, card only.
+  guest_card(message) {
+    if (!hasStripe) return tell({ kind: "card_problem", message: NO_STRIPE_WORDS });
+    try {
+      const stripe = stripeFor(message.stripe_account_id);
+      const elements = stripe.elements({ mode: "payment", amount: message.price_minor_units, currency: message.currency_code, paymentMethodTypes: ["card"], paymentMethodCreation: "manual", appearance: message.appearance });
+      // The name and the receipt's email are Zaisma's own fields beside the form; the country starts as where the player is.
+      const element = elements.create("payment", { wallets: { applePay: "never", googlePay: "never" }, fields: { billingDetails: { name: "never", email: "never" } }, ...(message.country_code ? { defaultValues: { billingDetails: { address: { country: message.country_code } } } } : {}) });
+      element.on("ready", () => tell({ kind: "card_ready" }));
+      element.on("loaderror", (event) => { cardProblem = (event.error && event.error.message) || NO_STRIPE_WORDS; tell({ kind: "card_problem", message: cardProblem }); });
+      element.mount(mount);
+      card = elements;
+      guestStripe = stripe;
+    } catch (error) {
+      cardProblem = (error && error.message) || NO_STRIPE_WORDS;
+      tell({ kind: "card_problem", message: cardProblem });
+    }
+  },
+  // Buy on it: the form checked, the card made a payment method on the developer's account with its name and email, for Zaisma to charge.
+  async guest_card_method(message) {
+    if (cardProblem) return tell({ kind: "card_problem", message: cardProblem });
+    if (!card || !guestStripe) return tell({ kind: "card_not_ready" });
+    try {
+      const submitted = await card.submit();
+      if (submitted.error) return tell(submitted.error.type === "validation_error" ? { kind: "card_incomplete" } : { kind: "card_problem", message: submitted.error.message });
+      const made = await guestStripe.createPaymentMethod({ elements: card, params: { billing_details: { name: message.billing_name || "", email: message.receipt_email || "" } } });
+      if (made.error) return tell(made.error.type === "validation_error" ? { kind: "card_incomplete" } : { kind: "card_problem", message: made.error.message });
+      tell({ kind: "card_method", payment_method_id: made.paymentMethod.id });
     } catch (error) {
       tell({ kind: "card_problem", message: (error && error.message) || "Stripe didn't answer. Check your connection and try again." });
     }
@@ -30875,7 +31003,7 @@ addEventListener("message", (e) => {
       const tell = () => (document.documentElement.classList.contains("is-playing") ? zaismaLayers.say({ text: gamePage.preview_online_text + ".", noticeUrgency: "ask", tone: "problem" }) : setTimeout(tell, 300));
       tell();
     }
-    const reply = (given) => frame.contentWindow.postMessage({ type: "zaisma:room-key", key: given ? given.key : null, playerKind: given ? given.playerKind : null, ...(given || !why ? {} : why) }, gameOrigin);
+    const reply = (given) => frame.contentWindow.postMessage({ type: "zaisma:room-key", key: given ? given.key : null, playerKind: given ? given.playerKind : null, ...(given && given.guestPlayerId ? { guestPlayerId: given.guestPlayerId } : {}), ...(given || !why ? {} : why) }, gameOrigin);
     // The game's last key gave no pass (refused, spent or run out): a fresh one, once Play has started, instead of the same again.
     if (d.is_again === true && typeof askRoomKeyAgain === "function") askRoomKeyAgain().then(reply);
     else typeof roomKey === "undefined" ? reply(null) : roomKey.then(reply);

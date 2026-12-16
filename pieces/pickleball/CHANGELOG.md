@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.5
+
+- zaisma-server/hands.js is the game's hands.js again (its copy had fallen behind on the phone's controls, which the server doesn't use).
+
 ## 1.1.4
 
 - A phone held as the paddle pauses the game with its Pause button and points at the game menu while it's open, and closing the camera setup no longer leaves the Play board over the lineup.

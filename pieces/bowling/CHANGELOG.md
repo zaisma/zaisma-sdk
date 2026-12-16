@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.2
+
+- Upkeep: nothing a game needs to change.
+
 ## 1.2.1
 
 - The result screen says "You win" when you come first, and the ball rolls smoothly through the slow motion at the pins.

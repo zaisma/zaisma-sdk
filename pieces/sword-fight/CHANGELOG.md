@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.2
+
+- Upkeep: nothing a game needs to change.
+
 ## 1.5.1
 
 - The phone held as the sword is a controller in the courtyard, its stick walking the player, and the sword again in the warm-up and in fights; the warm-up keeps the phone the sword until its steps are done.

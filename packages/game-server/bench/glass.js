@@ -24895,7 +24895,7 @@ ${SHARED_SOURCE}
     if (nowMs - lastFactsMs > 250) { lastFactsMs = nowMs; showFacts(); }
   };
   requestAnimationFrame(frame);
-})();`);var SIGNATURE_TOLERANCE_SEC=5*60;function isLocalPreview(env){const siteHost=new URL(env.SITE_ORIGIN).hostname;return siteHost==="localhost"||siteHost==="127.0.0.1"||siteHost.endsWith(".ts.net")}var SPEED_REPORT_PATH="/api/speed-reports";var FIRST_PAINT_DELAY_LIMIT_MS=12e4;var OTHER_PAGE_NAME="other";var SPEED_SCRIPT=pageScript("speed-reports",`(function () {
+})();`);var SIGNATURE_TOLERANCE_SEC=5*60;function isLocalPreview(env){const siteHost=new URL(env.SITE_ORIGIN).hostname;return siteHost==="localhost"||siteHost==="127.0.0.1"||siteHost.endsWith(".ts.net")}var MAXIMUM_EVENT_SIZE_BYTES=256*1024;var SPEED_REPORT_PATH="/api/speed-reports";var FIRST_PAINT_DELAY_LIMIT_MS=12e4;var OTHER_PAGE_NAME="other";var SPEED_SCRIPT=pageScript("speed-reports",`(function () {
   if (!window.PerformanceObserver || !navigator.sendBeacon) return;
   ${ARRIVAL_SOURCE_PART}
   var paintMs = null, isSent = false, isHiddenBeforePaint = document.visibilityState === "hidden";

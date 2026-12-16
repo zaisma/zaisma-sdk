@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.5
+
+- zaisma-server/hands.js is the game's hands.js again (its copy had fallen behind on the phone's controls, which the server doesn't use).
+
 ## 1.2.4
 
 - Takes lighting 6 too, so it sits in a collection beside pieces that need it.

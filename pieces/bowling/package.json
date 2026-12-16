@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/bowling",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Ten-pin bowling with the phone held like the ball, or the whole body through the camera, in a lit 1980s alley: pick a spot, tip for a curve, swing and let go. Up to four phones on one screen or four friends online, house bowlers to play against, real pin physics, cameras that ride the ball, an interface on the alley's own hardware, and music. Mouse and touch stand in.",
   "license": "MIT",
   "repository": {

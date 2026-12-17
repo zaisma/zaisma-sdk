@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.6
+
+- Accept @zaisma/net 3 and @zaisma/body 6 alongside prior versions.
+
 ## 1.2.5
 
 - zaisma-server/hands.js is the game's hands.js again (its copy had fallen behind on the phone's controls, which the server doesn't use).

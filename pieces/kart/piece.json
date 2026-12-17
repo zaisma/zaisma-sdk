@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/kart",
   "title": "Motion starter: steering wheel",
-  "piece_version": "1.0.4",
+  "piece_version": "1.0.5",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "The Zaisma Grand Prix: a kart race with the phone held sideways as the wheel, steering as far as it's turned. Gas under one thumb, Drift and Brake under the other; drift through a corner for a boost. Five rivals at three levels, three laps of a seaside circuit, the phone buzzing on every bump. Keys, a gamepad, the mouse or a finger stand in. Its look in a folder to swap.",

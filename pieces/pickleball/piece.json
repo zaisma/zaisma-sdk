@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/pickleball",
   "title": "Motion starter: Paddle Up",
-  "piece_version": "1.1.5",
+  "piece_version": "1.1.6",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "Paddle Up: pickleball at a golden-hour club with the phone as the paddle, turning on the court as the phone does. Singles, or doubles with a computer partner: the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link, the game server judging. Your body moves your player; the game walks them to the ball. Club, light, sound and look swap by folder.",

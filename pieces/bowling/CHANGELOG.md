@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.3
+
+- Accept @zaisma/physics 3, @zaisma/net 3, and @zaisma/body 6 alongside prior versions.
+
 ## 1.2.2
 
 - Upkeep: nothing a game needs to change.

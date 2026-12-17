@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.5
+
+- Accept @zaisma/body 6 alongside 5.
+
 ## 1.0.4
 
 - Upkeep: nothing a game needs to change.

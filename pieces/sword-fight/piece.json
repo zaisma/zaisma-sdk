@@ -33,7 +33,9 @@
     "README.md",
     "LICENSE.txt",
     "CHANGELOG.md",
-    "RELEASE-NOTES.md", "release-notes/split-duel.webp", "release-notes/disconnected.webp"
+    "RELEASE-NOTES.md",
+    "release-notes/split-duel.webp",
+    "release-notes/disconnected.webp"
   ],
   "server_file_paths": [],
   "needs": [
@@ -49,7 +51,7 @@
     },
     {
       "name": "@zaisma/net",
-      "version_range": "^2.8.0",
+      "version_range": "^2.8.0 || ^3.0.0",
       "kind": "piece"
     },
     {
@@ -74,7 +76,7 @@
     },
     {
       "name": "@zaisma/body",
-      "version_range": "^5.7.0",
+      "version_range": "^5.7.0 || ^6.0.0",
       "kind": "piece"
     },
     {

@@ -48,17 +48,17 @@
     },
     {
       "name": "@zaisma/physics",
-      "version_range": "^2.15.0",
+      "version_range": "^2.15.0 || ^3.0.0",
       "kind": "piece"
     },
     {
       "name": "@zaisma/net",
-      "version_range": "^2.8.0",
+      "version_range": "^2.8.0 || ^3.0.0",
       "kind": "piece"
     },
     {
       "name": "@zaisma/body",
-      "version_range": "^5.8.0",
+      "version_range": "^5.8.0 || ^6.0.0",
       "kind": "piece"
     },
     {

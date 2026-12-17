@@ -1,13 +1,11 @@
-# The only way @zaisma/game-server reaches npm: from this repository's main, through npm's trusted publishing with provenance,
-# never from a laptop. npm shows the commit that built each version. No token or secret is used anywhere: the only credential is
-# the OIDC token that `id-token: write` gives this job. The code was tested before it reached this repository; this job builds
-# the package, installs its packed file into an empty folder and runs it before it publishes (scripts/published-run.mjs).
+# The only way @zaisma/game-server reaches npm: from this repository's main, through npm's trusted publishing with
+# provenance, never from a laptop. npm shows the commit that built each version. No token or secret is used anywhere:
+# the only credential is the OIDC token that `id-token: write` gives this job. Dispatched by npm run ship (workflow_dispatch
+# only) strictly when main's @zaisma/game-server version is not yet on npm. This job builds the package, installs its packed
+# file into an empty folder and runs it before it publishes (scripts/published-run.mjs).
 name: Publish game server
 
 on:
-  push:
-    branches: [main]
-    paths: ["packages/game-server/**", "packages/sdk/**"]
   workflow_dispatch:
 
 permissions:
@@ -28,8 +26,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # Trusted publishing needs npm 11.5.1 or newer.
-      - run: npm install -g npm@11.6.2
+      # Trusted publishing needs npm 11.5.1 or newer (Node 24 already bundles npm 11.6+; only upgrade if older).
+      - name: Ensure npm supports trusted publishing
+        run: |
+          node -e "const [a,b,c] = require('child_process').execFileSync('npm',['-v'],{encoding:'utf8'}).trim().split('.').map(Number); process.exit((a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1)))) ? 0 : 1)" \
+            || npm install -g npm@11.6.2
       - name: Is this version new?
         id: version
         run: |

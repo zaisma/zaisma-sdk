@@ -1,128 +1,230 @@
-// The race: six karts on the grid, the lights, three laps, and who's where. It steps every kart at kart.js's fixed rate,
-// the people's from their controls and the rivals' from their drivers (rivals.js), keeps each kart's laps and times,
-// and says what happened (a lap, the last lap, a place gained, the finish) for the look and the sound to show.
-import { KART, STEP_SEC, boost, bumpKarts, createKart, speedOf, stepKart } from "./kart.js";
+// The race judge over @zaisma/physics: eight karts on the grid, the lights, three laps, rival drivers for empty seats,
+// and who's where. Runs identically in solo play (against createPhysics) and on the game server (against physicsKind).
+import { KART, STEP_SEC, botCharacterId, controlsToPhysicsInput, kartBodyId, speedOf, syncKartFromBody } from "./kart.js";
 import { createRivalDriver } from "./rivals.js";
-import { LINE, TRACK, pointAt } from "./track.js";
+import { LINE, TRACK, placeOn } from "./track.js";
+import { GRID, KART_COUNT, gridSlot } from "./world.js";
+
+export { gridSlot };
 
 export const RACE = {
-  kartCount: 6,
+  kartCount: KART_COUNT,
   /** The lights: this long on each of the three, seconds, then go. */
   lightSec: 1,
   /** Gas first pressed this long before go, seconds, gives a flying start; before startStallFromSec, a stall. */
   startBoostFromSec: 0.85,
   startStallFromSec: 1.7,
   stallSec: 0.9,
-  /** The grid: rows this far apart, metres, the first this far behind the line, two abreast this far either side. */
-  gridRowM: 7,
-  gridFirstM: 5,
-  gridSideM: 3.2,
-  /** The people start here on the grid: fifth and sixth, with the pack to chase. */
-  firstPersonSlotIndex: 4,
+  gridRowM: GRID.rowM,
+  gridFirstM: GRID.firstM,
+  gridSideM: GRID.sideM,
+  /** Solo player starts seventh on the 8-kart grid, with a pack to chase. */
+  firstPersonSlotIndex: 6,
   /** After the first person finishes, the race waits this long for the rest, seconds. */
   finishWaitSec: 8,
 };
 
-/** Where a slot on the grid is: { x, z, headingRad }. */
-export function gridSlot(slotIndex) {
-  const rowIndex = Math.floor(slotIndex / 2);
-  const sideNumber = slotIndex % 2 === 0 ? -1 : 1;
-  const point = pointAt(-RACE.gridFirstM - rowIndex * RACE.gridRowM - (sideNumber > 0 ? RACE.gridRowM / 2 : 0));
-  return {
-    x: point.x - point.tangentZ * sideNumber * RACE.gridSideM,
-    z: point.z + point.tangentX * sideNumber * RACE.gridSideM,
-    headingRad: Math.atan2(point.tangentX, point.tangentZ),
+function makeKartMeta(slotIndex, { isPerson, personIndex, rivalIndex, playerId, level, seed }) {
+  const slot = gridSlot(slotIndex);
+  const place = placeOn(slot.x, slot.z);
+  const kart = {
+    slotIndex,
+    bodyId: kartBodyId(slotIndex),
+    isPerson,
+    personIndex,
+    rivalIndex,
+    playerId,
+    x: slot.x,
+    y: KART.gridHeightM,
+    z: slot.z,
+    rotation: { x: 0, y: Math.sin(slot.headingRad / 2), z: 0, w: Math.cos(slot.headingRad / 2) },
+    headingRad: slot.headingRad,
+    forwardMPerSec: 0,
+    sidewaysMPerSec: 0,
+    speedMPerSec: 0,
+    turnRadPerSec: 0,
+    steerShare: 0,
+    drift: null,
+    driftChargeLevel: 0,
+    boostLeftSec: 0,
+    isOnGrass: false,
+    isAirborne: false,
+    wheels: [],
+    place,
+    totalM: place.distanceM - LINE.lengthM,
+    lastDistanceM: place.distanceM,
+    lap: 0,
+    lapTimesSec: [],
+    lapStartSec: 0,
+    finishedAtSec: null,
+    gasFromSec: null,
+    stallLeftSec: 0,
+    lastHitMPerSec: 0,
+    prevBoostSec: 0,
+    prevDrifting: false,
+    prevSpeedMPerSec: 0,
+    hitCooldownSec: 0,
+    driver: null,
   };
+  if (!isPerson) {
+    const laneShareNumber = ((rivalIndex % 3) - 1) * 0.55 + (slotIndex % 2 ? 0.14 : -0.14);
+    kart.driver = createRivalDriver({ level, lane: laneShareNumber, seed: seed * 13 + rivalIndex });
+  }
+  return kart;
 }
 
 /**
- * A race. people: how many karts people drive (1 or 2); level: the rivals' (rivals.js RIVAL_LEVELS). Answers
- * { karts, stage(), step(deltaSec, controlsByPerson), placeOf(kartIndex), events(), ... }. Each kart in karts carries
- * { isPerson, personIndex, lap, lapTimesSec, finishedAtSec, ... } beside its driving.
+ * A race judge over a @zaisma/physics world.
+ * Works both as the authority (stepping lights, laps, rival bots and events) and as a follower on online clients
+ * (reading physics drawnBody + applying the authority's race_state snapshots).
  */
-export function createRace({ personCount = 1, level = "club", seed: seedNumber = 1 }) {
-  const personSlots = Array.from({ length: personCount }, (_, index) => RACE.firstPersonSlotIndex + index);
+export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.firstPersonSlotIndex], playerIdsBySlot = null } = {}) {
   const karts = [];
   let rivalIndex = 0;
   for (let slotIndex = 0; slotIndex < RACE.kartCount; slotIndex += 1) {
-    const kart = createKart(gridSlot(slotIndex));
     const personIndex = personSlots.indexOf(slotIndex);
-    kart.slotIndex = slotIndex;
-    kart.isPerson = personIndex >= 0;
-    kart.personIndex = personIndex >= 0 ? personIndex : null;
-    kart.rivalIndex = personIndex >= 0 ? null : rivalIndex;
-    if (!kart.isPerson) {
-      // Each rival its own side of the road and its own pace, a little either side of its level's.
-      const laneShareNumber = ((rivalIndex % 3) - 1) * 0.6 + (slotIndex % 2 ? 0.15 : -0.15);
-      kart.driver = createRivalDriver({ level, lane: laneShareNumber, seed: seedNumber * 13 + rivalIndex });
-      kart.paceShare = 0.97 + ((rivalIndex * 37 + seedNumber * 11) % 7) * 0.008;
-      rivalIndex += 1;
-    }
-    kart.totalM = kart.place.distanceM - LINE.lengthM;
-    kart.lastDistanceM = kart.place.distanceM;
-    kart.lap = 0;
-    kart.lapTimesSec = [];
-    kart.lapStartSec = 0;
-    kart.finishedAtSec = null;
-    kart.gasFromSec = null;
-    kart.stallLeftSec = 0;
-    karts.push(kart);
+    const isPerson = personIndex >= 0;
+    const playerId = playerIdsBySlot?.[slotIndex] ?? (isPerson ? `player:${personIndex}` : null);
+    karts.push(makeKartMeta(slotIndex, { isPerson, personIndex: isPerson ? personIndex : null, rivalIndex: isPerson ? null : rivalIndex, playerId, level, seed }));
+    if (!isPerson) rivalIndex += 1;
   }
+
   let stage = "lights";
   let clockSec = -RACE.lightSec * 3;
-  let leftoverSec = 0;
   let firstFinishSec = null;
   let events = [];
   let places = karts.map((_, index) => index);
 
   const lightsOn = () => (clockSec >= 0 ? 4 : Math.min(3, Math.floor((clockSec + RACE.lightSec * 3) / RACE.lightSec) + 1));
+  const placeOf = (kartIndex) => places.indexOf(kartIndex) + 1;
 
-  function stepOnce(controlsByPerson) {
-    clockSec += STEP_SEC;
+  function leadingPersonM() {
+    let bestM = null;
+    for (const kart of karts) if (kart.isPerson && (bestM === null || kart.totalM > bestM)) bestM = kart.totalM;
+    return bestM;
+  }
+
+  /** Resets all 8 karts onto the grid as fixed bodies and seats every human and rival bot. */
+  function setupGrid(physics, { ownCharacterId = null, humanSeats = [] } = {}) {
+    // Unseat existing characters first so grid reset is clean.
+    for (const kart of karts) {
+      const slot = gridSlot(kart.slotIndex);
+      physics.setBody(kart.bodyId, {
+        motionKind: "fixed",
+        positionM: { x: slot.x, y: KART.gridHeightM, z: slot.z },
+        rotationDeg: { x: 0, y: (slot.headingRad * 180) / Math.PI, z: 0 },
+        velocityMPerSec: { x: 0, y: 0, z: 0 },
+        spinRadPerSec: { x: 0, y: 0, z: 0 },
+        boostDurationSec: 0,
+      });
+    }
+    const humanBySlot = new Map(humanSeats.map((entry) => [entry.slotIndex, entry.characterId]));
+    for (const kart of karts) {
+      const humanId = humanBySlot.get(kart.slotIndex) ?? (kart.isPerson ? ownCharacterId : null);
+      if (humanId) {
+        kart.isPerson = true;
+        kart.playerId = humanId;
+        kart.driver = null;
+        if (physics.characterState(humanId)) physics.seatCharacter(humanId, kart.bodyId, 0);
+      } else {
+        const botId = botCharacterId(kart.slotIndex);
+        if (!physics.characterState(botId)) {
+          const slot = gridSlot(kart.slotIndex);
+          physics.addCharacter(botId, { positionM: { x: slot.x, y: KART.gridHeightM + 0.3, z: slot.z } });
+        }
+        physics.seatCharacter(botId, kart.bodyId, 0);
+        if (!kart.driver) {
+          const rIdx = kart.rivalIndex ?? kart.slotIndex;
+          const laneShareNumber = ((rIdx % 3) - 1) * 0.55 + (kart.slotIndex % 2 ? 0.14 : -0.14);
+          kart.driver = createRivalDriver({ level, lane: laneShareNumber, seed: seed * 13 + rIdx });
+        }
+      }
+    }
+  }
+
+  /**
+   * Advances the authoritative judge by one fixed step (typically 1/60 s).
+   * - readBody(bodyId): physics.bodyState(bodyId)
+   * - setBody(bodyId, changes): physics.setBody(bodyId, changes)
+   * - setBotInput(botId, input): sets rival bot input on physics
+   * - personGasBySlot: Map<slotIndex, number> (0..1 gas held on the grid for flying start / stall)
+   */
+  function stepAuthority(stepSec, { readBody, setBody, setBotInput, personGasBySlot = null }) {
+    if (stage === "done") return;
+    clockSec += stepSec;
+
+    // Track gas held during lights for flying start or stall.
+    if (stage === "lights" && personGasBySlot) {
+      for (const kart of karts) {
+        if (!kart.isPerson) continue;
+        const gasShare = personGasBySlot.get(kart.slotIndex) ?? 0;
+        if (gasShare > 0.5 && kart.gasFromSec === null) kart.gasFromSec = clockSec;
+        if (gasShare <= 0.5) kart.gasFromSec = null;
+      }
+    }
+
+    // Go! Release every kart from fixed to moving and award flying starts.
     if (stage === "lights" && clockSec >= 0) {
       stage = "racing";
       events.push({ kind: "go" });
-      for (const kart of karts) {
+      for (const [kartIndex, kart] of karts.entries()) {
+        let boostDurationSec = 0;
         if (kart.isPerson) {
-          const controls = controlsByPerson[kart.personIndex] ?? {};
+          const gasShare = personGasBySlot?.get(kart.slotIndex) ?? 0;
           const earlySec = kart.gasFromSec === null ? null : -kart.gasFromSec;
-          if (controls.gasShare > 0.5 && earlySec !== null && earlySec <= RACE.startBoostFromSec) {
-            boost(kart, KART.startBoostSec);
-            events.push({ kind: "flying_start", kartIndex: karts.indexOf(kart) });
-          } else if (earlySec !== null && earlySec > RACE.startStallFromSec && controls.gasShare > 0.5) {
+          if (gasShare > 0.5 && earlySec !== null && earlySec <= RACE.startBoostFromSec) {
+            boostDurationSec = KART.startBoostSec;
+            events.push({ kind: "flying_start", kartIndex });
+            events.push({ kind: "boost", kartIndex });
+          } else if (earlySec !== null && earlySec > RACE.startStallFromSec && gasShare > 0.5) {
             kart.stallLeftSec = RACE.stallSec;
-            events.push({ kind: "stall", kartIndex: karts.indexOf(kart) });
+            events.push({ kind: "stall", kartIndex });
           }
-        } else if ((kart.rivalIndex * 5 + 3) % 4 === 0) boost(kart, KART.startBoostSec * 0.6);
+        } else if (((kart.rivalIndex ?? kartIndex) * 5 + 3) % 4 === 0) {
+          boostDurationSec = KART.startBoostSec * 0.55;
+        }
+        setBody(kart.bodyId, { motionKind: "moving", ...(boostDurationSec > 0 ? { boostDurationSec } : {}) });
       }
     }
+
+    // Sync each kart from physics, emit feel events, track laps, and steer rival bots.
     for (const [kartIndex, kart] of karts.entries()) {
-      kart.events = [];
-      let controls;
-      if (kart.isPerson) {
-        controls = controlsByPerson[kart.personIndex] ?? { steerShare: 0, gasShare: 0, isBraking: false, isDriftHeld: false };
+      const bodyState = readBody(kart.bodyId);
+      syncKartFromBody(kart, bodyState);
+
+      if (kart.hitCooldownSec > 0) kart.hitCooldownSec = Math.max(0, kart.hitCooldownSec - stepSec);
+      const speedDrop = kart.prevSpeedMPerSec - kart.speedMPerSec;
+      if (stage === "racing" && speedDrop > 3.2 && kart.hitCooldownSec <= 0) {
+        const nearBarrier = Math.abs(kart.place.acrossM) > TRACK.barrierFromMiddleM - 2.4;
+        kart.lastHitMPerSec = speedDrop * 1.4;
+        kart.hitCooldownSec = 0.25;
+        events.push({ kind: nearBarrier ? "barrier" : "bump", kartIndex });
+      }
+      if (stage === "racing" && kart.boostLeftSec > kart.prevBoostSec + 0.15) {
+        events.push({ kind: "boost", kartIndex });
+      }
+      if (stage === "racing" && Boolean(kart.drift) && !kart.prevDrifting) {
+        events.push({ kind: "drift_start", kartIndex });
+      }
+      kart.prevSpeedMPerSec = kart.speedMPerSec;
+      kart.prevBoostSec = kart.boostLeftSec;
+      kart.prevDrifting = Boolean(kart.drift);
+
+      if (kart.stallLeftSec > 0) kart.stallLeftSec = Math.max(0, kart.stallLeftSec - stepSec);
+
+      // Drive rival bots (and auto-coast finished bots).
+      if (!kart.isPerson && kart.driver) {
+        const botId = botCharacterId(kart.slotIndex);
         if (stage === "lights") {
-          // The gas held on the grid: when it went down decides the start.
-          if (controls.gasShare > 0.5 && kart.gasFromSec === null) kart.gasFromSec = clockSec;
-          if (controls.gasShare <= 0.5) kart.gasFromSec = null;
+          setBotInput(botId, controlsToPhysicsInput({ steerShare: 0, gasShare: 0, isBraking: false, isDriftHeld: false }));
+        } else {
+          const ownControls = kart.driver.drive(kart, { stepSec, playerDistanceM: leadingPersonM(), ownDistanceM: kart.totalM, isRacing: true });
+          const gasShare = kart.finishedAtSec === null ? ownControls.gasShare : ownControls.gasShare * 0.35;
+          setBotInput(botId, controlsToPhysicsInput({ ...ownControls, gasShare }));
         }
-        if (kart.finishedAtSec !== null) controls = { steerShare: 0, gasShare: 0, isBraking: speedOf(kart) > 4, isDriftHeld: false };
-      } else {
-        const ownControls = kart.driver.drive(kart, { stepSec: STEP_SEC, playerDistanceM: leadingPersonM(), ownDistanceM: kart.totalM, isRacing: stage !== "lights" });
-        controls = { ...ownControls, gasShare: ownControls.gasShare * (kart.finishedAtSec === null ? 1 : 0.4) };
       }
-      if (kart.stallLeftSec > 0) {
-        kart.stallLeftSec -= STEP_SEC;
-        controls = { ...controls, gasShare: 0 };
-      }
-      // On the grid, every kart waits parked for the lights; only its wheel turns.
-      if (stage === "lights") {
-        kart.previousX = kart.x;
-        kart.previousZ = kart.z;
-        kart.previousHeadingRad = kart.headingRad;
-        kart.steerShare = Math.max(-1, Math.min(1, controls.steerShare || 0));
-      } else stepKart(kart, kart.isPerson ? controls : { ...controls, topShare: kart.paceShare });
-      // Round the loop: the distance gone on, laps counted as the line is crossed.
+
+      // Lap counting around the closed circuit line.
       let gainM = kart.place.distanceM - kart.lastDistanceM;
       if (gainM < -LINE.lengthM / 2) gainM += LINE.lengthM;
       if (gainM > LINE.lengthM / 2) gainM -= LINE.lengthM;
@@ -138,13 +240,13 @@ export function createRace({ personCount = 1, level = "club", seed: seedNumber =
           kart.lap = TRACK.lapCount;
           if (firstFinishSec === null && kart.isPerson) firstFinishSec = clockSec;
           events.push({ kind: "finish", kartIndex, place: placeOf(kartIndex) });
-        } else if (kart.lap > 1) events.push({ kind: kart.lap === TRACK.lapCount ? "last_lap" : "lap", kartIndex, lap: kart.lap });
+        } else if (kart.lap > 1) {
+          events.push({ kind: kart.lap === TRACK.lapCount ? "last_lap" : "lap", kartIndex, lap: kart.lap });
+        }
       }
     }
-    bumpKarts(karts);
-    // What happened to each kart this step: a boost, a drift begun, the barrier, a bump.
-    for (const [kartIndex, kart] of karts.entries()) for (const what of kart.events) events.push({ kind: what, kartIndex });
-    // Places: the finished in the order they finished, then the rest by how far they've gone.
+
+    // Standings: finished karts in finish order, then active karts by totalM.
     const before = places;
     places = karts.map((_, index) => index).sort((firstIndex, secondIndex) => {
       const firstKart = karts[firstIndex];
@@ -153,59 +255,145 @@ export function createRace({ personCount = 1, level = "club", seed: seedNumber =
       return secondKart.totalM - firstKart.totalM;
     });
     if (stage === "racing") {
-      for (const kart of karts) {
+      for (const [kartIndex, kart] of karts.entries()) {
         if (!kart.isPerson || kart.finishedAtSec !== null) continue;
-        const kartIndex = karts.indexOf(kart);
         const wasIndex = before.indexOf(kartIndex);
         const nowIndex = places.indexOf(kartIndex);
         if (nowIndex < wasIndex) events.push({ kind: "place_gained", kartIndex, place: nowIndex + 1 });
         if (nowIndex > wasIndex) events.push({ kind: "place_lost", kartIndex, place: nowIndex + 1 });
       }
     }
-    const peopleDone = karts.filter((kart) => kart.isPerson).every((kart) => kart.finishedAtSec !== null);
+
+    const humanKarts = karts.filter((kart) => kart.isPerson);
+    const peopleDone = humanKarts.length > 0 && humanKarts.every((kart) => kart.finishedAtSec !== null);
     if (stage === "racing" && peopleDone && firstFinishSec !== null && (clockSec - firstFinishSec > RACE.finishWaitSec || karts.every((kart) => kart.finishedAtSec !== null))) {
       stage = "done";
       events.push({ kind: "done" });
     }
   }
 
-  function leadingPersonM() {
-    let bestM = null;
-    for (const kart of karts) if (kart.isPerson && (bestM === null || kart.totalM > bestM)) bestM = kart.totalM;
-    return bestM;
+  /** Syncs kart positions/velocities/wheel states on a render frame from physics.drawnBody (smooth interpolation). */
+  function syncDrawn(readDrawnBody) {
+    for (const kart of karts) {
+      const drawn = readDrawnBody(kart.bodyId);
+      if (drawn) syncKartFromBody(kart, drawn);
+    }
   }
 
-  function placeOf(kartIndex) {
-    return places.indexOf(kartIndex) + 1;
+  /** Compact serializable snapshot for broadcasting over @zaisma/net eventsKind. */
+  function snapshot() {
+    return {
+      stage,
+      clockSec: Math.round(clockSec * 100) / 100,
+      order: [...places],
+      karts: karts.map((kart) => ({
+        slotIndex: kart.slotIndex,
+        isPerson: kart.isPerson,
+        playerId: kart.playerId,
+        lap: kart.lap,
+        finishedAtSec: kart.finishedAtSec === null ? null : Math.round(kart.finishedAtSec * 100) / 100,
+        lapTimesSec: kart.lapTimesSec.map((t) => Math.round(t * 100) / 100),
+      })),
+    };
+  }
+
+  /** Applies an authority snapshot on an online client, emitting client-side race events for HUD/sound. */
+  function applySnapshot(given) {
+    if (!given || typeof given !== "object") return;
+    const prevStage = stage;
+    const prevOrder = places;
+    stage = given.stage ?? stage;
+    if (typeof given.clockSec === "number") clockSec = given.clockSec;
+    if (Array.isArray(given.order) && given.order.length === karts.length) places = [...given.order];
+    if (prevStage === "lights" && stage === "racing") events.push({ kind: "go" });
+    if (Array.isArray(given.karts)) {
+      for (const entry of given.karts) {
+        const kart = karts[entry.slotIndex];
+        if (!kart) continue;
+        const prevLap = kart.lap;
+        const prevFinished = kart.finishedAtSec;
+        kart.isPerson = Boolean(entry.isPerson);
+        kart.playerId = entry.playerId ?? null;
+        kart.lap = entry.lap ?? kart.lap;
+        kart.finishedAtSec = entry.finishedAtSec ?? null;
+        if (Array.isArray(entry.lapTimesSec)) kart.lapTimesSec = entry.lapTimesSec;
+        if (prevFinished === null && kart.finishedAtSec !== null) {
+          events.push({ kind: "finish", kartIndex: kart.slotIndex, place: placeOf(kart.slotIndex) });
+        } else if (kart.lap > prevLap && kart.lap > 1 && kart.finishedAtSec === null) {
+          events.push({ kind: kart.lap === TRACK.lapCount ? "last_lap" : "lap", kartIndex: kart.slotIndex, lap: kart.lap });
+        }
+      }
+    }
+    if (stage === "racing" && prevOrder.length === places.length) {
+      for (const [kartIndex, kart] of karts.entries()) {
+        if (!kart.isPerson || kart.finishedAtSec !== null) continue;
+        const wasIndex = prevOrder.indexOf(kartIndex);
+        const nowIndex = places.indexOf(kartIndex);
+        if (nowIndex < wasIndex) events.push({ kind: "place_gained", kartIndex, place: nowIndex + 1 });
+        if (nowIndex > wasIndex) events.push({ kind: "place_lost", kartIndex, place: nowIndex + 1 });
+      }
+    }
+    if (prevStage !== "done" && stage === "done") events.push({ kind: "done" });
   }
 
   return {
     karts,
     stage: () => stage,
-    /** Seconds since go: below 0 while the lights are on. */
     clockSec: () => clockSec,
-    /** How many of the lights are lit: 1 to 3, or 4 once they're out (go). */
     lightsOn,
     placeOf,
-    /** The karts in their places, first first: their indexes. */
     order: () => [...places],
-    /** What happened since the last call. */
+    setupGrid,
+    stepAuthority,
+    syncDrawn,
+    snapshot,
+    applySnapshot,
     takeEvents() {
       const taken = events;
       events = [];
       return taken;
     },
-    /** Moves the race on by deltaSec, in fixed steps. controlsByPerson: each person's controls (hands.js). */
+  };
+}
+
+/**
+ * Convenience wrapper for solo play on @zaisma/physics (createPhysics): runs physics and the race judge together
+ * at 60 Hz with one call per frame.
+ */
+export function createSoloRace({ physics, level = "club", seed = 1, personSlotIndex = RACE.firstPersonSlotIndex }) {
+  const judge = createRaceJudge({ level, seed, personSlots: [personSlotIndex] });
+  judge.setupGrid(physics, { ownCharacterId: physics.ownCharacterId });
+  let clockMs = 0;
+  let leftoverSec = 0;
+  const gasMap = new Map();
+
+  return {
+    ...judge,
+    physics,
+    youIndex: personSlotIndex,
     step(deltaSec, controlsByPerson) {
-      if (stage === "done") return;
+      const controls = controlsByPerson[0] ?? { steerShare: 0, gasShare: 0, isBraking: false, isDriftHeld: false };
+      const you = judge.karts[personSlotIndex];
+      const effectiveControls = you.finishedAtSec !== null
+        ? { steerShare: 0, gasShare: 0, isBraking: speedOf(you) > 4, isDriftHeld: false }
+        : you.stallLeftSec > 0
+          ? { ...controls, gasShare: 0 }
+          : controls;
+      gasMap.set(personSlotIndex, controls.gasShare ?? 0);
+      physics.setInput(controlsToPhysicsInput(effectiveControls));
       leftoverSec += Math.min(deltaSec, 0.1);
       while (leftoverSec >= STEP_SEC) {
         leftoverSec -= STEP_SEC;
-        stepOnce(controlsByPerson);
-        if (stage === "done") break;
+        clockMs += STEP_SEC * 1000;
+        physics.update(clockMs);
+        judge.stepAuthority(STEP_SEC, {
+          readBody: (id) => physics.bodyState(id),
+          setBody: (id, changes) => physics.setBody(id, changes),
+          setBotInput: (botId, input) => physics.setInput(input, { characterId: botId }),
+          personGasBySlot: gasMap,
+        });
       }
+      judge.syncDrawn((id) => physics.drawnBody(id));
     },
-    /** How far between the last step and the next the screen is, 0 to 1, to draw the karts smoothly between them. */
-    betweenShare: () => leftoverSec / STEP_SEC,
   };
 }

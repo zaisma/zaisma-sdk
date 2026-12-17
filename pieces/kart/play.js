@@ -101,23 +101,30 @@ export async function startCircuit({ mount }) {
   const elbowWay = new THREE.Vector3();
   const handWay = new THREE.Vector3();
   const kartUp = new THREE.Vector3();
+  const bodyQuat = new THREE.Quaternion();
+  const leanQuat = new THREE.Quaternion();
+  const leanEuler = new THREE.Euler(0, 0, 0, "YXZ");
+  const bottomOffset = new THREE.Vector3();
 
-  /** One kart this frame: where the race has it (between its steps), its wheels, its lean, its driver's hands. */
-  function drawKart(kart, drawn, betweenShare, deltaSec, controls) {
+  /** One kart this frame: full 3D pose from @zaisma/physics drawnBody, wheels, suspension lean, driver hands. */
+  function drawKart(kart, drawn, deltaSec, controls) {
     const object = drawn.kart.object;
     object.visible = true;
-    const x = kart.previousX + (kart.x - kart.previousX) * betweenShare;
-    const z = kart.previousZ + (kart.z - kart.previousZ) * betweenShare;
-    let headingStepRad = kart.headingRad - kart.previousHeadingRad;
-    headingStepRad = Math.atan2(Math.sin(headingStepRad), Math.cos(headingStepRad));
-    const headingRad = kart.previousHeadingRad + headingStepRad * betweenShare;
     const speedMPerSec = Math.hypot(kart.forwardMPerSec, kart.sidewaysMPerSec);
-    // Leaning out of the turn, more the faster it turns, and a little nose-up under a boost.
-    const wantedLeanRad = Math.max(-0.09, Math.min(0.09, -kart.turnRadPerSec * speedMPerSec * 0.0045));
+    const wantedLeanRad = Math.max(-0.08, Math.min(0.08, -kart.turnRadPerSec * speedMPerSec * 0.004));
     drawn.leanRad += (wantedLeanRad - drawn.leanRad) * (1 - Math.exp(-deltaSec * 8));
-    object.position.set(x, 0, z);
-    object.rotation.set(kart.boostLeftSec > 0 ? -0.025 : 0, headingRad, drawn.leanRad, "YXZ");
-    // Wheels: rolling with the speed, the front ones steered with the wheel; the steering wheel turned with it.
+    if (kart.rotation) {
+      bodyQuat.set(kart.rotation.x, kart.rotation.y, kart.rotation.z, kart.rotation.w);
+    } else {
+      bodyQuat.setFromAxisAngle(kartUp.set(0, 1, 0), kart.headingRad);
+    }
+    leanEuler.set(kart.boostLeftSec > 0 ? -0.025 : 0, 0, drawn.leanRad);
+    leanQuat.setFromEuler(leanEuler);
+    object.quaternion.copy(bodyQuat).multiply(leanQuat);
+    // Align visual ground-origin kart mesh to physics chassis centre (~0.39 m above tyre contact).
+    bottomOffset.set(0, -0.39, 0).applyQuaternion(bodyQuat);
+    object.position.set(kart.x + bottomOffset.x, (kart.y ?? 0.42) + bottomOffset.y, kart.z + bottomOffset.z);
+    // Wheels: rolling with the speed (or physics spin), front knuckles steered, steering wheel turned.
     drawn.wheelSpinRad += (kart.forwardMPerSec / KART_LOOK.rearTyreRadiusM) * deltaSec;
     const wheelTurnRad = controls?.wheelTurnRad ?? kart.steerShare * 0.9;
     drawn.wheelTurnRad += (wheelTurnRad - drawn.wheelTurnRad) * (1 - Math.exp(-deltaSec * 18));
@@ -159,9 +166,9 @@ export async function startCircuit({ mount }) {
       handWay.subVectors(gripWorld, lower.getWorldPosition(turn.from)).normalize();
       pointBone(lower, hand, handWay);
     }
-    // Sparks off the back tyres while a drift charges, their colour its charge; dust off the grass.
-    drawn.kart.showSparks(chargeOf(kart), deltaSec);
-    const isDusty = kart.isOnGrass && speedMPerSec > 4;
+    // Sparks off the back tyres while a drift charges; dust off the grass while grounded.
+    drawn.kart.showSparks(kart.isAirborne ? 0 : chargeOf(kart), deltaSec);
+    const isDusty = !kart.isAirborne && kart.isOnGrass && speedMPerSec > 4;
     if (isDusty && !drawn.dust) drawn.dust = effects.play("slide_dust", { follow: object, positionM: { x: 0, y: 0.1, z: -0.8 }, color: "#a89a6a", scalePct: 80 });
     if (!isDusty && drawn.dust) {
       drawn.dust.stop();
@@ -185,8 +192,9 @@ export async function startCircuit({ mount }) {
     const aheadZ = Math.cos(cameraHeadingRad);
     // Held to the kart (drawn between steps, as the kart is), its swing the only lag, so the kart never shakes in it.
     const kartObject = shown.drawn[shown.followIndex].kart.object;
-    cameraAt.set(kartObject.position.x - aheadX * backM, setting.upM, kartObject.position.z - aheadZ * backM);
-    lookAt.set(kartObject.position.x + aheadX * setting.aheadM, setting.lookUpM, kartObject.position.z + aheadZ * setting.aheadM);
+    const baseY = Math.max(0, kartObject.position.y);
+    cameraAt.set(kartObject.position.x - aheadX * backM, baseY + setting.upM, kartObject.position.z - aheadZ * backM);
+    lookAt.set(kartObject.position.x + aheadX * setting.aheadM, baseY + setting.lookUpM, kartObject.position.z + aheadZ * setting.aheadM);
     const boostDeg = kart.boostLeftSec > 0 ? 5 : 0;
     const wantedFieldDeg = setting.fieldDeg + (setting.fastFieldDeg - setting.fieldDeg) * fastShareNumber + boostDeg;
     fieldDeg += (wantedFieldDeg - fieldDeg) * (1 - Math.exp(-deltaSec * 4));
@@ -235,12 +243,13 @@ export async function startCircuit({ mount }) {
     clockSec += deltaSec;
     beforeFrame?.(deltaSec);
     if (shown) {
-      const betweenShare = shown.race.betweenShare();
-      shown.race.karts.forEach((kart, kartIndex) => drawKart(kart, shown.drawn[kartIndex], betweenShare, deltaSec, kart.isPerson ? controlsByPerson[kart.personIndex] : null));
+      const karts = typeof shown.race.karts === "function" ? shown.race.karts() : shown.race.karts;
+      karts.forEach((kart, kartIndex) => drawKart(kart, shown.drawn[kartIndex], deltaSec, kartIndex === shown.followIndex ? controlsByPerson[0] : null));
       circuit.lights.show(shown.race.stage() === "lights" ? shown.race.lightsOn() : shown.race.clockSec() < 3 ? 4 : 0);
     }
-    if (mode === "chase" && shown) chase(shown.race.karts[shown.followIndex], deltaSec);
-    else if (mode === "celebrate" && shown) celebrateCamera(shown.race.karts[celebratedIndex], deltaSec);
+    const activeKarts = shown ? (typeof shown.race.karts === "function" ? shown.race.karts() : shown.race.karts) : null;
+    if (mode === "chase" && activeKarts) chase(activeKarts[shown.followIndex], deltaSec);
+    else if (mode === "celebrate" && activeKarts) celebrateCamera(activeKarts[celebratedIndex], deltaSec);
     else tourCamera(deltaSec);
     // A rival between the camera and the player's kart, or right at the camera, isn't drawn while it's there, so the
     // screen never fills with its driver.
@@ -293,7 +302,8 @@ export async function startCircuit({ mount }) {
       mode = followIndex === null ? "tour" : "chase";
       celebratedIndex = null;
       if (followIndex !== null) {
-        const kart = race.karts[followIndex];
+        const karts = typeof race.karts === "function" ? race.karts() : race.karts;
+        const kart = karts[followIndex];
         cameraHeadingRad = kart.headingRad;
         cameraAt.set(kart.x - Math.sin(kart.headingRad) * 9, 4, kart.z - Math.cos(kart.headingRad) * 9);
       }
@@ -301,7 +311,9 @@ export async function startCircuit({ mount }) {
     /** The race's own moments, shown: a boost, a bump, the barrier. */
     onEvent(kind, kart) {
       if (!shown) return;
-      const drawn = shown.drawn[shown.race.karts.indexOf(kart)];
+      const karts = typeof shown.race.karts === "function" ? shown.race.karts() : shown.race.karts;
+      const drawn = shown.drawn[karts.indexOf(kart)];
+      if (!drawn) return;
       if (kind === "boost") {
         // The pipe's blue breath for as long as the boost lasts.
         drawn.exhaust?.stop();
@@ -334,7 +346,8 @@ export async function startCircuit({ mount }) {
       if (!shown) return;
       mode = "celebrate";
       celebratedIndex = kartIndex;
-      const kart = shown.race.karts[kartIndex];
+      const karts = typeof shown.race.karts === "function" ? shown.race.karts() : shown.race.karts;
+      const kart = karts[kartIndex];
       const color = shown.drawn[kartIndex].driver.color;
       effects.play("confetti", { positionM: { x: kart.x, y: 4, z: kart.z }, scalePct: 140 });
       const start = pointAt(0);

@@ -420,18 +420,45 @@ function strideDirection(moveDirectionDeg = 0, isBackwardGiven, legsYawDegGiven)
 }
 const STRIDE_AHEAD = Object.freeze({ isBackward: false, legsYawDeg: 0, style: AHEAD });
 
-// The gait each body last moved at, by its measures: every body has measures of its own, so a crowd walking at
-// different speeds keeps each body's gait, where one gait kept for all was worked out again at every step of each.
+// Multi-entry quantized gait cache per measures: crowds of 30–100+ characters sharing STANDARD_MEASURES walk at many
+// speeds and angles without thrashing a single-entry cache (avoiding recomputing the 384-sample hip table every frame).
 const resolvedGaits = new WeakMap();
+const MAX_GAITS_PER_MEASURES = 512;
+let nextGaitSettingsId = 1;
+const gaitSettingsIds = new WeakMap();
+function gaitSettingsIdOf(settings) {
+  let id = gaitSettingsIds.get(settings);
+  if (id === undefined) {
+    id = nextGaitSettingsId++;
+    gaitSettingsIds.set(settings, id);
+  }
+  return id;
+}
 
 /**
  * Everything a stride at one speed is made of: how long its cycle is, how much of it each foot is planted, how
  * far the steps reach, and how much the body swings, each a mix of the walk's and the run's settings for the
- * speed. Worked out once for a body's speed and kept until that body is asked for another.
+ * speed. Cached across speeds and stride angles per measures so crowds reuse resolved gaits cleanly.
  */
 function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
-  const resolvedGait = resolvedGaits.get(measures);
-  if (resolvedGait && resolvedGait.speedMPerSec === speedMPerSec && resolvedGait.settings === settings && resolvedGait.style.crabDeg === style.crabDeg && resolvedGait.style.sideNumber === style.sideNumber && resolvedGait.style.backNumber === style.backNumber) return resolvedGait;
+  let cache = resolvedGaits.get(measures);
+  if (!cache) {
+    cache = new Map();
+    resolvedGaits.set(measures, cache);
+  }
+  const speedBin = speedMPerSec === 0 ? 0 : Math.round(speedMPerSec * 50);
+  const crabBin = Math.round(style.crabDeg);
+  const sideBin = Math.round(style.sideNumber * 50);
+  const backBin = Math.round(style.backNumber * 50);
+  const cacheKey = `${gaitSettingsIdOf(settings)}|${speedBin}|${crabBin}|${sideBin}|${backBin}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+  const qSpeed = speedBin === 0 ? 0 : speedBin / 50;
+  const qStyle = speedBin === 0 && crabBin === 0 && sideBin === 0 && backBin === 0
+    ? style
+    : { crabDeg: crabBin, sideNumber: sideBin / 50, backNumber: backBin / 50 };
+  speedMPerSec = qSpeed;
+  style = qStyle;
   const legSizeNumber = measures.legSizePct / 100;
   // A body of another size moves like the default one at the speed that looks the same on its legs.
   const timeScaleNumber = Math.sqrt(legSizeNumber);
@@ -559,7 +586,8 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     heightsM = smoothedM;
   }
   gait.hipsHeightsM = heightsM;
-  resolvedGaits.set(measures, gait);
+  if (cache.size >= MAX_GAITS_PER_MEASURES) cache.clear();
+  cache.set(cacheKey, gait);
   return gait;
 }
 

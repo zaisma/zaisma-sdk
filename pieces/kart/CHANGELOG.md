@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.0
+
+- Rebuilt on @zaisma/physics (vehicleFeel: "kart") with a 3D track mesh, two jump ramps for airtime, 8-kart grids, and online multiplayer for up to 8 players through @zaisma/net and zaisma-server/ with rival bots filling empty seats.
+
 ## 1.0.5
 
 - Accept @zaisma/body 6 alongside 5.

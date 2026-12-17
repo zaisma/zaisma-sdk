@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { LINE, LINE_BOUNDS, TRACK, pointAt } from "../track.js";
 import { RACE, gridSlot } from "../race.js";
+import { RAMPS } from "../world.js";
 
 /** A sunny afternoon by the sea. */
 export const CIRCUIT_LIGHTING = {
@@ -153,6 +154,64 @@ export function buildCircuit({ scene, lighting }) {
   scene.add(runOff, road);
   lighting.giveShadows(road, { isCasting: false, isReceiving: true });
   lighting.giveShadows(runOff, { isCasting: false, isReceiving: true });
+
+  // Jump ramps on the straights: yellow/navy chevron deck matching world.js RAMPS.
+  const rampTexture = picture(128, (canvasContext, sizePx) => {
+    canvasContext.fillStyle = "#162952";
+    canvasContext.fillRect(0, 0, sizePx, sizePx);
+    canvasContext.fillStyle = "#ffcf3a";
+    for (let band = 0; band < 4; band += 1) {
+      const y = (band / 4) * sizePx;
+      canvasContext.beginPath();
+      canvasContext.moveTo(0, y + sizePx * 0.14);
+      canvasContext.lineTo(sizePx / 2, y);
+      canvasContext.lineTo(sizePx, y + sizePx * 0.14);
+      canvasContext.lineTo(sizePx, y + sizePx * 0.22);
+      canvasContext.lineTo(sizePx / 2, y + sizePx * 0.08);
+      canvasContext.lineTo(0, y + sizePx * 0.22);
+      canvasContext.closePath();
+      canvasContext.fill();
+    }
+  });
+  const rampDeckMaterial = new THREE.MeshStandardMaterial({ map: rampTexture, roughness: 0.55 });
+  const rampSideMaterial = new THREE.MeshStandardMaterial({ color: "#e23a2f", roughness: 0.65 });
+  for (const ramp of RAMPS) {
+    const start = pointAt(ramp.distanceM);
+    const end = pointAt(ramp.distanceM + ramp.lengthM);
+    const sRightX = -start.tangentZ;
+    const sRightZ = start.tangentX;
+    const eRightX = -end.tangentZ;
+    const eRightZ = end.tangentX;
+    const halfW = ramp.widthM / 2;
+    const baseY = 0.035;
+    const topY = baseY + ramp.heightM;
+    const deckGeo = new THREE.BufferGeometry();
+    deckGeo.setAttribute("position", new THREE.Float32BufferAttribute([
+      start.x - sRightX * halfW, baseY, start.z - sRightZ * halfW,
+      start.x + sRightX * halfW, baseY, start.z + sRightZ * halfW,
+      end.x - eRightX * halfW, topY, end.z - eRightZ * halfW,
+      end.x + eRightX * halfW, topY, end.z + eRightZ * halfW,
+    ], 3));
+    deckGeo.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 2, 1, 2], 2));
+    deckGeo.setIndex([0, 1, 2, 1, 3, 2]);
+    deckGeo.computeVertexNormals();
+    const deckMesh = new THREE.Mesh(deckGeo, rampDeckMaterial);
+    const bodyGeo = new THREE.BufferGeometry();
+    bodyGeo.setAttribute("position", new THREE.Float32BufferAttribute([
+      start.x - sRightX * halfW, baseY, start.z - sRightZ * halfW,
+      start.x + sRightX * halfW, baseY, start.z + sRightZ * halfW,
+      end.x - eRightX * halfW, topY, end.z - eRightZ * halfW,
+      end.x + eRightX * halfW, topY, end.z + eRightZ * halfW,
+      end.x - eRightX * halfW, baseY, end.z - eRightZ * halfW,
+      end.x + eRightX * halfW, baseY, end.z + eRightZ * halfW,
+    ], 3));
+    bodyGeo.setIndex([2, 3, 4, 3, 5, 4, 0, 2, 4, 1, 5, 3]);
+    bodyGeo.computeVertexNormals();
+    const bodyMesh = new THREE.Mesh(bodyGeo, rampSideMaterial);
+    scene.add(deckMesh, bodyMesh);
+    lighting.giveShadows(deckMesh);
+    lighting.giveShadows(bodyMesh);
+  }
 
   // Kerbs, red and white, both sides of every corner.
   const kerbTexture = picture(64, (canvasContext, sizePx) => {

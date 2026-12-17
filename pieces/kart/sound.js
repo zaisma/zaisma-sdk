@@ -38,7 +38,7 @@ export function createSound() {
     lastMs = nowMs;
   };
   requestAnimationFrame(listen);
-  const placeOf = (kart) => ({ x: kart.x, y: 0.5, z: kart.z });
+  const placeOf = (kart) => ({ x: kart.x, y: (kart.y ?? 0.5) + 0.1, z: kart.z });
 
   return {
     piece,
@@ -70,9 +70,9 @@ export function createSound() {
         for (const id of [ownIds.engine, ownIds.skid, ownIds.roll]) piece.move(id, placeOf(own));
         piece.set(ownIds.engine, { inputs: { speed_m_per_sec: Math.min(60, speedMPerSec * ENGINE_SPEED_SCALE_NUMBER), load_pct: loadPct } });
         const slipShareNumber = Math.min(1, Math.abs(own.sidewaysMPerSec) / FULL_SLIP_M_PER_SEC);
-        const isSkidding = own.drift || slipShareNumber > 0.35;
+        const isSkidding = !own.isAirborne && (own.drift || slipShareNumber > 0.35);
         piece.set(ownIds.skid, { volumePct: isSkidding && !own.isOnGrass ? 30 + 60 * slipShareNumber : 0, inputs: { slip_pct: 40 + 60 * slipShareNumber } });
-        piece.set(ownIds.roll, { inputs: { speed_m_per_sec: speedMPerSec, rough_pct: own.isOnGrass ? 80 : 10 } });
+        piece.set(ownIds.roll, { inputs: { speed_m_per_sec: own.isAirborne ? 0 : speedMPerSec, rough_pct: own.isOnGrass ? 80 : 10 } });
         piece.set(ownIds.wind, { inputs: { speed_m_per_sec: speedMPerSec * 1.4 } });
       }
       for (const kart of karts) {

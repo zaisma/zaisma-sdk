@@ -1,5 +1,9 @@
 # Changes
 
+## 1.9.1
+
+- Cache resolved gaits across multiple speeds and stride angles per body measures so crowds reuse hip-height tables instead of recomputing them each frame.
+
 ## 1.9.0
 
 - Given a few frames at once, the mover lifts a foot that left the ground part way through them from where it stood then, as it would have frame by frame, instead of tugging it back to there. Posing is cheaper, with the same results frame by frame.

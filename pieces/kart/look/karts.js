@@ -20,6 +20,8 @@ export const RIVAL_DRIVERS = [
   { title: "Leo", color: "#e8352e", trimColor: "#f4f4f0", number: 5, eyesName: "boy_wary", settings: { hairColor: "#7a4a22", mouthName: "unsure", skinColor: "#f0c4a0" }, hairName: "crop_hair", jacket: { mainColor: "#e8352e", accentColor: "#f4f4f0" }, kit: ["street-cap"] },
   { title: "Emma", color: "#9b5cff", trimColor: "#f4f4f0", number: 9, eyesName: "heroic", settings: { hairColor: "#c25a2a", mouthName: "smirk", skinColor: "#f2c9a6", shapeGirlPct: 100 }, hairName: "ponytail_hair", jacket: { mainColor: "#9b5cff", accentColor: "#f4f4f0" } },
   { title: "Lucas", color: "#f4f4f0", trimColor: "#e8352e", number: 1, eyesName: "boy_confident", settings: { hairColor: "#16151a", mouthName: "clenched", skinColor: "#b97a52" }, hairName: "fighter_hair", jacket: { mainColor: "#f4f4f0", accentColor: "#1a1a22" }, kit: ["round-sunglasses"] },
+  { title: "Aria", color: "#ff5c8a", trimColor: "#f4f4f0", number: 14, eyesName: "heroic", settings: { hairColor: "#262030", mouthName: "side_grin", skinColor: "#e6b48e", shapeGirlPct: 100 }, hairName: "bob_hair", jacket: { mainColor: "#ff5c8a", accentColor: "#f4f4f0" } },
+  { title: "Kenji", color: "#19b5c9", trimColor: "#ffcf3a", number: 8, eyesName: "boy_confident", settings: { hairColor: "#1a1a22", mouthName: "smirk", skinColor: "#e8be9c" }, hairName: "crop_hair", jacket: { mainColor: "#19b5c9", accentColor: "#ffcf3a" }, kit: ["street-cap"] },
 ];
 
 /** The kart's measures, metres: from the ground, along it (+z forward), across it. */

@@ -3,7 +3,9 @@
 // its rivals rivals.js's, the circuit track.js's); who drives and how is hands.js's; it's drawn by play.js with the
 // look in look/, and heard through sound.js.
 import { startCircuit } from "./play.js";
-import { RACE, createRace } from "./race.js";
+import { RACE, createSoloRace } from "./race.js";
+import { openOnlineRace } from "./online.js";
+import { createCircuitWorld, createKartDrivers } from "./world.js";
 import { RIVAL_LEVELS } from "./rivals.js";
 import { LINE, LINE_BOUNDS, TRACK } from "./track.js";
 import { KART, chargeOf } from "./kart.js";
@@ -12,6 +14,7 @@ import { DRIVERS, RIVAL_DRIVERS } from "./look/karts.js";
 import { createSound } from "./sound.js";
 import { createInput } from "./pieces/@zaisma/input/index.js";
 import { createGameMenu } from "./pieces/@zaisma/game-menu/index.js";
+import { createPhysics, defineCharacterKind, definePhysicsWorld, loadPhysics } from "./pieces/@zaisma/physics/index.js";
 
 const mount = document.getElementById("game");
 const screens = Object.fromEntries(["loading", "title", "result"].map((name) => [name, document.getElementById(name)]));
@@ -71,10 +74,15 @@ sound.piece.bind.menu(gameMenu);
 
 let levelName = RIVAL_LEVELS[query.get("rival")] ? query.get("rival") : RIVAL_LEVELS[localStorage.getItem("kart_level")] ? localStorage.getItem("kart_level") : "club";
 let circuit = null;
-/** The race on: { race, hand, phoneSeatIndex, drivers, youIndex }. */
+let circuitWorld = null;
+let kartDrivers = null;
+/** The race on: { race, hand, phoneSeatIndex, drivers, youIndex, online, room, cleanup }. */
 let current = null;
 let isPaused = false;
 let raceNumber = 0;
+
+const kartsOf = (race) => (typeof race.karts === "function" ? race.karts() : race.karts);
+const youIndexOf = () => (current ? (typeof current.race.youIndex === "function" ? current.race.youIndex() : current.youIndex) : 0);
 
 let callTimerNumber = 0;
 /** A big word in the middle: on a band of colour, with smallText under it. */
@@ -127,8 +135,10 @@ function drawMap(drivers) {
 
 /** The race's numbers on screen, each frame. */
 function drawHud(race, controls) {
-  const you = race.karts[current.youIndex];
-  const place = race.placeOf(current.youIndex);
+  const karts = kartsOf(race);
+  const youIndex = youIndexOf();
+  const you = karts[youIndex];
+  const place = race.placeOf(youIndex);
   hud.place.querySelector("b").textContent = String(place);
   hud.place.querySelector("sup").textContent = ordinalOf(place);
   hud.place.querySelector("small").textContent = `/ ${RACE.kartCount}`;
@@ -141,7 +151,7 @@ function drawHud(race, controls) {
   const heldShareNumber = you.drift ? Math.min(1, you.drift.heldSec / KART.secondChargeSec) : 0;
   bar.style.width = `${heldShareNumber * 100}%`;
   bar.style.background = chargeLevel === 2 ? "#ff9a2a" : chargeLevel === 1 ? "#4fb8ff" : "rgba(251, 248, 241, 0.55)";
-  race.karts.forEach((kart, index) => {
+  karts.forEach((kart, index) => {
     const [x, y] = mapDots[index].toMap(kart.x, kart.z);
     mapDots[index].dot.setAttribute("cx", x.toFixed(1));
     mapDots[index].dot.setAttribute("cy", y.toFixed(1));
@@ -158,7 +168,8 @@ function drawHud(race, controls) {
 /** What one person holds this frame, as controls. */
 function readControls(deltaSec) {
   if (!current) return null;
-  if (current.autopilot) return current.autopilot.drive(current.race.karts[current.youIndex], { stepSec: deltaSec, isRacing: current.race.stage() !== "lights" });
+  const karts = kartsOf(current.race);
+  if (current.autopilot) return current.autopilot.drive(karts[youIndexOf()], { stepSec: deltaSec, isRacing: current.race.stage() !== "lights" });
   if (current.hand.kind === "phone") {
     const player = motion?.players({ lead_ms: 16 })?.find((each) => each.seat_index === current.phoneSeatIndex) ?? null;
     return current.hand.read(player, phones.heldButtons(current.phoneSeatIndex), deltaSec);
@@ -176,10 +187,11 @@ function stepRace(deltaSec) {
   // Gas that's down by itself waits for the lights to go out: it neither stalls nor gets a flying start.
   if (controls.isGasOnItsOwn && race.stage() === "lights") controls = { ...controls, gasShare: 0 };
   current.lastControls = controls;
-  if (!isPaused && race.stage() !== "done") race.step(deltaSec, [controls]);
+  if ((!isPaused || current.online) && race.stage() !== "done") race.step(deltaSec, [controls]);
   circuit.setControls([controls]);
-  const you = race.karts[current.youIndex];
-  sound.drive(race.karts, race.stage() === "done" ? null : you, controls);
+  const karts = kartsOf(race);
+  const you = karts[youIndexOf()];
+  sound.drive(karts, race.stage() === "done" ? null : you, controls);
   // The lights: a tick as each comes on, go as they go out.
   const lit = race.stage() === "lights" ? race.lightsOn() : 4;
   if (lit !== lastLitCount) {
@@ -200,8 +212,10 @@ function stepRace(deltaSec) {
 
 function onRaceEvent(event, you) {
   const { race } = current;
-  const kart = race.karts[event.kartIndex];
-  const isYou = event.kartIndex === current.youIndex;
+  const karts = kartsOf(race);
+  const youIndex = youIndexOf();
+  const kart = karts[event.kartIndex];
+  const isYou = event.kartIndex === youIndex;
   const buzz = (durationMs, strongPct) => current.phoneSeatIndex !== null && phones.buzz(current.phoneSeatIndex, durationMs, strongPct);
   switch (event.kind) {
     case "go":
@@ -257,7 +271,7 @@ function onRaceEvent(event, you) {
         sound.finish(isWin);
         showCall(isWin ? "You win!" : `${event.place}${ordinalOf(event.place)}`, timeText(you.finishedAtSec), isWin ? "#ffcf3a" : null, 2600);
         buzz(isWin ? 600 : 300, isWin ? 100 : 60);
-        circuit.celebrate(isWin ? current.youIndex : race.order()[0]);
+        circuit.celebrate(isWin ? youIndex : race.order()[0]);
       }
       break;
     case "done":
@@ -266,15 +280,22 @@ function onRaceEvent(event, you) {
   }
 }
 
-/** Starts a race with this hand (hands.js) driving the player's kart. phoneSeatIndex: the phone's seat, or null. */
+function stopCurrentRace() {
+  if (!current) return;
+  current.cleanup?.();
+  current = null;
+}
+
+/** Starts a solo race on @zaisma/physics with this hand driving the player's kart. */
 async function startRace(hand, phoneSeatIndex = null, { autopilot = null } = {}) {
+  stopCurrentRace();
   raceNumber += 1;
-  const race = createRace({ personCount: 1, level: levelName, seed: raceNumber });
-  // The rivals' looks in their karts' order; the player's in theirs.
+  const physics = createPhysics(circuitWorld, { characters: kartDrivers });
+  const race = createSoloRace({ physics, level: levelName, seed: raceNumber });
   let rivalIndex = 0;
-  const drivers = race.karts.map((kart) => (kart.isPerson ? DRIVERS[0] : RIVAL_DRIVERS[rivalIndex++]));
-  const youIndex = race.karts.findIndex((kart) => kart.isPerson);
-  current = { race, hand, phoneSeatIndex, drivers, youIndex, autopilot, lastControls: null };
+  const drivers = race.karts.map((kart) => (kart.isPerson ? DRIVERS[0] : RIVAL_DRIVERS[rivalIndex++ % RIVAL_DRIVERS.length]));
+  const youIndex = race.youIndex;
+  current = { race, hand, phoneSeatIndex, drivers, youIndex, autopilot, online: false, lastControls: null, cleanup: () => physics.dispose() };
   lastLitCount = 0;
   await circuit.showRace(race, drivers, youIndex);
   drawMap(drivers);
@@ -285,9 +306,56 @@ async function startRace(hand, phoneSeatIndex = null, { autopilot = null } = {})
   if (phoneSeatIndex !== null) phones.tellControls();
 }
 
+/** Joins an online room (up to 8 players + bots filling empty seats) on @zaisma/net + @zaisma/physics. */
+async function startOnlineRace(joinRoom) {
+  stopCurrentRace();
+  show("loading");
+  let room = null;
+  try {
+    room = await joinRoom();
+  } catch (error) {
+    show("title");
+    document.getElementById("title-line").textContent = error.message;
+    return;
+  }
+  const seat = phones.seats()[0] ?? null;
+  const hand = seat ? createPhoneHand() : (pointerHand ??= createPointerHand(mount, input));
+  const phoneSeatIndex = seat ? seat.seat_index : null;
+  raceNumber += 1;
+  const race = openOnlineRace({ room, authorityKind: "server", level: levelName, seed: raceNumber });
+  const allLooks = [DRIVERS[0], ...RIVAL_DRIVERS];
+  const drivers = Array.from({ length: RACE.kartCount }, (_, idx) => allLooks[idx % allLooks.length]);
+  const youIndex = race.youIndex();
+  current = {
+    race,
+    hand,
+    phoneSeatIndex,
+    drivers,
+    youIndex,
+    autopilot: null,
+    online: true,
+    room,
+    lastControls: null,
+    cleanup: () => {
+      race.stop();
+      room.leave?.();
+    },
+  };
+  lastLitCount = 0;
+  await circuit.showRace(race, drivers, youIndex);
+  drawMap(drivers);
+  show(null);
+  for (const element of Object.values(hud)) element.hidden = false;
+  gameMenu.settings.set({ menuButtonEnabled: true });
+  hint.textContent = "Online race · Arrows or WASD to drive · Space to drift";
+  if (phoneSeatIndex !== null) phones.tellControls();
+}
+
 /** The race over: the standings, after a moment watching the winner. */
 async function finishRace() {
-  const { race, drivers, youIndex } = current;
+  const { race, drivers } = current;
+  const karts = kartsOf(race);
+  const youIndex = youIndexOf();
   for (const element of Object.values(hud)) element.hidden = true;
   lightsPanel.hidden = true;
   sound.quiet();
@@ -295,9 +363,9 @@ async function finishRace() {
   const place = race.placeOf(youIndex);
   document.getElementById("result-title").textContent = place === 1 ? "Winner!" : `${place}${ordinalOf(place)} place`;
   const table = document.getElementById("standings");
-  const winnerSec = race.karts[race.order()[0]].finishedAtSec;
+  const winnerSec = karts[race.order()[0]].finishedAtSec;
   table.replaceChildren(...race.order().map((kartIndex, index) => {
-    const kart = race.karts[kartIndex];
+    const kart = karts[kartIndex];
     const row = document.createElement("tr");
     row.className = kartIndex === youIndex ? "is-you" : "";
     const timeCell = kart.finishedAtSec === null ? `Lap ${kart.lap}` : index === 0 ? timeText(kart.finishedAtSec) : `+${(kart.finishedAtSec - winnerSec).toFixed(2)}`;
@@ -343,7 +411,7 @@ function drawLevels() {
 
 let hasPhones = false;
 function openTitle() {
-  current = null;
+  stopCurrentRace();
   sound.quiet();
   circuit.tour();
   for (const element of Object.values(hud)) element.hidden = true;
@@ -355,6 +423,9 @@ function openTitle() {
 }
 
 try {
+  await loadPhysics();
+  circuitWorld = createCircuitWorld(definePhysicsWorld);
+  kartDrivers = createKartDrivers(defineCharacterKind);
   circuit = await startCircuit({ mount });
   sound.listenFrom(circuit.camera);
   circuit.onFrame(stepRace);
@@ -368,11 +439,23 @@ try {
   hasPhones = Boolean(window.zaismaPhoneLink);
   document.getElementById("title-line").textContent = hasPhones ? "Hold your phone on its side like a steering wheel, screen toward you, and turn it to steer." : isTouch ? "Steer with your thumb, drift through the corners." : "Steer with the arrows, drift through the corners with Space.";
   drawLevels();
+  const onlineButton = document.getElementById("online");
+  if (window.Zaisma?.joinRoom && onlineButton) {
+    onlineButton.hidden = false;
+    onlineButton.onclick = () => startOnlineRace(() => window.Zaisma.joinRoom({ isListed: true, labels: { Level: RIVAL_LEVELS[levelName].title } }));
+  }
   show("title");
   document.getElementById("start").onclick = () => (hasPhones ? raceWithPhone() : raceWithPointer());
   document.getElementById("settings-open").onclick = () => gameMenu.open("settings");
-  document.getElementById("result-again").onclick = () => (current?.phoneSeatIndex !== null && current?.phoneSeatIndex !== undefined ? startRace(createPhoneHand(), current.phoneSeatIndex) : raceWithPointer());
+  document.getElementById("result-again").onclick = () => {
+    if (current?.online) current.race.startAgain();
+    else if (current?.phoneSeatIndex !== null && current?.phoneSeatIndex !== undefined) startRace(createPhoneHand(), current.phoneSeatIndex);
+    else raceWithPointer();
+  };
   document.getElementById("result-title-button").onclick = openTitle;
+  if (window.Zaisma?.rooms?.linkedRoomCode && window.Zaisma?.joinRoom) {
+    startOnlineRace(() => window.Zaisma.joinRoom({ roomCode: window.Zaisma.rooms.linkedRoomCode }));
+  }
   window.__kart = {
     current: () => current,
     circuit: () => circuit,

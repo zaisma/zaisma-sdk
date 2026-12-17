@@ -2,10 +2,10 @@
   "statement_version_number": 3,
   "name": "@zaisma/kart",
   "title": "Motion starter: steering wheel",
-  "piece_version": "1.0.5",
+  "piece_version": "1.1.0",
   "kind": "template",
   "standard": "@zaisma/standard",
-  "summary": "The Zaisma Grand Prix: a kart race with the phone held sideways as the wheel, steering as far as it's turned. Gas under one thumb, Drift and Brake under the other; drift through a corner for a boost. Five rivals at three levels, three laps of a seaside circuit, the phone buzzing on every bump. Keys, a gamepad, the mouse or a finger stand in. Its look in a folder to swap.",
+  "summary": "The Zaisma Grand Prix: an 8-kart race on @zaisma/physics (vehicleFeel: \"kart\") with jump ramps, drift boosts, and online multiplayer through @zaisma/net (bots fill empty seats). Steer with a phone held sideways as the wheel, or keys, a gamepad, the mouse or touch.",
   "license": "MIT",
   "entry_path": "index.html",
   "server_entry_path": null,
@@ -14,6 +14,8 @@
     "main.js",
     "play.js",
     "race.js",
+    "world.js",
+    "online.js",
     "kart.js",
     "rivals.js",
     "track.js",
@@ -21,7 +23,14 @@
     "sound.js",
     "look/track.js",
     "look/karts.js",
+    "zaisma-server/index.js",
+    "zaisma-server/kart.js",
+    "zaisma-server/race.js",
+    "zaisma-server/rivals.js",
+    "zaisma-server/track.js",
+    "zaisma-server/world.js",
     "README.md",
+    "RELEASE-NOTES.md",
     "LICENSE.txt",
     "CHANGELOG.md"
   ],
@@ -30,6 +39,16 @@
     {
       "name": "@zaisma/engine",
       "version_range": "^1.13.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/physics",
+      "version_range": "^3.2.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/net",
+      "version_range": "^3.0.0",
       "kind": "piece"
     },
     {

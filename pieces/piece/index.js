@@ -401,6 +401,41 @@ export function takeWork() {
   return takenWork;
 }
 
+// ---- Network message ledger ----
+//
+// Room message handling runs outside requestAnimationFrame (on WebSocket arrival), so the frame ledger counts how
+// much time reading room messages took since the last frame and how old the newest room update is. One ledger for
+// the page, shared across copies of this file.
+
+const NETWORK_LEDGER_KEY = Symbol.for("zaisma.network_ledger");
+const takenNetworkWork = { message_duration_ms: 0, message_count: 0, last_room_update_at_ms: null };
+
+function networkLedger() {
+  return (globalThis[NETWORK_LEDGER_KEY] ??= { messageDurationMs: 0, messageCount: 0, lastRoomUpdateAtMs: null });
+}
+
+/** Records a room message handled on this page: how long reading it took and when it arrived (performance.now()). */
+export function noteRoomMessage(durationMs, arrivedAtMs = nowMs()) {
+  const ledger = networkLedger();
+  if (durationMs > 0) ledger.messageDurationMs += durationMs;
+  ledger.messageCount += 1;
+  ledger.lastRoomUpdateAtMs = arrivedAtMs;
+}
+
+/**
+ * Takes what room message reading cost since the last take, for the frame ledger:
+ * { message_duration_ms, message_count, last_room_update_at_ms }. Same object overwritten at each take.
+ */
+export function takeNetworkWork() {
+  const ledger = networkLedger();
+  takenNetworkWork.message_duration_ms = ledger.messageDurationMs;
+  takenNetworkWork.message_count = ledger.messageCount;
+  takenNetworkWork.last_room_update_at_ms = ledger.lastRoomUpdateAtMs;
+  ledger.messageDurationMs = 0;
+  ledger.messageCount = 0;
+  return takenNetworkWork;
+}
+
 // ---- What the cameras see ----
 //
 // Work that only shows (a body's pose, a place's moving parts) can ease off where no camera looks. Whatever draws

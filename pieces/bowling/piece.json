@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/bowling",
   "title": "Motion starter: bowling",
-  "piece_version": "1.2.3",
+  "piece_version": "1.2.4",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "Ten-pin bowling with the phone held like the ball, or the whole body through the camera, in a lit 1980s alley: pick a spot, tip for a curve, swing and let go. Up to four phones on one screen or four friends online, house bowlers to play against, real pin physics, cameras that ride the ball, an interface on the alley's own hardware, and music. Mouse and touch stand in.",
@@ -43,7 +43,7 @@
     },
     {
       "name": "@zaisma/lighting",
-      "version_range": "^6.0.0",
+      "version_range": "^6.0.0 || ^7.0.0",
       "kind": "piece"
     },
     {

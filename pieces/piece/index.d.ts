@@ -289,6 +289,19 @@ export interface TakenWork {
 /** Takes what was counted since the last take, for whoever keeps the page's frames: Zaisma's engine does, once a frame, and answers it in engine.measure(). The answer is the same object at every take, written over by the next. */
 export declare function takeWork(): TakenWork;
 
+/** Room message handling counted since the last take. */
+export interface TakenNetworkWork {
+  message_duration_ms: number;
+  message_count: number;
+  last_room_update_at_ms: number | null;
+}
+
+/** Records a room message handled on this page: how long reading it took and when it arrived (performance.now()). */
+export declare function noteRoomMessage(durationMs: number, arrivedAtMs?: number): void;
+
+/** Takes what room message reading cost since the last take, for the frame ledger. Same object overwritten at each take. */
+export declare function takeNetworkWork(): TakenNetworkWork;
+
 /**
  * Says what a camera sees, at each draw: Zaisma's engine does. viewKey is anything of the drawer's own (its canvas);
  * planes is the view's sides as numbers four at a time (x, y, z, d), each facing in, (x, y, z) of length 1; eyeM

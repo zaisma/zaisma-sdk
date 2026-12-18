@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/bird-hunt",
   "title": "Motion starter: aiming",
-  "piece_version": "1.0.3",
+  "piece_version": "1.0.4",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "Zaisma Marsh Hunt: point your phone at the screen to aim and shoot ducks, teal and geese rising from the reeds of a misty marsh at dawn. Lead the far ones, reload with a pump, spare the herons, chase the golden duck. Five waves, streaks and doubles, up to four hunters with a phone each. The mouse, a finger or a gamepad stand in. Its look and sounds in folders to swap.",
@@ -55,7 +55,7 @@
     },
     {
       "name": "@zaisma/lighting",
-      "version_range": ">=5.0.0 <7.0.0",
+      "version_range": ">=5.0.0 <8.0.0",
       "kind": "piece"
     },
     {

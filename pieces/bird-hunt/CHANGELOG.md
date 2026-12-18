@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.4
+
+- Accepts @zaisma/lighting 7 alongside prior versions.
+
 ## 1.0.3
 
 - Upkeep: nothing a game needs to change.

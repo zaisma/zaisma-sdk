@@ -206,6 +206,38 @@
     } catch (error) {}
   }
 
+  function readFrameSplit() {
+    try {
+      var read = window[Symbol.for("zaisma.frame_split")];
+      if (typeof read !== "function") return null;
+      var split = read();
+      if (!split || typeof split !== "object") return null;
+      var findPart = function (list, partName, fieldName) {
+        if (!Array.isArray(list)) return null;
+        for (var i = 0; i < list.length; i++) if (list[i] && list[i].part_name === partName) return list[i][fieldName];
+        return null;
+      };
+      return {
+        picture_scale_pct: split.picture_scale_pct,
+        graphics_kind: split.graphics_kind || "unknown",
+        engine_version: split.engine_version || "",
+        graphics_timing_status: split.graphics_timing_status || "unavailable",
+        processor_frame_duration_ms: split.processor_frame_duration_ms || 0,
+        graphics_frame_duration_ms: split.graphics_frame_duration_ms,
+        world_graphics_duration_ms: findPart(split.graphics_parts, "world", "graphics_duration_ms"),
+        lighting_graphics_duration_ms: findPart(split.graphics_parts, "lighting_and_shadows", "graphics_duration_ms"),
+        finishing_graphics_duration_ms: findPart(split.graphics_parts, "effects_and_finishing", "graphics_duration_ms"),
+        game_own_duration_ms: findPart(split.processor_parts, "game_own", "work_duration_ms") || 0,
+        slowest_part: split.slowest ? split.slowest.part_name : "",
+        worst_freeze_ms: split.worst_freeze ? split.worst_freeze.duration_ms : 0,
+        worst_freeze_cause: split.worst_freeze ? split.worst_freeze.cause_kind : "",
+        memory_clean_ups_per_min: split.memory_clean_up && split.memory_clean_up.status === "likely" ? split.memory_clean_up.clean_ups_per_min : null,
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
   var tickCount = 0;
   setInterval(function () {
     tickCount++;
@@ -215,6 +247,7 @@
     if (tickCount !== 2 && tickCount % Math.round(limits.reportIntervalSec / limits.aliveIntervalSec)) return;
     if (graphicsFamily === null) graphicsFamily = readGraphicsFamily();
     var loadingSec = loadingDurationSec();
+    var frameSplit = readFrameSplit();
     send({
       type: "zaisma:performance",
       version_id: versionMatch ? versionMatch[1] : null,
@@ -227,6 +260,7 @@
       measured_duration_sec: Math.round(measuredDurationMs / 1000),
       crash_kind_counts: crashKindCounts,
       peak_memory_size_bytes: peakMemorySizeBytes,
+      frame_split: frameSplit,
     });
     resetCounts();
   }, limits.aliveIntervalSec * 1000);

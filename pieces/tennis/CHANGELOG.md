@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.7
+
+- Accepts @zaisma/lighting 7 alongside prior versions.
+
 ## 1.2.6
 
 - Accept @zaisma/net 3 and @zaisma/body 6 alongside prior versions.

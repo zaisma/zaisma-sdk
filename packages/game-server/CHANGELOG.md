@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.50.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.50.0
 
 - room.grantAvatarItem and server.grantAvatarItem give a player one of your game's avatar items, safe to repeat; a guest is refused with AvatarItemError account_needed. On your own server the Node runner grants with ZAISMA_KEY.

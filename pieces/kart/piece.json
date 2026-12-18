@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/kart",
   "title": "Motion starter: steering wheel",
-  "piece_version": "1.1.0",
+  "piece_version": "1.1.1",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "The Zaisma Grand Prix: an 8-kart race on @zaisma/physics (vehicleFeel: \"kart\") with jump ramps, drift boosts, and online multiplayer through @zaisma/net (bots fill empty seats). Steer with a phone held sideways as the wheel, or keys, a gamepad, the mouse or touch.",
@@ -58,7 +58,7 @@
     },
     {
       "name": "@zaisma/lighting",
-      "version_range": ">=5.0.0 <7.0.0",
+      "version_range": ">=5.0.0 <8.0.0",
       "kind": "piece"
     },
     {

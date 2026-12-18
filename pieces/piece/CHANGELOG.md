@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.1
+
+- noteRoomMessage and takeNetworkWork count the time a page spends reading room messages, for the engine's frame panel.
+
 ## 1.5.0
 
 - One game clock for the page (gameClock): slow motion, hit-stops, freezes and pauses set once, followed by every piece; online only what each player sees and hears slows unless the game shares the pace.

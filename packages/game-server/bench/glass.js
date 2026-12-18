@@ -26125,10 +26125,10 @@ const TESTER = gamePage.tester_token || "", PREVIEW_TOKEN = gamePage.preview_tok
 const deviceKind = /iPad|Android(?!.*Mobile)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ? "tablet" : /Mobi|Android|iPhone|iPod/.test(navigator.userAgent) ? "phone" : "computer";
 const amount = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
 const newMeasured = () => ({ device_kind: deviceKind, version_id: null, graphics_family: null, loading_duration_sec: null, frame_rate_seconds: [], long_frame_count: 0, measured_duration_sec: 0, crash_kind_counts: {}, peak_memory_size_bytes: 0 });
-let measured = null, latestFrameSplit = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false, lastSentAt = 0, toldWindow = null;
+let measured = null, latestFrameSplit = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false, lastSentAt = 0;
+// Told again every few seconds: nothing in the game listens until its engine is made, which a big game does late.
 const tellFramePanel = () => {
-  if (!CAN_FRAME_PANEL || !frame || !frame.contentWindow || toldWindow === frame.contentWindow) return;
-  toldWindow = frame.contentWindow;
+  if (!CAN_FRAME_PANEL || !frame || !frame.contentWindow) return;
   try { frame.contentWindow.postMessage({ type: "zaisma:frame-panel-allowed", allowed: true }, gameOrigin); } catch {}
 };
 const sendOwn = () => {

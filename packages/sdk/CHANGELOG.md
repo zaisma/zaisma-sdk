@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.32.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 1.32.0
 
 - Zaisma.avatarItems: list the avatar items a player owns in your game, grant one from the page where you switched page grants on, and show what they earned (showEarned offers a guest signing in); a profile carries the avatar items worn in its look (wornAvatarItems).

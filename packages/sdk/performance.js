@@ -8,6 +8,7 @@
  *     50 ms or longer (stutter);
  *   - crashes: an uncaught error after which the game asks for no frame for 5 seconds while visible, and a
  *     WebGL context lost on a canvas in the page that the game didn't lose itself;
+ *   - the moment the game first shows, as it happens, and, for the developer's own testing alone, an error's words;
  *   - the graphics chip's family (nvidia, intel, apple...), never the chip's own name, and peak memory where
  *     the browser tells it.
  * The Zaisma page adds it to its play reports as totals per game; nothing says who played. Every 5 seconds it
@@ -26,6 +27,7 @@
   var frameRateSeconds = [];
   var longFrameCount = 0;
   var measuredDurationMs = 0;
+  var measuredFrameCount = 0;
   var crashKindCounts = {};
   var hasCrashed = false;
   var peakMemorySizeBytes = 0;
@@ -37,6 +39,7 @@
     for (var i = 0; i <= buckets.length; i++) frameRateSeconds.push(0);
     longFrameCount = 0;
     measuredDurationMs = 0;
+    measuredFrameCount = 0;
     crashKindCounts = {};
   }
   resetCounts();
@@ -74,6 +77,7 @@
         if (spanMs >= 1000) {
           frameRateSeconds[bucketOf((windowFrameCount * 1000) / spanMs)] += spanMs / 1000;
           measuredDurationMs += spanMs;
+          measuredFrameCount += windowFrameCount;
           windowStartTimestampMs = timestampMs;
           windowFrameCount = 0;
         }
@@ -102,7 +106,18 @@
 
   // An uncaught error the game doesn't come back from: no frame for 5 seconds after it, while visible.
   var isErrorWatched = false;
-  function onError() {
+  // The words go to Zaisma's page, which keeps them only for a play in testing (the developer's own, a tester's): never a player's.
+  var toldErrorCount = 0;
+  function tellError(event) {
+    if (toldErrorCount >= 20) return;
+    toldErrorCount++;
+    var cause = event && (event.reason || event.error);
+    var words = String((cause && cause.message) || (event && event.message) || cause || "error");
+    var place = event && event.filename ? " (" + String(event.filename).split("/").pop().split("?")[0] + ":" + event.lineno + ")" : "";
+    send({ type: "zaisma:game-error", errorText: (words.slice(0, 240) + place).slice(0, 300) });
+  }
+  function onError(event) {
+    tellError(event);
     if (isErrorWatched || lastFrameTimestampMs === null) return;
     isErrorWatched = true;
     var errorAtMs = performance.now();
@@ -238,6 +253,14 @@
     }
   }
 
+  // The first draw, told as it happens. A game drawn with page elements alone has no canvas: it shows once the page loaded with something in it.
+  var firstDrawTimer = setInterval(function () {
+    var isShownWithoutCanvas = document.readyState === "complete" && !document.querySelector("canvas") && performance.now() > 2000 && document.body && document.body.innerText.trim().length > 0;
+    if (drawn.firstDrawAtMs === null && !isShownWithoutCanvas) return;
+    clearInterval(firstDrawTimer);
+    send({ type: "zaisma:first-draw" });
+  }, 250);
+
   var tickCount = 0;
   setInterval(function () {
     tickCount++;
@@ -258,6 +281,7 @@
       frame_rate_seconds: frameRateSeconds.map(function (seconds) { return Math.round(seconds); }),
       long_frame_count: longFrameCount,
       measured_duration_sec: Math.round(measuredDurationMs / 1000),
+      average_frames_per_sec: measuredDurationMs > 0 ? Math.round((measuredFrameCount * 1000) / measuredDurationMs) : null,
       crash_kind_counts: crashKindCounts,
       peak_memory_size_bytes: peakMemorySizeBytes,
       frame_split: frameSplit,

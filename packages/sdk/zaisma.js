@@ -304,9 +304,69 @@
     });
   }
 
+  /*
+   * What a join waits for, told to Zaisma's page once it's in (docs/DEVELOPER-API.md, "What makes joining slow"): the time is laid on one
+   * step after another, and time the game itself held the browser up (a late timer says so) is taken out of the step as game_busy.
+   */
+  var JOIN_TICK_MS = 50;
+  var runningJoinClock = null;
+  function JoinClock(joinSource) {
+    var clock = this;
+    this._startedAtMs = this._markedAtMs = this._tickedAtMs = performance.now();
+    this._stepName = null;
+    this._stepDurationsMs = { browser_check: 0, player_pass: 0, room_search: 0, connection: 0, room_answer: 0, game_busy: 0 };
+    this._isHidden = document.hidden;
+    this._timer = setInterval(function () { clock._mark(); }, JOIN_TICK_MS);
+    this._isEnded = false;
+    this.joinSource = joinSource;
+    runningJoinClock = this;
+    tellJoinToPage({ type: "zaisma:join-started", joinSource: joinSource });
+  }
+  JoinClock.prototype._mark = function () {
+    var nowMs = performance.now();
+    if (document.hidden) this._isHidden = true;
+    var spentMs = nowMs - this._markedAtMs;
+    var lateMs = nowMs - this._tickedAtMs - JOIN_TICK_MS;
+    var busyMs = lateMs > 30 ? Math.min(spentMs, lateMs) : 0;
+    this._stepDurationsMs.game_busy += busyMs;
+    if (this._stepName) this._stepDurationsMs[this._stepName] += spentMs - busyMs;
+    this._markedAtMs = this._tickedAtMs = nowMs;
+  };
+  JoinClock.prototype.enter = function (stepName) {
+    if (this._isEnded || this._stepName === stepName) return;
+    this._mark();
+    this._stepName = stepName;
+  };
+  JoinClock.prototype.end = function (joinSource, errorCode) {
+    if (this._isEnded) return;
+    this._mark();
+    this._isEnded = true;
+    clearInterval(this._timer);
+    if (runningJoinClock === this) runningJoinClock = null;
+    var stepDurationsMs = {};
+    for (var stepName in this._stepDurationsMs) stepDurationsMs[stepName] = Math.round(this._stepDurationsMs[stepName]);
+    tellJoinToPage({ type: "zaisma:join-ended", joinSource: joinSource || this.joinSource, joinDurationMs: Math.round(performance.now() - this._startedAtMs), stepDurationsMs: stepDurationsMs, isHidden: this._isHidden, errorCode: errorCode || null });
+  };
+  function tellJoinToPage(message) {
+    if (config.site && window.parent !== window) window.parent.postMessage(message, config.site);
+  }
+  /** A join the game asked for, timed until it's in or it fails. */
+  function timedJoin(joinSource, start) {
+    var clock = new JoinClock(joinSource);
+    return start(clock).then(function (room) {
+      clock.end(room._joinSource);
+      return room;
+    }, function (error) {
+      clock.end(null, (error && error.code) || "unknown");
+      throw error;
+    });
+  }
+
   var passKey = "zaisma:pass:" + config.game;
   var passPromise = null;
   var keyPromise = null;
+  // Whether the page's key came, so a join knows whether it waits for the browser's check or for the pass.
+  var isKeyHere = false;
   // The page's last key gave no pass (refused, spent or run out): the next ask says so, and the page gets a fresh one.
   var isKeySpent = false;
   var UNCHECKED = "Zaisma couldn't check this browser, so it can't play online. Reload the game to try again.";
@@ -330,6 +390,8 @@
           if (event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:room-key") return;
           removeEventListener("message", onMessage);
           clearTimeout(timer);
+          if (runningJoinClock && runningJoinClock._stepName === "browser_check") runningJoinClock.enter("player_pass");
+          isKeyHere = true;
           // A guest who bought in this browser has a lasting guest player ID, so a pass this tab kept for another guest isn't theirs.
           if (typeof event.data.key === "string") resolve({ key: event.data.key, playerKind: event.data.playerKind === "account" ? "account" : "guest", guestPlayerId: typeof event.data.guestPlayerId === "string" ? event.data.guestPlayerId : null });
           // A preview of a version players don't have yet has no key on purpose, and the page says so, instead of the browser check.
@@ -340,6 +402,7 @@
         window.parent.postMessage(isAgain ? { type: "zaisma:room-key", is_again: true } : { type: "zaisma:room-key" }, config.site);
       });
       // A key that didn't come isn't kept: the next join asks the page again, so one failed check doesn't hold the tab until a reload.
+      isKeyHere = false;
       keyPromise.catch(function () { keyPromise = null; isKeySpent = true; });
     }
     return keyPromise;
@@ -1137,6 +1200,7 @@
     var hasTakenOver = false;
     clearTimeout(this._retryTimer);
     this._retryTimer = null;
+    if (this._joinClock) this._joinClock.enter("connection");
     this._quickCheckAtMs = 0;
     // A connect still opening gives way to this one: its tries are let go now, so none of them holds this one up.
     if (this._attempt && !this._attempt.isSettled && this._attempt.stop) this._attempt.stop();
@@ -1297,6 +1361,7 @@
         hello.joinReport = { joinSource: room._joinSource, pageKind: pageKind(), joinDurationMs: Math.max(0, nowMs - (droppedAtMs || room._joinStartedAtMs)), tryCount: room._helloCount, dropDurationMs: droppedAtMs ? Math.max(0, nowMs - droppedAtMs) : null, dropCause: room._dropCause };
       }
       room._say(hello);
+      if (room._joinClock) room._joinClock.enter("room_answer");
     }
     function heard(event) {
       var isBesideOpening = room._attempt !== attempt;
@@ -3204,7 +3269,7 @@
     else if (linked && joinSource === "own_code" && !isLinkedRoomTried && !isUnusedLinkSaid) joining.unusedLinkJoinSource = joinSourceFromPage();
     // A Watch link (?watch=1) is for watching: the join is a spectator's unless the game says which itself.
     if (isLinked && joinOptions.isSpectator === undefined && watchFromPage()) joining.isSpectator = true;
-    return connect(asked || linked, joining);
+    return timedJoin(joinSource, function (clock) { return connect(asked || linked, Object.assign(joining, { joinClock: clock })); });
   }
 
   function connect(roomCode, joinOptions, isRetry) {
@@ -3227,8 +3292,15 @@
       : serverUrl
         ? Promise.resolve(randomRoomCode())
         : postOnceMore("/v1/rooms", { gameSlug: config.game }).then(function (answer) { return answer.roomCode; });
+    var joinClock = joinOptions.joinClock || null;
+    var passReady = isOffZaisma ? null : getPass();
+    if (joinClock) {
+      joinClock.enter(isOffZaisma ? "room_search" : isKeyHere ? "player_pass" : "browser_check");
+      // The pass is in: anything still waited for is the room's code.
+      if (passReady) passReady.then(function () { if (joinClock._stepName === "browser_check" || joinClock._stepName === "player_pass") joinClock.enter("room_search"); }, function () { /* the join says why */ });
+    }
     // Off Zaisma there's no pass: the hello carries the playerToken instead.
-    return Promise.all([roomCodeReady, isOffZaisma ? null : getPass()]).then(function (ready) {
+    return Promise.all([roomCodeReady, passReady]).then(function (ready) {
       var base = (serverUrl || config.rooms).replace(/^http/, "ws");
       var path = "/v1/rooms/" + (isOffZaisma ? offZaisma.gameSlug : config.game) + "/" + ready[0];
       var room = new Room({
@@ -3256,6 +3328,7 @@
         joinStartedAtMs: joinStartedAtMs,
         priorTryCount: joinOptions.priorTryCount,
       });
+      room._joinClock = joinClock;
       room._avoidsBlockedPlayers = joinOptions.avoidBlockedPlayers === true;
       room._isQuickJoin = joinOptions.isQuickJoin === true;
       joined.push(room);
@@ -3436,6 +3509,7 @@
     var linked = linkedRoomFor(undefined);
     function fresh() { return connect(null, joinOptions); }
     function busiest() {
+      joinOptions.joinClock.enter("room_search");
       return listRooms({ region: quickJoinOptions.region, labels: quickJoinOptions.labels }).then(function (found) {
         var tries = fastestFirst(found.rooms.filter(function (room) { return room.isOpen && room.playerCount + room.heldSeatCount < room.maximumPlayerCount && room.roomCode !== linked; })).slice(0, 3);
         // Rooms with someone this player blocked come after the others, and before a new room.
@@ -3456,10 +3530,13 @@
         return next();
       }, fresh);
     }
-    if (!linked) return busiest();
-    // The linked room first. When it can't take the player, the page says why (isPageJoin) while quick join finds them another room.
-    isLinkedRoomTried = true;
-    return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage(), isStrictJoin: true, isPageJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
+    return timedJoin(linked ? joinSourceFromPage() : "quick_join", function (clock) {
+      joinOptions.joinClock = clock;
+      if (!linked) return busiest();
+      // The linked room first. When it can't take the player, the page says why (isPageJoin) while quick join finds them another room.
+      isLinkedRoomTried = true;
+      return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage(), isStrictJoin: true, isPageJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
+    });
   }
 
   /*
@@ -3768,6 +3845,17 @@
   }
 
   var demo = { end: endDemo };
+
+  /*
+   * Milestones (zaisma.d.ts: Zaisma.milestones): how far a play got, told to Zaisma's page, which counts each once a play as totals. Off
+   * Zaisma nobody counts, and the call does nothing, so a game needs no check of its own.
+   */
+  var MILESTONE_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+  function reachMilestone(milestoneName) {
+    if (typeof milestoneName !== "string" || !MILESTONE_NAME.test(milestoneName)) throw codedError("bad_milestone_name", JSON.stringify(milestoneName) + " isn't a milestone's name: lowercase letters, digits and underscores, starting with a letter, up to 40 characters, like \"first_heist\".");
+    if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:milestone", milestoneName: milestoneName }, config.site);
+  }
+  var milestones = { reach: reachMilestone };
 
   /*
    * Items (zaisma.d.ts: Zaisma.items): what the player owns comes from their pass (owned_item_names), so it
@@ -4915,7 +5003,7 @@
   };
 
   var friends = { list: listFriends, setRoom: setOwnRoom, sendRequest: sendFriendRequest };
-  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, items: items, avatarItems: avatarItems, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
+  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, milestones: milestones, items: items, avatarItems: avatarItems, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
 
   /**
    * Locked once loaded: window.Zaisma, every namespace and every call under it can't be replaced, redefined,

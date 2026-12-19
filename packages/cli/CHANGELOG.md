@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.192.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.192.0
 
 - zaisma upload makes a game's models' simpler copies with the game's own engine, for a game on @zaisma/engine 1.26 or newer: each big mesh carries them in its primitive's extras.simpler_copies, so far things are drawn with fewer triangles from their first frame.

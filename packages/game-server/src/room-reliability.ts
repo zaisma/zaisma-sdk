@@ -11,8 +11,8 @@ import { fieldsOf, integer, oneOfWords, orNothing, type DoorShape } from "./door
 export const JOIN_SOURCES = ["friend_status", "invite", "room_link", "room_list", "quick_join", "new_room", "own_code", "room_move", "unknown"] as const;
 export type JoinSource = (typeof JOIN_SOURCES)[number];
 
-/** The kind of page the game was opened on. */
-export const PAGE_KINDS = ["public", "private", "tester_link", "preview", "off_zaisma", "unknown"] as const;
+/** The kind of page the game was opened on. own_play is the developer's own play, whatever page it was on: only Zaisma's rooms know, and say so in their counts. */
+export const PAGE_KINDS = ["public", "private", "tester_link", "preview", "own_play", "off_zaisma", "unknown"] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 
 /** What told a player's game its connection had gone. */
@@ -24,6 +24,8 @@ export type DropCause = (typeof DROP_CAUSES)[number];
 export const SLOW_JOIN_DURATION_MS = 3000;
 /** A drop the player was out for longer than this was felt. */
 export const FELT_DROP_DURATION_MS = 1000;
+/** A match that went back less than this under its players wasn't felt. */
+export const FELT_REWIND_DURATION_MS = 250;
 /** How long a dropped player may still come back and count as a comeback; after it, the drop wasn't resumed. */
 export const COMEBACK_WAIT_MS = 60_000;
 /** The longest time a join report may claim, so one odd clock can't bend a game's average. */
@@ -219,14 +221,15 @@ export function settleDrops(counts: ReliabilityCounts, nowMs: number): void {
 
 /** The match went back rewoundDurationMs, under these players. */
 export function noteRewind(counts: ReliabilityCounts, rewoundDurationMs: number, playerIds: readonly string[]): void {
-  if (!(rewoundDurationMs > 0)) return;
+  // A room nobody was playing in went back for nobody.
+  if (!(rewoundDurationMs > 0) || !playerIds.length) return;
   counts.events.rewindCount++;
   counts.events.rewoundDurationMs += Math.round(rewoundDurationMs);
   for (const playerId of playerIds) {
     // A room that restarted may have forgotten how this player came: their stay goes on as unknown.
     const stay = (counts.playerStays[playerId] ??= { key: keyOf(NO_JOIN_REPORT), isTroubled: false, droppedAtMs: null });
     stayCountsAt(counts, stay.key).rewoundPlayerCount++;
-    mar(counts, playerId);
+    if (rewoundDurationMs > FELT_REWIND_DURATION_MS) mar(counts, playerId);
   }
 }
 

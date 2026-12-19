@@ -449,6 +449,30 @@ declare namespace Zaisma {
   }
 
   /**
+   * How far players get: name the moments that matter in your game, and your stats show how many plays reach each, how long it takes
+   * them, and which one they reached last before they left ({@link Milestones.reach}).
+   */
+  const milestones: Milestones;
+
+  /** How far players get ({@link milestones}). */
+  interface Milestones {
+    /**
+     * The player reached a milestone: the tutorial's end, the first heist, the second area. Zaisma counts it once a play, as totals with
+     * nothing that says who played, and shows it in your stats (get_stats, play_measures). Ten or so named in the order players meet
+     * them tell you most. Call it as often as you like; only the first call in a play counts, and off Zaisma it does nothing.
+     *
+     * milestoneName is lowercase letters, digits and underscores, starting with a letter, up to 40 characters. Throws error.code
+     * bad_milestone_name otherwise. Use fixed names, never a player's name or anything they typed.
+     *
+     * @example
+     * function onHeistDone() {
+     *   Zaisma.milestones.reach("first_heist");
+     * }
+     */
+    reach(milestoneName: string): void;
+  }
+
+  /**
    * The game's items: what the player owns (from their player pass, so it matches what the game's server
    * sees) and what the game sells, priced in the player's currency. Developers set items with set_item;
    * buying comes with Zaisma's buy sheet.
@@ -2380,6 +2404,7 @@ declare namespace Zaisma {
    * - no_player, bad_player_id: Zaisma.player.getProfile() and the like were given a guest's or deleted account's ID, or something that isn't a player ID.
    * - unknown_link, bad_link_path, bad_link_query, bad_own_site_url: {@link Links.open} named no link the game has, or gave a path, query or ownSiteUrl it doesn't take.
    * - needs_player_tap: a call that opens something (a link, the buy sheet, sign-in) wasn't made from the player's own tap or key press.
+   * - bad_milestone_name: {@link Milestones.reach} was given a name that isn't lowercase letters, digits and underscores.
    * - bad_item_name, no_item, not_for_sale, bad_item_count, bad_game_account_id, bad_owned_count: {@link Items} was given an item name that isn't one, an item the game doesn't have or doesn't sell, or a count or game account ID it doesn't take; set_item lists the game's items.
    * - stripe_not_connected, stripe_cannot_take_payments: the game sells through Stripe, but the developer's Stripe account isn't connected or can't take payments yet (connect_stripe_account, then finish setting it up on Stripe).
    * - bad_purchase_id, no_purchase, already_handled, handled_by_server: {@link Items.markHandled} was given something that isn't a purchase ID, a purchase that isn't this player's or isn't paid, one another tab or device already marked, or one the game server marks (purchase_delivery isn't "game").
@@ -2434,6 +2459,7 @@ declare namespace Zaisma {
     | "unlisted_server"
     | "unknown_link"
     | "bad_link_path"
+    | "bad_milestone_name"
     | "bad_item_name"
     | "bad_purchase_id"
     | "no_purchase"

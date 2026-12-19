@@ -379,8 +379,9 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `already_replied` (HTTP 409): The game's developer already replied to this bug report or feedback: one reply each. Fix: Put what's new in the next update's patch notes instead. https://zaisma.com/developers/errors/already_replied
 - `bad_reply_text` (HTTP 400): reply_text isn't 1 to 1,000 characters of text that shows. Fix: Give reply_text as a short answer to the player, up to 1,000 characters. https://zaisma.com/developers/errors/bad_reply_text
 
-## Player feedback
+## Testing plays and player feedback
 
+- `no_testing_play` (HTTP 404): The game has no testing play with that testing_play_id: it belongs to another game, or is older than 90 days. Fix: Take a testing_play_id from list_testing_plays. https://zaisma.com/developers/errors/no_testing_play
 - `no_feedback` (HTTP 404): The game has no feedback with that feedback_id. Fix: Take a feedback_id from get_feedback. https://zaisma.com/developers/errors/no_feedback
 - `no_feedback_picture` (HTTP 404): That feedback has no picture by that name. Fix: Use a picture_url from get_feedback as it is. https://zaisma.com/developers/errors/no_feedback_picture
 - `feedback_from_guest` (HTTP 409): A guest sent that feedback, or it's older than 90 days, when who sent it is cleared: there's no inbox to answer. Fix: Answer feedback whose is_from_guest is false, from the last 90 days. https://zaisma.com/developers/errors/feedback_from_guest

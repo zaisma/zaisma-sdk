@@ -841,6 +841,10 @@ export async function startLocalPlay(givenOptions) {
               outside_rooms: apiNumbers(places.outside_rooms ?? noNumbers),
             }
           : null,
+        // What each piece and the game's own code took of the game server's CPU since it started, and the memory each holds (server-cost.js).
+        game_server_parts: (runnerAnswer?.serverCost?.parts ?? []).map((part) => ({
+          part_name: part.partName, cpu_duration_ms: Math.round(part.cpuDurationMs * 10) / 10, cpu_pct: Math.round((part.cpuDurationMs / (runnerAnswer.serverCost.measuredCpuDurationMs || 1)) * 1000) / 10, memory_size_bytes: part.memorySizeBytes,
+        })),
         // How playing in rooms went since the game server started, counted as Zaisma counts a live game's (get_stats' room_reliability).
         room_reliability: roomReliability
           ? {
@@ -2209,7 +2213,7 @@ export async function startLocalPlay(givenOptions) {
         saveState();
         tell("reload");
       }
-      const config = { entry: entry(), gameSlug, port: ports.runner, origin: localhostOrigin(ports.game), issuerUrl: roomsAddress(), databaseFile: join(localFolder, "database.sqlite"), roomStateFile: join(localFolder, "room-states.sqlite"), dataFolder: join(gameFolder, "zaisma-server"), developerApiUrl: `${roomsAddress()}/api/dev`, zaismaKey: LOCAL_RUNNER_KEY };
+      const config = { entry: entry(), gameSlug, port: ports.runner, origin: localhostOrigin(ports.game), issuerUrl: roomsAddress(), databaseFile: join(localFolder, "database.sqlite"), roomStateFile: join(localFolder, "room-states.sqlite"), serverCostFile: join(localFolder, "server-cost.json"), dataFolder: join(gameFolder, "zaisma-server"), developerApiUrl: `${roomsAddress()}/api/dev`, zaismaKey: LOCAL_RUNNER_KEY };
       // --expose-gc: the runner collects garbage before it decides a game server is over its memory (like-zaisma.js).
       // --experimental-vm-modules: each copy of the game server has modules of its own (like-zaisma.js, loadCopy).
       const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "--expose-gc", "--experimental-vm-modules", runnerFile, JSON.stringify(config)], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });

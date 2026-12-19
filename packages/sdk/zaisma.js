@@ -350,6 +350,106 @@
   function tellJoinToPage(message) {
     if (config.site && window.parent !== window) window.parent.postMessage(message, config.site);
   }
+
+  /*
+   * How a room feels and why its connection goes, told to Zaisma's page (docs/DEVELOPER-API.md, "Play quality"): pings and how much they
+   * move, what the room sends stopping, what the game sends waiting, and each drop with what happened around it.
+   */
+  var QUALITY_TELL_INTERVAL_MS = 10000;
+  /** What the room sends coming this much later than usual is a freeze the player sees. */
+  var FREEZE_LATE_MS = 250;
+  /** The browser held up this long just before a drop is what the drop came from. */
+  var HELD_DROP_MS = 1500;
+  /** A page that ran nothing for longer than this was asleep, not busy. */
+  var ASLEEP_AFTER_MS = 30000;
+  // When the browser last said so, for every room: the network went, changed, the device or page woke, and the game held the browser up.
+  var networkLostAtMs = 0, networkChangedAtMs = 0, wokeAtMs = 0, heldAtMs = 0, heldDurationMs = 0;
+  /** Whether the game held the browser up in the last withinMs, for longer than heldMs: noticed by the last quiet check, or by the next one being late. */
+  function wasHeldWithin(withinMs, heldMs) {
+    var nowMs = Date.now();
+    var longerThanMs = heldMs || 100;
+    return (nowMs - heldAtMs < withinMs && heldDurationMs > longerThanMs) || nowMs - quietCheckedAtMs - QUIET_CHECK_MS > longerThanMs;
+  }
+  function RoomQuality(room) {
+    this._room = room;
+    this._drop = null;
+    this._usualGapMs = 0;
+    this._lastPingMs = null;
+    this._frozeAtMs = 0;
+    this._toldAtMs = Date.now();
+    this._clear();
+  }
+  RoomQuality.prototype._clear = function () {
+    this._told = { openDurationMs: 0, pingDurationsMs: [], jitterDurationsMs: [], networkFreezeCount: 0, gameBusyFreezeCount: 0, freezeDurationMs: 0, backedUpDurationMs: 0 };
+  };
+  RoomQuality.prototype.ping = function (pingDurationMs) {
+    // A ping that waited on the game's own work says nothing of the line.
+    if (document.hidden || this._told.pingDurationsMs.length >= 60 || wasHeldWithin(pingDurationMs)) return;
+    this._told.pingDurationsMs.push(Math.round(pingDurationMs));
+    if (this._lastPingMs !== null) this._told.jitterDurationsMs.push(Math.round(Math.abs(pingDurationMs - this._lastPingMs)));
+    this._lastPingMs = pingDurationMs;
+  };
+  /** A word from a room that beats, gapMs after the last one. */
+  RoomQuality.prototype.heard = function (gapMs) {
+    if (document.hidden || this._drop || this._room._beatIntervalMs === null || this._room._isResting) { this._usualGapMs = 0; return; }
+    if (this._usualGapMs && gapMs > this._usualGapMs + FREEZE_LATE_MS) this._freeze(gapMs);
+    this._usualGapMs = this._usualGapMs ? this._usualGapMs * 0.9 + Math.min(gapMs, this._room._beatIntervalMs) * 0.1 : this._room._beatIntervalMs;
+  };
+  /** Every quiet check: time in the room with the game shown, and how much of it what the game sent was waiting. */
+  RoomQuality.prototype.pass = function (gapMs) {
+    if (document.hidden || this._room.connectionStatus !== "open") return;
+    this._told.openDurationMs += gapMs;
+    if (gapMs <= QUIET_CHECK_MS + 100 && this._room._ws && this._room._ws.bufferedAmount > 0) this._told.backedUpDurationMs += gapMs;
+    if (Date.now() - this._toldAtMs >= QUALITY_TELL_INTERVAL_MS) this.tell();
+  };
+  RoomQuality.prototype.tell = function () {
+    this._toldAtMs = Date.now();
+    if (!this._told.openDurationMs) return;
+    tellJoinToPage(Object.assign({ type: "zaisma:room-quality", transport: this._room.transport }, this._told));
+    this._clear();
+  };
+  RoomQuality.prototype.dropped = function (noticedBy, closeCode) {
+    if (this._drop) return;
+    this.tell();
+    this._drop = { atMs: Date.now(), noticedBy: noticedBy, closeCode: closeCode || 0, isHidden: document.hidden, isOffline: navigator.onLine === false, isFrozen: Date.now() - this._frozeAtMs < 10000, pingDurationMs: this._room.pingDurationMs };
+    tellJoinToPage({ type: "zaisma:room-dropped", dropCause: this._causeOf(false) });
+  };
+  /** The drop is over: back (isRestarted, to a room that had to start the stay anew), or the player left without it. */
+  RoomQuality.prototype.over = function (isBack, isRestarted) {
+    if (!this._drop) return;
+    tellJoinToPage({ type: "zaisma:room-drop-over", dropCause: this._causeOf(isRestarted === true), dropDurationMs: Date.now() - this._drop.atMs, isBack: isBack });
+    this._drop = null;
+    this._usualGapMs = 0;
+    this._lastPingMs = null;
+  };
+  RoomQuality.prototype._freeze = function (gapMs) {
+    if (wasHeldWithin(gapMs, gapMs / 2)) this._told.gameBusyFreezeCount++;
+    else { this._told.networkFreezeCount++; this._frozeAtMs = Date.now(); }
+    this._told.freezeDurationMs += gapMs;
+  };
+  /** The connection that had gone quiet spoke again and stays: a freeze, not a drop. */
+  RoomQuality.prototype.stayed = function () {
+    if (!this._drop) return;
+    this._freeze(Date.now() - this._room._heardAtMs);
+    this.forget();
+  };
+  /** The player walked away as the connection went: no drop of theirs. */
+  RoomQuality.prototype.forget = function () {
+    if (this._drop) tellJoinToPage({ type: "zaisma:room-drop-over", dropCause: null, dropDurationMs: 0, isBack: true });
+    this._drop = null;
+  };
+  RoomQuality.prototype._causeOf = function (isRestarted) {
+    var drop = this._drop;
+    var wasAround = function (atMs, beforeMs) { return atMs >= drop.atMs - beforeMs; };
+    if (drop.noticedBy === "page_restored" || drop.isHidden || wasAround(wokeAtMs, 3000)) return "device_slept";
+    if (drop.isOffline || wasAround(networkLostAtMs, 3000)) return "network_lost";
+    if (wasAround(networkChangedAtMs, 3000)) return "network_changed";
+    if (heldDurationMs >= HELD_DROP_MS && heldAtMs >= drop.atMs - 5000 && heldAtMs <= drop.atMs + 1000) return "game_busy";
+    if (drop.closeCode === BUSY_CLOSE_CODE) return "room_busy";
+    if (isRestarted || drop.closeCode === VERSION_UPDATE_CLOSE_CODE || drop.closeCode === 1001 || drop.closeCode === 1011 || drop.closeCode === 1012) return "room_restarted";
+    if (drop.noticedBy === "no_answer" || drop.isFrozen || (typeof drop.pingDurationMs === "number" && drop.pingDurationMs >= WEAK_PING_MS)) return "weak_network";
+    return "connection_cut";
+  };
   /** A join the game asked for, timed until it's in or it fails. */
   function timedJoin(joinSource, start) {
     var clock = new JoinClock(joinSource);
@@ -870,6 +970,7 @@
     this._helloCount = setup.priorTryCount || 0;
     this._droppedAtMs = 0;
     this._dropCause = null;
+    this._quality = new RoomQuality(this);
     this._done = false;
     // The room's protocolVersionNumber from its welcome, or null before one (or from a room too old to say).
     this._protocolVersionNumber = null;
@@ -1154,7 +1255,10 @@
   Room.prototype._probe = function (message) {
     // Straight onto the socket: an answer isn't something the game said, so it doesn't count for the "here" check.
     if (this._ws && this._ws.readyState === 1) this._ws.send(JSON.stringify({ type: "probe_answer", probeNumber: message.probeNumber }));
-    if (typeof message.pingDurationMs === "number") this.pingDurationMs = message.pingDurationMs;
+    if (typeof message.pingDurationMs === "number") {
+      this.pingDurationMs = message.pingDurationMs;
+      this._quality.ping(message.pingDurationMs);
+    }
     // The page beside the game shows a weak connection: told only when it starts or stops being weak.
     var isWeak = this._probeIntervalSec !== null && this.pingDurationMs !== null && this.pingDurationMs >= WEAK_PING_MS;
     if (isWeak !== this._isWeak) {
@@ -1382,9 +1486,11 @@
         room._tries = 0;
         room._droppedAtMs = 0;
         room._dropCause = null;
+        room._quality.stayed();
         room._setConnectionStatus("open");
         if (room._isQuiet) room._heardAgain();
       }
+      if (!isPong) room._quality.heard(Date.now() - room._heardAtMs);
       room._heardAtMs = Date.now();
       // While it's quiet, a word proves nothing about what was put on it: that count stays until its pong.
       if (!room._isQuiet) room._unheardFrameCount = 0;
@@ -1415,6 +1521,7 @@
         room._helloCount = 0;
         room._droppedAtMs = 0;
         room._dropCause = null;
+        room._quality.over(true, room._resumeNumber !== null && !(message.resume && message.resume.isResumed === true));
         room._protocolVersionNumber = typeof message.protocolVersionNumber === "number" ? message.protocolVersionNumber : null;
         room.me = shownPlayerOf(message.me);
         room.isSpectator = message.isSpectator === true;
@@ -1612,11 +1719,12 @@
         // Walked away, not dropped: coming back counts as neither.
         room._droppedAtMs = 0;
         room._dropCause = "walked_away";
+        room._quality.forget();
         if (!room.awayReason) room.awayReason = "idle";
         room._setConnectionStatus("closed");
         return;
       }
-      room._noteDrop("socket_closed");
+      room._noteDrop("socket_closed", event.code);
       room._setConnectionStatus("reconnecting");
       // Another connection opened beside this one: it carries on, or is tried again if it had given up already.
       if (room._attempt !== attempt) {
@@ -1815,10 +1923,11 @@
   }
 
   /** The connection went, as this side saw it: since when and what noticed, until the room welcomes the player back. Before the first welcome it's a join still being tried, not a drop. */
-  Room.prototype._noteDrop = function (dropCause) {
+  Room.prototype._noteDrop = function (dropCause, closeCode) {
     if (this._droppedAtMs || !this._joinedAtMs) return;
     this._droppedAtMs = Date.now();
     this._dropCause = dropCause;
+    this._quality.dropped(dropCause, closeCode);
   };
 
   /** The connection stopped answering (lost signal, a laptop waking up): another opens beside it; a player who walked away has theirs closed until they're back. */
@@ -4531,6 +4640,8 @@
     if (ownRoom && room._serverUrl === ownRoom.serverUrl && room.roomCode === ownRoom.roomCode) setOwnRoom(null).catch(function () { /* fine: it drops off by itself */ });
     if (room._joinedAtMs) recent = { roomCode: room.roomCode, leftAtMs: Date.now(), joinedAtMs: room._joinedAtMs };
     room._joinedAtMs = 0;
+    room._quality.over(false);
+    room._quality.tell();
     if (config.site && window.parent !== window) window.parent.postMessage({ type: "zaisma:left", code: room.roomCode }, config.site);
   }
 
@@ -4558,6 +4669,9 @@
     var nowMs = Date.now();
     var gapMs = nowMs - quietCheckedAtMs;
     quietCheckedAtMs = nowMs;
+    if (gapMs > ASLEEP_AFTER_MS) wokeAtMs = nowMs;
+    else if (gapMs > QUIET_CHECK_MS + 100 && !document.hidden) { heldAtMs = nowMs; heldDurationMs = gapMs - QUIET_CHECK_MS; }
+    joined.forEach(function (room) { room._quality.pass(Math.min(gapMs, WAKE_GAP_MS)); });
     if (gapMs > WAKE_GAP_MS && !document.hidden) return awake();
     if (gapMs > QUIET_CHECK_MS * 2) return;
     joined.forEach(function (room) {
@@ -4583,6 +4697,7 @@
   }
   /** The browser's own word that the network changed: back online, or another kind of network. */
   function networkChanged() {
+    networkChangedAtMs = Date.now();
     awake(true);
   }
 
@@ -4591,6 +4706,8 @@
     watching = setInterval(check, 1000);
     setInterval(checkQuiet, QUIET_CHECK_MS);
     addEventListener("online", networkChanged);
+    addEventListener("offline", function () { networkLostAtMs = Date.now(); });
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) wokeAtMs = Date.now(); });
     // A page the browser froze (a tab in the background, a phone locked) runs again.
     document.addEventListener("resume", awake);
     if (navigator.connection && typeof navigator.connection.addEventListener === "function") navigator.connection.addEventListener("change", networkChanged);

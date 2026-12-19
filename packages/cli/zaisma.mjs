@@ -1782,7 +1782,7 @@ async function upload({ folder }, flags) {
       say("Changed in this upload only (your folder stays as it is):");
       for (const change of fixed.changes) say(`  ${change}`);
     }
-    return await sendVersion(slug, fixed.files, flags);
+    return await sendVersion(slug, fixed.files, flags, folder);
   } finally {
     await rm(fixed.temporaryFolder, { recursive: true, force: true });
   }
@@ -1833,8 +1833,24 @@ async function builtGamePieceRecord(folder, files) {
   return null;
 }
 
+/**
+ * What each piece and the game's own code took of the game server's CPU, as play-locally last measured it in this folder
+ * (@zaisma/game-server's bin/server-cost.js), or null: a game never played there, or not in the last month.
+ */
+async function serverCostSplitOf(gameFolder) {
+  try {
+    const realPath = realpathSync.native(resolve(gameFolder));
+    const folderHash = createHash("sha256").update(realPath).digest("hex").slice(0, 12);
+    const label = basename(realPath).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "game";
+    const kept = JSON.parse(await readFile(join(homedir(), ".zaisma", "play-locally", `${label}-${folderHash}`, "server-cost.json"), "utf8"));
+    return Date.now() - Date.parse(kept.measured_at) < 30 * 24 * 60 * 60 * 1000 ? { measured_at: kept.measured_at, parts: kept.parts.slice(0, 60) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Sends the files Zaisma doesn't have yet, makes the version and waits for its scan. */
-async function sendVersion(slug, fixedFiles, flags) {
+async function sendVersion(slug, fixedFiles, flags, folder) {
   say(`Checking ${fixedFiles.length} files…`);
   const files = [];
   for (const file of fixedFiles) files.push({ path: file.path, sha256: await sha256(file.full), size_bytes: file.sizeBytes, full: file.full });
@@ -1860,7 +1876,8 @@ async function sendVersion(slug, fixedFiles, flags) {
   if (todo.length && !isJson) process.stdout.write("\n");
 
   if (flags["publish-when-approved"] === true && ["now", "at_once"].includes(flags["match-update-mode"])) await sayMatchUpdateNow(slug);
-  let answer = await api("POST", `/games/${slug}/versions`, { files: list, patch_notes: flags["patch-notes"] ?? "", publish_when_approved: flags["publish-when-approved"] === true, ...(flags["match-update-mode"] !== undefined ? { match_update_mode: flags["match-update-mode"] } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}) });
+  const serverCostSplit = await serverCostSplitOf(folder);
+  let answer = await api("POST", `/games/${slug}/versions`, { files: list, ...(serverCostSplit ? { server_cost_split: serverCostSplit } : {}), patch_notes: flags["patch-notes"] ?? "", publish_when_approved: flags["publish-when-approved"] === true, ...(flags["match-update-mode"] !== undefined ? { match_update_mode: flags["match-update-mode"] } : {}), ...(flags["big-update"] === true ? { is_big_update: true } : {}) });
   const versionId = answer.version.id;
   say(`Version ${versionId} is being scanned. This usually takes under a minute…`);
 

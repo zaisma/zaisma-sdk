@@ -6,11 +6,13 @@
 // there, when it goes over its memory or the bench is asked to: the rooms and their players stay, what the copy kept in
 // its own variables is gone, and each room carries on from its state (a real-time room's as of its last copy, taken
 // every STATE_COPY_INTERVAL_MS), with no onRestored.
+import { renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { GAME_SERVER_LIMITS, MEMORY_RESTART_STOP_COUNT, MEMORY_RESTART_WINDOW_MS, MEMORY_WARNING_PCT, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, STATE_COPY_INTERVAL_MS, checkRoomData, copyStartedAgainText, isRoomCode, relay, restoreInfoOf } from "../src/internal.ts";
 import { localDatabase, preloadDataFiles } from "./node-parts.js";
 import { startServer } from "./node.js";
 import { MARK_STARTING, NUMBERS, countWebAssemblyMemories, emptyNumbers, heldToZaismaLimits, loadCopy, memoryBaselineBytes, memorySizeBytes } from "./like-zaisma.js";
+import { startServerCost } from "./server-cost.js";
 
 // How startServer hands this runner its way to send room messages as the developer, and its rooms (node.js).
 const LOCAL_BENCH = Symbol.for("zaisma.localBench");
@@ -22,6 +24,10 @@ const LOCAL_BENCH_ROOMS = Symbol.for("zaisma.localBenchRooms");
 const ENGINE_RULES_SWAP = Symbol.for("zaisma.engineRulesSwap");
 // How startServer hands this runner how playing in its rooms went (node.js).
 const LOCAL_BENCH_RELIABILITY = Symbol.for("zaisma.localBenchReliability");
+
+const SERVER_COST_KEPT_INTERVAL_MS = 30_000;
+/** Half a second of CPU: a room or two, played. Less would put one start's cost in place of a match's. */
+const LEAST_KEPT_CPU_DURATION_MS = 500;
 
 const config = JSON.parse(process.argv[2] ?? "{}");
 try {
@@ -36,10 +42,12 @@ try {
   let copyAgain = async () => ({ roomCount: 0 });
   let numbersNow = () => null;
   let copyStates = () => {};
+  let serverCost = null;
   let running = null;
   // Whether the game server runs rooms: one that only answers requests, schedules or webhooks has no setup (a bot match then waits for no room).
   let hasRooms = true;
   if (config.entry) {
+    serverCost = startServerCost(config.entry);
     countWebAssemblyMemories();
     // What the runner holds that isn't the copy's: what it held before the first copy loaded, and then what each copy that
     // started again left behind. Node keeps a module's code and variables for as long as the process runs, however it was loaded,
@@ -48,10 +56,14 @@ try {
     const dataFileSizeBytes = preloadDataFiles(config.dataFolder);
     const print = (level, text) => (level === "error" ? console.error(text) : console.warn(text));
     // Said as Zaisma's rooms say a game server that fails to load.
-    const load = () =>
-      loadCopy(config.entry).catch((error) => {
-        throw new Error(`Zaisma: the game server didn't start: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-      });
+    const load = () => {
+      serverCost?.startingBegins();
+      return loadCopy(config.entry)
+        .catch((error) => {
+          throw new Error(`Zaisma: the game server didn't start: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        })
+        .finally(() => serverCost?.startingEnds());
+    };
     let first = await load();
     hasRooms = !first || typeof first !== "object" || typeof first.setup === "function";
     if (!first || typeof first !== "object") gameServer = first;
@@ -69,6 +81,17 @@ try {
       startCopy(first);
       // The rooms' calls reach whichever copy runs now, through handlers that stay the same for the rooms.
       gameServer = Object.fromEntries(Object.entries(first).map(([name, given]) => [name, typeof given === "function" ? (...handlerArguments) => copy.held[name](...handlerArguments) : given]));
+      const prepareCopy = gameServer.prepareCopy;
+      if (prepareCopy) {
+        gameServer.prepareCopy = (...handlerArguments) => {
+          serverCost?.startingBegins();
+          try {
+            return prepareCopy(...handlerArguments);
+          } finally {
+            serverCost?.startingEnds();
+          }
+        };
+      }
       // Held by nothing from here, so a copy that starts again frees the first one's memory.
       first = null;
       // A real-time room's last copy of its state, as JSON, by room code; and each room's calls in copies that started again since.
@@ -176,7 +199,20 @@ try {
     developerApiUrl: config.developerApiUrl,
   });
   let stopping = null;
-  const stop = (exitCode = 0) => (stopping ??= running.close().then(() => process.exit(exitCode)));
+  /** The split kept for the upload command, which sends it with the version; nothing's written before there's enough to say. */
+  const keepServerCost = () => {
+    const measured = config.serverCostFile ? serverCost?.read() : null;
+    if (!measured || measured.measuredCpuDurationMs < LEAST_KEPT_CPU_DURATION_MS) return;
+    const kept = { measured_at: new Date().toISOString(), parts: measured.parts.map((part) => ({ part_name: part.partName, cpu_duration_ms: Math.round(part.cpuDurationMs), memory_size_bytes: part.memorySizeBytes })) };
+    try {
+      writeFileSync(`${config.serverCostFile}.new`, JSON.stringify(kept));
+      renameSync(`${config.serverCostFile}.new`, config.serverCostFile);
+    } catch {
+      // A folder that can't be written: the upload goes without it.
+    }
+  };
+  setInterval(keepServerCost, SERVER_COST_KEPT_INTERVAL_MS).unref();
+  const stop = (exitCode = 0) => (keepServerCost(), stopping ??= running.close().then(() => process.exit(exitCode)));
   setInterval(() => {
     copyStates();
     checkMemory();
@@ -196,7 +232,7 @@ try {
     copy_restart: () => copyAgain(copyStartedAgainText(null), "warn"),
     idle_check_off: (asked) => (typeof asked?.playerId === "string" ? (running[LOCAL_BENCH_IDLE_OFF](asked.playerId), { isOff: true }) : { isOff: false }),
     version_update: (asked) => running[LOCAL_BENCH_VERSION_UPDATE](["next_match", "at_once"].includes(asked.matchUpdateMode) ? asked.matchUpdateMode : "now", asked.isReloading === true),
-    numbers: () => ({ numbers: numbersNow(), roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null, hasRooms }),
+    numbers: () => ({ numbers: numbersNow(), serverCost: serverCost?.read() ?? null, roomReliability: running?.[LOCAL_BENCH_RELIABILITY]?.() ?? null, hasRooms }),
     // The bench's test hook: a room's state as the game server holds it now, as JSON text (null when it isn't plain JSON), and who's playing.
     room_state: (asked) => {
       const room = typeof asked?.roomCode === "string" && isRoomCode(asked.roomCode) ? running?.[LOCAL_BENCH_ROOMS]?.get(asked.roomCode) : null;

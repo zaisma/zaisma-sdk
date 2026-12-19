@@ -221,6 +221,19 @@
     } catch (error) {}
   }
 
+  /** Every part of the frame and what it took, by side: what Zaisma's page averages over the visit. */
+  function partsOf(split) {
+    var parts = [];
+    var add = function (partSide, partName, durationMs) {
+      if (typeof partName === "string" && typeof durationMs === "number" && durationMs >= 0 && parts.length < 24) parts.push({ part_side: partSide, part_name: partName, duration_ms: durationMs });
+    };
+    add("processor", "whole_frame", split.processor_frame_duration_ms);
+    if (split.graphics_timing_status === "measured") add("graphics_card", "whole_frame", split.graphics_frame_duration_ms);
+    (Array.isArray(split.processor_parts) ? split.processor_parts : []).forEach(function (part) { add("processor", part.part_name, part.work_duration_ms); });
+    (Array.isArray(split.graphics_parts) ? split.graphics_parts : []).forEach(function (part) { if (part.part_name !== "frame") add("graphics_card", part.part_name, part.graphics_duration_ms); });
+    return parts;
+  }
+
   function readFrameSplit() {
     try {
       var read = window[Symbol.for("zaisma.frame_split")];
@@ -246,6 +259,7 @@
         slowest_part: split.slowest ? split.slowest.part_name : "",
         worst_freeze_ms: split.worst_freeze ? split.worst_freeze.duration_ms : 0,
         worst_freeze_cause: split.worst_freeze ? split.worst_freeze.cause_kind : "",
+        parts: partsOf(split),
         memory_clean_ups_per_min: split.memory_clean_up && split.memory_clean_up.status === "likely" ? split.memory_clean_up.clean_ups_per_min : null,
       };
     } catch (error) {

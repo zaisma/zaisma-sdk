@@ -204,7 +204,15 @@ void main() {
       return original.apply(this, args).then((made) => { keep((made.instance || made).exports); return made; });
     };
   }
-})();`;var LOADING_BUCKETS_SEC=[2,5,10,20,40,80];var FRAME_RATE_BUCKETS=[15,25,30,45,60,90,120];var MEBIBYTE_SIZE_BYTES=1024**2;var MEMORY_BUCKETS_BYTES=[256*MEBIBYTE_SIZE_BYTES,512*MEBIBYTE_SIZE_BYTES,1024*MEBIBYTE_SIZE_BYTES,2048*MEBIBYTE_SIZE_BYTES,4096*MEBIBYTE_SIZE_BYTES];var PLAYER_PERFORMANCE_LIMITS={minimumGroupPlayCount:20,longFrameDurationMs:50,stoppedRespondingAfterSec:15,errorStopAfterSec:5,reportIntervalSec:30,aliveIntervalSec:5,loadingGivenUpAfterSec:120,maximumReportSizeBytes:2048,maximumReportedCount:1e4};var MAXIMUM_MEMORY_SIZE_BYTES=64*1024**3;var PLAY_DURATION_BUCKETS_SEC=[10,30,60,120,300,600,1200,2400,3600];var JOIN_DURATION_BUCKETS_MS=[250,500,1e3,2e3,3e3,5e3,8e3,15e3,3e4];var PLAY_MEASURE_LIMITS={minimumSplitPlayCount:20,maximumMilestoneNameCharacterCount:40,maximumMilestoneCountPerDay:100,maximumMilestoneCountPerPlay:50,maximumPlayDurationSec:86400,maximumJoinDurationMs:6e5,testingPlayKeptDurationDays:90,maximumTestingPlayCountPerDay:500,maximumTimelineEventCount:200,maximumTimelineSampleCount:240,maximumTestingPlaySizeBytes:48*1024,maximumEventTextCharacterCount:300};var RENTED_SHARE_TEXT="This network looks like a server. Turn off your VPN or sign in with an account that has played before.";var RENTED_SHARE_VPN_TEXT="This network looks like a server. Turn off your VPN to keep playing.";var encoder4=new TextEncoder;var VOICE_LIMITS={defaultHeardSpeakerCount:16,maximumHeardSpeakerCount:32,voiceBitrateBitsPerSec:24e3,voicePacketDurationMs:40,pullSwitchIntervalMs:500,levelReportIntervalMs:1e3,reportAudioDurationSec:30,maximumReportAudioSizeBytes:1e6,maximumVoiceGroupNameCharacterCount:40,maximumVoiceMemberCount:100,voiceTicketDurationSec:300,voiceSessionKeptDays:7};var HOW_IT_WENT_VALUES=["good","okay","bad"];var FEEDBACK_KIND_LABELS={loved_this:"Loved this",idea:"An idea",something_off:"Something's off",how_it_went:"How it went"};var HOW_IT_WENT_LABELS={good:"Good",okay:"Okay",bad:"Not for me"};var FEEDBACK_LIMITS={maximumTextCharacterCount:1e3,maximumReplyCharacterCount:1e3,maximumDailyFeedbackCount:10,maximumSessionMarkCount:10,maximumSentMarkCount:5,maximumGameContextFactCount:8,maximumGameContextNameCharacterCount:40,maximumGameContextValueCharacterCount:100,maximumPictureSizeBytes:15e5,leaveAskPlayDurationMin:10,senderKeptDays:90,feedbackKeptDays:180};var PHONE_ROLES=["remote","controller","camera"];var ROLE_MODES=["phone_picks","screen_sets"];var CONNECTION_PATHS=["direct","relay"];var PHONE_SEAT_TINTS=["#F2F5FA","#FFD27A","#8FD3FF","#FF9D8A","#B6F09C","#D7B3FF","#FFE36E","#9DF0E0"];var PHONE_LINK_LIMITS={maximumSeatCount:8,codeDurationSec:5*60,seatTakeoverDelaySec:60,screenAwayTimeoutSec:15*60,signInOfferDurationSec:2*60,maximumMessageSizeBytes:16*1024,messageBurstCount:80,messagesPerSec:10};var OPEN_ROLES={role_mode:"phone_picks",offered_roles:[...PHONE_ROLES],set_role:null};var KEY=text(40,"^[a-z0-9]{20}$");var ROLE=oneOfWords(...PHONE_ROLES);var SEAT_INDEX=integer(0,PHONE_LINK_LIMITS.maximumSeatCount-1);var SIGNAL_FIELDS={attempt_number:integer(1,1e6),connection_path:oneOfWords(...CONNECTION_PATHS),description_kind:orNothing(oneOfWords("offer","answer")),description_text:orNothing(text(12e3)),candidate_text:orNothing(text(1e3)),candidate_section_name:orNothing(text(40))};var SIGNAL_NAMES=Object.keys(SIGNAL_FIELDS);var OBJECT_ANSWER=answersJson({type:"object"});var HELLO_PROOF={source_path:"apps/rooms/src/phone-link-object.ts",symbol_name:"provenSender"};var message=(sentBy,fields,required)=>({sentBy,contract:{whoMayCall:"token_holder",provenBy:HELLO_PROOF,reaches:"nothing_private",trusts:["phone_link_key"],takes:{query:{},body:{kind:"json",fields:{type:text(40),...fields},required:["type",...required],maximumSizeBytes:PHONE_LINK_LIMITS.maximumMessageSizeBytes}},answers:OBJECT_ANSWER,limit:{whyNoLimit:"room_token_bucket"}}});var PHONE_LINK_MESSAGE_DOORS={hello:message(["unproven"],{screen_key:KEY,seat_key:KEY},[]),show_code:message(["screen"],{},[]),hide_code:message(["screen"],{},[]),set_roles:message(["screen"],{role_mode:oneOfWords(...ROLE_MODES),offered_roles:listOf(ROLE,PHONE_ROLES.length,1),set_role:orNothing(ROLE)},["role_mode","offered_roles","set_role"]),set_seat_role:message(["screen"],{seat_index:SEAT_INDEX,phone_role:orNothing(ROLE)},["seat_index","phone_role"]),set_seat_navigation:message(["screen"],{seat_index:SEAT_INDEX,can_navigate:yesOrNo},["seat_index","can_navigate"]),remove_seat:message(["screen"],{seat_index:SEAT_INDEX},["seat_index"]),end:message(["screen"],{},[]),pick_role:message(["phone"],{phone_role:ROLE},["phone_role"]),leave:message(["phone"],{},[]),play_as_guest:message(["phone"],{},[]),signal:message(["screen","phone"],{seat_index:SEAT_INDEX,...SIGNAL_FIELDS},SIGNAL_NAMES)};var DIRECTION_CONTROLS=/[\u202a-\u202e\u2066-\u2069]/g;function esc(content){return String(content??"").replace(DIRECTION_CONTROLS,"").replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[character])}function shownAddress(storedAddress){if(typeof storedAddress!=="string"||!storedAddress)return null;if(storedAddress.startsWith("/"))return storedAddress.startsWith("//")||/[\u0000-\u001f\\]/.test(storedAddress)?null:storedAddress;if(!URL.canParse(storedAddress))return null;const address=new URL(storedAddress);return address.protocol==="https:"||address.protocol==="http:"?address.href:null}var Raw=class{constructor(html3){this.html=html3}html;toString(){return this.html}};var raw=html3=>new Raw(html3);var EmptyNoteMarkup=class extends Raw{};var NO_EMPTY_NOTE=new EmptyNoteMarkup("");function html(strings,...values){let out=strings[0];values.forEach((interpolation,i)=>{out+=render(interpolation)+strings[i+1]});return new Raw(out)}function render(interpolation){if(interpolation instanceof Raw)return interpolation.html;if(Array.isArray(interpolation))return interpolation.map(render).join("");if(interpolation===null||interpolation===void 0||interpolation===false)return"";return esc(interpolation)}function pictureHueDegOf(name){let hueDeg=7;for(const character of name)hueDeg=(hueDeg*31+character.codePointAt(0))%360;return hueDeg}function initialsOf(name){const words3=name.trim().split(/\s+/).filter(Boolean);const letters=words3.length>1?[Array.from(words3[0])[0],Array.from(words3[1])[0]]:Array.from(words3[0]??"?").slice(0,2);return letters.join("").toUpperCase()}var HEADSHOT_NAME=/^[A-Za-z0-9_]{1,40}$/;var headshotPathOf=username=>HEADSHOT_NAME.test(username)?`/headshots/${username}.webp`:null;function accountPicture(name,pictureSize="md",options={}){const headshotPath=headshotPathOf(name);return html`<span class="av ${pictureSize}" style="--h:${pictureHueDegOf(name)}" title="${options.title??name}" aria-hidden="true">${initialsOf(name)}${headshotPath?html`<img class="av-headshot" src="${headshotPath}" alt="" width="120" height="120" loading="lazy" decoding="async">`:""}${options.mark??""}</span>`}var CONTROL_HEIGHTS=["tiny","small","regular","field","big"];var ControlMarkup=class extends Raw{constructor(html3,controlHeight,hasOwnWords,isWordsAlone){super(html3);this.controlHeight=controlHeight;this.hasOwnWords=hasOwnWords;this.isWordsAlone=isWordsAlone}controlHeight;hasOwnWords;isWordsAlone};function controlMarkup(markup,controlHeight,options={}){return new ControlMarkup(markup.html,controlHeight,Boolean(options.hasOwnWords),Boolean(options.isWordsAlone))}var MARK_LEAN_NUMBER=.294;var SCREEN_QUERIES={phone:"(max-width: 760px), (max-height: 500px)",phoneUpright:"(max-width: 760px) and ((orientation: portrait) or (min-height: 501px))",phoneSideways:"(orientation: landscape) and (max-height: 500px)",notPhoneUpright:"(min-width: 761px), (orientation: landscape) and (max-height: 500px)",notPhone:"(min-width: 761px) and (min-height: 501px)",narrow:"(max-width: 760px)",touchOrNarrow:"(pointer: coarse), (max-width: 760px)",sidebarAsSheet:"(max-width: 47em), (orientation: landscape) and (max-height: 500px)",sidebarBeside:"(min-width: 47.01em) and (min-height: 501px), (min-width: 47.01em) and (orientation: portrait)",headerSmall:"(max-width: 64em)",narrowHolder:"(max-width: 28rem)",phoneNarrowest:"(max-width: 360px)",phoneSmall:"(max-width: 480px)",phoneMedium:"(max-width: 520px)",phoneLarge:"(max-width: 640px)",short:"(max-height: 52em)",notVeryShort:"not (max-height: 30em)"};var cutPolygon=kind=>{const[large,small]=[`var(--${kind}-cut-large)`,`var(--${kind}-cut-small)`];return`polygon(0 ${large}, ${large} 0, calc(100% - ${small}) 0, 100% ${small}, 100% calc(100% - ${large}), calc(100% - ${large}) 100%, ${small} 100%, 0 calc(100% - ${small}))`};var LIGHT_GLASS=`color-scheme: light;
+})();`;var LOADING_BUCKETS_SEC=[2,5,10,20,40,80];var FRAME_RATE_BUCKETS=[15,25,30,45,60,90,120];var MEBIBYTE_SIZE_BYTES=1024**2;var MEMORY_BUCKETS_BYTES=[256*MEBIBYTE_SIZE_BYTES,512*MEBIBYTE_SIZE_BYTES,1024*MEBIBYTE_SIZE_BYTES,2048*MEBIBYTE_SIZE_BYTES,4096*MEBIBYTE_SIZE_BYTES];var PLAYER_PERFORMANCE_LIMITS={minimumGroupPlayCount:20,longFrameDurationMs:50,stoppedRespondingAfterSec:15,errorStopAfterSec:5,reportIntervalSec:30,aliveIntervalSec:5,loadingGivenUpAfterSec:120,maximumReportSizeBytes:2048,maximumReportedCount:1e4};var MAXIMUM_MEMORY_SIZE_BYTES=64*1024**3;var PING_BUCKETS_MS=[20,40,60,80,100,130,160,200,300,500,1e3];var JITTER_BUCKETS_MS=[2,5,10,20,30,50,100,200,500];var PLAY_QUALITY_LIMITS={minimumSplitPlayCount:20,maximumDropCountPerPlay:30,maximumDurationSec:86400,maximumCountPerPlay:1e5};var FRAME_PART_BUCKETS_MS=[.1,.25,.5,1,2,3,4,6,8,12,17,25,34,50,100];var FRAME_COST_LIMITS={maximumPartCountPerPlay:24,maximumPartDurationMs:1e4,minimumComparedPlayCount:5,maximumShownEngineVersionCount:6};var PLAY_DURATION_BUCKETS_SEC=[10,30,60,120,300,600,1200,2400,3600];var JOIN_DURATION_BUCKETS_MS=[250,500,1e3,2e3,3e3,5e3,8e3,15e3,3e4];var PLAY_MEASURE_LIMITS={minimumSplitPlayCount:20,maximumMilestoneNameCharacterCount:40,maximumMilestoneCountPerDay:100,maximumMilestoneCountPerPlay:50,maximumPlayDurationSec:86400,maximumJoinDurationMs:6e5,testingPlayKeptDurationDays:90,maximumTestingPlayCountPerDay:500,maximumTimelineEventCount:200,maximumTimelineSampleCount:240,maximumTestingPlaySizeBytes:48*1024,maximumEventTextCharacterCount:300};var PLACE_NAMES=["home","browse","search","game_page","profile","marketplace","forum","developers","dashboard","sign_in","account","bring_your_game","legal","other"];var FROM_PLACE_NAMES=["outside",...PLACE_NAMES];var PLACE_VIEW_BUCKETS_SEC=[2,5,10,20,30,60,120,300,900];var FIRST_PAINT_BUCKETS_MS=[250,500,750,1e3,1500,2e3,3e3,5e3,1e4];var PLACE_PART=String.raw`function placeOf(address) {
+  var path = address.pathname, query = new URLSearchParams(address.search);
+  if (/^\/(admin|design|p|t)(\/|$)/.test(path)) return null;
+  if (path === "/") return "home";
+  if (path === "/games") return (query.get("search_text") || "").trim() ? "search" : "browse";
+  var kinds = [["game_page", /^\/g\//], ["profile", /^\/@/], ["marketplace", /^\/marketplace(\/|$)/], ["forum", /^\/forum(\/|$)/], ["developers", /^\/developers(\/|$)/], ["dashboard", /^\/dashboard(\/|$)/], ["sign_in", /^\/(signin|join|oauth)(\/|$)/], ["account", /^\/(account|avatar|inbox|friends|purchases|your-games)(\/|$)/], ["bring_your_game", /^\/(bring-your-game|jams)(\/|$)/], ["legal", /^\/legal(\/|$)/]];
+  for (var i = 0; i < kinds.length; i++) if (kinds[i][1].test(path)) return kinds[i][0];
+  return "other";
+}`;var RENTED_SHARE_TEXT="This network looks like a server. Turn off your VPN or sign in with an account that has played before.";var RENTED_SHARE_VPN_TEXT="This network looks like a server. Turn off your VPN to keep playing.";var encoder4=new TextEncoder;var VOICE_LIMITS={defaultHeardSpeakerCount:16,maximumHeardSpeakerCount:32,voiceBitrateBitsPerSec:24e3,voicePacketDurationMs:40,pullSwitchIntervalMs:500,levelReportIntervalMs:1e3,reportAudioDurationSec:30,maximumReportAudioSizeBytes:1e6,maximumVoiceGroupNameCharacterCount:40,maximumVoiceMemberCount:100,voiceTicketDurationSec:300,voiceSessionKeptDays:7};var HOW_IT_WENT_VALUES=["good","okay","bad"];var FEEDBACK_KIND_LABELS={loved_this:"Loved this",idea:"An idea",something_off:"Something's off",how_it_went:"How it went"};var HOW_IT_WENT_LABELS={good:"Good",okay:"Okay",bad:"Not for me"};var FEEDBACK_LIMITS={maximumTextCharacterCount:1e3,maximumReplyCharacterCount:1e3,maximumDailyFeedbackCount:10,maximumSessionMarkCount:10,maximumSentMarkCount:5,maximumGameContextFactCount:8,maximumGameContextNameCharacterCount:40,maximumGameContextValueCharacterCount:100,maximumPictureSizeBytes:15e5,leaveAskPlayDurationMin:10,senderKeptDays:90,feedbackKeptDays:180};var PHONE_ROLES=["remote","controller","camera"];var ROLE_MODES=["phone_picks","screen_sets"];var CONNECTION_PATHS=["direct","relay"];var PHONE_SEAT_TINTS=["#F2F5FA","#FFD27A","#8FD3FF","#FF9D8A","#B6F09C","#D7B3FF","#FFE36E","#9DF0E0"];var PHONE_LINK_LIMITS={maximumSeatCount:8,codeDurationSec:5*60,seatTakeoverDelaySec:60,screenAwayTimeoutSec:15*60,signInOfferDurationSec:2*60,maximumMessageSizeBytes:16*1024,messageBurstCount:80,messagesPerSec:10};var OPEN_ROLES={role_mode:"phone_picks",offered_roles:[...PHONE_ROLES],set_role:null};var KEY=text(40,"^[a-z0-9]{20}$");var ROLE=oneOfWords(...PHONE_ROLES);var SEAT_INDEX=integer(0,PHONE_LINK_LIMITS.maximumSeatCount-1);var SIGNAL_FIELDS={attempt_number:integer(1,1e6),connection_path:oneOfWords(...CONNECTION_PATHS),description_kind:orNothing(oneOfWords("offer","answer")),description_text:orNothing(text(12e3)),candidate_text:orNothing(text(1e3)),candidate_section_name:orNothing(text(40))};var SIGNAL_NAMES=Object.keys(SIGNAL_FIELDS);var OBJECT_ANSWER=answersJson({type:"object"});var HELLO_PROOF={source_path:"apps/rooms/src/phone-link-object.ts",symbol_name:"provenSender"};var message=(sentBy,fields,required)=>({sentBy,contract:{whoMayCall:"token_holder",provenBy:HELLO_PROOF,reaches:"nothing_private",trusts:["phone_link_key"],takes:{query:{},body:{kind:"json",fields:{type:text(40),...fields},required:["type",...required],maximumSizeBytes:PHONE_LINK_LIMITS.maximumMessageSizeBytes}},answers:OBJECT_ANSWER,limit:{whyNoLimit:"room_token_bucket"}}});var PHONE_LINK_MESSAGE_DOORS={hello:message(["unproven"],{screen_key:KEY,seat_key:KEY},[]),show_code:message(["screen"],{},[]),hide_code:message(["screen"],{},[]),set_roles:message(["screen"],{role_mode:oneOfWords(...ROLE_MODES),offered_roles:listOf(ROLE,PHONE_ROLES.length,1),set_role:orNothing(ROLE)},["role_mode","offered_roles","set_role"]),set_seat_role:message(["screen"],{seat_index:SEAT_INDEX,phone_role:orNothing(ROLE)},["seat_index","phone_role"]),set_seat_navigation:message(["screen"],{seat_index:SEAT_INDEX,can_navigate:yesOrNo},["seat_index","can_navigate"]),remove_seat:message(["screen"],{seat_index:SEAT_INDEX},["seat_index"]),end:message(["screen"],{},[]),pick_role:message(["phone"],{phone_role:ROLE},["phone_role"]),leave:message(["phone"],{},[]),play_as_guest:message(["phone"],{},[]),signal:message(["screen","phone"],{seat_index:SEAT_INDEX,...SIGNAL_FIELDS},SIGNAL_NAMES)};var DIRECTION_CONTROLS=/[\u202a-\u202e\u2066-\u2069]/g;function esc(content){return String(content??"").replace(DIRECTION_CONTROLS,"").replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[character])}function shownAddress(storedAddress){if(typeof storedAddress!=="string"||!storedAddress)return null;if(storedAddress.startsWith("/"))return storedAddress.startsWith("//")||/[\u0000-\u001f\\]/.test(storedAddress)?null:storedAddress;if(!URL.canParse(storedAddress))return null;const address=new URL(storedAddress);return address.protocol==="https:"||address.protocol==="http:"?address.href:null}var Raw=class{constructor(html3){this.html=html3}html;toString(){return this.html}};var raw=html3=>new Raw(html3);var EmptyNoteMarkup=class extends Raw{};var NO_EMPTY_NOTE=new EmptyNoteMarkup("");function html(strings,...values){let out=strings[0];values.forEach((interpolation,i)=>{out+=render(interpolation)+strings[i+1]});return new Raw(out)}function render(interpolation){if(interpolation instanceof Raw)return interpolation.html;if(Array.isArray(interpolation))return interpolation.map(render).join("");if(interpolation===null||interpolation===void 0||interpolation===false)return"";return esc(interpolation)}function pictureHueDegOf(name){let hueDeg=7;for(const character of name)hueDeg=(hueDeg*31+character.codePointAt(0))%360;return hueDeg}function initialsOf(name){const words3=name.trim().split(/\s+/).filter(Boolean);const letters=words3.length>1?[Array.from(words3[0])[0],Array.from(words3[1])[0]]:Array.from(words3[0]??"?").slice(0,2);return letters.join("").toUpperCase()}var HEADSHOT_NAME=/^[A-Za-z0-9_]{1,40}$/;var headshotPathOf=username=>HEADSHOT_NAME.test(username)?`/headshots/${username}.webp`:null;function accountPicture(name,pictureSize="md",options={}){const headshotPath=headshotPathOf(name);return html`<span class="av ${pictureSize}" style="--h:${pictureHueDegOf(name)}" title="${options.title??name}" aria-hidden="true">${initialsOf(name)}${headshotPath?html`<img class="av-headshot" src="${headshotPath}" alt="" width="120" height="120" loading="lazy" decoding="async">`:""}${options.mark??""}</span>`}var CONTROL_HEIGHTS=["tiny","small","regular","field","big"];var ControlMarkup=class extends Raw{constructor(html3,controlHeight,hasOwnWords,isWordsAlone){super(html3);this.controlHeight=controlHeight;this.hasOwnWords=hasOwnWords;this.isWordsAlone=isWordsAlone}controlHeight;hasOwnWords;isWordsAlone};function controlMarkup(markup,controlHeight,options={}){return new ControlMarkup(markup.html,controlHeight,Boolean(options.hasOwnWords),Boolean(options.isWordsAlone))}var MARK_LEAN_NUMBER=.294;var SCREEN_QUERIES={phone:"(max-width: 760px), (max-height: 500px)",phoneUpright:"(max-width: 760px) and ((orientation: portrait) or (min-height: 501px))",phoneSideways:"(orientation: landscape) and (max-height: 500px)",notPhoneUpright:"(min-width: 761px), (orientation: landscape) and (max-height: 500px)",notPhone:"(min-width: 761px) and (min-height: 501px)",narrow:"(max-width: 760px)",touchOrNarrow:"(pointer: coarse), (max-width: 760px)",sidebarAsSheet:"(max-width: 47em), (orientation: landscape) and (max-height: 500px)",sidebarBeside:"(min-width: 47.01em) and (min-height: 501px), (min-width: 47.01em) and (orientation: portrait)",headerSmall:"(max-width: 64em)",narrowHolder:"(max-width: 28rem)",phoneNarrowest:"(max-width: 360px)",phoneSmall:"(max-width: 480px)",phoneMedium:"(max-width: 520px)",phoneLarge:"(max-width: 640px)",short:"(max-height: 52em)",notVeryShort:"not (max-height: 30em)"};var cutPolygon=kind=>{const[large,small]=[`var(--${kind}-cut-large)`,`var(--${kind}-cut-small)`];return`polygon(0 ${large}, ${large} 0, calc(100% - ${small}) 0, 100% ${small}, 100% calc(100% - ${large}), calc(100% - ${large}) 100%, ${small} 100%, 0 calc(100% - ${small}))`};var LIGHT_GLASS=`color-scheme: light;
   --glass-ground: #E7E4DF;
   /* Light glass reads over a light page: what's behind a sheet fades under a pale veil and blurs, never darkens, so the sheet stays bright and its dark words keep their contrast. */
   --dim: rgba(231, 228, 223, 0.55); --dim-blur: blur(6px);
@@ -25473,7 +25481,288 @@ ${SHARED_SOURCE}
     if (nowMs - lastFactsMs > 250) { lastFactsMs = nowMs; showFacts(); }
   };
   requestAnimationFrame(frame);
-})();`);var SIGNATURE_TOLERANCE_SEC=5*60;function isLocalPreview(env){const siteHost=new URL(env.SITE_ORIGIN).hostname;return siteHost==="localhost"||siteHost==="127.0.0.1"||siteHost.endsWith(".ts.net")}var MAXIMUM_EVENT_SIZE_BYTES=256*1024;var SPEED_REPORT_PATH="/api/speed-reports";var FIRST_PAINT_DELAY_LIMIT_MS=12e4;var OTHER_PAGE_NAME="other";var SPEED_SCRIPT=pageScript("speed-reports",`(function () {
+})();`);var SIGNATURE_TOLERANCE_SEC=5*60;function isLocalPreview(env){const siteHost=new URL(env.SITE_ORIGIN).hostname;return siteHost==="localhost"||siteHost==="127.0.0.1"||siteHost.endsWith(".ts.net")}var MAXIMUM_EVENT_SIZE_BYTES=256*1024;var SHOWCASE={slug:"bring-your-game",title:"Bring Your Game",summary:"Games already made: any theme, any engine. The game most players come back to wins.",opensAtMs:Date.UTC(2026,11,19),lastDayAtMs:Date.UTC(2027,0,3),closesAtMs:Date.UTC(2027,0,4),winnerEndsAtMs:Date.UTC(2027,0,11)};var BRING_YOUR_GAME_PATH="/bring-your-game";var COUNTED_SQL=`games.review_status = 'live' AND games.visibility = 'listed' AND games.live_version_id IS NOT NULL AND games.is_off_shelves = 0 AND ${SHOWN_IN_LISTS_SQL}`;var SHOWCASE_SHARE_IMAGE={path:"/jams/bring-your-game-dusk.jpg",width_px:1728,height_px:1152,label:SHOWCASE.title};var SHOWCASE_WIN_BADGE={words:`Winner of ${SHOWCASE.title}`,href:BRING_YOUR_GAME_PATH};var PLAY_CHECK_RETRY_COUNT=2;var PLAY_CHECK_SHEET_ID=`play-${BOT_CHECK_SHEET_ID}`;var PLAY_CHECK_PART=`// Cloudflare's invisible check starts as the page opens, so its answer is ready by the time the player
+// taps Play. Each answer works once and lasts 5 minutes; Cloudflare renews it while the page stays open.
+let answer = null, answeredAt = 0, widget = null, broken = !SITE_KEY, failureCount = 0, isAsking = Boolean(SITE_KEY), isInteractive = false;
+// Whoever waits for an answer (Play, a room's key) waits 20 seconds, inside the 30 the game's SDK waits for its key.
+const WAIT_DURATION_MS = 20000;
+// Play waits this long for a check still running, so a press it wants is asked for before the game, not over it.
+const RUNNING_WAIT_DURATION_MS = 3000;
+// Once the game shows, Cloudflare is never asked to show its box: a check that wants one is started again once, this long after.
+const QUIET_RETRY_DELAY_MS = 3000;
+const waiting = [];
+let isGameShown = false, quietRetryCount = 0, beforeGameWaiter = null, beforeGameWait = null;
+const sheet = document.getElementById("${PLAY_CHECK_SHEET_ID}"), place = sheet && sheet.querySelector(".bot-check-place");
+const settle = () => { waiting.splice(0).forEach((waiter) => waiter.finish()); if (beforeGameWaiter) beforeGameWaiter(); };
+// Cloudflare wants its box pressed. Before the game, with Play waiting, the sheet asks; once the game shows, the check starts again once,
+// unseen (Managed mode often passes the second time), and otherwise whoever waits goes on without an answer.
+const interactive = (isNow) => {
+  isInteractive = isNow;
+  if (!isNow) return;
+  if (!isGameShown) { if (beforeGameWaiter && sheet && !sheet.open) sheet.showModal(); return; }
+  if (quietRetryCount < 1 && widget !== null) { quietRetryCount += 1; setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, QUIET_RETRY_DELAY_MS); return; }
+  isAsking = false;
+  settle();
+};
+const answered = (t) => { isInteractive = false; answer = t || null; answeredAt = Date.now(); failureCount = 0; quietRetryCount = 0; isAsking = false; if (sheet && sheet.open) sheet.close(); settle(); };
+// A failed check (Cloudflare's 600010 and the like) is often a passing hiccup: Cloudflare says to try again, so the page does,
+// twice, a second apart, before it tells whoever waits that there's no answer. Handled here, so Cloudflare logs no error.
+const failed = () => {
+  isInteractive = false;
+  if (widget !== null && ++failureCount <= ${PLAY_CHECK_RETRY_COUNT}) setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, 1000);
+  else { failureCount = 0; isAsking = false; settle(); }
+  return true;
+};
+if (SITE_KEY && place) {
+  const go = () => {
+    try {
+      widget = turnstile.render(place, { sitekey: SITE_KEY, action: "play", appearance: "interaction-only", size: window.innerWidth < 400 ? "compact" : "normal", "refresh-expired": "auto", retry: "never", callback: answered, "expired-callback": () => { answer = null; isAsking = true; }, "error-callback": failed, "timeout-callback": () => { isInteractive = false; isAsking = false; settle(); }, "before-interactive-callback": () => interactive(true), "after-interactive-callback": () => { isInteractive = false; } });
+    } catch { broken = true; settle(); }
+  };
+  if (window.turnstile) go();
+  else {
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true;
+    s.onload = go;
+    s.onerror = () => { broken = true; settle(); };
+    document.head.appendChild(s);
+  }
+} else broken = true;
+// Closed without the tick (Close, Esc): Play goes on, and that play isn't counted.
+if (sheet) sheet.addEventListener("close", () => { if (beforeGameWaiter) beforeGameWaiter(); });
+// Play's wait before the game shows: at once with an answer in hand or none coming; while the check still runs, a few seconds for it;
+// and while Cloudflare wants its box pressed, until the sheet's box is ticked or closed. From then on the game shows, and the box never does.
+const beforeGame = () => {
+  const isReady = () => broken || (answer && Date.now() - answeredAt < 240000) || (!isAsking && !isInteractive);
+  if (beforeGameWait) return beforeGameWait;
+  if (isGameShown || isReady()) { isGameShown = true; return null; }
+  return (beforeGameWait = new Promise((done) => {
+    let timer = null;
+    const finish = () => { clearTimeout(timer); beforeGameWaiter = null; beforeGameWait = null; isGameShown = true; if (sheet && sheet.open) sheet.close(); done(); };
+    beforeGameWaiter = () => { if (isReady() || !sheet || !sheet.open) finish(); };
+    timer = setTimeout(() => { if (!isInteractive) return finish(); timer = setTimeout(finish, WAIT_DURATION_MS); }, RUNNING_WAIT_DURATION_MS);
+    if (isInteractive && sheet) sheet.showModal();
+  }));
+};
+window.zaismaPlayCheckFirst = beforeGame;
+// The check's answer for this play, or null if it can't give one (the play still runs, it just isn't counted).
+const check = () => new Promise((done) => {
+  const take = () => { const t = answer; answer = null; done(t); };
+  if (answer && Date.now() - answeredAt < 240000) return take();
+  if (broken) return done(null);
+  // An answer about to run out, or none on its way (each answer works once, so a second key needs a new one): ask Cloudflare again.
+  if ((answer || !isAsking) && widget !== null) { answer = null; isAsking = true; quietRetryCount = 0; try { turnstile.reset(widget); } catch {} }
+  const waiter = { finish: () => { clearTimeout(timer); answer ? take() : done(null); } };
+  const timer = setTimeout(() => { const index = waiting.indexOf(waiter); if (index >= 0) waiting.splice(index, 1); done(null); }, WAIT_DURATION_MS);
+  waiting.push(waiter);
+});
+`;var TICKET_MS=6*36e5;var PLAYING_NOW_WINDOW_MS=6*6e4;var MINIMUM_PLAYING_NOW_PLAYER_COUNT=3;var addedCounts=(column,bucketCount)=>`${column} = json_array(${Array.from({length:bucketCount},(_,i)=>`COALESCE(json_extract(${column}, '$[${i}]'), 0) + COALESCE(json_extract(excluded.${column}, '$[${i}]'), 0)`).join(", ")})`;var OWN_PERFORMANCE_UPSERT_SQL=`INSERT INTO own_performance_days (
+       game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family,
+       graphics_kind, engine_version, report_count, measured_duration_sec, frame_rate_seconds, long_frame_count,
+       total_picture_scale_pct, smallest_picture_scale_pct, total_processor_duration_ms, total_graphics_duration_ms, graphics_measured_report_count,
+       total_world_graphics_duration_ms, total_lighting_graphics_duration_ms, total_finishing_graphics_duration_ms, total_game_own_duration_ms,
+       worst_freeze_ms, worst_freeze_cause, slowest_part, total_memory_clean_ups_per_min, memory_measured_report_count,
+       loading_counts, memory_counts, error_stop_count, context_lost_count, stopped_responding_count
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family) DO UPDATE SET
+       graphics_kind = CASE WHEN excluded.graphics_kind != 'unknown' THEN excluded.graphics_kind ELSE graphics_kind END,
+       engine_version = CASE WHEN excluded.engine_version != '' THEN excluded.engine_version ELSE engine_version END,
+       report_count = report_count + 1,
+       measured_duration_sec = measured_duration_sec + excluded.measured_duration_sec,
+       ${addedCounts("frame_rate_seconds",FRAME_RATE_BUCKETS.length+1)},
+       long_frame_count = long_frame_count + excluded.long_frame_count,
+       total_picture_scale_pct = total_picture_scale_pct + excluded.total_picture_scale_pct,
+       smallest_picture_scale_pct = MIN(smallest_picture_scale_pct, excluded.smallest_picture_scale_pct),
+       total_processor_duration_ms = total_processor_duration_ms + excluded.total_processor_duration_ms,
+       total_graphics_duration_ms = total_graphics_duration_ms + excluded.total_graphics_duration_ms,
+       graphics_measured_report_count = graphics_measured_report_count + excluded.graphics_measured_report_count,
+       total_world_graphics_duration_ms = total_world_graphics_duration_ms + excluded.total_world_graphics_duration_ms,
+       total_lighting_graphics_duration_ms = total_lighting_graphics_duration_ms + excluded.total_lighting_graphics_duration_ms,
+       total_finishing_graphics_duration_ms = total_finishing_graphics_duration_ms + excluded.total_finishing_graphics_duration_ms,
+       total_game_own_duration_ms = total_game_own_duration_ms + excluded.total_game_own_duration_ms,
+       worst_freeze_cause = CASE WHEN excluded.worst_freeze_ms >= worst_freeze_ms AND excluded.worst_freeze_ms > 0 THEN excluded.worst_freeze_cause ELSE worst_freeze_cause END,
+       worst_freeze_ms = MAX(worst_freeze_ms, excluded.worst_freeze_ms),
+       slowest_part = CASE WHEN excluded.slowest_part != '' THEN excluded.slowest_part ELSE slowest_part END,
+       total_memory_clean_ups_per_min = total_memory_clean_ups_per_min + excluded.total_memory_clean_ups_per_min,
+       memory_measured_report_count = memory_measured_report_count + excluded.memory_measured_report_count,
+       ${addedCounts("loading_counts",LOADING_BUCKETS_SEC.length+1)},
+       ${addedCounts("memory_counts",MEMORY_BUCKETS_BYTES.length+1)},
+       error_stop_count = error_stop_count + excluded.error_stop_count,
+       context_lost_count = context_lost_count + excluded.context_lost_count,
+       stopped_responding_count = stopped_responding_count + excluded.stopped_responding_count`;var PLAY_COUNTER_SCRIPT=pageScript("play-counter",`// The key to player passes the check gives a checked browser in a multiplayer game, for the game to ask for (zaisma:room-key),
+// and whose passes it gives: the signed-in account's, or a guest's. A guest who signs in while playing gets the account's instead.
+let gotKey;
+// A guest who bought in this browser has a lasting guest player ID too, so the game keeps no pass of another guest.
+const keyOf = (r) => (r && r.key ? { key: r.key, playerKind: r.playerKind, guestPlayerId: r.guestPlayerId || null } : null);
+let roomKey =new Promise((done) => (gotKey = (r) => done(keyOf(r))));
+// Once Play has started: a fresh key, for a game whose last one gave no pass (the check refused it, or its passes ran out), as roomKey.
+let askRoomKeyAgain = null;
+const freshRoomKey = (ask) => { roomKey = new Promise((done) => (gotKey = (r) => done(keyOf(r)))); ask(); return roomKey; };
+${ARRIVAL_SOURCE_PART}
+const countPlay = (() => {
+const api = "/api/plays/" + gamePage.slug, KEY = "zaisma:plays", SLUG = gamePage.slug, SITE_KEY = gamePage.turnstile_site_key, TESTER = gamePage.tester_token || "", OWN_PREVIEW = gamePage.is_own_preview === true, IS_OWN_PLAY = Boolean(gamePage.own_play_kind);
+// Measure my visits, switched off on the privacy page: the play still counts, and says nothing of how it ran.
+const IS_MEASURING_OFF = (() => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } })();
+const post = (body) => fetch(api, { method: "POST", body: JSON.stringify(body), keepalive: true }).then((r) => (r.status === 200 ? r.json() : null)).catch(() => null);
+const beacon = (body) => { const data = JSON.stringify(body); if (!(navigator.sendBeacon && navigator.sendBeacon(api, data))) post(body); };
+const day = () => new Date().toISOString().slice(0, 10);
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } };
+const save = (mine) => {
+  const all = load();
+  all[SLUG] = mine;
+  // The 200 games played most recently.
+  const keep = Object.entries(all).sort((a, b) => (b[1].last || "").localeCompare(a[1].last || "")).slice(0, 200);
+  try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(keep))); } catch {}
+};
+${PLAY_CHECK_PART}let ticket = null, shown = 0, since = 0, sent = 0, counted = false;
+const onScreen = () => shown + (since ? Date.now() - since : 0);
+// How the game runs, from the game frame's _zaisma/performance.js: added up here and sent with the time reports, so it rides
+// the checked ticket. Only once the frame says it's settled (it drew, crashed or gave up waiting), so the first report has the load time.
+const newMeasured = () => ({ device_kind: mine, version_id: null, graphics_family: null, loading_duration_sec: null, frame_rate_seconds: [], long_frame_count: 0, measured_duration_sec: 0, crash_kind_counts: {}, peak_memory_size_bytes: 0 });
+let measured = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false;
+let pressure = { measured_sec: 0, serious_sec: 0 };
+const pressureReport = () => {
+  if (IS_MEASURING_OFF || pressure.measured_sec < 1) return {};
+  const report = { measured_sec: Math.floor(pressure.measured_sec), serious_sec: Math.floor(Math.min(pressure.serious_sec, pressure.measured_sec)) };
+  pressure = { measured_sec: 0, serious_sec: 0 };
+  return { pressure: report };
+};
+const amount = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
+addEventListener("message", (e) => {
+  if (!frame || e.origin !== gameOrigin || e.source !== frame.contentWindow || !e.data) return;
+  const d = e.data;
+  if (d.type === "zaisma:alive") aliveAt = Date.now();
+  // How hard the device works, from the frame's _zaisma/pressure.js: added up and sent with the next time report.
+  if (d.type === "zaisma:pressure") {
+    pressure.measured_sec += Math.min(amount(d.measured_sec), 600);
+    pressure.serious_sec += Math.min(amount(d.serious_sec), 600);
+    return;
+  }
+  if (IS_OWN_PLAY || d.type !== "zaisma:performance") return;
+  aliveAt = Date.now();
+  measured = measured || newMeasured();
+  if (typeof d.version_id === "string") measured.version_id = d.version_id;
+  if (typeof d.graphics_family === "string") measured.graphics_family = d.graphics_family;
+  if (measured.loading_duration_sec === null && typeof d.loading_duration_sec === "number") measured.loading_duration_sec = d.loading_duration_sec;
+  if (Array.isArray(d.frame_rate_seconds)) measured.frame_rate_seconds = d.frame_rate_seconds.slice(0, 16).map((seconds, i) => (measured.frame_rate_seconds[i] || 0) + amount(seconds));
+  measured.long_frame_count += amount(d.long_frame_count);
+  measured.measured_duration_sec += amount(d.measured_duration_sec);
+  for (const kind of ["error_stop", "context_lost"]) if (d.crash_kind_counts && amount(d.crash_kind_counts[kind])) measured.crash_kind_counts[kind] = 1;
+  measured.peak_memory_size_bytes = Math.max(measured.peak_memory_size_bytes, amount(d.peak_memory_size_bytes));
+  if (d.is_settled === true) isSettled = true;
+});
+// What's been measured since the last report, or nothing; load time, memory and what the frame is stay for the next.
+const measuredReport = () => {
+  if (IS_OWN_PLAY || IS_MEASURING_OFF || !measured || !isSettled) return {};
+  const report = measured;
+  measured = { ...newMeasured(), version_id: report.version_id, graphics_family: report.graphics_family, loading_duration_sec: report.loading_duration_sec, peak_memory_size_bytes: report.peak_memory_size_bytes };
+  return JSON.stringify(report).length <= ${PLAYER_PERFORMANCE_LIMITS.maximumReportSizeBytes} ? { performance: report } : {};
+};
+// Every report says whether the tab is hidden, so "playing now" leaves a game the moment its player does.
+const flush = (away) => {
+  if (since) { shown += Date.now() - since; since = document.hidden ? 0 : Date.now(); }
+  if (!ticket) return;
+  const seconds = Math.floor((shown - sent) / 1000);
+  if (seconds >= 1 || away) { beacon({ ticket, seconds: Math.max(seconds, 0), is_away: Boolean(away), ...measuredReport(), ...pressureReport() }); sent += Math.max(seconds, 0) * 1000; }
+};
+const tick = () => {
+  // The game frame stopped answering while on screen: frozen or crashed. Once a play.
+  if (!IS_OWN_PLAY && frame && aliveAt && !document.hidden && !hasStoppedResponding && Date.now() - aliveAt >= ${PLAYER_PERFORMANCE_LIMITS.stoppedRespondingAfterSec*1e3}) {
+    hasStoppedResponding = true;
+    measured = measured || newMeasured();
+    measured.crash_kind_counts.stopped_responding = 1;
+    isSettled = true;
+  }
+  if (ticket && !counted && onScreen() >= 60000) {
+    counted = true;
+    flush(document.hidden);
+    post({ ticket, counted: true, arrival_source: arrivalSource(), has_play_mark: Boolean((load()[SLUG] || {}).play_mark) }).then((answer) => { const mine = load()[SLUG] || {}; save({ ...mine, cfirst: mine.cfirst || day(), clast: day(), cprev: mine.clast && mine.clast !== day() ? mine.clast : mine.cprev || null, ...(answer && answer.play_mark ? { play_mark: answer.play_mark } : {}) }); });
+  }
+  if (onScreen() - sent >= 300000) flush(document.hidden);
+};
+return () => {
+  // A key asked for again only gets the key: never another start, ticket or count.
+  // A tester's key doesn't wait on the check, so asking again never brings Cloudflare's box up over the game.
+  if (TESTER) askRoomKeyAgain = () => freshRoomKey(() => post({ tester: TESTER, token: null, tlast: day() }).then(gotKey));
+  else if (OWN_PREVIEW) askRoomKeyAgain = () => freshRoomKey(() => post({ own_preview: true }).then(gotKey));
+  else askRoomKeyAgain = () => freshRoomKey(() => check().then((token) => post({ token, is_room_key_retry: true })).then(gotKey));
+  // A tester link's play is never counted: the check is only for multiplayer.
+  if (TESTER) return check().then((token) => post({ tester: TESTER, token, tlast: (load()[SLUG] || {}).tlast || null })).then((answer) => { save({ ...(load()[SLUG] || {}), tlast: day() }); return gotKey(answer); });
+  // The developer's own preview: never counted or kept in this browser's plays, and no check: its key comes with the developer's sign-in.
+  if (OWN_PREVIEW) return post({ own_preview: true }).then(gotKey);
+  const mine = load()[SLUG] || {};
+  const start = { first: mine.first || null, last: mine.last || null, cfirst: mine.cfirst || null, clast: mine.clast || null, cprev: mine.cprev || null, play_mark: mine.play_mark || null };
+  save({ ...mine, first: mine.first || day(), last: day() });
+  since = document.hidden ? 0 : Date.now();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) flush(true);
+    else { since = Date.now(); if (aliveAt) aliveAt = Date.now(); if (ticket) post({ ticket, seconds: 0, is_away: false }); }
+  });
+  addEventListener("pagehide", () => flush(true));
+  setInterval(tick, 5000);
+  check().then((token) => post({ ...start, token })).then((r) => { if (r && r.ticket) ticket = r.ticket; gotKey(r); });
+};
+})();`);var OWN_PERFORMANCE_SCRIPT=pageScript("own-performance",`(() => {
+const ownApi = "/api/plays/" + gamePage.slug + "/own-performance";
+const OWN_PLAY_KIND = gamePage.own_play_kind || "", CAN_FRAME_PANEL = gamePage.can_open_frame_panel === true;
+const TESTER = gamePage.tester_token || "", PREVIEW_TOKEN = gamePage.preview_token || "";
+const deviceKind = /iPad|Android(?!.*Mobile)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ? "tablet" : /Mobi|Android|iPhone|iPod/.test(navigator.userAgent) ? "phone" : "computer";
+const amount = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
+const newMeasured = () => ({ device_kind: deviceKind, version_id: null, graphics_family: null, loading_duration_sec: null, frame_rate_seconds: [], long_frame_count: 0, measured_duration_sec: 0, crash_kind_counts: {}, peak_memory_size_bytes: 0 });
+let measured = null, latestFrameSplit = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false, lastSentAt = 0;
+// Told again every few seconds: nothing in the game listens until its engine is made, which a big game does late.
+const tellFramePanel = () => {
+  if (!CAN_FRAME_PANEL || !frame || !frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ type: "zaisma:frame-panel-allowed", allowed: true }, gameOrigin); } catch {}
+};
+const isMeasuringOff = () => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } };
+const sendOwn = () => {
+  if (!OWN_PLAY_KIND || !measured || !isSettled || isMeasuringOff()) return;
+  const report = measured;
+  measured = { ...newMeasured(), version_id: report.version_id, graphics_family: report.graphics_family, loading_duration_sec: report.loading_duration_sec, peak_memory_size_bytes: report.peak_memory_size_bytes };
+  if (JSON.stringify(report).length > ${PLAYER_PERFORMANCE_LIMITS.maximumReportSizeBytes}) return;
+  lastSentAt = Date.now();
+  const payload = { audience_kind: OWN_PLAY_KIND, performance: report, ...(latestFrameSplit ? { frame_split: latestFrameSplit } : {}), ...(TESTER ? { tester_token: TESTER } : {}), ...(PREVIEW_TOKEN ? { preview_token: PREVIEW_TOKEN } : {}) };
+  const body = JSON.stringify(payload);
+  if (!(navigator.sendBeacon && navigator.sendBeacon(ownApi, body))) fetch(ownApi, { method: "POST", body, keepalive: true }).catch(() => null);
+};
+addEventListener("message", (e) => {
+  if (!frame || e.origin !== gameOrigin || e.source !== frame.contentWindow || !e.data) return;
+  const d = e.data;
+  if (d.type === "zaisma:alive") { aliveAt = Date.now(); tellFramePanel(); return; }
+  if (d.type !== "zaisma:performance") return;
+  aliveAt = Date.now();
+  tellFramePanel();
+  if (!OWN_PLAY_KIND) return;
+  measured = measured || newMeasured();
+  if (typeof d.version_id === "string") measured.version_id = d.version_id;
+  if (typeof d.graphics_family === "string") measured.graphics_family = d.graphics_family;
+  if (measured.loading_duration_sec === null && typeof d.loading_duration_sec === "number") measured.loading_duration_sec = d.loading_duration_sec;
+  if (Array.isArray(d.frame_rate_seconds)) measured.frame_rate_seconds = d.frame_rate_seconds.slice(0, 16).map((seconds, i) => (measured.frame_rate_seconds[i] || 0) + amount(seconds));
+  measured.long_frame_count += amount(d.long_frame_count);
+  measured.measured_duration_sec += amount(d.measured_duration_sec);
+  for (const kind of ["error_stop", "context_lost"]) if (d.crash_kind_counts && amount(d.crash_kind_counts[kind])) measured.crash_kind_counts[kind] = 1;
+  measured.peak_memory_size_bytes = Math.max(measured.peak_memory_size_bytes, amount(d.peak_memory_size_bytes));
+  if (d.frame_split && typeof d.frame_split === "object") { latestFrameSplit = { ...d.frame_split }; delete latestFrameSplit.parts; }
+  if (d.is_settled === true) isSettled = true;
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) sendOwn(); else if (aliveAt) aliveAt = Date.now(); });
+addEventListener("pagehide", () => sendOwn());
+setInterval(() => {
+  tellFramePanel();
+  if (!OWN_PLAY_KIND) return;
+  if (frame && aliveAt && !document.hidden && !hasStoppedResponding && Date.now() - aliveAt >= ${PLAYER_PERFORMANCE_LIMITS.stoppedRespondingAfterSec*1e3}) {
+    hasStoppedResponding = true;
+    measured = measured || newMeasured();
+    measured.crash_kind_counts.stopped_responding = 1;
+    isSettled = true;
+  }
+  if (measured && isSettled && Date.now() - lastSentAt >= 60000) sendOwn();
+}, 5000);
+})();`);var SPEED_REPORT_PATH="/api/speed-reports";var FIRST_PAINT_DELAY_LIMIT_MS=12e4;var OTHER_PAGE_NAME="other";var PLACE_VIEW_UPSERT_SQL=`INSERT INTO place_view_days (date, play_kind, place_name, from_place_name, device_kind, is_in_app_browser, view_count, empty_search_count, view_duration_counts, first_paint_counts) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+  ON CONFLICT (date, play_kind, place_name, from_place_name, device_kind, is_in_app_browser) DO UPDATE SET view_count = view_count + 1, empty_search_count = empty_search_count + excluded.empty_search_count,
+    ${addedCounts("view_duration_counts",PLACE_VIEW_BUCKETS_SEC.length+1)}, ${addedCounts("first_paint_counts",FIRST_PAINT_BUCKETS_MS.length+1)}`;var summedCounts=(column,bucketCount)=>Array.from({length:bucketCount},(_,i)=>`SUM(json_extract(${column}, '$[${i}]'))`).join(", ");var SUMMED_VIEW_DURATION_COUNTS=summedCounts("view_duration_counts",PLACE_VIEW_BUCKETS_SEC.length+1);var SUMMED_FIRST_PAINT_COUNTS=summedCounts("first_paint_counts",FIRST_PAINT_BUCKETS_MS.length+1);var SPEED_SCRIPT=pageScript("speed-reports",`(function () {
   if (!window.PerformanceObserver || !navigator.sendBeacon) return;
   ${ARRIVAL_SOURCE_PART}
   var paintMs = null, isSent = false, isHiddenBeforePaint = document.visibilityState === "hidden";
@@ -25486,26 +25775,45 @@ ${SHARED_SOURCE}
     var states = performance.getEntriesByType ? performance.getEntriesByType("visibility-state") : [];
     return states.some(function (state) { return state.name === "hidden" && state.startTime >= (navigation.activationStart || 0) && state.startTime < paintMs; });
   }
+  ${PLACE_PART}
+  // How long it was looked at, till it's first hidden: a phone may never say more.
+  var lookedAtMs = document.visibilityState === "hidden" ? null : Date.now();
+  // Which of Zaisma's places this is and the one before it. A reload or a step back opened nothing new, so neither is counted.
+  function placeView(navigation, referrer) {
+    var place = placeOf(location), from = null;
+    if (place === null || lookedAtMs === null || (navigation.type && navigation.type !== "navigate")) return null;
+    try { var before = new URL(referrer); from = before.origin === location.origin ? placeOf(before) : "outside"; } catch (error) { from = "outside"; }
+    return {
+      place_name: place,
+      from_place_name: from || "other",
+      view_duration_sec: Math.round((Date.now() - lookedAtMs) / 1000),
+      is_in_app_browser: /\\b(FBAN|FBAV|Instagram|musical_ly|Bytedance|TikTok|Snapchat|Twitter|Reddit|LinkedInApp|Line\\/|Discord)|; wv\\)/i.test(navigator.userAgent),
+      is_automated: navigator.webdriver === true,
+      has_empty_search: place === "search" && !document.getElementById("browse-games")
+    };
+  }
   function send() {
-    if (isSent || paintMs === null) return;
+    if (isSent) return;
     isSent = true;
     // Measure my visits, switched off on the privacy page.
     try { if (localStorage.getItem("zaisma:measuring") === "off") return; } catch (error) {}
     var navigation = performance.getEntriesByType("navigation")[0] || {}, named = document.querySelector('meta[name="checked-page"]'), from = "";
-    if (wasHiddenBeforePaint(navigation)) return;
+    var isPaintTimed = paintMs !== null && !wasHiddenBeforePaint(navigation), view = placeView(navigation, typeof window.zaismaArrivedFrom === "string" ? window.zaismaArrivedFrom : document.referrer);
+    if (!isPaintTimed && !view) return;
     try { from = new URL(document.referrer).origin; } catch (error) {}
     var connection = navigator.connection && navigator.connection.effectiveType;
     var report = {
       page_name: named ? named.content : "${OTHER_PAGE_NAME}",
       visit_kind: from === location.origin ? "switched" : "opened",
-      first_paint_delay_ms: Math.min(${FIRST_PAINT_DELAY_LIMIT_MS}, Math.max(0, Math.round(paintMs - (navigation.activationStart || 0)))),
+      first_paint_delay_ms: isPaintTimed ? Math.min(${FIRST_PAINT_DELAY_LIMIT_MS}, Math.max(0, Math.round(paintMs - (navigation.activationStart || 0)))) : null,
       device_kind: matchMedia("(pointer: coarse)").matches ? (Math.min(screen.width, screen.height) < 600 ? "phone" : "tablet") : "computer",
       connection_kind: connection === "slow-2g" ? "slow_2g" : /^[234]g$/.test(connection || "") ? connection : "unknown",
-      arrival_source: arrivalSource()
+      arrival_source: arrivalSource(),
+      place_view: view
     };
     navigator.sendBeacon("${SPEED_REPORT_PATH}", new Blob([JSON.stringify(report)], { type: "application/json" }));
   }
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") send(); else if (lookedAtMs === null) lookedAtMs = Date.now(); });
   addEventListener("pagehide", send);
 })();`);var scriptTags=(...scripts)=>raw(scripts.map(script=>`<link rel="preload" as="script" href="${pageScriptPath(script)}" fetchpriority="low" data-page-script>`).join(""));var STYLES_APPLIED_SCRIPT=pageScript("styles-applied","/* The page's stylesheets have applied: the head scripts run after this one and read their tokens (html.ts). */",{runsWhilePreparedBecause:"It does nothing: the head scripts that draw the page wait for it."});var firstPaintScriptTag=()=>raw(`<script src="${pageScriptPath(FIRST_PAINT_SCRIPT)}"></script>`);var followingParts=partsUrl=>html`<div hidden data-following-parts="${partsUrl.pathname}${partsUrl.search}"></div>`;function followingPartsResponse(parts2,options){return new Response(parts2.html,{headers:{"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex",...options.isPrivate?{"Cache-Control":"no-store"}:{}}})}var styleTags=(...styles)=>raw(styles.map(style=>`<link rel="stylesheet" href="${pageStylePath(style)}">`).join(""));function pageData(id,values){return html`<script type="application/json" id="${id}">${raw(dataJson(values))}</script>`}function dataJson(values){return JSON.stringify(values).replace(/</g,"\\u003c").replace(/[\u202a-\u202e\u2066-\u2069]/g,"")}var SHELL_STYLES=`
 /* The room the floating header takes at the top: its inset, its height (the header's own --header-height) and a
@@ -25613,7 +25921,7 @@ ${options.head??""}
 ${firstPaintScriptTag()}
 ${body}
 </body>
-</html>`;return new Response(page.html,{headers})}var isDeveloperPage=nav=>nav==="developer"||nav==="forum"||nav==="marketplace"||nav==="developer-settings";var backToPlaying=()=>stackOfOne(secondaryButton(action("play","Back to playing"),{href:"/",isFullWidth:true}));var couchViewScriptsTag=()=>html`<meta name="${COUCH_VIEW_SCRIPTS_META_NAME}" content="${pageScriptPath(PHONE_LINK_SCREEN_SCRIPT)} ${pageScriptPath(MOTION_REMOTE_SCRIPT)} ${pageScriptPath(COUCH_VIEW_NAVIGATOR_SCRIPT)}">`;var checkedPageTag=name=>html`<meta name="checked-page" content="${name}">`;function siteHeader(env,options={}){const account=options.viewer?.account??null;const isDeveloperNav=!options.isAdmin&&isDeveloperPage(options.nav);const shownSearch=options.search??(options.isAdmin?void 0:account?GAME_AND_PLAYER_SEARCH:GAME_SEARCH);const markup=header({current:options.isAdmin?null:options.nav??null,ownTabs:options.isAdmin?options.adminTabs??[]:void 0,search:shownSearch?{...shownSearch,name:"search_text"}:void 0,isSearchOnComputerOnly:isDeveloperNav&&!options.search,account:account?{username:account.username}:null,isOnDeveloperPage:isDeveloperNav,forumUnreadTopicCount:options.forumUnreadTopicCount,inboxUnreadCount:options.inboxUnreadCount,isSearchKeptOnPhone:options.nav==="browse",sidebarButton:options.sidebarButton,hasBackButton:options.hasBackButton,wayBack:options.wayBack});const bar=options.isAdmin?options.adminTabs?.length?phoneBar({side:"admin",current:null,account:null,adminTabs:options.adminTabs}):"":phoneBar({side:isDeveloperNav?"developer":"playing",current:options.nav??null,account:account?{username:account.username}:null});const shown=html`${markup}${bar}`;return options.viewer===void 0?raw(shown.html.replace("<header ","<header data-account-from-cookie ")):shown}function siteFooter(){return footer()}var shownPictureOf=(row5,origin="",kind="cover")=>({imageUrl:`${origin}/img/${row5.id}`,widthPx:row5.width_px,heightPx:row5.height_px,placeholderDataUrl:row5.placeholder_data_url,...row5.small_id?{small:{imageUrl:`${origin}/img/${row5.small_id}`,upToWidthPx:SMALL_IMAGE_KIND_SIZES[kind].smallUpToWidthPx}}:{}});var SHOWCASE={slug:"bring-your-game",title:"Bring Your Game",summary:"Games already made: any theme, any engine. The game most players come back to wins.",opensAtMs:Date.UTC(2026,11,19),lastDayAtMs:Date.UTC(2027,0,3),closesAtMs:Date.UTC(2027,0,4),winnerEndsAtMs:Date.UTC(2027,0,11)};var BRING_YOUR_GAME_PATH="/bring-your-game";var COUNTED_SQL=`games.review_status = 'live' AND games.visibility = 'listed' AND games.live_version_id IS NOT NULL AND games.is_off_shelves = 0 AND ${SHOWN_IN_LISTS_SQL}`;var SHOWCASE_SHARE_IMAGE={path:"/jams/bring-your-game-dusk.jpg",width_px:1728,height_px:1152,label:SHOWCASE.title};var SHOWCASE_WIN_BADGE={words:`Winner of ${SHOWCASE.title}`,href:BRING_YOUR_GAME_PATH};var DAY_MS2=864e5;var WEEK_MS=7*DAY_MS2;var FIRST_JAM_MAKE_STARTS_AT_MS=Date.UTC(2026,10,30);var FIRST_JAM_MAKE_ENDS_AT_MS=Date.UTC(2026,11,14);var FIRST_JAM_EXTENDED_MAKE_ENDS_AT_MS=FIRST_JAM_MAKE_ENDS_AT_MS+DAY_MS2;var JAM_NAMES={1:{title:"Overnight Success",art_path:"/jams/1-overnight-success.webp",poster_path:"/jams/1-overnight-success-poster.webp",share_path:"/jams/1-overnight-success.jpg"}};var JAM_THEMES=[{title:"Tycoon",summary:"Build a business from nothing: earn, upgrade and expand."},{title:"Parkour",summary:"Run, climb and wall-run across a world, alone or with others."},{title:"Survival sandbox",summary:"Gather, craft and build to survive."},{title:"Simulator",summary:"Repeat one task, earn, upgrade, and do it at a bigger scale."},{title:"Tower defense",summary:"Place and upgrade towers to stop waves of enemies."},{title:"Party games",summary:"Short rounds for a group of players."},{title:"Racing",summary:"Race to the finish line."},{title:"Life in town",summary:"Live in a town: jobs, homes, cars and other players."},{title:"Battle arena",summary:"Fight other players until one is left."},{title:"Horror escape",summary:"Find the way out while something hunts you."}];function jamOf(jamNumber){const makeEndsAtMs=jamNumber===1?FIRST_JAM_EXTENDED_MAKE_ENDS_AT_MS:FIRST_JAM_MAKE_ENDS_AT_MS+(jamNumber-1)*WEEK_MS;const theme=JAM_THEMES[(jamNumber-1)%JAM_THEMES.length];const named=JAM_NAMES[jamNumber]??null;return{jamNumber,title:named?.title??theme.title,theme,artPath:named?.art_path??null,posterPath:named?.poster_path??null,sharePath:named?.share_path??null,makeStartsAtMs:jamNumber===1?FIRST_JAM_MAKE_STARTS_AT_MS:makeEndsAtMs-WEEK_MS,makeEndsAtMs,playEndsAtMs:makeEndsAtMs+WEEK_MS,winnersEndAtMs:makeEndsAtMs+2*WEEK_MS}}var jamPath=jamNumber=>`/jams/${jamNumber}`;var placeWords=placeNumber=>placeNumber===1?"1st":placeNumber===2?"2nd":"3rd";var KIND_CHOICES=["loved_this","idea","something_off"].map(feedbackKind=>({choiceValue:feedbackKind,label:FEEDBACK_KIND_LABELS[feedbackKind]}));var WHAT_GOES=["The version you're playing and your device go with it","Only Zaisma sees who sent it"];var feedbackSheet=gallerySheet({name:"Feedback sheet",slug:"feedback-sheet",summary:"Feedback to a game's developer from inside the game, opened straight from the guide's row or the game's own button: the game on its plate, what kind it is, a line, the moment's picture and the marks to send, what goes with it a line each, then sent in its place.",states:[{stateValue:"asking",label:"Asking",options:{title:"Neon Drift",cover:STAND_IN_COVER_PICTURES["neon-drift"]}},{stateValue:"sent",label:"Sent",options:{title:"Neon Drift",cover:STAND_IN_COVER_PICTURES["neon-drift"],isSent:true}}],make:(options,isShown)=>{const tell=stack({items:[{kind:"block",markup:choiceCards({id:"feedback-kind",name:"feedback_kind",label:"What is it?",isLabelHidden:true,choices:KIND_CHOICES,isCompact:true})},{kind:"block",markup:longField({id:"feedback-text",name:"player_text",label:"Anything to add? (optional)",rowCount:3,maximumCharacterCount:FEEDBACK_LIMITS.maximumTextCharacterCount,placeholder:"What happened, or what would make it better?"})},{kind:"block",id:"feedback-pic",isHidden:true,markup:stack({items:[{kind:"block",markup:readingText({markup:html`<p><img id="feedback-pic-img" alt="The game when you opened this"></p>`})},{kind:"block",markup:checkField({id:"feedback-picture",name:"picture",label:"Include this picture of the game",isChecked:true})}]})},{kind:"block",id:"feedback-marks",isHidden:true,markup:html`${checkGroup({look:"boxes",name:"mark",label:"Moments you marked",choices:[]})}<template id="feedback-mark">${checkGroup({look:"boxes",name:"mark",label:"",choices:[{label:"",choiceValue:"0"},{label:"",choiceValue:"1"}]})}</template>`},{kind:"block",markup:effectLines(WHAT_GOES)},{kind:"block",markup:html`<p class="field-error" id="feedback-error" role="alert" hidden></p>`}]});return sheet({isShown,id:"feedback-sheet",subject:{tile:{tileKind:"game",cover:options.cover?{imageUrl:options.cover.imageUrl,placeholderDataUrl:options.cover.placeholderDataUrl}:null},name:options.title,fact:"Straight to its developer"},title:"Send feedback",closeLabel:"Close",placement:"middle",isFillingSideways:true,body:stack({items:[{kind:"block",id:"feedback-tell",isHidden:Boolean(options.isSent),markup:tell},{kind:"block",id:"feedback-sent",isHidden:!options.isSent,markup:html`<div role="status">${stateNote({stateKind:"done",title:"Sent to the developer",text:`${options.title}'s developer reads it with what you were playing.`})}</div>`}]}),buttons:[secondaryButton("Not now",{id:"feedback-cancel",type:"submit",formMethod:"dialog",isHidden:Boolean(options.isSent)}),secondaryButton("Back to the game",{id:"feedback-done",type:"submit",formMethod:"dialog",isHidden:!options.isSent}),primaryButton("Send",{id:"feedback-send",type:"submit",isHidden:Boolean(options.isSent)})]})}});function leaveAsk(){return stack({items:[{kind:"block",markup:choiceCards({id:"leave-ask-face",name:"how_it_went",label:"How was it?",choices:HOW_IT_WENT_VALUES.map(howItWent=>({choiceValue:howItWent,label:HOW_IT_WENT_LABELS[howItWent]})),isCompact:true})},{kind:"block",id:"leave-ask-more",isHidden:true,markup:longField({id:"leave-ask-text",name:"leave_player_text",label:"Anything to add? (optional)",rowCount:2,maximumCharacterCount:FEEDBACK_LIMITS.maximumTextCharacterCount})},{kind:"words",id:"leave-ask-marks",isHidden:true,markup:html`<p id="leave-ask-marks-words"></p>`}]})}function feedbackScript(game,options){return html`${pageData("feedback-data",{slug:game.slug,gameOrigin:options.gameOrigin,isLeaveAskDone:options.isLeaveAskDone,leaveAskPlayDurationMs:FEEDBACK_LIMITS.leaveAskPlayDurationMin*6e4,maximumSessionMarkCount:FEEDBACK_LIMITS.maximumSessionMarkCount,maximumSentMarkCount:FEEDBACK_LIMITS.maximumSentMarkCount})}
+</html>`;return new Response(page.html,{headers})}var isDeveloperPage=nav=>nav==="developer"||nav==="forum"||nav==="marketplace"||nav==="developer-settings";var backToPlaying=()=>stackOfOne(secondaryButton(action("play","Back to playing"),{href:"/",isFullWidth:true}));var couchViewScriptsTag=()=>html`<meta name="${COUCH_VIEW_SCRIPTS_META_NAME}" content="${pageScriptPath(PHONE_LINK_SCREEN_SCRIPT)} ${pageScriptPath(MOTION_REMOTE_SCRIPT)} ${pageScriptPath(COUCH_VIEW_NAVIGATOR_SCRIPT)}">`;var checkedPageTag=name=>html`<meta name="checked-page" content="${name}">`;function siteHeader(env,options={}){const account=options.viewer?.account??null;const isDeveloperNav=!options.isAdmin&&isDeveloperPage(options.nav);const shownSearch=options.search??(options.isAdmin?void 0:account?GAME_AND_PLAYER_SEARCH:GAME_SEARCH);const markup=header({current:options.isAdmin?null:options.nav??null,ownTabs:options.isAdmin?options.adminTabs??[]:void 0,search:shownSearch?{...shownSearch,name:"search_text"}:void 0,isSearchOnComputerOnly:isDeveloperNav&&!options.search,account:account?{username:account.username}:null,isOnDeveloperPage:isDeveloperNav,forumUnreadTopicCount:options.forumUnreadTopicCount,inboxUnreadCount:options.inboxUnreadCount,isSearchKeptOnPhone:options.nav==="browse",sidebarButton:options.sidebarButton,hasBackButton:options.hasBackButton,wayBack:options.wayBack});const bar=options.isAdmin?options.adminTabs?.length?phoneBar({side:"admin",current:null,account:null,adminTabs:options.adminTabs}):"":phoneBar({side:isDeveloperNav?"developer":"playing",current:options.nav??null,account:account?{username:account.username}:null});const shown=html`${markup}${bar}`;return options.viewer===void 0?raw(shown.html.replace("<header ","<header data-account-from-cookie ")):shown}function siteFooter(){return footer()}var shownPictureOf=(row5,origin="",kind="cover")=>({imageUrl:`${origin}/img/${row5.id}`,widthPx:row5.width_px,heightPx:row5.height_px,placeholderDataUrl:row5.placeholder_data_url,...row5.small_id?{small:{imageUrl:`${origin}/img/${row5.small_id}`,upToWidthPx:SMALL_IMAGE_KIND_SIZES[kind].smallUpToWidthPx}}:{}});var DAY_MS2=864e5;var WEEK_MS=7*DAY_MS2;var FIRST_JAM_MAKE_STARTS_AT_MS=Date.UTC(2026,10,30);var FIRST_JAM_MAKE_ENDS_AT_MS=Date.UTC(2026,11,14);var FIRST_JAM_EXTENDED_MAKE_ENDS_AT_MS=FIRST_JAM_MAKE_ENDS_AT_MS+DAY_MS2;var JAM_NAMES={1:{title:"Overnight Success",art_path:"/jams/1-overnight-success.webp",poster_path:"/jams/1-overnight-success-poster.webp",share_path:"/jams/1-overnight-success.jpg"}};var JAM_THEMES=[{title:"Tycoon",summary:"Build a business from nothing: earn, upgrade and expand."},{title:"Parkour",summary:"Run, climb and wall-run across a world, alone or with others."},{title:"Survival sandbox",summary:"Gather, craft and build to survive."},{title:"Simulator",summary:"Repeat one task, earn, upgrade, and do it at a bigger scale."},{title:"Tower defense",summary:"Place and upgrade towers to stop waves of enemies."},{title:"Party games",summary:"Short rounds for a group of players."},{title:"Racing",summary:"Race to the finish line."},{title:"Life in town",summary:"Live in a town: jobs, homes, cars and other players."},{title:"Battle arena",summary:"Fight other players until one is left."},{title:"Horror escape",summary:"Find the way out while something hunts you."}];function jamOf(jamNumber){const makeEndsAtMs=jamNumber===1?FIRST_JAM_EXTENDED_MAKE_ENDS_AT_MS:FIRST_JAM_MAKE_ENDS_AT_MS+(jamNumber-1)*WEEK_MS;const theme=JAM_THEMES[(jamNumber-1)%JAM_THEMES.length];const named=JAM_NAMES[jamNumber]??null;return{jamNumber,title:named?.title??theme.title,theme,artPath:named?.art_path??null,posterPath:named?.poster_path??null,sharePath:named?.share_path??null,makeStartsAtMs:jamNumber===1?FIRST_JAM_MAKE_STARTS_AT_MS:makeEndsAtMs-WEEK_MS,makeEndsAtMs,playEndsAtMs:makeEndsAtMs+WEEK_MS,winnersEndAtMs:makeEndsAtMs+2*WEEK_MS}}var jamPath=jamNumber=>`/jams/${jamNumber}`;var placeWords=placeNumber=>placeNumber===1?"1st":placeNumber===2?"2nd":"3rd";var KIND_CHOICES=["loved_this","idea","something_off"].map(feedbackKind=>({choiceValue:feedbackKind,label:FEEDBACK_KIND_LABELS[feedbackKind]}));var WHAT_GOES=["The version you're playing and your device go with it","Only Zaisma sees who sent it"];var feedbackSheet=gallerySheet({name:"Feedback sheet",slug:"feedback-sheet",summary:"Feedback to a game's developer from inside the game, opened straight from the guide's row or the game's own button: the game on its plate, what kind it is, a line, the moment's picture and the marks to send, what goes with it a line each, then sent in its place.",states:[{stateValue:"asking",label:"Asking",options:{title:"Neon Drift",cover:STAND_IN_COVER_PICTURES["neon-drift"]}},{stateValue:"sent",label:"Sent",options:{title:"Neon Drift",cover:STAND_IN_COVER_PICTURES["neon-drift"],isSent:true}}],make:(options,isShown)=>{const tell=stack({items:[{kind:"block",markup:choiceCards({id:"feedback-kind",name:"feedback_kind",label:"What is it?",isLabelHidden:true,choices:KIND_CHOICES,isCompact:true})},{kind:"block",markup:longField({id:"feedback-text",name:"player_text",label:"Anything to add? (optional)",rowCount:3,maximumCharacterCount:FEEDBACK_LIMITS.maximumTextCharacterCount,placeholder:"What happened, or what would make it better?"})},{kind:"block",id:"feedback-pic",isHidden:true,markup:stack({items:[{kind:"block",markup:readingText({markup:html`<p><img id="feedback-pic-img" alt="The game when you opened this"></p>`})},{kind:"block",markup:checkField({id:"feedback-picture",name:"picture",label:"Include this picture of the game",isChecked:true})}]})},{kind:"block",id:"feedback-marks",isHidden:true,markup:html`${checkGroup({look:"boxes",name:"mark",label:"Moments you marked",choices:[]})}<template id="feedback-mark">${checkGroup({look:"boxes",name:"mark",label:"",choices:[{label:"",choiceValue:"0"},{label:"",choiceValue:"1"}]})}</template>`},{kind:"block",markup:effectLines(WHAT_GOES)},{kind:"block",markup:html`<p class="field-error" id="feedback-error" role="alert" hidden></p>`}]});return sheet({isShown,id:"feedback-sheet",subject:{tile:{tileKind:"game",cover:options.cover?{imageUrl:options.cover.imageUrl,placeholderDataUrl:options.cover.placeholderDataUrl}:null},name:options.title,fact:"Straight to its developer"},title:"Send feedback",closeLabel:"Close",placement:"middle",isFillingSideways:true,body:stack({items:[{kind:"block",id:"feedback-tell",isHidden:Boolean(options.isSent),markup:tell},{kind:"block",id:"feedback-sent",isHidden:!options.isSent,markup:html`<div role="status">${stateNote({stateKind:"done",title:"Sent to the developer",text:`${options.title}'s developer reads it with what you were playing.`})}</div>`}]}),buttons:[secondaryButton("Not now",{id:"feedback-cancel",type:"submit",formMethod:"dialog",isHidden:Boolean(options.isSent)}),secondaryButton("Back to the game",{id:"feedback-done",type:"submit",formMethod:"dialog",isHidden:!options.isSent}),primaryButton("Send",{id:"feedback-send",type:"submit",isHidden:Boolean(options.isSent)})]})}});function leaveAsk(){return stack({items:[{kind:"block",markup:choiceCards({id:"leave-ask-face",name:"how_it_went",label:"How was it?",choices:HOW_IT_WENT_VALUES.map(howItWent=>({choiceValue:howItWent,label:HOW_IT_WENT_LABELS[howItWent]})),isCompact:true})},{kind:"block",id:"leave-ask-more",isHidden:true,markup:longField({id:"leave-ask-text",name:"leave_player_text",label:"Anything to add? (optional)",rowCount:2,maximumCharacterCount:FEEDBACK_LIMITS.maximumTextCharacterCount})},{kind:"words",id:"leave-ask-marks",isHidden:true,markup:html`<p id="leave-ask-marks-words"></p>`}]})}function feedbackScript(game,options){return html`${pageData("feedback-data",{slug:game.slug,gameOrigin:options.gameOrigin,isLeaveAskDone:options.isLeaveAskDone,leaveAskPlayDurationMs:FEEDBACK_LIMITS.leaveAskPlayDurationMin*6e4,maximumSessionMarkCount:FEEDBACK_LIMITS.maximumSessionMarkCount,maximumSentMarkCount:FEEDBACK_LIMITS.maximumSentMarkCount})}
 ${scriptTags(FEEDBACK_SCRIPT)}`}var FEEDBACK_SCRIPT=pageScript("feedback",String.raw`(() => {
   const $ = (id) => document.getElementById(id);
   const guide = $("guide"), sheet = $("feedback-sheet"), dataBlock = $("feedback-data");
@@ -25919,286 +26227,7 @@ ${scriptTags(PLAYER_SETTINGS_SCRIPT)}`}var PLAYER_SETTINGS_SCRIPT=pageScript("pl
     keep(settings);
     answer(settings);
   });
-})();`);var profilePath=username=>`/@${username}`;function backgroundMarkup(background){if(background.source==="zaisma")return html`<div class="backdrop is-sky" aria-hidden="true"></div>`;const tone=background.tone?html` data-glass-kind="${background.tone.isGlassSmoked?"smoked":"light"}" data-glass-tint="${background.tone.glassTint}" data-backdrop-color="${background.tone.averageColor}"`:"";if(background.source==="image")return html`${backdropPlaceholder(background.placeholderDataUrl,background.widthPx>0?background:void 0)}<img class="backdrop reveals" data-backdrop="picture" data-adapts-glass${tone} src="${background.imageUrl}" alt="" decoding="async" fetchpriority="high">`;return html`${backdropPlaceholder(background.placeholderDataUrl)}<iframe class="backdrop world" data-backdrop="frame" data-shows-once-drawn data-adapts-glass${tone} data-backdrop-still="${background.stillUrl}" src="${background.frameUrl}" sandbox="allow-scripts allow-same-origin" allow="" loading="eager" tabindex="-1" aria-hidden="true" title="Background"></iframe>`}var PLAY_CHECK_RETRY_COUNT=2;var PLAY_CHECK_SHEET_ID=`play-${BOT_CHECK_SHEET_ID}`;var PLAY_CHECK_PART=`// Cloudflare's invisible check starts as the page opens, so its answer is ready by the time the player
-// taps Play. Each answer works once and lasts 5 minutes; Cloudflare renews it while the page stays open.
-let answer = null, answeredAt = 0, widget = null, broken = !SITE_KEY, failureCount = 0, isAsking = Boolean(SITE_KEY), isInteractive = false;
-// Whoever waits for an answer (Play, a room's key) waits 20 seconds, inside the 30 the game's SDK waits for its key.
-const WAIT_DURATION_MS = 20000;
-// Play waits this long for a check still running, so a press it wants is asked for before the game, not over it.
-const RUNNING_WAIT_DURATION_MS = 3000;
-// Once the game shows, Cloudflare is never asked to show its box: a check that wants one is started again once, this long after.
-const QUIET_RETRY_DELAY_MS = 3000;
-const waiting = [];
-let isGameShown = false, quietRetryCount = 0, beforeGameWaiter = null, beforeGameWait = null;
-const sheet = document.getElementById("${PLAY_CHECK_SHEET_ID}"), place = sheet && sheet.querySelector(".bot-check-place");
-const settle = () => { waiting.splice(0).forEach((waiter) => waiter.finish()); if (beforeGameWaiter) beforeGameWaiter(); };
-// Cloudflare wants its box pressed. Before the game, with Play waiting, the sheet asks; once the game shows, the check starts again once,
-// unseen (Managed mode often passes the second time), and otherwise whoever waits goes on without an answer.
-const interactive = (isNow) => {
-  isInteractive = isNow;
-  if (!isNow) return;
-  if (!isGameShown) { if (beforeGameWaiter && sheet && !sheet.open) sheet.showModal(); return; }
-  if (quietRetryCount < 1 && widget !== null) { quietRetryCount += 1; setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, QUIET_RETRY_DELAY_MS); return; }
-  isAsking = false;
-  settle();
-};
-const answered = (t) => { isInteractive = false; answer = t || null; answeredAt = Date.now(); failureCount = 0; quietRetryCount = 0; isAsking = false; if (sheet && sheet.open) sheet.close(); settle(); };
-// A failed check (Cloudflare's 600010 and the like) is often a passing hiccup: Cloudflare says to try again, so the page does,
-// twice, a second apart, before it tells whoever waits that there's no answer. Handled here, so Cloudflare logs no error.
-const failed = () => {
-  isInteractive = false;
-  if (widget !== null && ++failureCount <= ${PLAY_CHECK_RETRY_COUNT}) setTimeout(() => { try { turnstile.reset(widget); } catch { settle(); } }, 1000);
-  else { failureCount = 0; isAsking = false; settle(); }
-  return true;
-};
-if (SITE_KEY && place) {
-  const go = () => {
-    try {
-      widget = turnstile.render(place, { sitekey: SITE_KEY, action: "play", appearance: "interaction-only", size: window.innerWidth < 400 ? "compact" : "normal", "refresh-expired": "auto", retry: "never", callback: answered, "expired-callback": () => { answer = null; isAsking = true; }, "error-callback": failed, "timeout-callback": () => { isInteractive = false; isAsking = false; settle(); }, "before-interactive-callback": () => interactive(true), "after-interactive-callback": () => { isInteractive = false; } });
-    } catch { broken = true; settle(); }
-  };
-  if (window.turnstile) go();
-  else {
-    const s = document.createElement("script");
-    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    s.async = true;
-    s.onload = go;
-    s.onerror = () => { broken = true; settle(); };
-    document.head.appendChild(s);
-  }
-} else broken = true;
-// Closed without the tick (Close, Esc): Play goes on, and that play isn't counted.
-if (sheet) sheet.addEventListener("close", () => { if (beforeGameWaiter) beforeGameWaiter(); });
-// Play's wait before the game shows: at once with an answer in hand or none coming; while the check still runs, a few seconds for it;
-// and while Cloudflare wants its box pressed, until the sheet's box is ticked or closed. From then on the game shows, and the box never does.
-const beforeGame = () => {
-  const isReady = () => broken || (answer && Date.now() - answeredAt < 240000) || (!isAsking && !isInteractive);
-  if (beforeGameWait) return beforeGameWait;
-  if (isGameShown || isReady()) { isGameShown = true; return null; }
-  return (beforeGameWait = new Promise((done) => {
-    let timer = null;
-    const finish = () => { clearTimeout(timer); beforeGameWaiter = null; beforeGameWait = null; isGameShown = true; if (sheet && sheet.open) sheet.close(); done(); };
-    beforeGameWaiter = () => { if (isReady() || !sheet || !sheet.open) finish(); };
-    timer = setTimeout(() => { if (!isInteractive) return finish(); timer = setTimeout(finish, WAIT_DURATION_MS); }, RUNNING_WAIT_DURATION_MS);
-    if (isInteractive && sheet) sheet.showModal();
-  }));
-};
-window.zaismaPlayCheckFirst = beforeGame;
-// The check's answer for this play, or null if it can't give one (the play still runs, it just isn't counted).
-const check = () => new Promise((done) => {
-  const take = () => { const t = answer; answer = null; done(t); };
-  if (answer && Date.now() - answeredAt < 240000) return take();
-  if (broken) return done(null);
-  // An answer about to run out, or none on its way (each answer works once, so a second key needs a new one): ask Cloudflare again.
-  if ((answer || !isAsking) && widget !== null) { answer = null; isAsking = true; quietRetryCount = 0; try { turnstile.reset(widget); } catch {} }
-  const waiter = { finish: () => { clearTimeout(timer); answer ? take() : done(null); } };
-  const timer = setTimeout(() => { const index = waiting.indexOf(waiter); if (index >= 0) waiting.splice(index, 1); done(null); }, WAIT_DURATION_MS);
-  waiting.push(waiter);
-});
-`;var TICKET_MS=6*36e5;var PLAYING_NOW_WINDOW_MS=6*6e4;var MINIMUM_PLAYING_NOW_PLAYER_COUNT=3;var addedCounts=(column,bucketCount)=>`${column} = json_array(${Array.from({length:bucketCount},(_,i)=>`COALESCE(json_extract(${column}, '$[${i}]'), 0) + COALESCE(json_extract(excluded.${column}, '$[${i}]'), 0)`).join(", ")})`;var OWN_PERFORMANCE_UPSERT_SQL=`INSERT INTO own_performance_days (
-       game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family,
-       graphics_kind, engine_version, report_count, measured_duration_sec, frame_rate_seconds, long_frame_count,
-       total_picture_scale_pct, smallest_picture_scale_pct, total_processor_duration_ms, total_graphics_duration_ms, graphics_measured_report_count,
-       total_world_graphics_duration_ms, total_lighting_graphics_duration_ms, total_finishing_graphics_duration_ms, total_game_own_duration_ms,
-       worst_freeze_ms, worst_freeze_cause, slowest_part, total_memory_clean_ups_per_min, memory_measured_report_count,
-       loading_counts, memory_counts, error_stop_count, context_lost_count, stopped_responding_count
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family) DO UPDATE SET
-       graphics_kind = CASE WHEN excluded.graphics_kind != 'unknown' THEN excluded.graphics_kind ELSE graphics_kind END,
-       engine_version = CASE WHEN excluded.engine_version != '' THEN excluded.engine_version ELSE engine_version END,
-       report_count = report_count + 1,
-       measured_duration_sec = measured_duration_sec + excluded.measured_duration_sec,
-       ${addedCounts("frame_rate_seconds",FRAME_RATE_BUCKETS.length+1)},
-       long_frame_count = long_frame_count + excluded.long_frame_count,
-       total_picture_scale_pct = total_picture_scale_pct + excluded.total_picture_scale_pct,
-       smallest_picture_scale_pct = MIN(smallest_picture_scale_pct, excluded.smallest_picture_scale_pct),
-       total_processor_duration_ms = total_processor_duration_ms + excluded.total_processor_duration_ms,
-       total_graphics_duration_ms = total_graphics_duration_ms + excluded.total_graphics_duration_ms,
-       graphics_measured_report_count = graphics_measured_report_count + excluded.graphics_measured_report_count,
-       total_world_graphics_duration_ms = total_world_graphics_duration_ms + excluded.total_world_graphics_duration_ms,
-       total_lighting_graphics_duration_ms = total_lighting_graphics_duration_ms + excluded.total_lighting_graphics_duration_ms,
-       total_finishing_graphics_duration_ms = total_finishing_graphics_duration_ms + excluded.total_finishing_graphics_duration_ms,
-       total_game_own_duration_ms = total_game_own_duration_ms + excluded.total_game_own_duration_ms,
-       worst_freeze_cause = CASE WHEN excluded.worst_freeze_ms >= worst_freeze_ms AND excluded.worst_freeze_ms > 0 THEN excluded.worst_freeze_cause ELSE worst_freeze_cause END,
-       worst_freeze_ms = MAX(worst_freeze_ms, excluded.worst_freeze_ms),
-       slowest_part = CASE WHEN excluded.slowest_part != '' THEN excluded.slowest_part ELSE slowest_part END,
-       total_memory_clean_ups_per_min = total_memory_clean_ups_per_min + excluded.total_memory_clean_ups_per_min,
-       memory_measured_report_count = memory_measured_report_count + excluded.memory_measured_report_count,
-       ${addedCounts("loading_counts",LOADING_BUCKETS_SEC.length+1)},
-       ${addedCounts("memory_counts",MEMORY_BUCKETS_BYTES.length+1)},
-       error_stop_count = error_stop_count + excluded.error_stop_count,
-       context_lost_count = context_lost_count + excluded.context_lost_count,
-       stopped_responding_count = stopped_responding_count + excluded.stopped_responding_count`;var PLAY_COUNTER_SCRIPT=pageScript("play-counter",`// The key to player passes the check gives a checked browser in a multiplayer game, for the game to ask for (zaisma:room-key),
-// and whose passes it gives: the signed-in account's, or a guest's. A guest who signs in while playing gets the account's instead.
-let gotKey;
-// A guest who bought in this browser has a lasting guest player ID too, so the game keeps no pass of another guest.
-const keyOf = (r) => (r && r.key ? { key: r.key, playerKind: r.playerKind, guestPlayerId: r.guestPlayerId || null } : null);
-let roomKey =new Promise((done) => (gotKey = (r) => done(keyOf(r))));
-// Once Play has started: a fresh key, for a game whose last one gave no pass (the check refused it, or its passes ran out), as roomKey.
-let askRoomKeyAgain = null;
-const freshRoomKey = (ask) => { roomKey = new Promise((done) => (gotKey = (r) => done(keyOf(r)))); ask(); return roomKey; };
-${ARRIVAL_SOURCE_PART}
-const countPlay = (() => {
-const api = "/api/plays/" + gamePage.slug, KEY = "zaisma:plays", SLUG = gamePage.slug, SITE_KEY = gamePage.turnstile_site_key, TESTER = gamePage.tester_token || "", OWN_PREVIEW = gamePage.is_own_preview === true, IS_OWN_PLAY = Boolean(gamePage.own_play_kind);
-// Measure my visits, switched off on the privacy page: the play still counts, and says nothing of how it ran.
-const IS_MEASURING_OFF = (() => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } })();
-const post = (body) => fetch(api, { method: "POST", body: JSON.stringify(body), keepalive: true }).then((r) => (r.status === 200 ? r.json() : null)).catch(() => null);
-const beacon = (body) => { const data = JSON.stringify(body); if (!(navigator.sendBeacon && navigator.sendBeacon(api, data))) post(body); };
-const day = () => new Date().toISOString().slice(0, 10);
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { return {}; } };
-const save = (mine) => {
-  const all = load();
-  all[SLUG] = mine;
-  // The 200 games played most recently.
-  const keep = Object.entries(all).sort((a, b) => (b[1].last || "").localeCompare(a[1].last || "")).slice(0, 200);
-  try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(keep))); } catch {}
-};
-${PLAY_CHECK_PART}let ticket = null, shown = 0, since = 0, sent = 0, counted = false;
-const onScreen = () => shown + (since ? Date.now() - since : 0);
-// How the game runs, from the game frame's _zaisma/performance.js: added up here and sent with the time reports, so it rides
-// the checked ticket. Only once the frame says it's settled (it drew, crashed or gave up waiting), so the first report has the load time.
-const newMeasured = () => ({ device_kind: mine, version_id: null, graphics_family: null, loading_duration_sec: null, frame_rate_seconds: [], long_frame_count: 0, measured_duration_sec: 0, crash_kind_counts: {}, peak_memory_size_bytes: 0 });
-let measured = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false;
-let pressure = { measured_sec: 0, serious_sec: 0 };
-const pressureReport = () => {
-  if (IS_MEASURING_OFF || pressure.measured_sec < 1) return {};
-  const report = { measured_sec: Math.floor(pressure.measured_sec), serious_sec: Math.floor(Math.min(pressure.serious_sec, pressure.measured_sec)) };
-  pressure = { measured_sec: 0, serious_sec: 0 };
-  return { pressure: report };
-};
-const amount = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
-addEventListener("message", (e) => {
-  if (!frame || e.origin !== gameOrigin || e.source !== frame.contentWindow || !e.data) return;
-  const d = e.data;
-  if (d.type === "zaisma:alive") aliveAt = Date.now();
-  // How hard the device works, from the frame's _zaisma/pressure.js: added up and sent with the next time report.
-  if (d.type === "zaisma:pressure") {
-    pressure.measured_sec += Math.min(amount(d.measured_sec), 600);
-    pressure.serious_sec += Math.min(amount(d.serious_sec), 600);
-    return;
-  }
-  if (IS_OWN_PLAY || d.type !== "zaisma:performance") return;
-  aliveAt = Date.now();
-  measured = measured || newMeasured();
-  if (typeof d.version_id === "string") measured.version_id = d.version_id;
-  if (typeof d.graphics_family === "string") measured.graphics_family = d.graphics_family;
-  if (measured.loading_duration_sec === null && typeof d.loading_duration_sec === "number") measured.loading_duration_sec = d.loading_duration_sec;
-  if (Array.isArray(d.frame_rate_seconds)) measured.frame_rate_seconds = d.frame_rate_seconds.slice(0, 16).map((seconds, i) => (measured.frame_rate_seconds[i] || 0) + amount(seconds));
-  measured.long_frame_count += amount(d.long_frame_count);
-  measured.measured_duration_sec += amount(d.measured_duration_sec);
-  for (const kind of ["error_stop", "context_lost"]) if (d.crash_kind_counts && amount(d.crash_kind_counts[kind])) measured.crash_kind_counts[kind] = 1;
-  measured.peak_memory_size_bytes = Math.max(measured.peak_memory_size_bytes, amount(d.peak_memory_size_bytes));
-  if (d.is_settled === true) isSettled = true;
-});
-// What's been measured since the last report, or nothing; load time, memory and what the frame is stay for the next.
-const measuredReport = () => {
-  if (IS_OWN_PLAY || IS_MEASURING_OFF || !measured || !isSettled) return {};
-  const report = measured;
-  measured = { ...newMeasured(), version_id: report.version_id, graphics_family: report.graphics_family, loading_duration_sec: report.loading_duration_sec, peak_memory_size_bytes: report.peak_memory_size_bytes };
-  return JSON.stringify(report).length <= ${PLAYER_PERFORMANCE_LIMITS.maximumReportSizeBytes} ? { performance: report } : {};
-};
-// Every report says whether the tab is hidden, so "playing now" leaves a game the moment its player does.
-const flush = (away) => {
-  if (since) { shown += Date.now() - since; since = document.hidden ? 0 : Date.now(); }
-  if (!ticket) return;
-  const seconds = Math.floor((shown - sent) / 1000);
-  if (seconds >= 1 || away) { beacon({ ticket, seconds: Math.max(seconds, 0), is_away: Boolean(away), ...measuredReport(), ...pressureReport() }); sent += Math.max(seconds, 0) * 1000; }
-};
-const tick = () => {
-  // The game frame stopped answering while on screen: frozen or crashed. Once a play.
-  if (!IS_OWN_PLAY && frame && aliveAt && !document.hidden && !hasStoppedResponding && Date.now() - aliveAt >= ${PLAYER_PERFORMANCE_LIMITS.stoppedRespondingAfterSec*1e3}) {
-    hasStoppedResponding = true;
-    measured = measured || newMeasured();
-    measured.crash_kind_counts.stopped_responding = 1;
-    isSettled = true;
-  }
-  if (ticket && !counted && onScreen() >= 60000) {
-    counted = true;
-    flush(document.hidden);
-    post({ ticket, counted: true, arrival_source: arrivalSource(), has_play_mark: Boolean((load()[SLUG] || {}).play_mark) }).then((answer) => { const mine = load()[SLUG] || {}; save({ ...mine, cfirst: mine.cfirst || day(), clast: day(), cprev: mine.clast && mine.clast !== day() ? mine.clast : mine.cprev || null, ...(answer && answer.play_mark ? { play_mark: answer.play_mark } : {}) }); });
-  }
-  if (onScreen() - sent >= 300000) flush(document.hidden);
-};
-return () => {
-  // A key asked for again only gets the key: never another start, ticket or count.
-  // A tester's key doesn't wait on the check, so asking again never brings Cloudflare's box up over the game.
-  if (TESTER) askRoomKeyAgain = () => freshRoomKey(() => post({ tester: TESTER, token: null, tlast: day() }).then(gotKey));
-  else if (OWN_PREVIEW) askRoomKeyAgain = () => freshRoomKey(() => post({ own_preview: true }).then(gotKey));
-  else askRoomKeyAgain = () => freshRoomKey(() => check().then((token) => post({ token, is_room_key_retry: true })).then(gotKey));
-  // A tester link's play is never counted: the check is only for multiplayer.
-  if (TESTER) return check().then((token) => post({ tester: TESTER, token, tlast: (load()[SLUG] || {}).tlast || null })).then((answer) => { save({ ...(load()[SLUG] || {}), tlast: day() }); return gotKey(answer); });
-  // The developer's own preview: never counted or kept in this browser's plays, and no check: its key comes with the developer's sign-in.
-  if (OWN_PREVIEW) return post({ own_preview: true }).then(gotKey);
-  const mine = load()[SLUG] || {};
-  const start = { first: mine.first || null, last: mine.last || null, cfirst: mine.cfirst || null, clast: mine.clast || null, cprev: mine.cprev || null, play_mark: mine.play_mark || null };
-  save({ ...mine, first: mine.first || day(), last: day() });
-  since = document.hidden ? 0 : Date.now();
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) flush(true);
-    else { since = Date.now(); if (aliveAt) aliveAt = Date.now(); if (ticket) post({ ticket, seconds: 0, is_away: false }); }
-  });
-  addEventListener("pagehide", () => flush(true));
-  setInterval(tick, 5000);
-  check().then((token) => post({ ...start, token })).then((r) => { if (r && r.ticket) ticket = r.ticket; gotKey(r); });
-};
-})();`);var OWN_PERFORMANCE_SCRIPT=pageScript("own-performance",`(() => {
-const ownApi = "/api/plays/" + gamePage.slug + "/own-performance";
-const OWN_PLAY_KIND = gamePage.own_play_kind || "", CAN_FRAME_PANEL = gamePage.can_open_frame_panel === true;
-const TESTER = gamePage.tester_token || "", PREVIEW_TOKEN = gamePage.preview_token || "";
-const deviceKind = /iPad|Android(?!.*Mobile)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ? "tablet" : /Mobi|Android|iPhone|iPod/.test(navigator.userAgent) ? "phone" : "computer";
-const amount = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
-const newMeasured = () => ({ device_kind: deviceKind, version_id: null, graphics_family: null, loading_duration_sec: null, frame_rate_seconds: [], long_frame_count: 0, measured_duration_sec: 0, crash_kind_counts: {}, peak_memory_size_bytes: 0 });
-let measured = null, latestFrameSplit = null, isSettled = false, aliveAt = 0, hasStoppedResponding = false, lastSentAt = 0;
-// Told again every few seconds: nothing in the game listens until its engine is made, which a big game does late.
-const tellFramePanel = () => {
-  if (!CAN_FRAME_PANEL || !frame || !frame.contentWindow) return;
-  try { frame.contentWindow.postMessage({ type: "zaisma:frame-panel-allowed", allowed: true }, gameOrigin); } catch {}
-};
-const isMeasuringOff = () => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } };
-const sendOwn = () => {
-  if (!OWN_PLAY_KIND || !measured || !isSettled || isMeasuringOff()) return;
-  const report = measured;
-  measured = { ...newMeasured(), version_id: report.version_id, graphics_family: report.graphics_family, loading_duration_sec: report.loading_duration_sec, peak_memory_size_bytes: report.peak_memory_size_bytes };
-  if (JSON.stringify(report).length > ${PLAYER_PERFORMANCE_LIMITS.maximumReportSizeBytes}) return;
-  lastSentAt = Date.now();
-  const payload = { audience_kind: OWN_PLAY_KIND, performance: report, ...(latestFrameSplit ? { frame_split: latestFrameSplit } : {}), ...(TESTER ? { tester_token: TESTER } : {}), ...(PREVIEW_TOKEN ? { preview_token: PREVIEW_TOKEN } : {}) };
-  const body = JSON.stringify(payload);
-  if (!(navigator.sendBeacon && navigator.sendBeacon(ownApi, body))) fetch(ownApi, { method: "POST", body, keepalive: true }).catch(() => null);
-};
-addEventListener("message", (e) => {
-  if (!frame || e.origin !== gameOrigin || e.source !== frame.contentWindow || !e.data) return;
-  const d = e.data;
-  if (d.type === "zaisma:alive") { aliveAt = Date.now(); tellFramePanel(); return; }
-  if (d.type !== "zaisma:performance") return;
-  aliveAt = Date.now();
-  tellFramePanel();
-  if (!OWN_PLAY_KIND) return;
-  measured = measured || newMeasured();
-  if (typeof d.version_id === "string") measured.version_id = d.version_id;
-  if (typeof d.graphics_family === "string") measured.graphics_family = d.graphics_family;
-  if (measured.loading_duration_sec === null && typeof d.loading_duration_sec === "number") measured.loading_duration_sec = d.loading_duration_sec;
-  if (Array.isArray(d.frame_rate_seconds)) measured.frame_rate_seconds = d.frame_rate_seconds.slice(0, 16).map((seconds, i) => (measured.frame_rate_seconds[i] || 0) + amount(seconds));
-  measured.long_frame_count += amount(d.long_frame_count);
-  measured.measured_duration_sec += amount(d.measured_duration_sec);
-  for (const kind of ["error_stop", "context_lost"]) if (d.crash_kind_counts && amount(d.crash_kind_counts[kind])) measured.crash_kind_counts[kind] = 1;
-  measured.peak_memory_size_bytes = Math.max(measured.peak_memory_size_bytes, amount(d.peak_memory_size_bytes));
-  if (d.frame_split && typeof d.frame_split === "object") latestFrameSplit = d.frame_split;
-  if (d.is_settled === true) isSettled = true;
-});
-document.addEventListener("visibilitychange", () => { if (document.hidden) sendOwn(); else if (aliveAt) aliveAt = Date.now(); });
-addEventListener("pagehide", () => sendOwn());
-setInterval(() => {
-  tellFramePanel();
-  if (!OWN_PLAY_KIND) return;
-  if (frame && aliveAt && !document.hidden && !hasStoppedResponding && Date.now() - aliveAt >= ${PLAYER_PERFORMANCE_LIMITS.stoppedRespondingAfterSec*1e3}) {
-    hasStoppedResponding = true;
-    measured = measured || newMeasured();
-    measured.crash_kind_counts.stopped_responding = 1;
-    isSettled = true;
-  }
-  if (measured && isSettled && Date.now() - lastSentAt >= 60000) sendOwn();
-}, 5000);
-})();`);var DEVICE_KIND_COOKIE="zaisma_device_kind";var DEVICE_KIND_SOURCE=String.raw`function zaismaDeviceKind() {
+})();`);var profilePath=username=>`/@${username}`;function backgroundMarkup(background){if(background.source==="zaisma")return html`<div class="backdrop is-sky" aria-hidden="true"></div>`;const tone=background.tone?html` data-glass-kind="${background.tone.isGlassSmoked?"smoked":"light"}" data-glass-tint="${background.tone.glassTint}" data-backdrop-color="${background.tone.averageColor}"`:"";if(background.source==="image")return html`${backdropPlaceholder(background.placeholderDataUrl,background.widthPx>0?background:void 0)}<img class="backdrop reveals" data-backdrop="picture" data-adapts-glass${tone} src="${background.imageUrl}" alt="" decoding="async" fetchpriority="high">`;return html`${backdropPlaceholder(background.placeholderDataUrl)}<iframe class="backdrop world" data-backdrop="frame" data-shows-once-drawn data-adapts-glass${tone} data-backdrop-still="${background.stillUrl}" src="${background.frameUrl}" sandbox="allow-scripts allow-same-origin" allow="" loading="eager" tabindex="-1" aria-hidden="true" title="Background"></iframe>`}var DEVICE_KIND_COOKIE="zaisma_device_kind";var DEVICE_KIND_SOURCE=String.raw`function zaismaDeviceKind() {
   // A window as small as a phone's screen (a computer's window narrowed, the preview's phone sizes) gets a phone's pages too.
   var isPhoneSized = matchMedia("(max-width: 760px), (max-height: 500px)").matches;
   var deviceKind = matchMedia("(pointer: coarse)").matches ? (Math.min(screen.width, screen.height) < 600 ? "phone" : "tablet") : isPhoneSized ? "phone" : "computer";
@@ -30537,7 +30566,13 @@ ${scriptTags(FRIEND_REQUEST_SCRIPT)}`}var CARD_SHOWN_MS=8e3;var DAY_MS3=864e5;va
   ON CONFLICT (game_id, date, play_kind, is_slow, longest_step_name) DO UPDATE SET join_count = join_count + 1, join_duration_total_ms = join_duration_total_ms + excluded.join_duration_total_ms,
     ${addedCounts("join_duration_counts",JOIN_DURATION_BUCKETS_MS.length+1)},
     browser_check_total_ms = browser_check_total_ms + excluded.browser_check_total_ms, player_pass_total_ms = player_pass_total_ms + excluded.player_pass_total_ms, room_search_total_ms = room_search_total_ms + excluded.room_search_total_ms,
-    connection_total_ms = connection_total_ms + excluded.connection_total_ms, room_answer_total_ms = room_answer_total_ms + excluded.room_answer_total_ms, game_busy_total_ms = game_busy_total_ms + excluded.game_busy_total_ms`;var PLAY_MEASURES_SCRIPT=pageScript("play-measures",`window.zaismaPlayMeasures = (() => {
+    connection_total_ms = connection_total_ms + excluded.connection_total_ms, room_answer_total_ms = room_answer_total_ms + excluded.room_answer_total_ms, game_busy_total_ms = game_busy_total_ms + excluded.game_busy_total_ms`;var PLAY_QUALITY_UPSERT_SQL=`INSERT INTO play_quality_days (game_id, date, play_kind, device_kind, transport, play_count, room_play_duration_sec, ping_counts, jitter_counts, network_freeze_count, game_busy_freeze_count, freeze_duration_ms, backed_up_duration_ms, drop_count)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (game_id, date, play_kind, device_kind, transport) DO UPDATE SET play_count = play_count + excluded.play_count, room_play_duration_sec = room_play_duration_sec + excluded.room_play_duration_sec,
+    ${addedCounts("ping_counts",PING_BUCKETS_MS.length+1)}, ${addedCounts("jitter_counts",JITTER_BUCKETS_MS.length+1)},
+    network_freeze_count = network_freeze_count + excluded.network_freeze_count, game_busy_freeze_count = game_busy_freeze_count + excluded.game_busy_freeze_count, freeze_duration_ms = freeze_duration_ms + excluded.freeze_duration_ms,
+    backed_up_duration_ms = backed_up_duration_ms + excluded.backed_up_duration_ms, drop_count = drop_count + excluded.drop_count`;var FRAME_PART_BUCKETS_INDEXES=Array.from({length:FRAME_PART_BUCKETS_MS.length+1},(_,i)=>i);var FRAME_COST_UPSERT_SQL=`INSERT INTO frame_cost_days (game_id, date, play_kind, engine_version, device_kind, graphics_kind, graphics_family, part_side, part_name, play_count, duration_total_ms, duration_counts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  ON CONFLICT (game_id, date, play_kind, engine_version, device_kind, graphics_kind, graphics_family, part_side, part_name) DO UPDATE SET play_count = play_count + 1, duration_total_ms = duration_total_ms + excluded.duration_total_ms, ${addedCounts("duration_counts",FRAME_PART_BUCKETS_MS.length+1)}`;var PLAY_MEASURES_SCRIPT=pageScript("play-measures",`window.zaismaPlayMeasures = (() => {
 const api = "/api/plays/" + gamePage.slug, TESTING = gamePage.own_play_kind || "", CAN_TELL_DRAWN = gamePage.is_first_draw_measured !== false;
 const isOff = (() => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } })();
 ${ARRIVAL_SOURCE_PART}
@@ -30562,6 +30597,46 @@ const moment = () => (!pressedAt ? "before_play" : isStopped ? "game_stopped" : 
 // A play in testing, whole: what happened when, and how the game ran each half minute.
 const events = [], samples = [];
 const testingId = TESTING ? "testing_play_" + Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => "abcdefghijkmnpqrstuvwxyz23456789"[byte & 31]).join("") : "";
+// The visit's time in rooms, added up here and sent once, as it ends (play-quality.ts).
+const PING_BUCKETS_MS = ${JSON.stringify(PING_BUCKETS_MS)}, JITTER_BUCKETS_MS = ${JSON.stringify(JITTER_BUCKETS_MS)};
+let quality = null, openDropCause = null, openDropAt = 0, lostEvent = null, isQualityCounted = false;
+const qualityOf = (transport) => quality || (quality = { transport: transport === "webtransport" ? "webtransport" : "websocket", room_play_duration_ms: 0, ping_counts: new Array(PING_BUCKETS_MS.length + 1).fill(0), jitter_counts: new Array(JITTER_BUCKETS_MS.length + 1).fill(0), network_freeze_count: 0, game_busy_freeze_count: 0, freeze_duration_ms: 0, backed_up_duration_ms: 0, drops: [] });
+const countIn = (counts, buckets, durations) => { if (Array.isArray(durations)) durations.slice(0, 60).forEach((ms) => { if (number(ms) !== null) counts[buckets.filter((edge) => ms >= edge).length]++; }); };
+const dropOver = (cause, durationMs, isBack) => {
+  openDropCause = null;
+  if (cause && qualityOf().drops.length < ${PLAY_QUALITY_LIMITS.maximumDropCountPerPlay}) quality.drops.push({ drop_cause: cause, drop_duration_ms: Math.round(durationMs), is_back: isBack });
+};
+const tellQuality = () => {
+  if (openDropCause) dropOver(openDropCause, Date.now() - openDropAt, false);
+  if (!quality) return;
+  const { room_play_duration_ms: playedMs, ...rest } = quality;
+  quality = null;
+  tell({ play_quality: { ...rest, is_continued: isQualityCounted, room_play_duration_sec: Math.round(playedMs / 1000) } });
+  isQualityCounted = true;
+};
+// The visit's average frame, part by part, from what the engine timed each half minute (frame-costs.ts).
+let frameCost = null, isFrameCostTold = false;
+const addFrame = (split, framesPerSec) => {
+  if (isFrameCostTold || !Array.isArray(split.parts) || !split.parts.length || typeof split.engine_version !== "string") return;
+  if (!frameCost) frameCost = { engine_version: split.engine_version, graphics_kind: String(split.graphics_kind), readings: 0, graphicsReadings: 0, parts: new Map() };
+  const isGraphicsTimed = split.parts.some((part) => part.part_side === "graphics_card");
+  frameCost.readings++;
+  if (isGraphicsTimed) frameCost.graphicsReadings++;
+  for (const part of split.parts.concat(framesPerSec > 0 ? [{ part_side: "screen", part_name: "whole_frame", duration_ms: 1000 / framesPerSec }] : [])) {
+    const key = part.part_side + " " + part.part_name;
+    if (number(part.duration_ms) === null || (!frameCost.parts.has(key) && frameCost.parts.size >= ${FRAME_COST_LIMITS.maximumPartCountPerPlay})) continue;
+    const kept = frameCost.parts.get(key) || { part_side: part.part_side, part_name: part.part_name, duration_ms: 0 };
+    kept.duration_ms += part.duration_ms;
+    frameCost.parts.set(key, kept);
+  }
+};
+const tellFrameCost = () => {
+  if (!frameCost) return;
+  const { readings, graphicsReadings, parts, ...rest } = frameCost;
+  frameCost = null;
+  isFrameCostTold = true;
+  tell({ frame_cost: { ...rest, graphics_family: graphicsFamily, parts: [...parts.values()].map((part) => ({ ...part, duration_ms: Math.round((part.duration_ms / (part.part_side === "graphics_card" ? graphicsReadings : readings)) * 100) / 100 })) } });
+};
 let versionId = null, graphicsFamily = "unknown", isNew = false, lastFreezeMs = 0, errorCount = 0, sentAt = 0;
 const sinceOpen = () => Math.round((Date.now() - openedAt) / 100) / 10;
 const event = (kind, given) => {
@@ -30582,6 +30657,8 @@ const end = () => {
   if (visibleSince) { visibleMs += Date.now() - visibleSince; visibleSince = 0; }
   ended = { end_moment: moment(), last_milestone_name: lastMilestone, play_duration_sec: playedSec() };
   tell({ play_end: { ...ended, is_back: false } });
+  tellQuality();
+  tellFrameCost();
   event("tab_hidden");
   isNew = true;
   tellTesting();
@@ -30630,11 +30707,27 @@ addEventListener("message", (e) => {
     // A join in a hidden tab is slowed by the browser, not by anything a player waits for.
     if (d.isHidden !== true) tell({ join_timing: timing });
     event("joined", { duration_ms: timing.join_duration_ms, join_timing: timing });
+  } else if (d.type === "zaisma:room-quality") {
+    const q = qualityOf(d.transport);
+    q.room_play_duration_ms += number(d.openDurationMs) || 0;
+    countIn(q.ping_counts, PING_BUCKETS_MS, d.pingDurationsMs);
+    countIn(q.jitter_counts, JITTER_BUCKETS_MS, d.jitterDurationsMs);
+    q.network_freeze_count += number(d.networkFreezeCount) || 0;
+    q.game_busy_freeze_count += number(d.gameBusyFreezeCount) || 0;
+    q.freeze_duration_ms += number(d.freezeDurationMs) || 0;
+    q.backed_up_duration_ms += number(d.backedUpDurationMs) || 0;
+  } else if (d.type === "zaisma:room-dropped") {
+    openDropCause = words(d.dropCause);
+    openDropAt = Date.now();
+  } else if (d.type === "zaisma:room-drop-over") {
+    if (!openDropCause) return;
+    dropOver(words(d.dropCause), number(d.dropDurationMs) || 0, d.isBack === true);
+    if (lostEvent) { lostEvent.event_text = words(d.dropCause); lostEvent = null; isNew = true; }
   } else if (d.type === "zaisma:connection") {
     if (number(d.pingDurationMs) !== null) pingMs = d.pingDurationMs;
     const was = connection;
     connection = String(d.connectionStatus || "");
-    if (connection === "reconnecting" && was !== "reconnecting") { lostAt = Date.now(); event("connection_lost"); }
+    if (connection === "reconnecting" && was !== "reconnecting") { lostAt = Date.now(); event("connection_lost", { event_text: openDropCause }); lostEvent = events[events.length - 1] || null; }
     else if (connection === "open" && was === "reconnecting") event("connection_back", { duration_ms: Date.now() - lostAt });
     else if (connection === "closed" && was !== "closed") event("left_room");
   } else if (d.type === "zaisma:game-error") {
@@ -30644,6 +30737,7 @@ addEventListener("message", (e) => {
     if (typeof d.version_id === "string") versionId = d.version_id;
     if (typeof d.graphics_family === "string") graphicsFamily = d.graphics_family;
     for (const kind of ["error_stop", "context_lost"]) if (d.crash_kind_counts && number(d.crash_kind_counts[kind])) stopped(kind);
+    if (d.frame_split && typeof d.frame_split === "object") addFrame(d.frame_split, number(d.average_frames_per_sec) || 0);
     if (!TESTING || samples.length >= ${PLAY_MEASURE_LIMITS.maximumTimelineSampleCount}) return;
     const split = d.frame_split && typeof d.frame_split === "object" ? d.frame_split : {};
     samples.push({ at_sec: sinceOpen(), frames_per_sec: number(d.average_frames_per_sec), long_frame_count: number(d.long_frame_count) || 0, picture_scale_pct: number(split.picture_scale_pct), processor_frame_duration_ms: number(split.processor_frame_duration_ms),

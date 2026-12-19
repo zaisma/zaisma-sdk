@@ -72,13 +72,15 @@ const settle = (state, perSec, stepSec) => {
  */
 export function createFootPlacement() {
   const feet = {
-    left: { isSet: false, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
-    right: { isSet: false, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
+    left: { isSet: false, groundM: 0, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
+    right: { isSet: false, groundM: 0, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
   };
   let hipsOffsetM = null;
   let lastBodyHeightM = 0;
+  let lastWeightNumber = 0;
+  let isLeaving = false;
   const reset = () => {
-    for (const { side } of SIDES) Object.assign(feet[side], { isSet: false, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] });
+    for (const { side } of SIDES) Object.assign(feet[side], { isSet: false, groundM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] });
     hipsOffsetM = null;
   };
 
@@ -89,14 +91,23 @@ export function createFootPlacement() {
       const weightNumber = Math.min(1, Math.max(0, weightPct / 100));
       if (weightNumber === 0) {
         reset();
+        lastWeightNumber = 0;
         return pose;
       }
+      // Fading away, the body is off the ground: its feet go up with it, never drawn down after the ground it left.
+      if (weightNumber !== lastWeightNumber || weightNumber === 1) isLeaving = weightNumber < lastWeightNumber;
+      lastWeightNumber = weightNumber;
       const stepSec = Math.max(0, deltaSec);
       const leastNormalY = Math.cos((maximumSlopeDeg * Math.PI) / 180);
       const mostSlopeNumber = Math.tan((maximumSlopeDeg * Math.PI) / 180);
       const sizeNumber = measures.legSizePct / 100;
       const joints = poseJoints(pose, measures);
       const hipsRotation = pose.rotations.hips ?? IDENTITY;
+      // Further than a step since it last stood: it climbed, fell or was moved there, and stands afresh.
+      if (Math.abs(bodyHeightM - lastBodyHeightM) > maximumStepM) {
+        reset();
+        lastBodyHeightM = bodyHeightM;
+      }
       // The game moved the body up or down by this much since the last frame.
       const bodyRiseM = bodyHeightM - lastBodyHeightM;
       lastBodyHeightM = bodyHeightM;
@@ -144,12 +155,14 @@ export function createFootPlacement() {
           groundM = highest?.heightM ?? 0;
         }
         if (normal[1] < leastNormalY) normal = UP;
+        if (isLeaving) groundM = Math.max(groundM, Math.min(state.groundM, 0));
+        state.groundM = groundM;
 
         // The ground under this foot in the world. An edge is taken up over a moment, wherever the body is by then.
         const groundWorldM = bodyHeightM + groundM;
         if (state.isSet && stepSec > 0) {
           const jumpM = groundWorldM - state.groundWorldM;
-          if (Math.abs(jumpM) > EDGE_FROM_M * sizeNumber && Math.abs(jumpM) > EDGE_FROM_M_PER_SEC * stepSec) state.edge.offset -= jumpM;
+          if (!isLeaving && Math.abs(jumpM) > EDGE_FROM_M * sizeNumber && Math.abs(jumpM) > EDGE_FROM_M_PER_SEC * stepSec) state.edge.offset -= jumpM;
           settle(state.edge, EDGE_FOLLOW_PER_SEC, stepSec);
           const followNumber = 1 - Math.exp(-TIP_FOLLOW_PER_SEC * stepSec);
           state.normal = [0, 1, 2].map((index) => state.normal[index] + (normal[index] - state.normal[index]) * followNumber);
@@ -189,11 +202,12 @@ export function createFootPlacement() {
       if (hipsOffsetM === null) hipsOffsetM = wantedHipsOffsetM;
       else {
         // Lifted onto a stair in one go, the hips stay where they were in the world and come up from there.
-        if (Math.abs(bodyRiseM) > EDGE_FROM_M * sizeNumber && Math.abs(bodyRiseM) > EDGE_FROM_M_PER_SEC * stepSec) hipsOffsetM -= bodyRiseM;
+        if (!isLeaving && Math.abs(bodyRiseM) > EDGE_FROM_M * sizeNumber && Math.abs(bodyRiseM) > EDGE_FROM_M_PER_SEC * stepSec) hipsOffsetM -= bodyRiseM;
         hipsOffsetM += (wantedHipsOffsetM - hipsOffsetM) * (1 - Math.exp(-HIPS_FOLLOW_PER_SEC * stepSec));
       }
       hipsOffsetM = Math.min(maximumStepM, Math.max(-maximumStepM, hipsOffsetM));
-      let hipsY = pose.hipsPositionM[1] + Math.min(hipsOffsetM, reachOffsetM);
+      // Fading away (a jump, a vault), what's left of it goes with the fade: none is let go of at once at its end.
+      let hipsY = pose.hipsPositionM[1] + Math.min(hipsOffsetM * weightNumber, reachOffsetM);
       // Never lower than keeps the legs from folding right up under a body on a high step.
       hipsY = Math.max(hipsY, pose.hipsPositionM[1] - maximumStepM);
       const hipsPositionM = [pose.hipsPositionM[0], hipsY, pose.hipsPositionM[2]];

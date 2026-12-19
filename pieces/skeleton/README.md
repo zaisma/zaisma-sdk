@@ -15,6 +15,7 @@ Most games never call it: the body piece (`@zaisma/body`) brings it, plays its a
 | `skeleton.glb` | The bones with the animations, as glTF any engine loads. |
 | `index.js`, `index.d.ts` | The same as code, bone maps from Mixamo and VRM names, and the maths that plays the animations on a rig with other rest orientations. |
 | `gait.js`, `gait.d.ts` | The gait: the pose of a character standing, walking, jogging, running or in the air, and climbing, swimming, sitting or down, worked out for any speed, any direction and any legs. `gait-standard.js` holds the standard gait's values; `stance.js` the feet of a body that stands, stops or turns where it stands. |
+| `climb.js`, `climb.d.ts` | Climbing: hand over hand up a ladder with the hands and feet on its rungs, over an edge at the top, and `armToward`, which puts a hand at a place. |
 | `layers.js`, `layers.d.ts` | Layers laid over a pose on the bones they name (an aim, a swing, a flinch, a carried crate's arms), and changes carried over instead of cross-faded. |
 | `ground.js`, `ground.d.ts` | Foot placement: each foot set on the ground really under it, a slope or a stair, from a callback of the game's. |
 | `hands.js`, `hands.d.ts` | Arms that reach what their hands hold, and hand shapes (open, fist, grip, point, wave) on two bones a hand a body adds. |

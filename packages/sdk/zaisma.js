@@ -5019,7 +5019,7 @@
   var PLAYER_SETTING_RULES = {
     gameVolumePct: [0, 100], musicVolumePct: [0, 100], effectsVolumePct: [0, 100], voiceVolumePct: [0, 100],
     talkMode: ["open_microphone", "push_to_talk", "muted"], otherVoicesEnabled: "boolean",
-    cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean",
+    cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean", cameraMotionPct: [0, 100], firstPersonFieldOfViewPct: [70, 140],
     keyBindings: "key_bindings", toggledActionNames: "action_names", controlSchemeNames: "scheme_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
     touchButtonSizePct: [50, 200], touchSidesSwappedEnabled: "boolean",
     graphicsMode: ["automatic", "low", "medium", "high"], resolutionMode: ["automatic", "fixed"], resolutionPct: [50, 100], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
@@ -5058,7 +5058,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, cameraMotionPct: 100, firstPersonFieldOfViewPct: 100, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, hiddenParts: [] };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

@@ -901,6 +901,10 @@ declare namespace Zaisma {
     invertLookYEnabled: boolean;
     /** Whether the camera stays locked behind the shoulder, in a game with a shoulder camera; false as made. */
     shiftLockEnabled: boolean;
+    /** How much the camera moves of its own in a game (steps, shakes, a landing's dip), as a share of the game's own, from 0 (none, for a player it makes unwell) to 100; 100 as made. */
+    cameraMotionPct: number;
+    /** How wide a first-person view is, as a share of the game's own, from 70 to 140; 100 as made. */
+    firstPersonFieldOfViewPct: number;
     /** The keys the player moved, by action name in camelCase, each as KeyboardEvent.code names it ({ jump: "KeyF" }): up to 64, across all their games. An action that isn't here is on the game's own key. Empty as made. */
     keyBindings: Record<string, string>;
     /** The actions the player toggles instead of holding (one press on, the next off), by name in camelCase: up to 64, across all their games. Empty as made. */

@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.192.3
+
+- The skill knows the player's camera motion and first-person view width settings.
+
 ## 0.192.2
 
 - Upkeep: nothing a game needs to change.

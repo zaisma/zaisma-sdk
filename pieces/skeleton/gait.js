@@ -14,8 +14,12 @@
 
 import { BONES, BONE_NAMES, IDLE_ARM_OUT_DEG, STANCE_FOOT_ACROSS_M, STANCE_FOOT_FORWARD_M, STANCE_TOE_OUT_DEG, SkeletonError, invertRotation, multiplyRotations, rotatePoint } from "./index.js";
 import { GIRL_GAIT_VALUES, STANDARD_GAIT_VALUES } from "./gait-standard.js";
+import { CLIMB_CYCLE_M, LADDER_FIRST_RUNG_M, LADDER_RUNG_SPACING_M, climbCycleM, climbPose } from "./climb.js";
 import { createCarryOver } from "./layers.js";
 import { createStance, turnedBack } from "./stance.js";
+
+/** How a body climbs: climb.js. */
+export { CLIMB_CYCLE_M, LADDER_FIRST_RUNG_M, LADDER_RUNG_SPACING_M, climbPose };
 
 // ---- Small maths ----
 
@@ -213,6 +217,9 @@ const RUN_TOE_OUT_DEG = 4;
 const RUN_LANDING_HEEL_UP_DEG = 8;
 const SPRINT_HEEL_UP_DEG = 5;
 const SPRINT_LIFT_SHARE_NUMBER = 0.6;
+/** Sprinting flat out: from the fastest the run's own look is made for to this many times as fast, the body comes to what FLAT_OUT adds to its run, and pushes off at least as far as it says, so the leg reaching back is up on its toes. */
+const FULL_SPRINT_PAST_RUN_NUMBER = 1.55;
+const FLAT_OUT = Object.freeze({ leanDeg: 28, armSwingDeg: 26, elbowBendDeg: 14, pushOffDeg: 55, hipTurnDeg: 3, liftShareNumber: 1.3, reach: 0.16, strikeAheadShareNumber: -0.05 });
 /** How many places in a cycle the hips' height is worked out at. */
 const HIPS_SAMPLE_COUNT = 96;
 // The moments a planted leg's reach is asked at: four to a sample.
@@ -222,7 +229,7 @@ const HIPS_APART_SQUARES = Float64Array.from({ length: HIPS_SAMPLE_COUNT / 2 + 1
 /** How sharply the hips may curve up or down, in metres over a whole cycle squared: their height bends away from a limit by this times the share of the cycle apart, squared. */
 const HIPS_BEND_M = 4;
 /** Running, the steps come so fast that the hips bend only this share as sharply, so they flow instead of jolting. */
-const RUN_HIPS_BEND_SHARE_NUMBER = 0.3;
+const RUN_HIPS_BEND_SHARE_NUMBER = 0.12;
 /** The default body's foot: how far behind its joint the heel touches, how far ahead it pivots as it pushes off, and how far ahead its tip is. */
 const FOOT_HEEL_BACK_M = 0.08;
 const FOOT_PIVOT_FORWARD_M = 0.15;
@@ -385,9 +392,12 @@ const HEEL_OFF_SHARE = { walk: 0.72, run: 0.45 };
 
 /** Straight ahead: the stride as the settings make it. */
 const AHEAD = Object.freeze({ crabDeg: 0, sideNumber: 0, backNumber: 0 });
-/** How long a step to the side and a step backwards are, beside one ahead at the same speed; how much of its lean a body backing up keeps (below 0: it leans back); and how much of their swing the arms keep off ahead. */
-const SIDE_STEP_SHARE_NUMBER = 0.68;
-const BACK_STEP_SHARE_NUMBER = 0.74;
+/** Going sideways and backwards, the feet cover these shares of what they do ahead before they lift: further, the hips would have to squat to let the leg that crosses, or reaches behind, get there. */
+const SIDE_STEP_REACH_SHARE_NUMBER = 0.62;
+const BACK_STEP_REACH_SHARE_NUMBER = 0.72;
+/** How long a step to the side and a step backwards are, beside one ahead at the same speed: as good as the same, so a body takes no more steps going sideways than ahead; how much of its lean a body backing up keeps (below 0: it leans back); and how much of their swing the arms keep off ahead. */
+const SIDE_STEP_SHARE_NUMBER = 0.98;
+const BACK_STEP_SHARE_NUMBER = 0.92;
 const BACK_LEAN_SHARE_NUMBER = -0.3;
 const OFF_AHEAD_ARM_SWING_SHARE_NUMBER = 0.6;
 /** Going off to one side, the legs turn this share of the way toward where the body goes, at most so far; the rest of the way the feet step off to the side. */
@@ -446,14 +456,16 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     cache = new Map();
     resolvedGaits.set(measures, cache);
   }
-  const speedBin = speedMPerSec === 0 ? 0 : Math.round(speedMPerSec * 50);
+  // The settings' own walk and run speeds stay exact, so each lasts what its step and speed say.
+  const isOwnSpeed = speedMPerSec === settings.walkSpeedMPerSec || speedMPerSec === settings.runSpeedMPerSec;
+  const speedBin = isOwnSpeed ? speedMPerSec * 50 : Math.round(speedMPerSec * 50);
   const crabBin = Math.round(style.crabDeg);
   const sideBin = Math.round(style.sideNumber * 50);
   const backBin = Math.round(style.backNumber * 50);
   const cacheKey = `${gaitSettingsIdOf(settings)}|${speedBin}|${crabBin}|${sideBin}|${backBin}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
-  const qSpeed = speedBin === 0 ? 0 : speedBin / 50;
+  const qSpeed = isOwnSpeed ? speedMPerSec : speedBin / 50;
   const qStyle = speedBin === 0 && crabBin === 0 && sideBin === 0 && backBin === 0
     ? style
     : { crabDeg: crabBin, sideNumber: sideBin / 50, backNumber: backBin / 50 };
@@ -463,17 +475,20 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
   // A body of another size moves like the default one at the speed that looks the same on its legs.
   const timeScaleNumber = Math.sqrt(legSizeNumber);
   const likeSpeedMPerSec = clamp(speedMPerSec / timeScaleNumber, 0, fastestSpeedMPerSec(settings));
-  // Past the fastest speed its look is made for, the run keeps that look and quickens: half the extra speed is
-  // quicker steps and half longer ones, so a game's sprint keeps its feet planted without leaping.
-  const quickerNumber = Math.max(speedMPerSec / timeScaleNumber / fastestSpeedMPerSec(settings), 1) ** -0.5;
+  // Past the fastest the run's own look is made for it sprints: the extra speed is longer strides, hardly quicker ones.
+  // Past the fastest sprint, half of any more is quicker steps and half longer ones, so its feet stay planted without leaping.
+  const pastRunNumber = Math.max(speedMPerSec / timeScaleNumber / fastestSpeedMPerSec(settings), 1);
+  const quickerNumber = Math.min(pastRunNumber, FULL_SPRINT_PAST_RUN_NUMBER) ** -0.06 * Math.max(pastRunNumber / FULL_SPRINT_PAST_RUN_NUMBER, 1) ** -0.5;
   const [walkSpeed, runSpeed] = [settings.walkSpeedMPerSec, settings.runSpeedMPerSec];
   const moveNumber = smooth(likeSpeedMPerSec / (0.45 * walkSpeed));
   const runNumber = smooth((likeSpeedMPerSec - mix(walkSpeed, runSpeed, 0.25)) / ((runSpeed - walkSpeed) * 0.5));
   // How much of a sprint it is: nothing at the run's own speed, all of one at the fastest its look is made for.
   const sprintNumber = runNumber * smooth((likeSpeedMPerSec - runSpeed) / (fastestSpeedMPerSec(settings) - runSpeed));
+  // And how much of a flat-out one, past the run's look: leant well over, its knees driving and its arms pumping.
+  const flatOutNumber = smooth((pastRunNumber - 1) / (FULL_SPRINT_PAST_RUN_NUMBER - 1)) * (1 - Math.max(style.sideNumber, style.backNumber));
   const walkCycleSec = ((2 * settings.walkStepLengthM) / walkSpeed) * Math.min(Math.sqrt(walkSpeed / Math.max(likeSpeedMPerSec, 0.001)), 1.45);
   const runCycleSec = ((2 * settings.runStepLengthM) / runSpeed) * Math.max((runSpeed / Math.max(likeSpeedMPerSec, 0.001)) ** 0.35, 0.6);
-  // A step to the side or backwards is shorter and quicker than one ahead, leans less, and swings its arms less.
+  // A step to the side or backwards is a touch shorter than one ahead, leans less, and swings its arms less.
   const { crabDeg, sideNumber, backNumber } = style;
   const offAheadNumber = Math.max(sideNumber, backNumber);
   const stepShareNumber = (1 - (1 - SIDE_STEP_SHARE_NUMBER) * sideNumber) * (1 - (1 - BACK_STEP_SHARE_NUMBER) * backNumber);
@@ -483,7 +498,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
   const runGroundNumber = clamp((settings.runGroundSharePct / 100) * (runSpeed / Math.max(likeSpeedMPerSec, 0.001)) ** 0.3, 0.18, 0.46);
   const strideM = speedMPerSec * cycleDurationSec;
   // A stride the legs can't cover on the ground is finished in the air: the feet never reach further than the legs do.
-  const groundNumber = Math.min(mix(walkGroundNumber, runGroundNumber, runNumber), strideM > 0 ? (1.2 * measures.legLengthM) / strideM : 1);
+  const groundNumber = Math.min(mix(walkGroundNumber, runGroundNumber, runNumber), strideM > 0 ? ((1.2 + FLAT_OUT.reach * flatOutNumber) * Math.min(mix(1, SIDE_STEP_REACH_SHARE_NUMBER, sideNumber), mix(1, BACK_STEP_REACH_SHARE_NUMBER, backNumber)) * measures.legLengthM) / strideM : 1);
   const styled = (walkValue, runValue) => mix(walkValue * moveNumber, runValue, runNumber);
   const travelM = strideM * groundNumber;
   const gait = {
@@ -493,7 +508,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     crabCosine: Math.cos(degrees(crabDeg)),
     // A walking foot lands ahead of the body; a running one lands almost under it and pushes off far behind,
     // so the legs reach as far back as forward.
-    strikeForwardM: measures.stanceForwardM + travelM * mix(STRIKE_AHEAD_SHARE.walk, STRIKE_AHEAD_SHARE.run, runNumber),
+    strikeForwardM: measures.stanceForwardM + travelM * (mix(STRIKE_AHEAD_SHARE.walk, STRIKE_AHEAD_SHARE.run, runNumber) + FLAT_OUT.strikeAheadShareNumber * flatOutNumber),
     widthM: mix(measures.stanceAcrossM, mix(stepWidthM(settings.walkStepWidthPct, measures), stepWidthM(settings.runStepWidthPct, measures), runNumber), moveNumber),
     // The toes turn out a little as the body walks, as a person's do, and less as it runs.
     toeOutDeg: mix(STANCE_TOE_OUT_DEG, mix(WALK_TOE_OUT_DEG, RUN_TOE_OUT_DEG, runNumber), moveNumber),
@@ -502,29 +517,29 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     landPitchDeg: mix(-styled(settings.walkHeelStrikeDeg, settings.runHeelStrikeDeg), RUN_LANDING_HEEL_UP_DEG - settings.runHeelStrikeDeg, runNumber) * rollShareNumber,
     // How high the heel stays through the whole stance: sprinting, the body runs on the fronts of its feet.
     heelUpDeg: SPRINT_HEEL_UP_DEG * sprintNumber,
-    pushPitchDeg: styled(settings.walkPushOffDeg, settings.runPushOffDeg) * rollShareNumber,
+    pushPitchDeg: mix(styled(settings.walkPushOffDeg, settings.runPushOffDeg), Math.max(settings.runPushOffDeg, FLAT_OUT.pushOffDeg), flatOutNumber) * rollShareNumber,
     flatFromNumber: mix(0.18, 0.3, runNumber),
     // The heel stays down late, so the leg behind stays long and reaches back before it bends to push off.
     heelOffNumber: mix(HEEL_OFF_SHARE.walk, HEEL_OFF_SHARE.run, runNumber),
     // Sprinting, the knees drive higher and the feet come through higher under the body.
-    liftM: styled(settings.walkFootLiftM, settings.runFootLiftM) * legSizeNumber * (1 + SPRINT_LIFT_SHARE_NUMBER * sprintNumber),
+    liftM: styled(settings.walkFootLiftM, settings.runFootLiftM) * legSizeNumber * (1 + SPRINT_LIFT_SHARE_NUMBER * sprintNumber + FLAT_OUT.liftShareNumber * flatOutNumber),
     sprintNumber,
     // The foot is highest before the middle of its swing: sooner in a run, whose heel kicks up behind.
-    liftPeakNumber: mix(0.42, 0.34, runNumber),
+    liftPeakNumber: mix(0.42, 0.34, runNumber) + 0.06 * flatOutNumber,
     hipsDropM: styled(settings.walkHipsDropM, settings.runHipsDropM) * legSizeNumber,
     // Walking, the hips are highest over the standing leg; running, lowest there and highest in the air.
     bobM: mix((settings.walkBouncePct / 100) * 0.025 * moveNumber, (-settings.runBouncePct / 100) * 0.035, runNumber) * legSizeNumber,
     // Walking, the hips are highest a little after the body passes over the foot, as the heel lifts to push off.
     bobLate: 0.04 * (1 - runNumber),
     reachNumber: mix(STANDING_REACH_PCT, STRIDE_REACH_PCT, moveNumber) / 100,
-    hipTurnDeg: styled(settings.walkHipTurnDeg, settings.runHipTurnDeg) * (1 - 0.7 * sideNumber),
+    hipTurnDeg: (styled(settings.walkHipTurnDeg, settings.runHipTurnDeg) + FLAT_OUT.hipTurnDeg * flatOutNumber) * (1 - 0.7 * sideNumber),
     hipTiltDeg: styled(settings.walkHipTiltDeg, settings.runHipTiltDeg),
     hipSwayM: styled(settings.walkHipSwayM, settings.runHipSwayM) * legSizeNumber,
     shoulderTurnDeg: styled(settings.walkShoulderTurnDeg, settings.runShoulderTurnDeg),
     shoulderRollDeg: styled(settings.walkShoulderRollDeg, settings.runShoulderRollDeg),
-    leanDeg: styled(settings.walkLeanDeg, settings.runLeanDeg) * (1 - sideNumber) * mix(1, BACK_LEAN_SHARE_NUMBER, backNumber),
-    armSwingDeg: styled(settings.walkArmSwingDeg, settings.runArmSwingDeg) * mix(1, OFF_AHEAD_ARM_SWING_SHARE_NUMBER, offAheadNumber),
-    elbowBendDeg: styled(settings.walkElbowBendDeg, settings.runElbowBendDeg),
+    leanDeg: (styled(settings.walkLeanDeg, settings.runLeanDeg) + FLAT_OUT.leanDeg * flatOutNumber) * (1 - sideNumber) * mix(1, BACK_LEAN_SHARE_NUMBER, backNumber),
+    armSwingDeg: (styled(settings.walkArmSwingDeg, settings.runArmSwingDeg) + FLAT_OUT.armSwingDeg * flatOutNumber) * mix(1, OFF_AHEAD_ARM_SWING_SHARE_NUMBER, offAheadNumber),
+    elbowBendDeg: styled(settings.walkElbowBendDeg, settings.runElbowBendDeg) + FLAT_OUT.elbowBendDeg * flatOutNumber,
     armLag: mix(0.04, 0.07, runNumber),
     headSteadyNumber: settings.headSteadyPct / 100,
     hipsHeightsM: [],
@@ -580,7 +595,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     }
     heightsM[sampleIndex] = heightM;
   }
-  for (let passIndex = 0; passIndex < 6; passIndex += 1) {
+  for (let passIndex = 0; passIndex < Math.round(mix(6, 80, runNumber)); passIndex += 1) {
     const smoothedM = new Float64Array(HIPS_SAMPLE_COUNT);
     for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) smoothedM[sampleIndex] = Math.min(limitsM[sampleIndex], (heightsM[(sampleIndex + HIPS_SAMPLE_COUNT - 1) % HIPS_SAMPLE_COUNT] + 2 * heightsM[sampleIndex] + heightsM[(sampleIndex + 1) % HIPS_SAMPLE_COUNT]) / 4);
     heightsM = smoothedM;
@@ -661,7 +676,10 @@ function steppingFoot(footPhase, sideX, gait) {
   const pitchRad = degrees(pitchDeg);
   const clearM = measures.ankleHeightM * Math.cos(pitchRad) + (pitchDeg < 0 ? measures.footHeelBackM : measures.footTipForwardM) * Math.abs(Math.sin(pitchRad)) + 0.008 * (measures.legSizePct / 100) * gait.moveNumber;
   const clearingNumber = smooth(Math.min(swingNumber, 1 - swingNumber) / 0.15);
-  return { positionM: [along(0), liftedM + clearingNumber * Math.min(1, gait.moveNumber * 4) * softAbove(clearM - liftedM), along(2)], pitchDeg, outDeg: gait.toeOutDeg, clearingNumber, bendingNumber: Math.min(smooth(swingNumber / 0.06), smooth((1 - swingNumber) / 0.3)) };
+  // And right as it lifts and lands, before it's clear, the part it stands on never dips under.
+  const touchingM = measures.ankleHeightM * Math.cos(pitchRad) + (pitchDeg < 0 ? measures.footHeelBackM : measures.footPivotForwardM) * Math.abs(Math.sin(pitchRad));
+  const heightM = Math.max(liftedM + clearingNumber * Math.min(1, gait.moveNumber * 4) * softAbove(clearM - liftedM), touchingM);
+  return { positionM: [along(0), heightM, along(2)], pitchDeg, outDeg: gait.toeOutDeg, clearingNumber, bendingNumber: Math.min(smooth(swingNumber / 0.06), smooth((1 - swingNumber) / 0.3)) };
 }
 
 /** How the hips turn through the stride: toward the leg that steps, the standing leg's side up, leaning with the speed. */
@@ -722,11 +740,19 @@ export function movingPose(given = {}) {
   return solvePose(parts.description, parts.measures);
 }
 
+/** The furthest a foot out of reach draws the hips down, on the default body's legs: further, the foot comes up off the ground. */
+const MOST_HIPS_DROP_M = 0.025;
+/** How quickly the hips follow a foot left out of reach, down and back up, so a run never jolts as it lets go of one. */
+const HIPS_DROP_FOLLOW_PER_SEC = 30;
+const HIPS_RISE_FOLLOW_PER_SEC = 18;
 /** How much of a lean forward or back the hips' place takes, as a share of the way a body leaning from its feet would carry them. */
 const LEAN_SHIFT_SHARE_NUMBER = 0.4;
 
-/** The hips no higher than lets both legs reach their feet, short of straight. */
-function hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, reachNumber = STRIDE_REACH_PCT / 100) {
+/**
+ * The hips no higher than lets both legs reach their feet, short of straight, and never more than mostDropM lower
+ * than they were: past that the leg comes off the ground instead, so a foot left behind never drags the body down.
+ */
+function hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, reachNumber = STRIDE_REACH_PCT / 100, mostDropM = Infinity) {
   let heightM = hipsPositionM[1];
   for (const { side } of SIDES) {
     const joint = rotatePoint(hipsRotation, measures.offsetsM[`${side}_upper_leg`]);
@@ -734,7 +760,7 @@ function hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, reachNumbe
     const [acrossM, forwardM] = [footM[0] - hipsPositionM[0] - joint[0], footM[2] - hipsPositionM[2] - joint[2]];
     heightM = Math.min(heightM, footM[1] - joint[1] + Math.sqrt(Math.max((reachNumber * measures.legLengthM) ** 2 - acrossM ** 2 - forwardM ** 2, 0)));
   }
-  return heightM === hipsPositionM[1] ? hipsPositionM : [hipsPositionM[0], heightM, hipsPositionM[2]];
+  return heightM === hipsPositionM[1] ? hipsPositionM : [hipsPositionM[0], Math.max(heightM, hipsPositionM[1] - mostDropM), hipsPositionM[2]];
 }
 
 /**
@@ -806,10 +832,13 @@ function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0,
     hipsRotation = multiplyRotations(aboutX(degrees(forwardLeanDeg)), hipsRotation);
     hipsPositionM = [hipsPositionM[0], hipsPositionM[1], hipsPositionM[2] + LEAN_SHIFT_SHARE_NUMBER * measures.standingHipsHeightM * Math.sin(degrees(forwardLeanDeg))];
   }
-  if (stance || forwardLeanDeg !== 0) hipsPositionM = hipsWithinReach(hipsPositionM, hipsRotation, feet, measures);
+  const wantedHipsHeightM = hipsPositionM[1];
+  if (stance || forwardLeanDeg !== 0) hipsPositionM = hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, STRIDE_REACH_PCT / 100, MOST_HIPS_DROP_M * (measures.legSizePct / 100));
   return {
     gait,
     measures,
+    // How far the hips came down for the legs to reach the feet.
+    reachDropM: wantedHipsHeightM - hipsPositionM[1],
     description: {
       hipsPositionM,
       hipsRotation,
@@ -984,36 +1013,6 @@ export function swimPose({ swimPct = 0, strokePct = 0, pitchDeg = 0, measures = 
   );
 }
 
-/** How far up a ladder one whole cycle of climbing takes a body of the standard's size, in metres: a hand and a foot each side. */
-export const CLIMB_CYCLE_M = 0.56;
-
-/**
- * The pose of a character on a ladder, facing it: hands on the rungs ahead of its chest, feet on the rungs under
- * it. climbedPct (0 to 100, round and round; counting down as it goes down) is where it is in its climbing: the
- * left hand and the right foot reach up together, then the right hand and the left foot.
- */
-export function climbPose({ climbedPct = 0, measures = STANDARD_MEASURES } = {}) {
-  const legSizeNumber = measures.legSizePct / 100;
-  const climbNumber = climbedPct / 100;
-  const reachNumber = (sideX) => 0.5 + 0.5 * wave(climbNumber + (sideX > 0 ? 0 : 0.5));
-  const hipsPositionM = [0.012 * legSizeNumber * wave(climbNumber), measures.standingHipsHeightM - 0.035 * legSizeNumber + 0.012 * legSizeNumber * cycle(2 * climbNumber), measures.hipsForwardM];
-  // The foot opposite the reaching hand is the one stepping up.
-  const foot = (sideX) => ({ positionM: [sideX * measures.hipWidthM * 1.15, measures.ankleHeightM + (0.03 + 0.15 * (1 - reachNumber(sideX))) * legSizeNumber, measures.stanceForwardM + 0.17 * legSizeNumber], pitchDeg: 14, outDeg: 6 });
-  const arm = (sideX) => ({ down: 86, forward: mix(96, 146, reachNumber(sideX)), bend: mix(74, 26, reachNumber(sideX)), inward: 6 });
-  return solvePose(
-    {
-      hipsPositionM,
-      hipsRotation: turned(aboutY(degrees(4 * wave(climbNumber))), aboutX(degrees(4))),
-      spineRotation: aboutX(degrees(3)),
-      chestRotation: aboutY(degrees(-6 * wave(climbNumber))),
-      headRotation: aboutX(degrees(-12)),
-      arms: { left: arm(1), right: arm(-1) },
-      feet: { left: foot(1), right: foot(-1) },
-    },
-    measures,
-  );
-}
-
 /**
  * The pose of a character sitting: the body's own place is the seat under it (the top of what it sits on), its
  * thighs along the seat, its shins hanging over the front, its hands on its thighs. idlePct (0 to 100) is where it
@@ -1099,6 +1098,8 @@ const IDLE_DURATION_SEC = 3;
 const FALL_DRIFT_DURATION_SEC = 0.8;
 /** How quickly the stride follows a change of speed: most of the way in about a tenth of a second. */
 const SPEED_FOLLOW_PER_SEC = 14;
+/** Slowing down it follows more gently, so a runner's lean comes up over the stop instead of at once. */
+const SLOWING_FOLLOW_PER_SEC = 10;
 /** Turning, the body leans in: this share of the lean that would balance the turn, at most so far, followed this quickly. */
 const TURN_LEAN_SHARE_PCT = 45;
 const MOST_TURN_LEAN_DEG = 10;
@@ -1133,7 +1134,7 @@ const COARSE_STEP_FROM_SEC = 1.5 / 60;
 /** The most of its length a leg reaches to a foot held or lifting: the hips come down to keep within it. */
 const SWING_FOOT_REACH_NUMBER = 0.995;
 /** How long a stop, a start and a change between striding ahead and backing up are carried over. */
-const STOP_DURATION_SEC = 0.24;
+const STOP_DURATION_SEC = 0.3;
 const START_DURATION_SEC = 0.18;
 const BACKING_CHANGE_DURATION_SEC = 0.18;
 /** Striding ahead, a body whose way swings further round than the first from its facing backs up, until it's back within the second. */
@@ -1142,15 +1143,17 @@ const FORWARD_AGAIN_MOVE_DEG = 75;
 /** How quickly the legs turn toward where the body goes, a second. */
 const LEGS_TURN_FOLLOW_PER_SEC = 12;
 /** Speeding up, slowing down and changing its way, the body leans: this many degrees for each metre a second its speed changes at once, at most so far, shown this quickly and let go this quickly. */
-const SPEED_CHANGE_LEAN_DEG_PER_M_PER_SEC = 2.4;
-const MOST_SPEED_CHANGE_LEAN_DEG = 11;
-const SPEED_CHANGE_LEAN_FOLLOW_PER_SEC = 18;
+const SPEED_CHANGE_LEAN_DEG_PER_M_PER_SEC = 0.4;
+const MOST_SPEED_CHANGE_LEAN_DEG = 5;
+const SPEED_CHANGE_LEAN_FOLLOW_PER_SEC = 8;
 const SPEED_CHANGE_LEAN_FADE_PER_SEC = 4.5;
-/** How far a start, a stop and a sharp turn back sink the body, as a landing does (0 to 100), from this much of a change of speed. */
-const START_DIP_PCT = 16;
-const STOP_DIP_PCT = 24;
+/** How far a start and a sharp turn back sink the body, as a landing does (0 to 100), from this much of a change of speed. */
+const START_DIP_PCT = 4;
 const PIVOT_DIP_PCT = 30;
 const DIP_FROM_SPEED_CHANGE_M_PER_SEC = 1;
+/** On its feet, the hips' own speed (across, up, ahead) changes no faster than this, on the default body's legs; what's left of a faster change is let in this quickly. */
+const MOST_HIPS_ACCELERATION_M_PER_SEC2 = [8, 13, 4];
+const HIPS_STEADY_PER_SEC = 13;
 
 /**
  * Plays the gait frame by frame. Each frame, give update the time since the last and how the character is
@@ -1219,7 +1222,7 @@ export function createMover(given = {}) {
         // Off its feet: nothing of the stride plays, and it comes back to its feet as from a small drop.
         let pose;
         if (movementMode === "climb") {
-          climbedPct = (((climbedPct + (100 * (Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0) * stepSec) / (CLIMB_CYCLE_M * (mover.measures.legSizePct / 100))) % 100) + 100) % 100;
+          climbedPct = (((climbedPct + (100 * (Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0) * stepSec) / climbCycleM(mover.measures)) % 100) + 100) % 100;
           pose = climbPose({ climbedPct, measures: mover.measures });
         } else if (movementMode === "swim") {
           const [alongMPerSec, upMPerSec] = [Math.max(0, Number.isFinite(speedMPerSec) ? speedMPerSec : 0), Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0];
@@ -1248,7 +1251,7 @@ export function createMover(given = {}) {
       const { measures } = mover;
       const sizeNumber = Math.sqrt(measures.legSizePct / 100);
       const wantedSpeedMPerSec = clamp(Number.isFinite(speedMPerSec) ? speedMPerSec : 0, 0, speedOnLegsMPerSec((fastestSpeedMPerSec(mover.settings) * MOST_SPEED_PCT) / 100, measures));
-      mover.speedMPerSec += (wantedSpeedMPerSec - mover.speedMPerSec) * (1 - Math.exp(-stepSec * SPEED_FOLLOW_PER_SEC));
+      mover.speedMPerSec += (wantedSpeedMPerSec - mover.speedMPerSec) * (1 - Math.exp(-stepSec * (wantedSpeedMPerSec < mover.speedMPerSec ? SLOWING_FOLLOW_PER_SEC : SPEED_FOLLOW_PER_SEC)));
       if (Math.abs(wantedSpeedMPerSec - mover.speedMPerSec) < 0.001) mover.speedMPerSec = wantedSpeedMPerSec;
       // Where it goes, in its own axes: x to its left, z the way it faces.
       const directionDeg = wrapDeg(Number.isFinite(moveDirectionDeg) ? moveDirectionDeg : isBackward ? 180 : 0);
@@ -1312,7 +1315,6 @@ export function createMover(given = {}) {
             stance.place(lastPose ? poseFeet(lastPose, measures) : null, measures, { isLanding: !wasOnGround });
             if (!mover.isStanding && wasOnGround) {
               carryOver.begin(STOP_DURATION_SEC);
-              if (mover.speedMPerSec > DIP_FROM_SPEED_CHANGE_M_PER_SEC * sizeNumber) dip(STOP_DIP_PCT);
             }
           }
           const standing = stance.update(stepSec, { travelM, turnDeg, measures });
@@ -1320,7 +1322,10 @@ export function createMover(given = {}) {
           // Standing still, the stride waits where the left foot is about to lift, so the first step starts by lifting it.
           mover.stridePct = timing.groundPct;
           const parts = movingParts({ speedMPerSec: 0, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct: dipPct(), ...leans, stance: standing, settings: mover.settings, measures });
-          pose = solvePose(parts.description, measures);
+          // As striding: the hips come down to a foot left behind, and back up as it steps in, in one curve.
+          const [hipsXM, hipsYM, hipsZM] = parts.description.hipsPositionM;
+          followDrop(parts.reachDropM, stepSec);
+          pose = solvePose({ ...parts.description, hipsPositionM: [hipsXM, hipsYM + parts.reachDropM - hipsDropM, hipsZM] }, measures);
           // Standing, the feet stay exactly where they stand whatever is carried over above them.
           held = standing.feet;
           for (const { side, sideX } of SIDES) {
@@ -1440,7 +1445,11 @@ export function createMover(given = {}) {
               shownFeet[side] = { xM: 0, zM: 0, headingDeg: 0, isDown: false };
             }
           }
-          pose = solvePose({ ...description, feet, hipsPositionM: hipsWithinReach(description.hipsPositionM, description.hipsRotation, feet, measures, SWING_FOOT_REACH_NUMBER) }, measures);
+          // Where a planted foot is left further behind than the stride has it, the hips come down toward it in one curve and back up:
+          // followed at once, they'd drop as it's about to lift and jump up again as it does, at every step.
+          const wantedDropM = parts.reachDropM + description.hipsPositionM[1] - hipsWithinReach(description.hipsPositionM, description.hipsRotation, feet, measures, SWING_FOOT_REACH_NUMBER, MOST_HIPS_DROP_M * (measures.legSizePct / 100))[1];
+          followDrop(wantedDropM, stepSec);
+          pose = solvePose({ ...description, feet, hipsPositionM: [description.hipsPositionM[0], description.hipsPositionM[1] + parts.reachDropM - hipsDropM, description.hipsPositionM[2]] }, measures);
           Object.assign(mover, { movementName: gait.moveNumber < 0.5 ? "stand" : gait.runNumber < 0.1 ? "walk" : gait.runNumber < 0.9 ? "jog" : "run", isStanding: false, steppingFootName: null });
           stance.reset();
         }
@@ -1460,7 +1469,11 @@ export function createMover(given = {}) {
       const isCarrying = carryOver.isCarrying;
       pose = carryOver.apply(pose, stepSec);
       if (!carryOver.isCarrying) isOffFeetCarried = false;
-      if (held && isCarrying && !isOffFeetCarried) pose = { hipsPositionM: pose.hipsPositionM, rotations: { ...pose.rotations, ...solveLegs(pose.hipsPositionM, pose.rotations.hips, held, measures) } };
+      // A landing sinks as hard as it fell; everything else the hips do on the ground, they do without a jolt.
+      const isLandingHard = landingSec < LANDING_DURATION_SEC && landingDepthPct > PIVOT_DIP_PCT;
+      const isSteadied = steadyHips(pose, stepSec, isOnGround && wasOnGround && !isLandingHard && !isOffFeetCarried);
+      if (isSteadied) pose = { ...pose, hipsPositionM: pose.hipsPositionM.map((placeM, axisIndex) => placeM + steadied.offsetM[axisIndex]) };
+      if (held && (isCarrying || isSteadied) && !isOffFeetCarried) pose = { hipsPositionM: pose.hipsPositionM, rotations: { ...pose.rotations, ...solveLegs(pose.hipsPositionM, pose.rotations.hips, held, measures) } };
       lastPose = pose;
       return pose;
     },
@@ -1474,7 +1487,45 @@ export function createMover(given = {}) {
   const shownFeet = { left: null, right: null };
   const locks = { left: null, right: null };
   const releases = { left: null, right: null };
+  let [hipsDropM, hipsDropMPerSec] = [0, 0];
+  const followDrop = (wantedM, stepSec) => {
+    const leftM = hipsDropM - wantedM;
+    const followPerSec = leftM < 0 ? HIPS_DROP_FOLLOW_PER_SEC : HIPS_RISE_FOLLOW_PER_SEC;
+    const pushMPerSec = hipsDropMPerSec + followPerSec * leftM;
+    const keptNumber = Math.exp(-followPerSec * stepSec);
+    hipsDropM = wantedM + (leftM + pushMPerSec * stepSec) * keptNumber;
+    hipsDropMPerSec = (hipsDropMPerSec - followPerSec * pushMPerSec * stepSec) * keptNumber;
+  };
+  // How far the hips shown are from where the pose has them, after a change too quick to follow at once.
+  const steadied = { offsetM: [0, 0, 0], offsetMPerSec: [0, 0, 0], lastM: null, lastMPerSec: null };
+  /** Takes the hips' place in a pose, a frame on, and answers whether any of a jolt is still being let in. */
+  const steadyHips = (pose, stepSec, isOnFeet) => {
+    const { offsetM, offsetMPerSec, lastM, lastMPerSec } = steadied;
+    if (!isOnFeet || stepSec <= 0 || stepSec > COARSE_STEP_FROM_SEC * 2) {
+      if (stepSec > 0) Object.assign(steadied, { offsetM: [0, 0, 0], offsetMPerSec: [0, 0, 0], lastM: pose.hipsPositionM, lastMPerSec: null });
+      return false;
+    }
+    const speedMPerSec = lastM ? pose.hipsPositionM.map((placeM, axisIndex) => (placeM - lastM[axisIndex]) / stepSec) : null;
+    let isOff = false;
+    for (const axisIndex of [0, 1, 2]) {
+      if (speedMPerSec && lastMPerSec) {
+        const mostMPerSec = MOST_HIPS_ACCELERATION_M_PER_SEC2[axisIndex] * (mover.measures.legSizePct / 100) * stepSec;
+        const changeMPerSec = speedMPerSec[axisIndex] - lastMPerSec[axisIndex];
+        offsetMPerSec[axisIndex] -= changeMPerSec - clamp(changeMPerSec, -mostMPerSec, mostMPerSec);
+      }
+      const pushMPerSec = offsetMPerSec[axisIndex] + HIPS_STEADY_PER_SEC * offsetM[axisIndex];
+      const keptNumber = Math.exp(-HIPS_STEADY_PER_SEC * stepSec);
+      offsetM[axisIndex] = (offsetM[axisIndex] + pushMPerSec * stepSec) * keptNumber;
+      offsetMPerSec[axisIndex] = (offsetMPerSec[axisIndex] - HIPS_STEADY_PER_SEC * pushMPerSec * stepSec) * keptNumber;
+      if (Math.abs(offsetM[axisIndex]) < 1e-5 && Math.abs(offsetMPerSec[axisIndex]) < 1e-4) [offsetM[axisIndex], offsetMPerSec[axisIndex]] = [0, 0];
+      else isOff = true;
+    }
+    [steadied.lastM, steadied.lastMPerSec] = [pose.hipsPositionM, speedMPerSec];
+    return isOff;
+  };
   const letGoOfGround = () => {
+    Object.assign(steadied, { offsetM: [0, 0, 0], offsetMPerSec: [0, 0, 0], lastM: null, lastMPerSec: null });
+    [hipsDropM, hipsDropMPerSec] = [0, 0];
     for (const { side } of SIDES) [shownFeet[side], locks[side], releases[side]] = [null, null, null];
   };
   mover.reset();

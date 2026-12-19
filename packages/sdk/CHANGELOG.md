@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.33.0
+
+- Two of the player's own settings: cameraMotionPct and firstPersonFieldOfViewPct.
+
 ## 1.32.2
 
 - Upkeep: nothing a game needs to change.

@@ -240,10 +240,8 @@ export interface SwimPoseGiven {
 }
 /** The pose of a character in water: treading upright, or lying along its way, arms sweeping and legs kicking. */
 export declare function swimPose(given?: SwimPoseGiven): GaitPose;
-/** How far up a ladder one whole cycle of climbing takes a body of the standard's size, in metres. */
-export declare const CLIMB_CYCLE_M: number;
-/** The pose of a character on a ladder, facing it. climbedPct (0 to 100, round and round; counting down as it goes down) is where it is in its climbing. */
-export declare function climbPose(given?: { climbedPct?: number; measures?: GaitMeasures }): GaitPose;
+/** A body on a ladder: climb.js. */
+export { CLIMB_CYCLE_M, LADDER_FIRST_RUNG_M, LADDER_RUNG_SPACING_M, climbPose } from "./climb.js";
 /** The pose of a character sitting: the body's own place is the top of what it sits on. idlePct (0 to 100) is where it is in its breathing. */
 export declare function sitPose(given?: { idlePct?: number; measures?: GaitMeasures }): GaitPose;
 /** The pose of a character that has gone down: on its back on the ground. */

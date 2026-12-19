@@ -15,6 +15,13 @@ const TIDY_FROM_NUMBER = 0.14;
 /** How long a step takes, on the default body's legs: an unhurried one, and the quickest one of a body turning fast. */
 const STEP_DURATION_SEC = 0.2;
 const QUICKEST_STEP_DURATION_SEC = 0.11;
+/** A body that stops brings both feet under it in one motion: the second sets off this far through the first's step (a share of it), sooner when it was left well behind (this far, on the default body's legs), and each takes this share of an unhurried step's time. */
+const STOP_OVERLAP_FROM_NUMBER = 0.55;
+const LEFT_BEHIND_OVERLAP_FROM_NUMBER = 0.25;
+const LEFT_BEHIND_FROM_M = 0.16;
+const STOP_STEP_SHARE_NUMBER = 0.75;
+/** The second of them skims the ground, lifted this share of a step's height, so the body never hangs with both feet up. */
+const STOP_SECOND_LIFT_SHARE_NUMBER = 0.45;
 /** How high a step lifts the foot: a little, and more the further it goes, up to a most. */
 const STEP_LIFT_M = 0.028;
 const STEP_LIFT_PER_M = 0.22;
@@ -66,6 +73,7 @@ export function createStance() {
   let isPlaced = false;
   let stillSec = 0;
   let waitSec = 0;
+  let isStopping = false;
   let settlePerSec = SETTLE_PER_SEC;
   let lastSteppedSide = "right";
 
@@ -80,7 +88,7 @@ export function createStance() {
     const headingRad = ((sideX * STANCE_TOE_OUT_DEG + foot.yawDeg) * Math.PI) / 180;
     return [Math.sin(headingRad), Math.cos(headingRad)];
   };
-  const beginStep = (side, foot, urgencyNumber, measures) => {
+  const beginStep = (side, foot, urgencyNumber, measures, isSecond = false) => {
     const legSizeNumber = measures.legSizePct / 100;
     const [homeX, homeZ] = homeOf(side === "left" ? 1 : -1, measures);
     const distanceM = Math.hypot(foot.xM - homeX, foot.zM - homeZ);
@@ -91,8 +99,9 @@ export function createStance() {
       fromLiftM: foot.liftM,
       fromPitchDeg: foot.pitchDeg,
       elapsedSec: 0,
-      durationSec: Math.sqrt(legSizeNumber) * Math.max(QUICKEST_STEP_DURATION_SEC, STEP_DURATION_SEC - 0.03 * Math.max(0, urgencyNumber - 1)),
-      liftM: Math.min(MOST_STEP_LIFT_M, STEP_LIFT_M + STEP_LIFT_PER_M * distanceM) * legSizeNumber,
+      durationSec: Math.sqrt(legSizeNumber) * (isStopping ? STOP_STEP_SHARE_NUMBER : 1) * Math.max(QUICKEST_STEP_DURATION_SEC, STEP_DURATION_SEC - 0.03 * Math.max(0, urgencyNumber - 1)),
+      // A foot already up comes down from there: it's never swung higher first.
+      liftM: Math.max(0, Math.min(MOST_STEP_LIFT_M, STEP_LIFT_M + STEP_LIFT_PER_M * distanceM) * (isSecond ? STOP_SECOND_LIFT_SHARE_NUMBER : 1) * legSizeNumber - foot.liftM),
     };
     lastSteppedSide = side;
   };
@@ -124,6 +133,7 @@ export function createStance() {
       stillSec = 0;
       settlePerSec = isLanding ? LANDING_SETTLE_PER_SEC : SETTLE_PER_SEC;
       waitSec = isLanding ? LANDING_WAIT_SEC : 0;
+      isStopping = !isLanding && Boolean(given);
       if (isLanding) return;
       // A foot that was in the air comes down under the body at once: the step it was taking ends there.
       const inAir = SIDES.filter(({ side }) => feet[side].liftM > 0.012 * (measures.legSizePct / 100));
@@ -161,7 +171,11 @@ export function createStance() {
       // No foot steps while the body is still sinking into a landing.
       waitSec = Math.max(0, waitSec - stepSec);
       const isStepping = feet.left.step !== null || feet.right.step !== null || waitSec > 0;
-      if (!isStepping && mostUrgentSide && (mostUrgencyNumber > 1 || (stillSec >= TIDY_AFTER_SEC && mostUrgencyNumber > TIDY_FROM_NUMBER))) beginStep(mostUrgentSide, feet[mostUrgentSide], mostUrgencyNumber, measures);
+      const isTidying = stillSec >= TIDY_AFTER_SEC || isStopping;
+      const otherStep = feet.left.step ?? feet.right.step;
+      const isOverlapping = isStopping && otherStep !== null && otherStep.elapsedSec >= (mostUrgencyNumber * STEP_FROM_M > LEFT_BEHIND_FROM_M ? LEFT_BEHIND_OVERLAP_FROM_NUMBER : STOP_OVERLAP_FROM_NUMBER) * otherStep.durationSec;
+      if ((!isStepping || isOverlapping) && mostUrgentSide && (mostUrgencyNumber > 1 || (isTidying && mostUrgencyNumber > TIDY_FROM_NUMBER))) beginStep(mostUrgentSide, feet[mostUrgentSide], mostUrgencyNumber, measures, isOverlapping);
+      else if (!isStepping) isStopping = false;
 
       const answer = { feet: {}, hipsShiftM: [0, 0], hipsYawDeg: 0, steppingSide: null };
       let weightShiftNumber = 0;
@@ -173,7 +187,8 @@ export function createStance() {
           step.elapsedSec += stepSec;
           const stepNumber = Math.min(1, step.elapsedSec / step.durationSec);
           const alongNumber = smooth(stepNumber);
-          const arcNumber = Math.sin(Math.PI * stepNumber);
+          // Up and down gently at both ends, so a foot never leaves the ground or meets it with a jerk of the knee.
+          const arcNumber = Math.sin(Math.PI * stepNumber) ** 2;
           foot.xM = step.fromXM + (homeX - step.fromXM) * alongNumber;
           foot.zM = step.fromZM + (homeZ - step.fromZM) * alongNumber;
           foot.yawDeg = step.fromYawDeg * (1 - alongNumber);

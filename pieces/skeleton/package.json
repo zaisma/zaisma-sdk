@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/skeleton",
-  "version": "1.9.1",
+  "version": "1.10.0",
   "description": "The shared skeleton: 19 bones, six standard animations (idle, walk, run, jump, fall, land) that any character on it plays, as files any engine loads, and the gait that makes them: standing, walking, jogging and running at any speed with feet that never slide.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
@@ -30,6 +30,10 @@
       "types": "./gait.d.ts",
       "default": "./gait.js"
     },
+    "./climb.js": {
+      "types": "./climb.d.ts",
+      "default": "./climb.js"
+    },
     "./layers.js": {
       "types": "./layers.d.ts",
       "default": "./layers.js"
@@ -56,6 +60,8 @@
     "skeleton.glb",
     "skeleton.json",
     "CHANGELOG.md",
+    "climb.js",
+    "climb.d.ts",
     "layers.js",
     "layers.d.ts",
     "stance.js",
@@ -63,7 +69,8 @@
     "ground.d.ts",
     "hands.js",
     "hands.d.ts",
-    "RELEASE-NOTES.md"
+    "RELEASE-NOTES.md",
+    "release-notes/ladder.webp"
   ],
   "publishConfig": {
     "access": "public"

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.0
+
+- A swing in time always meets the ball: your player steps and stretches to it, and short swings in a small room count in full. Serves land, the camera settles before the ball arrives, a ring shows when to swing, and everyone plays as their own Zaisma avatar.
+
 ## 1.2.7
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

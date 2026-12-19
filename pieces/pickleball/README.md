@@ -10,16 +10,18 @@ It's a template: its files are copied into your game once and are then your game
 
 ## What's in it
 
-- **The phone is the paddle:** the paddle is turned as the phone is, a tilt for a tilt, smoothed only while it's held still. With a camera, Zaisma follows the phone's screen too (`zaismaMotion.setUp({ controls: ["tracked_tool"] })`), so the paddle is where it's held: at the chest or out at arm's length, low or high, tucked in or across the body. The phone is in whichever hand is nearest it, and the arm's length is the longest the camera saw lately. Without one, the arm and body are worked out to hold it where it's turned. The ball has to meet the face. A harder swing sends it faster, the face aims it, low to high lifts it with topspin and high to low chops it. A still paddle only blocks, and a paddle moving backward sends the ball backward. Shots get a little help over the net; where they go across the court stays the player's.
-- **A serve you can reach:** the drop puts the ball just in front of the paddle's face, wherever it's held.
-- **Players who move to the ball:** each shot's flight is worked out as it's hit, and the player runs to where it can be met and stoops or stretches to its height, so it comes through the paddle's swing. The swing is the player's.
+- **The phone is the paddle:** the paddle is turned as the phone is, a tilt for a tilt, smoothed only while it's held still. With a camera, Zaisma follows the phone's screen too (`zaismaMotion.setUp({ controls: ["tracked_tool"] })`), so the paddle is where it's held: at the chest or out at arm's length, low or high, tucked in or across the body. The phone is in whichever hand is nearest it, and the arm's length is the longest the camera saw lately. Without one, the arm and body are worked out to hold it where it's turned.
+- **A swing in time always hits:** the player gives when, how hard and which way; the game does the reaching. Their character steps, stretches and brings the paddle to the ball. Hard is how sharp the swing is, never how far it goes, so a flick of a bent arm in a small room is as good as a full one. Timing is the skill: on the moment, the shot goes clean, hard and where it's aimed; a bit early or late, it goes over soft and off its line, there to be punished; far too early, far too late or not at all, it's missed. Standing still never hits.
+- **A serve that lands:** the button drops the ball in front of you; swing whenever it looks right, and the paddle's brought to it. No swing gives the ball back, with no fault.
+- **Players who move to the ball:** each shot's flight is worked out as it's hit, and the player runs to where it can be met and stoops or stretches to its height. A ball that must bounce is waited for, so an early swing at it never loses the point.
 - **The rules:** a drop serve into the service court across, past the kitchen line; the two-bounce rule; no volleys from the kitchen; side-out scoring to 11, winning by 2. In doubles both partners serve in turn, the pair swaps courts on each point it wins, and the score is called with the server's number, from 0–0–2.
 - **Doubles:** you and a computer partner against two rivals. Each pair works out who takes each ball, the receiver's partner waits up at the kitchen, and down the middle is a shot of its own.
 - **A real ball:** drag, topspin and backspin, low bounces, clips off the net tape, and the lines called where it lands.
 - **Three rivals,** Easy, Club and Pro: deep returns while the bounces are played, then dinks, drops, drives and put-aways. A long dink rally makes them impatient, and a long rally wears on them.
 - **Your body moves your player:** with a camera, your player leans, reaches, ducks and jumps as you do, while the game walks them to the ball.
-- **A forgiving paddle:** about a fifth over a real one, drawn exactly as big as it hits.
-- **A camera that plays pickleball:** low behind you at the baseline for the serve and return, then up and steady once you're at the kitchen line, both kitchens in view; over your paddle's shoulder, inside the fence.
+- **A meeting ring** hangs where you'll meet the ball and shuts as it arrives: swing as it closes. It bursts when you hit, gold when it was clean.
+- **Everyone as themselves:** you, and everyone online, play as your own Zaisma avatar (`look/avatar.js`); the computer's players keep their own looks, and the paddles' colors show the sides.
+- **A camera that shows the ball:** before the ball arrives it has settled behind you, your body out of the ball's way, and it holds still while you swing; between shots it follows the rally.
 - **Game feel:** a put-away holds for a beat, a winner plays out slowed and your kitchen line glows when you'd fault by volleying.
 - **The club:** three courts in a park at golden hour from `@zaisma/parts`, string lights, a clubhouse terrace of members, lit by `@zaisma/lighting`.
 - **Its own sound** through `@zaisma/sound`, a library of its own in `sounds/`: the paddle's pock from a dink to a smash, the bounce, the net and a whoosh, each placed where it happens; the club makes no crowd sound until it has recorded people.
@@ -41,19 +43,21 @@ Play opens a board: singles or doubles, then the club's computer players or onli
 | --- | --- |
 | `main.js` | The screens: the title, the Play board, the phones joining, a room online, the game rally by rally, the result, and the game menu and social kit in the club's colours. |
 | `play.js` | A game, drawn: the players bending to the ball, their arms reaching the paddles where the rally has them, the ball and the camera. |
+| `hit-view.js` | The camera as a ball comes to you, and the meeting ring. |
 | `rally.js` | One rally: the serve, where players go, the rules, the rivals, and the call that ends it. |
-| `paddle.js` | The paddle, and the ball meeting it. |
+| `swing.js` | A swing read from how the paddle's moved: when, how hard and which way, and the paddle carried to the ball. |
+| `paddle.js` | Where the paddle is, as the phone is held. |
 | `court.js` | The court's lines and the ball's flight, and aiming a rival's shot. |
 | `hands.js` | How the paddle is turned as the phone is. |
 | `pointer-hand.js` | The paddle without a phone, through `@zaisma/input`: the mouse, the keyboard, a gamepad or a finger. |
 | `rules.js` | Scoring a game, singles or doubles. |
 | `online-game.js` | Your part of a game online, singles or doubles: your shots out at once, everyone else's in, the judge's calls. |
 | `online.js` | The judge of a game online, its seats (two or four), and the words between the games. |
-| `zaisma-server/` | The game server: the judge, run on Zaisma or your own server. `online.js`, `rally.js`, `court.js`, `paddle.js`, `hands.js` and `rules.js` there are the same files as the game's: copy them again when you change them. |
+| `zaisma-server/` | The game server: the judge, run on Zaisma or your own server. `online.js`, `rally.js`, `swing.js`, `court.js`, `paddle.js`, `hands.js` and `rules.js` there are the same files as the game's: copy them again when you change them. |
 | `sound.js` | The club's sound, through `@zaisma/sound`. |
 | `sounds/` | The game's sound library: each sound a score to read and tune (`node pieces/@zaisma/sound/check.mjs sounds --build` checks and builds it). |
 | `look/` | How it looks: the club (`club.json`, a place for `@zaisma/parts`), its light, the court, the players and the logo. Swap these to make it your own. |
 
 ## Make it yours
 
-Start with `look/`: the club, its light, the court's colours, the players' clothes and paddles. How a paddle sends the ball is a few numbers at the top of `paddle.js`; the rivals are at the top of `rally.js`. The same paddle makes table tennis or tennis: change the court, the ball and the paddle's size.
+Start with `look/`: the club, its light, the court's colours, the players' clothes and paddles. How swings are read and timed is a few numbers at the top of `swing.js`, and how hard a shot goes at the top of `rally.js`; the rivals are at the top of `rally.js`. The same paddle makes table tennis or tennis: change the court, the ball and the paddle's size.

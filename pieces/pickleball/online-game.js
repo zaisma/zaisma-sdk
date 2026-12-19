@@ -233,12 +233,12 @@ export async function openOnlineGame({ room, authorityKind = "server", seatCount
     if (!rally || mySeatIndex === -1 || nowMs - bodySentMs < BODY_GAP_MS) return;
     bodySentMs = nowMs;
     const me = rally.players[0];
-    if (!me.lastOwnWay || !me.lastOwnFace) return;
+    if (!me.shown) return;
     const unit = (vector) => {
       const lengthNumber = Math.hypot(vector.x, vector.y, vector.z) || 1;
       return { x: vector.x / lengthNumber, y: vector.y / lengthNumber, z: vector.z / lengthNumber };
     };
-    words.send(BODY_EVENT_NAME, wire.body({ atMs: nowMs, positionM: between(me.positionM), velocityMPerSec: between(me.velocityMPerSec), shoulderHeightM: me.shoulderHeightM, handSide: me.handSide, way: unit(me.lastOwnWay), face: unit(me.lastOwnFace), handShare: me.handShare }), { delivery: "latest_only" });
+    words.send(BODY_EVENT_NAME, wire.body({ atMs: nowMs, positionM: between(me.positionM), velocityMPerSec: between(me.velocityMPerSec), shoulderHeightM: me.shoulderHeightM, handSide: me.handSide, way: unit(me.shown.way), face: unit(me.shown.face), handShare: me.shown.handShare }), { delivery: "latest_only" });
   }
 
   // Listens until the judge first says where the game stands: then this player's seat, and how many play, are known.

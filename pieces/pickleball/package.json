@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/pickleball",
-  "version": "1.1.7",
-  "description": "Paddle Up: pickleball at a golden-hour club with the phone as the paddle, turning on the court as the phone does. Singles, or doubles with a computer partner: the two-bounce rule and the kitchen, three rivals, two phones on one screen, or a friend online from a link, the game server judging. Your body moves your player; the game walks them to the ball. Club, light, sound and look swap by folder.",
+  "version": "1.2.0",
+  "description": "Paddle Up: pickleball at a golden-hour club with the phone as the paddle. A swing in time always meets the ball: your player steps and stretches to it. Singles or doubles, the two-bounce rule and the kitchen, three rivals, two phones on one screen, or friends online with the game server judging. Everyone plays as their own Zaisma avatar. Club, light, sound and look swap by folder.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,7 +35,10 @@
     "look/court.js",
     "look/logo.png",
     "look/players.js",
+    "look/avatar.js",
     "main.js",
+    "swing.js",
+    "hit-view.js",
     "online-game.js",
     "online.js",
     "paddle.js",
@@ -45,8 +48,7 @@
     "rally.js",
     "README.md",
     "RELEASE-NOTES.md",
-    "release-notes/before.webp",
-    "release-notes/doubles.webp",
+    "release-notes/swing.jpg",
     "rules.js",
     "sound.js",
     "sounds/library.js",
@@ -61,6 +63,7 @@
     "zaisma-server/online.js",
     "zaisma-server/paddle.js",
     "zaisma-server/rally.js",
+    "zaisma-server/swing.js",
     "zaisma-server/rules.js"
   ],
   "publishConfig": {

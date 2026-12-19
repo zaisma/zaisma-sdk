@@ -8,6 +8,7 @@ import { GAMES_TO_WIN_COUNT, advantageSide, scoreMatch } from "./rules.js";
 import { COURT } from "./court.js";
 import { POINTER_ACTIONS, createPhoneHand, createPointerHand, listenToPhones } from "./hands.js";
 import { PLAYERS, RIVAL_LOOKS } from "./look/players.js";
+import { avatarLook } from "./look/avatar.js";
 import { createSound } from "./sound.js";
 import { createMusic } from "./music.js";
 import { createCoach } from "./coach.js";
@@ -16,6 +17,8 @@ import { createInput } from "./pieces/@zaisma/input/index.js";
 import { createGameMenu } from "./pieces/@zaisma/game-menu/index.js";
 
 const MAXIMUM_PHONE_COUNT = 2;
+/** A swing this well timed is clean: it's said so. */
+const CLEAN_SHARE_NUMBER = 0.85;
 const mount = document.getElementById("game");
 const screens = Object.fromEntries(["loading", "title", "result"].map((name) => [name, document.getElementById(name)]));
 const show = (screenName) => {
@@ -210,11 +213,14 @@ function wayOf(side) {
   return isTouch ? "finger" : "mouse";
 }
 
+/** For this many points the coach shows the rally shot too. */
+const COACHED_POINT_COUNT = 3;
+
 /** The coach for the point about to start: the serve to whoever serves here, the rally shot for the first few points. */
 function coachFor(server, pointIndex, isMyServe = Boolean(server.hand)) {
   const mine = match.sides.find((side) => side.hand);
   if (isMyServe && server.hand) coach.show(wayOf(server), "serve");
-  else if (mine && pointIndex < 3) coach.show(wayOf(mine), "rally");
+  else if (mine && pointIndex < COACHED_POINT_COUNT) coach.show(wayOf(mine), "rally");
   else coach.hide();
 }
 
@@ -249,11 +255,13 @@ const lineMissM = (positionM) => Math.min(Math.abs(Math.abs(positionM.x) - COURT
 
 /** What the rally heard: the sounds, the phone's buzz, the board's calls, the gun, the count and how a swing was timed. */
 function onRallyEvent(kind, details) {
-  // Your hit: the coach has done its job for this point.
-  if (kind === "hit" && match?.sides[details.side]?.hand) coach.hide();
+  // Your hit: the coach has done its job, but for the first few points, where your serve leads on to the rally shot.
+  if (kind === "hit" && match?.sides[details.side]?.hand) {
+    if (details.isServe && match.points.length < COACHED_POINT_COUNT) coach.show(wayOf(match.sides[details.side]), "rally");
+    else coach.hide();
+  }
   stadium.onRallyEvent(kind, details);
   const side = details.side !== undefined ? match.sides[details.side] : null;
-  const isAlone = match.sides.filter((each) => each.hand).length === 1;
   if (kind === "hit") {
     const sweetShare = details.sweetShare ?? 1;
     sound.strike(details.paceMPerSec, sweetShare, details.positionM);
@@ -277,7 +285,6 @@ function onRallyEvent(kind, details) {
       sound.ooh(50);
       stadium.wave();
     }
-    if (side?.hand && isAlone && sweetShare > 0.9 && details.paceMPerSec > 18 && !details.isServe) showTiming("Sweet spot", "#d9f23a");
   }
   if (kind === "bounce") {
     sound.bounce(10, details.positionM);
@@ -289,8 +296,12 @@ function onRallyEvent(kind, details) {
     if (details.isClip) sound.ooh(55);
   }
   if (kind === "toss") sound.hush(true);
+  if (kind === "swing" && side?.hand && details.isHit && match.rally.stage() === "rally" && match.sides.filter((each) => each.hand).length === 1) {
+    if (details.cleanShareNumber >= CLEAN_SHARE_NUMBER) showTiming("Perfect", "#d9f23a");
+    else if (details.timingKind !== "clean") showTiming(details.timingKind === "early" ? "A bit early" : "A bit late", "#ffffff");
+  }
   if (kind === "swing" && side?.hand && !details.isHit && match.sides.filter((each) => each.hand).length === 1) {
-    const said = { early: "Too early", late: "Too late", off_face: "Off the strings", no_swing: "Swing through it" }[details.reason];
+    const said = { early: "Too early", late: "Too late", no_swing: "Swing" }[details.reason];
     if (said) showTiming(said, "#ff9d8a");
   }
   if (kind === "call") {
@@ -488,6 +499,15 @@ function controllerOf(side) {
 }
 
 /**
+ * The looks of a game's players here, in order: whoever's signed in here, the first who holds something, as their own
+ * Zaisma avatar; a second phone on this screen has no account, and wears its seat's look, as computer players do theirs.
+ */
+function looksOf(players) {
+  const mine = players.find((player) => player.hand);
+  return Promise.all(players.map((player) => (player === mine ? avatarLook(player.look) : player.look)));
+}
+
+/**
  * Starts a match: sides is two { title, color, phoneSeatIndex, hand, look } where hand is null for the rival. A warm-up
  * (isWarmUp) skips the intro and keeps the queue's room.
  */
@@ -507,7 +527,7 @@ async function startMatch(sides, { isWarmUp = false } = {}) {
   match = { sides, rally, points: [] };
   stats = freshStats();
   shownLabels = [];
-  await stadium.showMatch(rally, sides.map((side) => side.look), sides.every((side) => side.hand) ? "tv" : "near", { isTimeBent: !isWarmUp });
+  await stadium.showMatch(rally, await looksOf(sides), sides.every((side) => side.hand) ? "tv" : "near", { isTimeBent: !isWarmUp });
   if (!isWarmUp) await playIntro(sides);
   if (matchNumber !== thisMatchNumber) return;
   if (sides.some((side) => side.hand?.kind === "phone")) holdPhones(true);
@@ -637,25 +657,40 @@ async function openFriendMatch(joinRoom, controller, found = null) {
   const me = { title: "You", color: PLAYERS[0].color, phoneSeatIndex, hand, look: PLAYERS[0] };
   const them = { title: found?.isFound ? "Opponent" : "Your friend", color: PLAYERS[1].color, phoneSeatIndex: null, hand: null, look: PLAYERS[1] };
   const online = openOnlineGame({ room, hand: controller ?? controllerOf(me), onRallyEvent: (kind, details) => onRallyEvent(kind, details), onTold: (told, mySeatIndex) => onFriendTold(told, mySeatIndex) });
-  friend = { room, online, shownPointNumber: 0, shownPointCount: 0, isResultShown: false };
+  friend = { room, online, wornId: null, shownPointNumber: 0, shownPointCount: 0, isResultShown: false };
   match = { sides: [me, them], rally: online.rally, points: [] };
   stats = freshStats();
   shownLabels = [];
   music.play("silent");
-  await stadium.showMatch(online.rally, [me.look, them.look], "near");
+  await stadium.showMatch(online.rally, [await avatarLook(me.look), them.look], "near");
+  await wearFriendsAvatar();
   if (me.hand?.kind === "phone") holdPhones(true);
   show(null);
   drawBoard();
   board.hidden = false;
   drawFriendPanel();
-  room.on("players", drawFriendPanel);
+  room.on("players", () => {
+    drawFriendPanel();
+    wearFriendsAvatar();
+  });
   online.ready();
+}
+
+/** The other player's room ID, as soon as they're in the room, or null. */
+const otherIdOf = ({ online, room }) => online.otherId() ?? room.players.find((player) => player.id !== room.me.id)?.id ?? null;
+
+/** The other player online as their own Zaisma avatar; until they come, their seat's look waits. */
+async function wearFriendsAvatar() {
+  const playerId = otherIdOf(friend);
+  if (playerId === null || friend.wornId === playerId) return;
+  friend.wornId = playerId;
+  await stadium.wear(1, await avatarLook(PLAYERS[1], playerId));
 }
 
 /** Who's in the friend's match, and the link while a seat is empty. */
 function drawFriendPanel() {
   if (!friend) return;
-  const otherId = friend.online.otherId() ?? friend.room.players.find((player) => player.id !== friend.room.me.id)?.id ?? null;
+  const otherId = otherIdOf(friend);
   const otherName = friend.room.players.find((player) => player.id === otherId)?.name ?? null;
   match.sides[1].title = otherName ?? match.sides[1].title;
   const list = friendPanel.querySelector(".players");
@@ -848,7 +883,7 @@ try {
   document.addEventListener("click", (event) => {
     if (event.target.closest?.("button")) sound.click();
   });
-  for (const look of [PLAYERS[0], RIVAL_LOOKS[levelName]]) await stadium.dress(look);
+  for (const look of [await avatarLook(PLAYERS[0]), RIVAL_LOOKS[levelName]]) await stadium.dress(look);
   await stadium.whenSmooth();
   // The loading animation plays one whole swing at least, so a quick load never just flashes it.
   await wait(Math.max(0, LOADER_LOOP_MS - performance.now()));

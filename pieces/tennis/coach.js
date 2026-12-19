@@ -4,9 +4,9 @@
 
 /** The words under each picture, by way of playing and stroke. */
 const WORDS = {
-  mouse: { serve: "Click, then swipe down through it", rally: "Sweep through the ball" },
-  finger: { serve: "Hold a finger still, then swipe down through it", rally: "Swipe through the ball" },
-  phone: { serve: "Hold the button, then swing over", rally: "Swing through the ball" },
+  mouse: { serve: "Click, then swipe down", rally: "Sweep as the ring closes" },
+  finger: { serve: "Hold a finger still, then swipe down", rally: "Swipe as the ring closes" },
+  phone: { serve: "Hold the button, then swing over", rally: "Swing as the ring closes" },
 };
 
 const BALL = `<circle class="coach-ball" cx="0" cy="0" r="8.5" fill="#d9f23a" stroke="#10131f" stroke-width="1.8"/>`;

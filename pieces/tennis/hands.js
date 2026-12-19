@@ -274,8 +274,8 @@ export function createPhoneHand() {
  * racket points. Across is its heading (the right edge back behind the right side, the middle straight ahead, the left
  * edge round to the left), and up and down its pitch (the top of the screen holds it up over the head, the bottom
  * points it at the ground). So a fast sweep across the screen is a swing, at the sweep's own speed: right to left a
- * forehand, left to right a backhand, and down from the top through the tossed ball a serve. The mouse aims where it
- * is; a finger drags the racket from where it was. A click tosses the ball to serve, and so does a finger held still
+ * forehand, left to right a backhand, and down from the top through the tossed ball a serve. The mouse or the
+ * finger is where the racket aims. A click tosses the ball to serve, and so does a finger held still
  * on the screen for a moment. Space, or a gamepad's A, tosses it too, and once it's up swings:
  * over the top when serving, else a forehand.
  */
@@ -297,10 +297,17 @@ export function createPointerHand(element, input) {
   // A finger held still anywhere for HOLD_TO_SERVE_SEC tosses, so a palm brushing the screen never serves; the input's
   // own touch buttons would sit on the serving tip.
   let fingerDown = null;
+  // It puts the racket where it lands and moves it as it goes, so a swipe either way is a swing from anywhere on the screen.
+  let finger = null;
+  let isPlaced = false;
   element.addEventListener("pointerdown", (event) => {
-    if (event.pointerType === "touch") fingerDown = { x: event.clientX, y: event.clientY, ms: performance.now(), hasMoved: false, hasTossed: false };
+    if (event.pointerType !== "touch") return;
+    fingerDown = { x: event.clientX, y: event.clientY, ms: performance.now(), hasMoved: false, hasTossed: false, pointerId: event.pointerId };
+    finger = { x: event.clientX, y: event.clientY };
+    isPlaced = true;
   });
   element.addEventListener("pointermove", (event) => {
+    if (fingerDown?.pointerId === event.pointerId) finger = { x: event.clientX, y: event.clientY };
     if (event.pointerType === "touch" && fingerDown && Math.hypot(event.clientX - fingerDown.x, event.clientY - fingerDown.y) >= 18) fingerDown.hasMoved = true;
   });
   const fingerUp = (event) => {
@@ -314,12 +321,12 @@ export function createPointerHand(element, input) {
     read(player, heldButtons, deltaSec, serveStage = null) {
       input.update(performance.now());
       const box = element.getBoundingClientRect();
+      const isPlacedNow = isPlaced;
+      isPlaced = false;
       const widthPx = Math.max(1, box.width);
       const heightPx = Math.max(1, box.height);
       if (input.deviceKind === "touch") {
-        // A finger drags the racket: the input's turn, back into the pixels the finger moved.
-        const perPx = input.settings.get("touchLookRadPerPx");
-        share = { x: Math.max(0, Math.min(1, share.x + input.lookRad.x / perPx / widthPx)), y: Math.max(0, Math.min(1, share.y - input.lookRad.y / perPx / heightPx)) };
+        if (finger) share = { x: Math.max(0, Math.min(1, (finger.x - box.left) / widthPx)), y: Math.max(0, Math.min(1, (finger.y - box.top) / heightPx)) };
       } else if (input.deviceKind === "keyboard_mouse") {
         share = { x: Math.max(0, Math.min(1, (input.pointer.xPx - box.left) / widthPx)), y: Math.max(0, Math.min(1, (input.pointer.yPx - box.top) / heightPx)) };
       }
@@ -352,7 +359,7 @@ export function createPointerHand(element, input) {
       }
       turnRadPerSec = previousWay ? turnBetween(previousWay, way, deltaSec) : { x: 0, y: 0, z: 0 };
       previousWay = way;
-      return { way, face: faceFacingForward(way), turnRadPerSec, isTossPressed, handSide: "right", handShare: null };
+      return { way, face: faceFacingForward(way), turnRadPerSec, isTossPressed, handSide: "right", handShare: null, isPlaced: isPlacedNow };
     },
   };
 }

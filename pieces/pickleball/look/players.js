@@ -9,10 +9,10 @@ const wardrobe = (folder) => new URL(`../pieces/@zaisma/wardrobe/parts/${folder}
 
 /** Each player's look, by seat: a name to call them, their colour on the scoreboard, their clothes and paddle. */
 export const PLAYERS = [
-  { title: "Blue", color: "#5b8cff", eyesName: "boy_confident", settings: { hairColor: "#2a211c", mouthName: "side_grin", skinColor: "#e0a982" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#2f6fe0" },
+  { title: "Blue", color: "#5b8cff", eyesName: "boy_confident", settings: { hairColor: "#2a211c", mouthName: "side_grin", skinColor: "#e0a982" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#4da3ff" },
   { title: "Coral", color: "#ff6f61", eyesName: "heroic", settings: { hairColor: "#5a2a18", mouthName: "smirk", skinColor: "#c98e66", shapeGirlPct: 100 }, hairName: "ponytail_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#d8463b" }, shoes: { mainColor: "#d8463b", accentColor: "#f4f1ea" }, paddle: "#e0453a" },
   // Online doubles: Blue's partner and Coral's, in their team's colours.
-  { title: "Sky", color: "#8fb6ff", eyesName: "heroic", settings: { hairColor: "#c9a26a", mouthName: "side_grin", skinColor: "#f0c4a0", shapeGirlPct: 100 }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#2f6fe0" },
+  { title: "Sky", color: "#8fb6ff", eyesName: "heroic", settings: { hairColor: "#c9a26a", mouthName: "side_grin", skinColor: "#f0c4a0", shapeGirlPct: 100 }, hairName: "bob_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#2f5fb3" }, shoes: { mainColor: "#2f5fb3", accentColor: "#f4f1ea" }, paddle: "#4da3ff" },
   { title: "Rose", color: "#ff9d8f", eyesName: "boy_confident", settings: { hairColor: "#16151a", mouthName: "smirk", skinColor: "#8d5a3c" }, hairName: "crop_hair", shirt: { mainColor: "#f4f4f0", accentColor: "#d8463b" }, shoes: { mainColor: "#d8463b", accentColor: "#f4f1ea" }, paddle: "#e0453a" },
 ];
 
@@ -40,12 +40,24 @@ export const BODY_SCALE_NUMBER = 1.55;
 export async function createPlayerLook(look) {
   const body = await createBody({
     settings: { ...eyesSettings(look.eyesName), ...look.settings },
-    hairPartUrl: HAIR_PART_URLS[look.hairName],
-    outfitPartUrls: ["tee-overshirt", "joggers", "running-shoes"].map(wardrobe),
+    hairPartUrl: look.hairName === null ? null : HAIR_PART_URLS[look.hairName],
+    outfitPartUrls: look.worn ? [] : ["tee-overshirt", "joggers", "running-shoes"].map(wardrobe),
   });
-  body.setPartColors("tee_overshirt", look.shirt);
-  body.setPartColors("joggers", { mainColor: "#22232a" });
-  body.setPartColors("running_shoes", look.shoes);
+  if (look.worn) {
+    // A player's own clothes (avatar.js); one that can't be had is left off.
+    await Promise.all(look.worn.map(async ({ partName, partUrl, colors }) => {
+      try {
+        await body.addPart(partUrl);
+        if (colors?.mainColor || colors?.accentColor) body.setPartColors(partName, { mainColor: colors.mainColor, accentColor: colors.accentColor });
+      } catch (error) {
+        console.warn(`${partName}: ${error.message}`);
+      }
+    }));
+  } else {
+    body.setPartColors("tee_overshirt", look.shirt);
+    body.setPartColors("joggers", { mainColor: "#22232a" });
+    body.setPartColors("running_shoes", look.shoes);
+  }
   body.object.scale.setScalar(BODY_SCALE_NUMBER);
   body.object.traverse((mesh) => {
     if (mesh.isMesh) mesh.castShadow = true;
@@ -75,22 +87,23 @@ function roundedShape(widthM, lengthM, cornerM) {
 
 /**
  * A paddle, its face's middle at the object's origin, the face's length up the object's -z and the handle out the
- * other end, the face itself looking along the object's x: a coloured face with a dark edge guard and a wrapped grip.
+ * other end, the face itself looking along the object's x: a coloured face with a pale edge guard, so it stands out from a court of its own colour, and a wrapped grip.
  */
 function paddleLook(color, faceMeasures = faceSize) {
   const paddle = new THREE.Group();
   const faceShape = roundedShape(faceMeasures.widthM, faceMeasures.lengthM, 0.07);
-  const face = new THREE.ExtrudeGeometry(faceShape, { depth: 0.014, bevelEnabled: false, curveSegments: 6 });
-  face.translate(0, 0, -0.007);
+  // Thicker than the guard, so the player's colour is what's seen of the face from either side.
+  const face = new THREE.ExtrudeGeometry(faceShape, { depth: 0.024, bevelEnabled: false, curveSegments: 6 });
+  face.translate(0, 0, -0.012);
   // Width along y, length along -z, the face looking along x.
   face.rotateX(-Math.PI / 2);
   face.rotateZ(-Math.PI / 2);
-  paddle.add(new THREE.Mesh(face, new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.1 })));
+  paddle.add(new THREE.Mesh(face, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25, roughness: 0.45, metalness: 0.1 })));
   const guard = new THREE.ExtrudeGeometry(roundedShape(faceMeasures.widthM + 0.016, faceMeasures.lengthM + 0.016, 0.075), { depth: 0.02, bevelEnabled: false, curveSegments: 6 });
   guard.translate(0, 0, -0.01);
   guard.rotateX(-Math.PI / 2);
   guard.rotateZ(-Math.PI / 2);
-  const guardMesh = new THREE.Mesh(guard, new THREE.MeshStandardMaterial({ color: "#16171c", roughness: 0.6 }));
+  const guardMesh = new THREE.Mesh(guard, new THREE.MeshStandardMaterial({ color: "#f4f1ea", roughness: 0.6 }));
   guardMesh.scale.set(0.9, 1, 1);
   paddle.add(guardMesh);
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.14, 10), new THREE.MeshStandardMaterial({ color: "#1b1b20", roughness: 0.9 }));

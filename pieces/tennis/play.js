@@ -4,8 +4,9 @@
 import * as THREE from "three";
 import { createLighting } from "./pieces/@zaisma/lighting/index.js";
 import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
-import { BALL, COURT, predictBall } from "./court.js";
+import { BALL, COURT } from "./court.js";
 import { BACK_WALL_M, COURT_LIGHTING, SIDE_WALL_M, ballLook, buildCourt, crowdTopAt, markLook } from "./look/court.js";
+import { createHitView } from "./hit-view.js";
 import { BODY_SCALE_NUMBER, createPlayerLook } from "./look/players.js";
 import { createSwingTrail } from "./look/effects.js";
 import { createEffects } from "./pieces/@zaisma/effects/index.js";
@@ -62,25 +63,12 @@ const TRAIL_SPEED_M_PER_SEC = 6;
  */
 const BALL_DRAWN_SCALE_NUMBER = 1.4;
 const BALL_GLOW_SCALE_NUMBER = 1.35;
-/**
- * A ball coming at the near player shows where it will bounce first: a ring on their side of the court, in the ball's
- * colour, that closes in as the ball comes down to it. Head on, it's what says how deep the ball is.
- */
-const LANDING_RING_COLOR = "#e8ff6a";
-const LANDING_RING_OPACITY_NUMBER = 0.75;
-/**
- * The camera at the hit: out past where the racket meets the ball by sideM, behindM back from it, overM above it and
- * never under lowestM; as the ball comes within fromM, it drops by dropM and closes in by inM. It looks straight down the
- * court, aheadM ahead of the meeting point at aimHeightM, middleShare of the way back toward the court's middle. On a
- * tall screen it sits tallBackM further back.
- */
-const HIT_CAMERA = { sideM: 2.3, behindM: 4.2, overM: 1.35, lowestM: 1.35, fromM: 16, dropM: 0.35, inM: 0.9, tallBackM: 1.4, aheadM: 14, aimHeightM: 0.6, middleShare: 0.3 };
+/** As a ball comes to the near player the camera goes to one place behind them, clear of their body, and holds still through the swing (hit-view.js). */
+const HIT_VIEW = { heightM: 2.5, behindM: 4, aheadM: 14, aimHeightM: 0.8, middleShare: 0.3, fieldDeg: 52 };
 /** A ball further than this from where the near player will meet it is kept in the picture first, ahead of their feet. */
 const BALL_FIRST_FROM_DISTANCE_M = 9;
 /** The steepest the camera looks up, radians. */
 const MOST_LOOK_UP_RAD = 1.1;
-/** How quickly the camera eases over to the hitting place once the ball is hit to the near player: about a second, never a snap, so the eye can stay on the ball. */
-const HIT_CAMERA_EASE_PER_SEC = 1.8;
 /** How quickly the camera's turn and tilt to keep the ball, the player and the hitting place in follow what they need. */
 const FRAMING_EASE_PER_SEC = 10;
 /**
@@ -127,6 +115,10 @@ const MARK_DURATION_SEC = 1.6;
 /** A standing player's shoulder, metres: lower than this, they lean in and bend to get down to the ball. */
 const STANDING_SHOULDER_HEIGHT_M = 1.36;
 const TORSO_LENGTH_M = 0.36 * BODY_SCALE_NUMBER;
+
+/** The furthest a player's drawn body lunges for a ball past their arm's reach, metres, and how much of that can be down. */
+const MOST_LUNGE_M = 1.2;
+const MOST_LUNGE_DOWN_M = 0.3;
 
 /** A body's bone by its name, or null. */
 function boneNamed(object, name) {
@@ -180,11 +172,6 @@ export async function startStadium({ mount }) {
   const mark = markLook();
   scene.add(mark);
   let markSec = 0;
-  const landing = markLook();
-  landing.material = landing.material.clone();
-  landing.material.color.set(LANDING_RING_COLOR);
-  landing.visible = false;
-  scene.add(landing);
   // The effects piece's: a burst where the strings meet the ball, a puff where it lands,
   // and confetti and fireworks for the winner.
   const effects = createEffects({ scene, lighting, settings: { look: "glowing" } });
@@ -203,14 +190,6 @@ export async function startStadium({ mount }) {
   let intro = null;
   /** The match's winner, while they're shown: their side, or null. */
   let celebratedSide = null;
-  /** Where the ball now coming to the near player will first bounce: { positionM, atSec } on the rally's clock, or null. */
-  let landingAt = null;
-  /** How far the near camera has moved in toward a coming ball, from 0 to 1. */
-  let inShareNumber = 0;
-  /** Which side of the near player the ball will be met: -1 left, 1 right, eased between. */
-  let meetSideNumber = 1;
-  const hitPlace = new THREE.Vector3();
-  const hitAim = new THREE.Vector3();
   /** How far the near camera has come down behind the server, from 0 to 1. */
   let serveShareNumber = 0;
   /** How far the near camera has eased forward toward the net, from 0 to 1. */
@@ -222,11 +201,20 @@ export async function startStadium({ mount }) {
 
   /** The match on show: the rally, and each side's drawn player. */
   let match = null;
-  /** Each look, dressed once and kept, by its title. */
+  const hitView = createHitView({ scene, camera, setting: HIT_VIEW, ballRadiusM: BALL.radiusM * BALL_DRAWN_SCALE_NUMBER, clampXM: (xM) => clampCameraX(xM), backZM: BACK_WALL_M - CAMERA_WALL_ROOM_M });
+  /** Each look, dressed once and kept, by all it's made of. */
+  const keyOf = (look) => JSON.stringify([look.title, look.settings, look.eyesName, look.hairName, look.worn ?? null]);
   const dressed = new Map();
   async function drawnFor(look) {
-    if (dressed.has(look.title)) return dressed.get(look.title);
-    const { body, racket } = await createPlayerLook(look);
+    const key = keyOf(look);
+    if (!dressed.has(key)) dressed.set(key, dress(look));
+    return dressed.get(key);
+  }
+  async function dress(look) {
+    const { body, racket } = await createPlayerLook(look).catch((error) => {
+      if (look.ownLook) return createPlayerLook(look.ownLook);
+      throw error;
+    });
     body.object.visible = false;
     racket.visible = false;
     scene.add(body.object, racket);
@@ -237,8 +225,16 @@ export async function startStadium({ mount }) {
     const trail = createSwingTrail(look.racket ?? look.color);
     scene.add(trail.mesh);
     const drawn = { body, racket, bones, mover: createMover({ measures: body.gaitMeasures }), facingRad: 0, trail, color: look.color };
-    dressed.set(look.title, drawn);
     return drawn;
+  }
+
+  /** Only these players on court; the rest of those dressed wait out of sight. */
+  async function showOnly(drawn) {
+    for (const each of await Promise.all(dressed.values())) {
+      each.body.object.visible = drawn.includes(each);
+      each.racket.visible = drawn.includes(each);
+      if (!drawn.includes(each)) each.trail.mesh.visible = false;
+    }
   }
 
   const look = { position: new THREE.Vector3(0, NEAR_CAMERA.heightM, COURT.halfLengthM + NEAR_CAMERA.behindM), target: new THREE.Vector3(0, 0.5, NEAR_CAMERA.lookAtZM), fieldDeg: NEAR_CAMERA.fieldDeg };
@@ -273,6 +269,21 @@ export async function startStadium({ mount }) {
   const acrossWay = new THREE.Vector3();
   const backWay = new THREE.Vector3();
   const racketTurn = new THREE.Matrix4();
+  /**
+   * A ball further than the arm reaches: the whole body leans and lunges to it, so the hand stays on the racket. Answers
+   * nothing; moves the drawn body and shoulderAt by what the arm falls short.
+   */
+  function lungeTo(drawn, armLengthM) {
+    reachWay.subVectors(handAt, shoulderAt);
+    const shortM = reachWay.length() - armLengthM * 0.97;
+    if (shortM <= 0) return;
+    reachWay.setLength(Math.min(MOST_LUNGE_M, shortM));
+    reachWay.y = Math.max(-MOST_LUNGE_DOWN_M, reachWay.y);
+    drawn.body.object.position.add(reachWay);
+    shoulderAt.add(reachWay);
+    drawn.body.object.updateMatrixWorld(true);
+  }
+
   /** One player this frame: where the rally has them, legs from their run, bent to their shoulder's height, and the arm and racket. */
   function drawPlayer(player, drawn, deltaSec) {
     const speedMPerSec = Math.hypot(player.velocityMPerSec.x, player.velocityMPerSec.z);
@@ -318,6 +329,7 @@ export async function startStadium({ mount }) {
       const upperLengthM = shoulderAt.distanceTo(elbowAt);
       const lowerLengthM = elbowAt.distanceTo(wristAt);
       handAt.set(pose.handM.x, pose.handM.y, pose.handM.z);
+      lungeTo(drawn, upperLengthM + lowerLengthM);
       reachWay.subVectors(handAt, shoulderAt);
       const reachM = Math.min(reachWay.length(), (upperLengthM + lowerLengthM) * 0.999);
       reachWay.normalize();
@@ -383,30 +395,6 @@ export async function startStadium({ mount }) {
       if (place) ghost.position.copy(place);
       ghost.scale.setScalar(ballScaleNumber * ghost.userData.shrinkShare);
     });
-  }
-
-  /** The ring where the coming ball will land: worked out once per shot, shown until it bounces or is hit. */
-  function drawLanding() {
-    const flying = match?.rally.ball() ?? null;
-    const isComing = Boolean(flying) && match.rally.comingToSide() === 0 && flying.bounceCount === 0;
-    if (!isComing) {
-      landingAt = null;
-      landing.visible = false;
-      return;
-    }
-    if (!landingAt) {
-      const bounce = predictBall(flying, { sampleSec: 1 / 120, durationSec: 3 }).find((sample) => sample.bounceCount > 0);
-      landingAt = bounce && bounce.positionM.z > 0 ? { positionM: bounce.positionM, atSec: match.rally.nowSec() + bounce.sec } : { positionM: null, atSec: 0 };
-    }
-    if (!landingAt.positionM) {
-      landing.visible = false;
-      return;
-    }
-    const leftSec = Math.max(0, landingAt.atSec - match.rally.nowSec());
-    landing.visible = true;
-    landing.position.set(landingAt.positionM.x, 0.008, landingAt.positionM.z);
-    landing.scale.setScalar(1 + Math.min(1.5, leftSec * 1.6));
-    landing.material.opacity = LANDING_RING_OPACITY_NUMBER * Math.min(1, 0.35 + (1 - Math.min(1, leftSec)) * 0.65);
   }
 
   const followedBall = new THREE.Vector3(0, 1, 0);
@@ -482,6 +470,7 @@ export async function startStadium({ mount }) {
   function aimCamera(deltaSec, realDeltaSec = deltaSec) {
     camera.position.sub(shake.offset);
     shake.offset.set(0, 0, 0);
+    if (intro || !match) hitView.clear();
     if (intro || !match) {
       // The stadium from above: circling it with no match on, or flying in to behind the near player before one.
       let angleRad = clockSec * IDLE_ORBIT_RAD_PER_SEC;
@@ -533,6 +522,11 @@ export async function startStadium({ mount }) {
     const isTv = match.cameraKind === "tv";
     const setting = isTv ? TV_CAMERA : NEAR_CAMERA;
     const near = match.rally.players[0];
+    if (!isTv && hitView.update(match.rally, near, aimedAt, deltaSec)) {
+      wasFraming = false;
+      kickCamera(deltaSec);
+      return;
+    }
     if (isTv) {
       const followX = near.positionM.x * setting.followShare;
       look.position.set(followX, setting.heightM, COURT.halfLengthM + setting.behindM);
@@ -546,33 +540,7 @@ export async function startStadium({ mount }) {
       const nearerShareNumber = Math.min(NEAR_CAMERA_AIM_NEARER_SHARE_NUMBER, (heightM - setting.heightM) * NEAR_CAMERA_AIM_NEARER_PER_M);
       look.position.set(followX, heightM, followZ);
       look.target.set(near.positionM.x * 0.6, 0.7, setting.lookAtZM + (near.positionM.z - setting.lookAtZM) * nearerShareNumber);
-      // A ball on its way: the camera goes ahead of time to where the racket will meet it. Out past that point on its
-      // own side, down near its height and close behind it, looking straight down the court: the strings, the player
-      // beside them, the ball coming in and the court to aim at, all in the picture.
       const flying = match.rally.ball();
-      const meetM = match.rally.comingToSide() === 0 ? near.plan?.contactM ?? null : null;
-      inShareNumber += ((flying && meetM ? 1 : 0) - inShareNumber) * (1 - Math.exp(-deltaSec * (flying && meetM ? HIT_CAMERA_EASE_PER_SEC : 1.2)));
-      if (meetM) {
-        const acrossM = meetM.x - near.positionM.x;
-        const meetSideSignNumber = Math.abs(acrossM) > 0.25 ? Math.sign(acrossM) : racketSignNumber;
-        meetSideNumber += (meetSideSignNumber - meetSideNumber) * (1 - Math.exp(-deltaSec * HIT_CAMERA_EASE_PER_SEC));
-        const ballToMeetM = flying ? Math.hypot(flying.positionM.x - meetM.x, flying.positionM.z - meetM.z) : 0;
-        const nearShareNumber = Math.max(0, Math.min(1, 1 - ballToMeetM / HIT_CAMERA.fromM));
-        // A tall screen is narrow: there the camera sits behind the gap between player and strings, further back.
-        const tallShareNumber = Math.max(0, Math.min(1, (1 - camera.aspect) / 0.5));
-        const besideX = meetM.x + meetSideNumber * HIT_CAMERA.sideM;
-        const betweenX = (meetM.x + near.positionM.x) / 2;
-        hitPlace.set(
-          clampCameraX(besideX + (betweenX - besideX) * tallShareNumber),
-          Math.max(HIT_CAMERA.lowestM, meetM.y + HIT_CAMERA.overM - nearShareNumber * HIT_CAMERA.dropM),
-          clampCameraZ(meetM.z + HIT_CAMERA.behindM + tallShareNumber * HIT_CAMERA.tallBackM - nearShareNumber * HIT_CAMERA.inM),
-        );
-        // Aimed straight ahead down the court, leaning a little to its middle: the court you're hitting into, head on.
-        // The meeting point and the player are held in the picture by the framing below.
-        hitAim.set(hitPlace.x * (1 - HIT_CAMERA.middleShare), HIT_CAMERA.aimHeightM, meetM.z - HIT_CAMERA.aheadM);
-        look.position.lerp(hitPlace, inShareNumber);
-        look.target.lerp(hitAim, inShareNumber);
-      }
       // The ball over on the far half: the camera eases forward toward the net and up a little, so the far court and
       // the ball on it are nearer; as the ball comes back over the net it eases back for the hit.
       const isFar = Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
@@ -597,8 +565,8 @@ export async function startStadium({ mount }) {
       // Following the ball while it's away: across toward it, and up after it when it goes high.
       if (flying) {
         followedBall.lerp(flying.positionM, 1 - Math.exp(-deltaSec * BALL_FOLLOW_PER_SEC));
-        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M) * (1 - inShareNumber);
-        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE_NUMBER * (1 - inShareNumber);
+        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M);
+        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE_NUMBER;
         look.target.y += overM * BALL_HIGH_TILT_SHARE_NUMBER;
         look.position.y += Math.min(BALL_HIGH_LIFT_M, overM * BALL_HIGH_LIFT_SHARE_NUMBER);
       }
@@ -619,7 +587,7 @@ export async function startStadium({ mount }) {
     camera.lookAt(aimedAt);
     // The frame: the ball and the near player's feet both in the picture, tilting and then widening if it must.
     const flying = match.rally.ball();
-    const ballMeetM = match.rally.comingToSide() === 0 ? near.plan?.contactM ?? near.positionM : near.positionM;
+    const ballMeetM = near.positionM;
     // Eased forward, the camera looks at the far court and the ball, not down at the player's feet below it.
     const isBallFirst = (!isTv && forwardShareNumber > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM) || Boolean(flying) && Math.hypot(flying.positionM.x - ballMeetM.x, flying.positionM.z - ballMeetM.z) > BALL_FIRST_FROM_DISTANCE_M;
     look.fieldDeg += frameBallAndFeet(flying ? flying.positionM : null, { x: near.positionM.x, y: 0, z: near.positionM.z }, look.fieldDeg, isBallFirst);
@@ -632,7 +600,7 @@ export async function startStadium({ mount }) {
     camera.lookAt(aimedAt);
     // The ball over on the far half is followed first: the player and where they'll meet it wait till it comes back.
     const isFollowingFarBall = forwardShareNumber > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
-    if (!isTv) look.fieldDeg += frameAcross([isFollowingFarBall ? null : { x: near.positionM.x, y: 1, z: near.positionM.z }, !isFollowingFarBall && match.rally.comingToSide() === 0 ? near.plan?.contactM ?? null : null, flying?.positionM ?? null], look.fieldDeg);
+    if (!isTv) look.fieldDeg += frameAcross([isFollowingFarBall ? null : { x: near.positionM.x, y: 1, z: near.positionM.z }, flying?.positionM ?? null], look.fieldDeg);
     // The framing's turn and tilt, eased: quick enough to follow the ball, never a jump when something new must fit.
     framingShift.lerp(aimedAt.sub(plainAim), 1 - Math.exp(-deltaSec * FRAMING_EASE_PER_SEC));
     aimedAt.copy(plainAim).add(framingShift);
@@ -641,12 +609,15 @@ export async function startStadium({ mount }) {
       camera.fov += (look.fieldDeg - camera.fov) * (1 - Math.exp(-deltaSec * 5));
       camera.updateProjectionMatrix();
     }
-    // A kick: the camera knocked a little off its place, settling back.
-    if (shake.leftM > 0.001) {
-      shake.offset.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).multiplyScalar(shake.leftM);
-      camera.position.add(shake.offset);
-      shake.leftM *= Math.exp(-deltaSec * CAMERA_KICK_SETTLE_PER_SEC);
-    }
+    kickCamera(deltaSec);
+  }
+
+  /** A kick: the camera knocked a little off its place, settling back. */
+  function kickCamera(deltaSec) {
+    if (shake.leftM <= 0.001) return;
+    shake.offset.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).multiplyScalar(shake.leftM);
+    camera.position.add(shake.offset);
+    shake.leftM *= Math.exp(-deltaSec * CAMERA_KICK_SETTLE_PER_SEC);
   }
 
   let lastMs = performance.now();
@@ -667,7 +638,7 @@ export async function startStadium({ mount }) {
       match.rally.players.forEach((player, side) => drawPlayer(player, match.drawn[side], matchDeltaSec));
     }
     drawBall();
-    drawLanding();
+    hitView.drawRings(match?.rally ?? null, deltaSec);
     if (markSec > 0) {
       markSec -= deltaSec;
       mark.material.opacity = Math.min(1, markSec / 0.4) * 0.9;
@@ -687,11 +658,8 @@ export async function startStadium({ mount }) {
      */
     async showMatch(rally, looks, cameraKind, { isTimeBent = false } = {}) {
       const drawn = await Promise.all(looks.map(drawnFor));
-      for (const each of dressed.values()) {
-        each.body.object.visible = drawn.includes(each);
-        each.racket.visible = drawn.includes(each);
-        if (!drawn.includes(each)) each.trail.mesh.visible = false;
-      }
+      await showOnly(drawn);
+      hitView.clear();
       match = { rally, drawn, cameraKind, isTimeBent };
       celebratedSide = null;
       stopCelebrations();
@@ -722,19 +690,17 @@ export async function startStadium({ mount }) {
       match = null;
       celebratedSide = null;
       stopCelebrations();
-      for (const each of dressed.values()) {
-        each.body.object.visible = false;
-        each.racket.visible = false;
-        each.trail.mesh.visible = false;
-      }
+      showOnly([]);
     },
     /** What the rally heard, shown: a bounce's mark, and the crowd. */
     onRallyEvent(kind, details) {
+      if (kind === "swing" && details.isHit && match) hitView.burst(details.side, match.rally.ball().positionM, details.cleanShareNumber);
       if (kind === "hit" && match) {
-        const cleanShare = details.sweetShare ?? 1;
-        const strengthShareNumber = Math.min(1, details.paceMPerSec / 32) * (0.35 + 0.65 * cleanShare);
+        const cleanShareNumber = details.sweetShare ?? 1;
+        const strengthShareNumber = Math.min(1, details.paceMPerSec / 32) * (0.35 + 0.65 * cleanShareNumber);
         const color = (match.drawn[details.side]?.color ?? "#ffffff").toLowerCase();
-        effects.play(strengthShareNumber > 0.7 ? "hit_critical" : "hit_light", { positionM: details.positionM, direction: details.velocityMPerSec, color, scalePct: 30 + strengthShareNumber * 45, strengthPct: 60 + strengthShareNumber * 90 });
+        // Never the critical hit's full-screen flash: the ball's on its way and must stay in sight.
+        effects.play("hit_light", { positionM: details.positionM, direction: details.velocityMPerSec, color, scalePct: 30 + strengthShareNumber * 45, strengthPct: 60 + strengthShareNumber * 90 });
 
         if (details.side === 0 && match.cameraKind === "near") shake.leftM = Math.max(shake.leftM, CAMERA_KICK_M * strengthShareNumber);
       }
@@ -751,6 +717,14 @@ export async function startStadium({ mount }) {
         mark.visible = true;
       }
       if (kind === "call" && details.winnerSide !== null) stadium.cheer(details.call === "Winner" || details.call === "Ace" ? 100 : 55);
+    },
+    /** Puts the match's player at index (the rally's order) in another look, once it's dressed. */
+    async wear(index, look) {
+      const wornMatch = match;
+      const drawn = await drawnFor(look);
+      if (!wornMatch || match !== wornMatch) return;
+      match.drawn[index] = drawn;
+      await showOnly(match.drawn);
     },
     /** Dresses a look ahead of a match, so it starts at once. */
     dress: (look) => drawnFor(look),

@@ -6,8 +6,9 @@ import { createCharacterFitter } from "./pieces/@zaisma/engine/index.js";
 import { createLighting } from "./pieces/@zaisma/lighting/index.js";
 import { createParts } from "./pieces/@zaisma/parts/index.js";
 import { createMover } from "./pieces/@zaisma/skeleton/gait.js";
-import { COURT, predictBall } from "./court.js";
+import { BALL, COURT } from "./court.js";
 import { CLUB_LIGHTING, FENCE_HALF_LENGTH_M, FENCE_HALF_WIDTH_M, ballLook, buildCourt, hintLooks, markLook } from "./look/court.js";
+import { createHitView } from "./hit-view.js";
 import { BODY_SCALE_NUMBER, createPlayerLook } from "./look/players.js";
 
 /**
@@ -15,7 +16,7 @@ import { BODY_SCALE_NUMBER, createPlayerLook } from "./look/players.js";
  * and the ball read big, high enough to see the far baseline; and the television's, high behind the near end, for two
  * players on one screen.
  */
-const NEAR_CAMERA = { heightM: 2.7, behindM: 3.6, lookAtZM: -4, fieldDeg: 52 };
+const NEAR_CAMERA = { heightM: 3.5, behindM: 4.4, lookAtZM: -4, fieldDeg: 52 };
 /**
  * Serving, the camera sits behind the server on their paddle side, low, so the drop and the paddle coming up under it
  * are seen past them: this far behind, this high, this far out. It looks straight down the court, aheadM ahead at
@@ -24,32 +25,8 @@ const NEAR_CAMERA = { heightM: 2.7, behindM: 3.6, lookAtZM: -4, fieldDeg: 52 };
 const SERVE_CAMERA = { behindM: 3.2, heightM: 1.75, sideM: 1.3, aimHeightM: 1, aheadM: 8, boxShare: 0.25 };
 /** On a tall screen the view widens by this many degrees for each step the screen is taller than wide. */
 const TALL_SCREEN_WIDENING_DEG = 22;
-/**
- * The near camera stands this far out to one side, metres, so the body never hides the paddle or the ball: over the
- * paddle's shoulder, and over to the other side as soon as a ball is hit to the backhand, so the ball comes in past
- * the player, never through them. It goes over at this rate a second.
- */
-const NEAR_CAMERA_SIDE_M = 0.75;
-const CAMERA_SIDE_EASE_PER_SEC = 8;
-/**
- * Across, the camera goes over to the side a ball is coming on quickly: the hitting place's step across is taken this
- * many times sooner than its step in, and the camera itself follows across at this rate a second on top of its usual
- * ease, so a ball to the backhand is seen past the player from the start of its flight, as one to the forehand is.
- */
-const HIT_ACROSS_SOONER_TIMES_NUMBER = 2.5;
-const CAMERA_ACROSS_EXTRA_PER_SEC = 4;
-/**
- * The near player never stands between the camera and a ball coming to them: when the line from the camera to the ball
- * passes within this far of their middle, metres, below this height, the camera steps across to the ball's side until
- * it doesn't, by at most this far.
- */
-const BODY_CLEAR_M = 0.8;
-const BODY_CLEAR_HEIGHT_M = 1.95;
-const MOST_CLEARING_STEP_M = 1.8;
-/** How fast the camera steps across to clear the player, metres a second: quick, never a jump. */
-const CLEARING_SPEED_M_PER_SEC = 7;
-/** Once the ball's met, the step across eases back at this rate a second. */
-const CLEARING_RETURN_PER_SEC = 1.5;
+/** The near camera stands this far out to one side, metres: over the paddle's shoulder. */
+const NEAR_CAMERA_SIDE_M = 1;
 /**
  * Following the ball: the camera eases its aim toward the ball at this rate a second; a ball higher than this, metres,
  * tilts it up (this share of each metre higher) and lifts it (this share, at most this far), so a lob is followed into
@@ -61,36 +38,26 @@ const BALL_HIGH_TILT_SHARE_NUMBER = 0.55;
 const BALL_HIGH_LIFT_SHARE_NUMBER = 0.16;
 const BALL_HIGH_LIFT_M = 1.8;
 const BALL_PAN_SHARE_NUMBER = 0.3;
-/**
- * The camera at the hit: out past where the paddle meets the ball by sideM, behindM back from it, overM above it and
- * never under lowestM; as the ball comes within fromM, it drops by dropM and closes in by inM. It looks straight down the
- * court, aheadM ahead of the meeting point at aimHeightM, middleShare of the way back toward the court's middle. On a
- * tall screen it sits tallBackM further back.
- */
-const HIT_CAMERA = { sideM: 1.5, behindM: 3, overM: 1.15, lowestM: 1.3, fromM: 10, dropM: 0.25, inM: 0.6, tallBackM: 1, aheadM: 9, aimHeightM: 0.5, middleShare: 0.3 };
-/** How quickly the camera eases over to the hitting place once the ball is hit to the near player: about a second, never a snap, so the eye can stay on the ball. */
-const HIT_CAMERA_EASE_PER_SEC = 1.8;
+/** As a ball comes to the near player the camera goes to one place behind them, clear of their body, and holds still through the swing (hit-view.js). */
+const HIT_VIEW = { heightM: 2.05, behindM: 4, aheadM: 9, aimHeightM: 0.7, middleShare: 0.3, fieldDeg: 52 };
 /**
  * While the ball is beyond whileBeyondZM (deep in the far half), the near camera eases forwardM toward the net and upM
  * higher, at outPerSec, and back at backPerSec as the ball returns.
  */
 const FORWARD_CAMERA = { whileBeyondZM: -2.2, forwardM: 1.5, upM: 0.9, outPerSec: 1.2, backPerSec: 4.5 };
-/** The camera stays inside the fence by this much, metres. */
+/** The camera stays inside the side fences by this much, and goes this far past the back one (taken down while a match is on), metres. */
 const CAMERA_FENCE_ROOM_M = 0.5;
-/** Held at the back fence, the camera rises this much for each metre it would have gone further back, to keep the view. */
-const RISE_AT_FENCE_PER_M = 0.7;
+const CAMERA_PAST_FENCE_M = 3;
+/** For a hit it keeps this near the middle, so the corner of the fence stays out of the picture, metres. */
+const HIT_CAMERA_HALF_ACROSS_M = 3.5;
+/** Held at its furthest back, the camera rises this much for each metre it would have gone further back, to keep the view. */
+const RISE_AT_BACK_PER_M = 0.7;
 /** However fast the player runs back toward it, the camera keeps at least this far behind them, metres. */
 const MINIMUM_BEHIND_M = 2.3;
 const TV_CAMERA = { heightM: 6.4, behindM: 6.2, followShare: 0.2, lookAtZM: -0.4, fieldDeg: 50 };
 /** How many places behind the ball its trail shows, and how fast it must fly for one, metres a second. */
 const TRAIL_COUNT = 7;
 const TRAIL_SPEED_M_PER_SEC = 8;
-/**
- * A ball coming at the near player shows where it will bounce first: a ring on their side of the court, in the ball's
- * colour, that closes in as the ball comes down to it. Head on, it's what says how deep the ball is.
- */
-const LANDING_RING_COLOR = "#e8ff6a";
-const LANDING_RING_OPACITY_NUMBER = 0.75;
 /**
  * The ball is drawn a little bigger than a real one, the same at every distance; a thin dark rim outlines it, this many
  * times its drawn size, so it stands out against the sky, the wall and the court.
@@ -130,6 +97,10 @@ const PALM_SHARE_NUMBER = 0.6;
 /** A standing player's shoulder, metres: lower than this, they lean in and bend to get down to the ball. */
 const STANDING_SHOULDER_HEIGHT_M = 1.36;
 const TORSO_LENGTH_M = 0.36 * BODY_SCALE_NUMBER;
+
+/** The furthest a player's drawn body lunges for a ball past their arm's reach, metres, and how much of that can be down. */
+const MOST_LUNGE_M = 1.2;
+const MOST_LUNGE_DOWN_M = 0.3;
 
 /** A body's bone by its name, or null. */
 function boneNamed(object, name) {
@@ -194,38 +165,31 @@ export async function startStadium({ mount, onFrame = () => {} }) {
   const mark = markLook();
   scene.add(mark);
   let markSec = 0;
-  const landing = markLook();
-  landing.material = landing.material.clone();
-  landing.material.color.set(LANDING_RING_COLOR);
-  landing.visible = false;
-  scene.add(landing);
-  /** Where the ball now coming to the near player will first bounce: { positionM, atSec } on the rally's clock, or null. */
-  let landingAt = null;
-  /** How far the near camera has moved in toward a coming ball, from 0 to 1, and to which side of the meeting point. */
-  let inShareNumber = 0;
-  let meetSideNumber = 1;
-  /** Which side of the player the near camera stands, from -1 (left) to 1 (right), eased. */
-  let cameraSideNumber = 1;
-  /** How far the camera has stepped across to keep the player out of the ball's way, metres. */
-  let clearingOffsetM = 0;
   /** How far the near camera has come down behind the server, and eased forward toward the net, from 0 to 1. */
   let serveShareNumber = 0;
   let forwardShareNumber = 0;
   /** Where the server stood as the serve began, held so the camera stays still under the drop. */
   let serveFromM = null;
-  const hitPlace = new THREE.Vector3();
-  const hitAim = new THREE.Vector3();
   const servePlace = new THREE.Vector3();
   const serveAim = new THREE.Vector3();
   const followedBall = new THREE.Vector3(0, 1, 0);
 
   /** The match on show: the rally, and each side's drawn player. */
   let match = null;
-  /** Each look, dressed once and kept, by its title. */
+  const hitView = createHitView({ scene, camera, setting: HIT_VIEW, ballRadiusM: BALL.radiusM * BALL_DRAWN_SCALE_NUMBER, clampXM: (xM) => Math.max(-HIT_CAMERA_HALF_ACROSS_M, Math.min(HIT_CAMERA_HALF_ACROSS_M, xM)), backZM: FENCE_HALF_LENGTH_M + CAMERA_PAST_FENCE_M });
+  /** Each look, dressed once and kept, by all it's made of. */
+  const keyOf = (look) => JSON.stringify([look.title, look.settings, look.eyesName, look.hairName, look.worn ?? null]);
   const dressed = new Map();
   async function drawnFor(look) {
-    if (dressed.has(look.title)) return dressed.get(look.title);
-    const { body, paddle } = await createPlayerLook(look);
+    const key = keyOf(look);
+    if (!dressed.has(key)) dressed.set(key, dress(look));
+    return dressed.get(key);
+  }
+  async function dress(look) {
+    const { body, paddle } = await createPlayerLook(look).catch((error) => {
+      if (look.ownLook) return createPlayerLook(look.ownLook);
+      throw error;
+    });
     body.object.visible = false;
     paddle.visible = false;
     scene.add(body.object, paddle);
@@ -235,8 +199,15 @@ export async function startStadium({ mount, onFrame = () => {} }) {
     const bones = Object.fromEntries(["left", "right"].flatMap((side) => ["upper_arm", "lower_arm", "hand"].map((name) => [`${side}_${name}`, boneNamed(body.object, `${side}_${name}`)])));
     bones.head = boneNamed(body.object, "head");
     const drawn = { body, paddle, bones, mover: createMover({ measures: body.gaitMeasures }), fitter: null, isFitterAsked: false, walkShare: 1, wasTracked: false, facingRad: 0 };
-    dressed.set(look.title, drawn);
     return drawn;
+  }
+
+  /** Only these players on court; the rest of those dressed wait out of sight. */
+  async function showOnly(drawn) {
+    for (const each of await Promise.all(dressed.values())) {
+      each.body.object.visible = drawn.includes(each);
+      each.paddle.visible = drawn.includes(each);
+    }
   }
 
   const look = { position: new THREE.Vector3(0, NEAR_CAMERA.heightM, COURT.halfLengthM + NEAR_CAMERA.behindM), target: new THREE.Vector3(0, 0.5, NEAR_CAMERA.lookAtZM), fieldDeg: NEAR_CAMERA.fieldDeg };
@@ -272,6 +243,21 @@ export async function startStadium({ mount, onFrame = () => {} }) {
   const paddleTurn = new THREE.Matrix4();
   const gripAt = new THREE.Vector3();
   const drawnCenterAt = new THREE.Vector3();
+  /**
+   * A ball further than the arm reaches: the whole body leans and lunges to it, so the hand stays on the paddle. Answers
+   * nothing; moves the drawn body and shoulderAt by what the arm falls short.
+   */
+  function lungeTo(drawn, armLengthM) {
+    reachWay.subVectors(handAt, shoulderAt);
+    const shortM = reachWay.length() - armLengthM * 0.97;
+    if (shortM <= 0) return;
+    reachWay.setLength(Math.min(MOST_LUNGE_M, shortM));
+    reachWay.y = Math.max(-MOST_LUNGE_DOWN_M, reachWay.y);
+    drawn.body.object.position.add(reachWay);
+    shoulderAt.add(reachWay);
+    drawn.body.object.updateMatrixWorld(true);
+  }
+
   /** One player this frame: where the rally has them, legs from their run, bent to their shoulder's height, and the arm and paddle. */
   function drawPlayer(player, drawn, deltaSec, motionPlayer) {
     const speedMPerSec = Math.hypot(player.velocityMPerSec.x, player.velocityMPerSec.z);
@@ -334,6 +320,7 @@ export async function startStadium({ mount, onFrame = () => {} }) {
       const handChild = hand.children.find((child) => child.isBone) ?? null;
       const palmM = handChild ? Math.min(0.1, wristAt.distanceTo(handChild.getWorldPosition(gripAt)) * PALM_SHARE_NUMBER) : 0.07;
       handAt.set(pose.handM.x, pose.handM.y, pose.handM.z).addScaledVector(worldWay, -palmM);
+      lungeTo(drawn, upperLengthM + lowerLengthM);
       reachWay.subVectors(handAt, shoulderAt);
       const reachM = Math.min(reachWay.length(), (upperLengthM + lowerLengthM) * 0.999);
       reachWay.normalize();
@@ -394,30 +381,6 @@ export async function startStadium({ mount, onFrame = () => {} }) {
       ghost.visible = speedMPerSec > TRAIL_SPEED_M_PER_SEC && Boolean(place);
       if (place) ghost.position.copy(place);
     });
-  }
-
-  /** The ring where the coming ball will land: worked out once per shot, shown until it bounces or is hit. */
-  function drawLanding() {
-    const flying = match?.rally.ball() ?? null;
-    const isComing = Boolean(flying) && match.rally.comingToSide() === 0 && flying.bounceCount === 0;
-    if (!isComing) {
-      landingAt = null;
-      landing.visible = false;
-      return;
-    }
-    if (!landingAt) {
-      const bounce = predictBall(flying, { sampleSec: 1 / 120, durationSec: 3 }).find((sample) => sample.bounceCount > 0);
-      landingAt = bounce && bounce.positionM.z > 0 ? { positionM: bounce.positionM, atSec: match.rally.nowSec() + bounce.sec } : { positionM: null, atSec: 0 };
-    }
-    if (!landingAt.positionM) {
-      landing.visible = false;
-      return;
-    }
-    const leftSec = Math.max(0, landingAt.atSec - match.rally.nowSec());
-    landing.visible = true;
-    landing.position.set(landingAt.positionM.x, 0.008, landingAt.positionM.z);
-    landing.scale.setScalar(1 + Math.min(1.5, leftSec * 1.6));
-    landing.material.opacity = LANDING_RING_OPACITY_NUMBER * Math.min(1, 0.35 + (1 - Math.min(1, leftSec)) * 0.65);
   }
 
   /** How far up from level a point is, seen from the camera, radians. */
@@ -483,27 +446,8 @@ export async function startStadium({ mount, onFrame = () => {} }) {
 
   /** Inside the match court's fence, by its room. */
   const clampCameraX = (xM) => Math.max(-(FENCE_HALF_WIDTH_M - CAMERA_FENCE_ROOM_M), Math.min(FENCE_HALF_WIDTH_M - CAMERA_FENCE_ROOM_M, xM));
-  const fenceZ = FENCE_HALF_LENGTH_M - CAMERA_FENCE_ROOM_M;
+  const furthestBackM = FENCE_HALF_LENGTH_M + CAMERA_PAST_FENCE_M;
   const easeShare = (deltaSec, perSec) => 1 - Math.exp(-deltaSec * perSec);
-
-  /**
-   * How far across the camera at cameraM must step, metres (below 0 to the left), so the line from it to the ball at
-   * ballM passes clear of the player standing at bodyM; 0 when it already does. It always steps toward sideSign, the
-   * side the ball is coming on, never away from it, so it never fights the camera going over to that side.
-   */
-  function clearingStepM(cameraM, ballM, bodyM, sideSign) {
-    const toBallX = ballM.x - cameraM.x;
-    const toBallZ = ballM.z - cameraM.z;
-    const lengthSquaredNumber = toBallX * toBallX + toBallZ * toBallZ;
-    if (lengthSquaredNumber < 0.01) return 0;
-    const alongShareNumber = ((bodyM.x - cameraM.x) * toBallX + (bodyM.z - cameraM.z) * toBallZ) / lengthSquaredNumber;
-    if (alongShareNumber <= 0 || alongShareNumber >= 1) return 0;
-    if (cameraM.y + (ballM.y - cameraM.y) * alongShareNumber > BODY_CLEAR_HEIGHT_M) return 0;
-    const offM = cameraM.x + toBallX * alongShareNumber - bodyM.x;
-    if (Math.abs(offM) >= BODY_CLEAR_M) return 0;
-    const missingM = BODY_CLEAR_M - offM * sideSign;
-    return sideSign * Math.min(MOST_CLEARING_STEP_M, missingM / Math.max(0.2, 1 - alongShareNumber));
-  }
 
   /** The Zaisma Open's camera, on a pickleball court. */
   function aimCamera(deltaSec) {
@@ -514,49 +458,24 @@ export async function startStadium({ mount, onFrame = () => {} }) {
     const setting = isTv ? TV_CAMERA : NEAR_CAMERA;
     const near = match.rally.players[0];
     const flying = match.rally.ball();
-    const meetM = !isTv && match.rally.comingToSide() === 0 ? near.plan?.contactM ?? null : null;
+    if (!isTv && hitView.update(match.rally, near, aimedAt, deltaSec)) {
+      plainAim.copy(aimedAt);
+      framingShift.set(0, 0, 0);
+      return;
+    }
     if (isTv) {
       const followX = near.positionM.x * setting.followShare;
       look.position.set(followX, setting.heightM, COURT.halfLengthM + setting.behindM);
       look.target.set(followX * 0.4, 0.4, setting.lookAtZM);
     } else {
-      // Behind the player, out over their paddle's shoulder, following them all over the court. Stepped far back, it
-      // stays inside the back fence and rises instead, never looking through the windscreen.
+      // Behind the player, out over their paddle's shoulder, following them all over the court.
       const paddleSignNumber = near.handSide === "left" ? -1 : 1;
-      // The side the ball will come on, from where the player will stand to meet it, not where they are now.
-      const comingSideSignNumber = meetM && near.plan?.bodyM && Math.abs(meetM.x - near.plan.bodyM.x) > 0.15 ? Math.sign(meetM.x - near.plan.bodyM.x) : paddleSignNumber;
-      cameraSideNumber += (comingSideSignNumber - cameraSideNumber) * easeShare(deltaSec, CAMERA_SIDE_EASE_PER_SEC);
-      const followX = clampCameraX(near.positionM.x + cameraSideNumber * NEAR_CAMERA_SIDE_M);
+      const followX = clampCameraX(near.positionM.x + paddleSignNumber * NEAR_CAMERA_SIDE_M);
       const behindZM = near.positionM.z + setting.behindM;
-      const pastFenceM = Math.max(0, behindZM - fenceZ);
-      look.position.set(followX, setting.heightM + pastFenceM * RISE_AT_FENCE_PER_M, Math.min(fenceZ, behindZM));
+      const pastBackM = Math.max(0, behindZM - furthestBackM);
+      look.position.set(followX, setting.heightM + pastBackM * RISE_AT_BACK_PER_M, Math.min(furthestBackM, behindZM));
       look.target.set(near.positionM.x * 0.6, 0.7, setting.lookAtZM);
-      keepBehindZM = Math.min(fenceZ, near.positionM.z + MINIMUM_BEHIND_M);
-      // A ball on its way: the camera goes ahead of time to where the paddle will meet it. Out past that point on its
-      // own side, down near its height and close behind it, looking straight down the court: the paddle, the player
-      // beside it, the ball coming in and the court to aim at, all in the picture.
-      inShareNumber += ((flying && meetM ? 1 : 0) - inShareNumber) * easeShare(deltaSec, flying && meetM ? HIT_CAMERA_EASE_PER_SEC : 1.2);
-      if (meetM) {
-        meetSideNumber += (comingSideSignNumber - meetSideNumber) * easeShare(deltaSec, CAMERA_SIDE_EASE_PER_SEC);
-        const ballToMeetM = flying ? Math.hypot(flying.positionM.x - meetM.x, flying.positionM.z - meetM.z) : 0;
-        const nearShareNumber = Math.max(0, Math.min(1, 1 - ballToMeetM / HIT_CAMERA.fromM));
-        // A tall screen is narrow: there the camera sits behind the gap between player and paddle, further back.
-        const tallShareNumber = Math.max(0, Math.min(1, (1 - camera.aspect) / 0.5));
-        const besideX = meetM.x + meetSideNumber * HIT_CAMERA.sideM;
-        const betweenX = (meetM.x + near.positionM.x) / 2;
-        const hitZ = meetM.z + HIT_CAMERA.behindM + tallShareNumber * HIT_CAMERA.tallBackM - nearShareNumber * HIT_CAMERA.inM;
-        hitPlace.set(
-          clampCameraX(besideX + (betweenX - besideX) * tallShareNumber),
-          Math.max(HIT_CAMERA.lowestM, meetM.y + HIT_CAMERA.overM - nearShareNumber * HIT_CAMERA.dropM) + Math.max(0, hitZ - fenceZ) * RISE_AT_FENCE_PER_M,
-          Math.min(fenceZ, hitZ),
-        );
-        // Aimed straight ahead down the court, leaning a little to its middle: the court you're hitting into, head on.
-        hitAim.set(hitPlace.x * (1 - HIT_CAMERA.middleShare), HIT_CAMERA.aimHeightM, meetM.z - HIT_CAMERA.aheadM);
-        const plainX = look.position.x;
-        look.position.lerp(hitPlace, inShareNumber);
-        look.position.x = plainX + (hitPlace.x - plainX) * Math.min(1, inShareNumber * HIT_ACROSS_SOONER_TIMES_NUMBER);
-        look.target.lerp(hitAim, inShareNumber);
-      }
+      keepBehindZM = Math.min(furthestBackM, near.positionM.z + MINIMUM_BEHIND_M);
       // The ball deep in the far half: the camera eases forward toward the net and up a little, so the far court and
       // the ball on it are nearer; as the ball comes back over the net it eases back for the hit.
       const isFar = Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
@@ -572,7 +491,7 @@ export async function startStadium({ mount, onFrame = () => {} }) {
         const boxX = -Math.sign(near.positionM.x || 1) * COURT.halfWidthM * 0.5;
         // Held where the server stood as they dropped the ball, so the ball stays put in the picture.
         if (stage === "serve_wait" || !serveFromM) serveFromM = { x: near.positionM.x, z: near.positionM.z };
-        servePlace.set(clampCameraX(serveFromM.x + paddleSignNumber * SERVE_CAMERA.sideM), SERVE_CAMERA.heightM, Math.min(fenceZ, serveFromM.z + SERVE_CAMERA.behindM));
+        servePlace.set(clampCameraX(serveFromM.x + paddleSignNumber * SERVE_CAMERA.sideM), SERVE_CAMERA.heightM, Math.min(furthestBackM, serveFromM.z + SERVE_CAMERA.behindM));
         serveAim.set(servePlace.x + (boxX - servePlace.x) * SERVE_CAMERA.boxShare, SERVE_CAMERA.aimHeightM, serveFromM.z - SERVE_CAMERA.aheadM);
         look.position.lerp(servePlace, serveShareNumber);
         look.target.lerp(serveAim, serveShareNumber);
@@ -580,30 +499,19 @@ export async function startStadium({ mount, onFrame = () => {} }) {
       // Following the ball while it's away: across toward it, and up after it when it goes high.
       if (flying) {
         followedBall.lerp(flying.positionM, easeShare(deltaSec, BALL_FOLLOW_PER_SEC));
-        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M) * (1 - inShareNumber);
-        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE_NUMBER * (1 - inShareNumber);
+        const overM = Math.max(0, followedBall.y - BALL_HIGH_FROM_M);
+        look.target.x += (followedBall.x - look.target.x) * BALL_PAN_SHARE_NUMBER;
         look.target.y += overM * BALL_HIGH_TILT_SHARE_NUMBER;
         look.position.y += Math.min(BALL_HIGH_LIFT_M, overM * BALL_HIGH_LIFT_SHARE_NUMBER);
       }
     }
-    if (!isTv) look.position.x = clampCameraX(look.position.x + clearingOffsetM);
     // On a tall screen, widen the view so the whole court stays in.
     const aspectNumber = camera.aspect;
     look.fieldDeg = aspectNumber < 1 ? setting.fieldDeg + (1 - aspectNumber) * TALL_SCREEN_WIDENING_DEG : setting.fieldDeg;
     // Quick enough to keep up with a sprint to the far corner.
     const shareNumber = easeShare(deltaSec, isTv ? 3 : 3.5);
     camera.position.lerp(look.position, shareNumber);
-    if (!isTv) camera.position.x += (look.position.x - camera.position.x) * easeShare(deltaSec, CAMERA_ACROSS_EXTRA_PER_SEC);
     if (keepBehindZM !== null && camera.position.z < keepBehindZM) camera.position.z = keepBehindZM;
-    // Whatever the ball does, the player is never in its way: from where the camera is now, it steps across to the
-    // ball's side of them, and stays stepped across until the ball's met.
-    if (!isTv && flying && match.rally.comingToSide() === 0) {
-      const neededM = clearingStepM(camera.position, flying.positionM, near.positionM, Math.sign(cameraSideNumber) || 1);
-      const stepM = Math.sign(neededM) * Math.min(Math.abs(neededM), CLEARING_SPEED_M_PER_SEC * deltaSec);
-      const clampedX = clampCameraX(camera.position.x + stepM);
-      clearingOffsetM += clampedX - camera.position.x;
-      camera.position.x = clampedX;
-    } else clearingOffsetM *= 1 - easeShare(deltaSec, CLEARING_RETURN_PER_SEC);
     plainAim.lerp(look.target, shareNumber);
     aimedAt.copy(plainAim);
     camera.lookAt(aimedAt);
@@ -611,11 +519,11 @@ export async function startStadium({ mount, onFrame = () => {} }) {
       // The frame: the ball and the near player's feet both in the picture, and the far baseline always, tilting and
       // then widening if it must; then across, the player, where they'll meet the ball and the ball. The ball deep on
       // the far half is followed first: the player and where they'll meet it wait till it comes back.
-      const ballMeetM = meetM ?? near.positionM;
+      const ballMeetM = near.positionM;
       const isFollowingFarBall = forwardShareNumber > 0.3 && Boolean(flying) && flying.positionM.z < FORWARD_CAMERA.whileBeyondZM;
       const isBallFirst = isFollowingFarBall || (Boolean(flying) && Math.hypot(flying.positionM.x - ballMeetM.x, flying.positionM.z - ballMeetM.z) > BALL_FIRST_FROM_DISTANCE_M);
       look.fieldDeg += frameBallAndFeet(flying ? flying.positionM : null, { x: near.positionM.x, y: 0, z: near.positionM.z }, look.fieldDeg, isBallFirst);
-      look.fieldDeg += frameAcross([isFollowingFarBall ? null : { x: near.positionM.x, y: 1, z: near.positionM.z }, isFollowingFarBall ? null : meetM, flying?.positionM ?? null], look.fieldDeg);
+      look.fieldDeg += frameAcross([isFollowingFarBall ? null : { x: near.positionM.x, y: 1, z: near.positionM.z }, flying?.positionM ?? null], look.fieldDeg);
       // Never a broken frame: a place that isn't a number is dropped for where the camera was meant to be.
       if (![camera.position.x, camera.position.y, camera.position.z, aimedAt.x, aimedAt.y, aimedAt.z, look.fieldDeg].every(Number.isFinite)) {
         camera.position.copy(look.position);
@@ -678,7 +586,7 @@ export async function startStadium({ mount, onFrame = () => {} }) {
     }
     drawBall();
     drawHints(deltaSec);
-    drawLanding();
+    hitView.drawRings(match?.rally ?? null, deltaSec);
     if (markSec > 0) {
       markSec -= deltaSec;
       mark.material.opacity = Math.min(1, markSec / 0.4) * 0.9;
@@ -698,16 +606,16 @@ export async function startStadium({ mount, onFrame = () => {} }) {
      */
     async showMatch(rally, looks, cameraKind, bodiesOf = [], { canBendTime = true } = {}) {
       const drawn = await Promise.all(looks.map(drawnFor));
-      for (const each of dressed.values()) {
-        each.body.object.visible = drawn.includes(each);
-        each.paddle.visible = drawn.includes(each);
-      }
+      await showOnly(drawn);
+      hitView.clear();
       match = { rally, drawn, cameraKind, bodiesOf, canBendTime };
+      stadium.showNearFence(false);
       holdSec = 0;
       slowSec = 0;
     },
     /** What the rally heard, shown: a bounce's mark, and the crowd. */
     onRallyEvent(kind, details) {
+      if (kind === "swing" && details.isHit && match) hitView.burst(details.playerIndex, match.rally.ball().positionM, details.cleanShareNumber);
       if (kind === "bounce" && details.isIn !== undefined && match?.rally.stage() !== "called") {
         mark.position.set(details.positionM.x, 0.007, details.positionM.z);
         mark.material.color.set(details.isIn ? "#ffffff" : "#ff4d4d");
@@ -724,6 +632,14 @@ export async function startStadium({ mount, onFrame = () => {} }) {
     },
     /** The head of the game's player at index (the rally's order), for a name tag over it; null with none. */
     headOf: (index) => match?.drawn[index]?.bones.head ?? null,
+    /** Puts the match's player at index (the rally's order) in another look, once it's dressed. */
+    async wear(index, look) {
+      const wornMatch = match;
+      const drawn = await drawnFor(look);
+      if (!wornMatch || match !== wornMatch) return;
+      match.drawn[index] = drawn;
+      await showOnly(match.drawn);
+    },
     /** Dresses a look ahead of a match, so it starts at once. */
     dress: (look) => drawnFor(look),
     whenSmooth: async () => {

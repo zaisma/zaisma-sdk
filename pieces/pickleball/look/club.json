@@ -3649,7 +3649,7 @@
   {
    "part_kind": "scatter",
    "from_m": {
-    "x": 3,
+    "x": 9,
     "z": 9
    },
    "to_m": {

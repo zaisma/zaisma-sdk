@@ -1,26 +1,23 @@
-# Tennis 1.2: the Zaisma Open
+# Tennis 1.3: swings that connect
 
-The tennis starter becomes a match at a city stadium. A tall green wall runs round the court, with a cheering crowd and big score screens above it. A camera follows the ball to the far court and back to where your racket meets it, and a coach shows each stroke until you've played it. A Play menu offers Solo or Online, and Find a match pairs you with someone while you warm up.
+A swing at the right moment now always meets the ball. Before, the strings had to pass through it, so players in a small room swung and missed.
 
-![Before: 1.1's court](release-notes/before.webp)
-
-![After: a forehand at the Zaisma Open, the ball, the strings and the court to aim at all in view](release-notes/after.webp)
+![A clean hit: the racket meets the ball as the ring bursts](release-notes/swing.jpg)
 
 ## What changed
 
-- **The stadium.** It's a show court on a sunny afternoon, lit by `@zaisma/lighting`. The wall lets the ball read against it, and above it the crowd cheers and does the wave. Score screens, shade roofs and a park and towers stand beyond.
-- **The camera.** While the ball is on the far half, the camera eases forward and up to follow it. Then it eases back and over to where the racket will meet the ball, looking straight down the court, without snapping. On the serve, a close camera sits beside the server, level with the toss.
-- **The racket and the ball.** The racket head is bigger than a real one and has a sweet spot, so a swing lands. The ball is plain, with a short trail and a ring where it will bounce.
-- **Feel.** Hits burst and swings streak. You hear the rival's shots across the court, a speed gun reads your serve, and calls come in a broadcast voice. A match has an intro and a winner's moment, and the Zaisma Open has its own theme.
-- **Built on pieces.** Sound and music come from `@zaisma/sound`, the mouse, finger, keys and gamepad from `@zaisma/input`, and the menu and settings from `@zaisma/game-menu`. Hit flashes, bounce puffs and fireworks come from `@zaisma/effects`. A gamepad now plays, and on a phone the serve is a short hold of the button, so a brushed thumb doesn't toss the ball.
+- **A swing in time always hits.** The player says when, how hard and which way. The character steps, stretches and brings the racket to the ball. How hard is how sharp the swing is, not how far it travels, so a short swing from a bent arm in a small room counts in full.
+- **Timing is the skill.** On the moment, a shot goes clean, hard and where it's aimed. A bit early or late, it still goes over, soft and off its line. Far too early, far too late, or no swing at all is a miss.
+- **Serving works the first time.** The toss goes up in front of you, and you swing whenever it looks right. No swing gives the ball back with no fault. In simulated play with short, shaky, badly timed swings, every serve went in, and first-time players returned 86 to 99 of every 100 balls.
+- **A camera that holds still.** It settles behind the player before the ball arrives, with their body out of its way, and stays put through the swing. A ring hangs where you'll meet the ball and closes as it comes: swing as it shuts.
+- **Everyone's own Zaisma avatar.** You, and everyone online, play as yourselves. The computer's players keep their own looks.
+- **Every point ends.** A long rally wears on everyone's legs.
+- **Fingers.** The racket goes where the finger lands, so a swipe either way is a swing from anywhere on the screen.
 
 ## Taking it
 
-It's a template: `npx @zaisma/cli pieces add @zaisma/tennis` copies 1.2 into a new game, and those files are the game's own from then on. It needs five more pieces than 1.1: `@zaisma/lighting` 5.0, `@zaisma/sound` 1.4, `@zaisma/input` 1.16, `@zaisma/game-menu` 1.5 and `@zaisma/effects` 3.1. `pieces add` brings them. A game started from 1.1 keeps its copy. To take these changes, compare its files with 1.2's: `main.js`, `play.js`, `rally.js`, `racket.js`, `hands.js` and `look/` hold most of them. Copy `rally.js`, `racket.js`, `hands.js` and `online.js` into `zaisma-server/` too, since they're the same files there.
+It's a template: `npx @zaisma/cli pieces add @zaisma/tennis` copies this version into a new game, and those files are the game's own from then on. A game started from an earlier version keeps its copy. To take these changes, copy `swing.js`, `hit-view.js` and `look/avatar.js` (new), and compare `rally.js`, `racket.js`, `play.js`, `main.js` and `online-game.js`. `swing.js` goes into `zaisma-server/` too.
 
 ## What breaks
 
-Nothing for a game already made: its copy doesn't change. In a game that takes the new files:
-
-- `swing.js` is gone. The racket's swing now lives in `racket.js`, and the hands in `hands.js`.
-- The court's look moved into `look/stadium.js`, so changes to 1.1's `look/court.js` need carrying over.
+Nothing for a game already made: its copy doesn't change. In a game that takes the new files, `racket.js` no longer has `meet`: the rally decides a hit from the swing. Both players online need the same version.

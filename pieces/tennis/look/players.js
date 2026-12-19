@@ -27,13 +27,25 @@ export const BODY_SCALE_NUMBER = 1.55;
 export async function createPlayerLook(look) {
   const body = await createBody({
     settings: { ...eyesSettings(look.eyesName), ...look.settings },
-    hairPartUrl: HAIR_PART_URLS[look.hairName],
-    outfitPartUrls: ["tee-overshirt", "joggers", "running-shoes", ...(look.kit ?? []).map((part) => part.folder)].map(wardrobe),
+    hairPartUrl: look.hairName === null ? null : HAIR_PART_URLS[look.hairName],
+    outfitPartUrls: look.worn ? [] : ["tee-overshirt", "joggers", "running-shoes", ...(look.kit ?? []).map((part) => part.folder)].map(wardrobe),
   });
-  for (const part of look.kit ?? []) if (part.colors) body.setPartColors(part.folder.replaceAll("-", "_"), part.colors);
-  body.setPartColors("tee_overshirt", look.shirt);
-  body.setPartColors("joggers", { mainColor: "#22232a" });
-  body.setPartColors("running_shoes", look.shoes);
+  if (look.worn) {
+    // A player's own clothes (avatar.js); one that can't be had is left off.
+    await Promise.all(look.worn.map(async ({ partName, partUrl, colors }) => {
+      try {
+        await body.addPart(partUrl);
+        if (colors?.mainColor || colors?.accentColor) body.setPartColors(partName, { mainColor: colors.mainColor, accentColor: colors.accentColor });
+      } catch (error) {
+        console.warn(`${partName}: ${error.message}`);
+      }
+    }));
+  } else {
+    for (const part of look.kit ?? []) if (part.colors) body.setPartColors(part.folder.replaceAll("-", "_"), part.colors);
+    body.setPartColors("tee_overshirt", look.shirt);
+    body.setPartColors("joggers", { mainColor: "#22232a" });
+    body.setPartColors("running_shoes", look.shoes);
+  }
   body.object.scale.setScalar(BODY_SCALE_NUMBER);
   body.object.traverse((mesh) => {
     if (mesh.isMesh) mesh.castShadow = true;

@@ -10,6 +10,7 @@ import { scoreDoublesGame, scoreGame } from "./rules.js";
 import { createPhoneHand, listenToPhones } from "./hands.js";
 import { createPointerHand } from "./pointer-hand.js";
 import { PARTNER_LOOK, PLAYERS, RIVAL_LOOKS, RIVAL_PARTNER_LOOKS } from "./look/players.js";
+import { avatarLook } from "./look/avatar.js";
 import { createSound } from "./sound.js";
 import { openOnlineGame } from "./online-game.js";
 import { DOUBLES_SEAT_COUNT, SINGLES_SEAT_COUNT } from "./online.js";
@@ -18,6 +19,8 @@ import { createSocialKit } from "./pieces/@zaisma/social-kit/index.js";
 import { threeTagView } from "./pieces/@zaisma/social-kit/three.js";
 
 const MAXIMUM_PHONE_COUNT = 2;
+/** A swing this well timed is clean: it's said so. */
+const CLEAN_SHARE_NUMBER = 0.85;
 const mount = document.getElementById("game");
 const screens = Object.fromEntries(["loading", "title", "result"].map((name) => [name, document.getElementById(name)]));
 const show = (screenName) => {
@@ -152,15 +155,18 @@ function drawBoard() {
   }));
 }
 
+/** The first rallies of a game, the words along the bottom say how to hit the ball. */
+const HINTED_RALLY_COUNT = 4;
+
 function serveHint(side) {
   if (!side.hand) return "";
-  if (side.hand.kind === "phone") return "Hold your thumb on the big button to drop the ball in front of your paddle, then swing forward through it.";
-  return isTouch ? "Tap to drop the ball, then sweep up from the bottom through it." : "Click to drop the ball, then sweep the mouse up from the bottom through it.";
+  if (side.hand.kind === "phone") return "Hold the big button to drop the ball, then swing.";
+  return isTouch ? "Tap to drop the ball, then swipe." : "Click to drop the ball, then sweep the mouse.";
 }
 
 function rallyHint(side) {
-  if (side.hand?.kind === "phone") return "Swing your paddle through the ball. Its face aims the shot.";
-  if (side.hand) return isTouch ? "Your finger is your paddle: sweep it across through the ball." : "The mouse is your paddle: sweep it across through the ball.";
+  if (side.hand?.kind === "phone") return "Swing as the ring closes. Your swing aims the shot.";
+  if (side.hand) return isTouch ? "Swipe as the ring closes." : "Sweep the mouse as the ring closes.";
   return "";
 }
 
@@ -170,14 +176,20 @@ function onRallyEvent(kind, details) {
   const side = details.playerIndex !== undefined ? match.players[details.playerIndex] : details.side !== undefined ? match.sides[details.side] : null;
   if (kind === "hit") {
     sound.strike(details.paceMPerSec, details.positionM);
+    // Your serve's off: the words go on to the rally, the first few times; and once you've hit in one, they've done their job.
+    if (side?.hand) hint.textContent = details.isServe && match.rallyWinners.length < HINTED_RALLY_COUNT ? rallyHint(side) : "";
     if (side && side.phoneSeatIndex !== null) phones.buzz(side.phoneSeatIndex, 60, Math.min(100, 45 + details.paceMPerSec * 3));
   }
   if (kind === "bounce") sound.bounce(Math.abs(match.rally.ball()?.velocityMPerSec.y ?? 6), details.positionM);
   if (kind === "net") sound.net(details.isClip, match.rally.ball()?.positionM ?? null);
+  if (kind === "swing" && side?.hand && details.isHit && match.rally.stage() === "rally" && match.sides.filter((each) => each.hand).length === 1) {
+    if (details.cleanShareNumber >= CLEAN_SHARE_NUMBER) showTiming("Perfect", "#f6dc8a");
+    else if (details.timingKind !== "clean") showTiming(details.timingKind === "early" ? "A bit early" : "A bit late", "#ffffff");
+  }
   if (kind === "swing" && side?.hand && !details.isHit) {
     sound.whoosh(match.rally.players[details.playerIndex ?? details.side]?.positionM ?? null);
     if (match.sides.filter((each) => each.hand).length === 1) {
-      const said = { early: "Too early", late: "Too late", off_face: "Off the paddle", no_swing: "Swing through it" }[details.reason];
+      const said = { early: "Too early", late: "Too late", no_swing: "Swing" }[details.reason];
       if (said) showTiming(said, "#ffd2b8");
     }
   }
@@ -199,7 +211,7 @@ async function playGame() {
     if (scored.winnerSide !== null) break;
     const server = serverOf(scored);
     showCall(scored.call, server.hand && match.sides.filter((each) => each.hand).length === 1 ? "Your serve" : `${server.title} to serve`, "#f3ead6", 1100);
-    hint.textContent = server.hand ? serveHint(server) : rallyCount < 4 ? rallyHint(match.sides.find((side) => side.hand) ?? server) : "";
+    hint.textContent = server.hand ? serveHint(server) : rallyCount < HINTED_RALLY_COUNT ? rallyHint(match.sides.find((side) => side.hand) ?? server) : "";
     const outcome = await match.rally.playPoint({ serverSide: scored.serverSide, courtSide: scored.courtSide, serverMemberIndex: scored.serverMemberIndex ?? 0, courts: scored.courts ?? null });
     if (playingNumber !== matchNumber) return;
     match.rallyWinners.push(outcome.winnerSide);
@@ -247,6 +259,15 @@ function controllerOf(side) {
 }
 
 /**
+ * The looks of a game's players here, in order: whoever's signed in here, the first who holds something, as their own
+ * Zaisma avatar; a second phone on this screen has no account, and wears its seat's look, as computer players do theirs.
+ */
+function looksOf(players) {
+  const mine = players.find((player) => player.hand);
+  return Promise.all(players.map((player) => (player === mine ? avatarLook(player.look) : player.look)));
+}
+
+/**
  * Starts a game: sides is two { title, color, phoneSeatIndex, hand, look } where hand is null for a computer player,
  * near then far; partners, for doubles, is each side's partner the same way. isWarmUp plays while looking for players
  * online, on and on.
@@ -274,7 +295,7 @@ async function startGame(sides, partners = null, { isWarmUp = false } = {}) {
     : sides;
   match = { sides: teams, players, entry: { sides, partners }, isDoubles: Boolean(partners), isWarmUp, rally, rallyWinners: [], firstServerSide: 0 };
   const isTv = sides.every((side) => side.hand);
-  await stadium.showMatch(rally, players.map((player) => player.look), isTv ? "tv" : "near", players.map((player) => () => player.hand?.lastPlayer ?? null));
+  await stadium.showMatch(rally, await looksOf(players), isTv ? "tv" : "near", players.map((player) => () => player.hand?.lastPlayer ?? null));
   gameMenu.settings.set({ menuButtonEnabled: true });
   playGame();
 }
@@ -408,17 +429,32 @@ async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controlle
     players[game.localIndexOf(seatIndex)] = { title: PLAYERS[seatIndex].title, color: PLAYERS[seatIndex].color, phoneSeatIndex: isMine ? phoneSeatIndex : null, hand: isMine ? hand : null, look: PLAYERS[seatIndex], seatIndex };
   });
   const teams = game.isDoubles ? [0, 1].map((sideIndex) => ({ title: "", color: players[sideIndex].color, phoneSeatIndex: sideIndex === 0 ? phoneSeatIndex : null, hand: sideIndex === 0 ? hand : null })) : players;
-  onlineMatch = { room, game, isFound, shownPointNumber: 0, isResultShown: false };
+  onlineMatch = { room, game, isFound, wornIds: [], shownPointNumber: 0, isResultShown: false };
   match = { sides: teams, players, isDoubles: game.isDoubles, rally: game.rally, rallyWinners: [], firstServerSide: 0 };
   nameOnlinePlayers();
   await stadium.showMatch(game.rally, players.map((player) => player.look), "near", players.map((player, index) => (index === 0 ? () => hand?.lastPlayer ?? null : () => null)), { canBendTime: false });
+  await wearAvatars();
   makeMenus(room);
   show(null);
   drawBoard();
   board.hidden = false;
   drawRoomBoard();
-  room.on("players", drawRoomBoard);
+  room.on("players", () => {
+    drawRoomBoard();
+    wearAvatars();
+  });
   game.ready();
+}
+
+/** Everyone online as their own Zaisma avatar; an empty seat waits in its seat's look. */
+async function wearAvatars() {
+  const { room, game, wornIds } = onlineMatch;
+  await Promise.all(match.players.map(async (player, index) => {
+    const playerId = game.seatIds()[player.seatIndex];
+    if (playerId === null || wornIds[index] === playerId) return;
+    wornIds[index] = playerId;
+    await stadium.wear(index, await avatarLook(player.look, playerId === room.me.id ? null : playerId));
+  }));
 }
 
 /** Each player and team named as the room has them. */
@@ -483,7 +519,7 @@ function onOnlineTold(told, mySeatIndex) {
     const server = match.players[onlineMatch.game.localIndexOf(told.serverSeatIndex)];
     const isMine = server === match.players[0];
     showCall(scored.call, isMine ? "Your serve" : `${server.title} to serve`, "#f3ead6", 1100);
-    hint.textContent = isMine ? serveHint(match.players[0]) : told.pointNumber < 5 ? rallyHint(match.players[0]) : "";
+    hint.textContent = isMine ? serveHint(match.players[0]) : told.pointNumber <= HINTED_RALLY_COUNT ? rallyHint(match.players[0]) : "";
   }
   if (told.isMatchOver && !onlineMatch.isResultShown) {
     onlineMatch.isResultShown = true;
@@ -667,11 +703,11 @@ try {
     },
   });
   makeMenus(null);
-  for (const look of [PLAYERS[0], RIVAL_LOOKS[levelName]]) await stadium.dress(look);
+  for (const look of [await avatarLook(PLAYERS[0]), RIVAL_LOOKS[levelName]]) await stadium.dress(look);
   await stadium.whenSmooth();
   // On Zaisma a phone link is there; anywhere else the mouse plays (?lineup=1 shows the lineup there, for its look).
   hasPhones = Boolean(window.zaismaPhoneLink) || query.has("lineup");
-  document.getElementById("title-line").textContent = hasPhones ? "Your phone is the paddle: hold it by the bottom, the screen as its face, and swing it through the ball." : isTouch ? "Your finger is the paddle: sweep it through the ball." : "The mouse is your paddle: sweep it through the ball.";
+  document.getElementById("title-line").textContent = hasPhones ? "Your phone is the paddle: hold it by the bottom, the screen as its face." : isTouch ? "Your finger is the paddle." : "Your mouse is the paddle.";
   show("title");
   document.getElementById("start").onclick = () => openMenu();
   document.getElementById("settings-open").onclick = () => gameMenu.open("settings");

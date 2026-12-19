@@ -1,20 +1,20 @@
 // One rally at a time: the serve, the shots, and the call that ends it. Two sides of one player each, or two each in
-// doubles, each a player's hand (hands.js) or a computer player; the ball is court.js's, and a player's shots come off their paddle (paddle.js). It never draws: play.js
+// doubles, each a player's hand (hands.js) or a computer player; the ball is court.js's, and a player's shots come from their swing (swing.js). It never draws: play.js
 // reads where everyone is each frame.
 //
-// A player's paddle is real: the ball is hit only when it meets the face, and goes where the face sends it. What the
-// game does for a player is their feet: it works out where the ball coming to them can be met and moves them there,
-// stooping for a low ball and stretching for a high one, so the ball comes through where their paddle swings. Their
-// whole game is the swing: when, how hard, which way. Where the camera tracks the phone, the body comes to where they
-// hold the paddle, its height and how far out (a paddle at the chest is met close, one at arm's length far), and the
-// swing's own path through the air counts.
+// A player gives the swing: when, how hard, which way (swing.js). The game does the reaching: it works out where the ball
+// coming to them can be met and runs them there, stooping for a low ball and stretching for a high one, and any
+// swing made in time meets it, the paddle carried to the ball. Timing is what a shot's worth: swung as the ball arrives
+// it goes hard and where it was aimed, a bit early or late it floats back softer and less true, and far too early or
+// late it misses.
 //
 // The rules are pickleball's: a drop serve from behind the baseline, into the service court across, past the kitchen
 // line; the serve and its return each bounce before they're hit (the two-bounce rule); and no ball is hit out of the
 // air from inside the kitchen. Each side sees the court from its own end: its "right" is +x on the near side (0) and -x
 // on the far side (1).
 import { BALL, COURT, aimShot, createBall, isInCourt, isInKitchen, isInServiceCourt, predictBall, signOf, stepBall } from "./court.js";
-import { createPaddle, reachOf, reachOfHand, vector } from "./paddle.js";
+import { PADDLE, createPaddle, reachOf, vector } from "./paddle.js";
+import { LATEST_SWING_SEC, createStriker } from "./swing.js";
 import { faceFacingForward, wayOf } from "./hands.js";
 
 /** A player's body: the shoulder that swings, standing, how far it can stoop or stretch, and how far out from the middle. */
@@ -34,12 +34,30 @@ const RUN_SPEED_M_PER_SEC = 5;
 /** Metres added to a partner in another room's run when the pair decides who takes a ball (planReceivers). */
 const REMOTE_PARTNER_RUN_HANDICAP_M = 0.3;
 const RUN_SPEEDUP_M_PER_SEC_PER_SEC = 24;
+const HAND_RUN_SPEEDUP_M_PER_SEC_PER_SEC = 36;
 const HAND_REACTION_SEC = 0.16;
 /** A hand's player meets the ball no sooner than this after it's sent, seconds, stepping back for it if it's fast; running at this share of their speed. */
 /** A tracked hand's place is kept this long when a reading comes without it, seconds. */
 const HAND_SHARE_HELD_SEC = 0.6;
 const HAND_SWING_TIME_SEC = 0.55;
 const HAND_RUN_SHARE_NUMBER = 0.8;
+/** To get to a ball in time a hand's player runs up to this fast, metres a second; having to sprint past this one costs the shot some of its quality. */
+const SPRINT_SPEED_M_PER_SEC = 7.5;
+const UNHURRIED_SPEED_M_PER_SEC = 4.2;
+const SPRINT_COST_SHARE_NUMBER = 0.5;
+/** A long rally wears on everyone's legs, so every point ends: past this many shots players run this much slower for each one more, down to this share. */
+const FRESH_SHOT_COUNT = 8;
+const TIRED_SHARE_NUMBER_PER_SHOT = 0.05;
+const MOST_TIRED_SHARE_NUMBER = 0.3;
+/** The body's placed for where the ball is this long after its moment, seconds: when a swing timed for it has landed. */
+const STRIKE_AFTER_SEC = 0.04;
+/** The ball's struck within this of the shoulder, metres: an arm, the paddle and a lunge; less far before its moment. */
+const STRIKE_REACH_M = 2.0;
+const EARLY_STRIKE_REACH_M = 1.25;
+/** The widest a shot's aimed, as a share of half the court: past 1 it can be hit wide, by aiming for the line and past it. */
+const WIDEST_AIM_SHARE_NUMBER = 1.07;
+/** How far a badly timed shot strays across, metres. */
+const STRAY_M = 1;
 /** How long after a shot a player heads back to where they wait, seconds. */
 const RECOVERY_DELAY_SEC = 0.35;
 /** A ball that bounces is best met as it comes down through this height, or at the top of its bounce if lower. */
@@ -49,50 +67,52 @@ const DEEPEST_BEHIND_BASELINE_M = 1.4;
 const LOWEST_VOLLEY_HEIGHT_M = 0.45;
 const HIGHEST_VOLLEY_HEIGHT_M = 1.55;
 const VOLLEY_PAST_KITCHEN_M = 0.45;
-/** How a rival's paddle points when it meets the ball, from the shoulder: down a little, as most players meet it. */
+/** How a paddle points when it meets the ball, from the shoulder: down a little, as most players meet it. */
 const CONTACT_PITCH_RAD = -0.3;
-/** How quickly the game follows how a hand holds its paddle (its pitch), a share a second: soon, but not each wobble. */
-const PITCH_FOLLOW_PER_SEC = 12;
 /** Where a paddle points as it meets the ball, planned: out to the side, this far round toward forward, radians. */
 const CONTACT_HEADING_RAD = 0.3;
 /**
- * A dropped serve: from this high, this far in front of the paddle's face (off the side looking down the court), metres,
- * well clear of it, and its first bounce this lively, so it comes back up to about the waist and waits there to be
- * swung at, as a player drops it in real play from an outstretched hand.
+ * A dropped serve: from this high, this far in front of the hitting shoulder and out to the paddle's side, metres, and
+ * its first bounce this lively, so it comes back up to about the waist and waits there to be swung at, as a player drops
+ * it in real play from an outstretched hand.
  */
-const DROP_AHEAD_OF_PADDLE_M = 0.42;
+const DROP_FORWARD_M = 0.5;
+const DROP_OUT_M = 0.4;
 const DROP_SERVE_HEIGHT_M = 1.3;
 const DROP_BOUNCE_UP_SHARE_NUMBER = 0.84;
 /**
- * A hand's shot is helped over the net: this share of its flight is taken from the one that, at the same pace and in
- * the same direction, clears the net and lands deep. Where it goes across the court stays the player's.
+ * A hand's shot, by how hard the swing was (0 to 1): from this pace to this, metres a second, landing this far past the
+ * kitchen line at the gentlest, up to this far inside the baseline at the hardest.
  */
-const LIFT_HELP_SHARE_NUMBER = 0.55;
-/** A serve is helped more: it's the first thing a new player tries, and missing it stops the game. */
-const SERVE_LIFT_HELP_SHARE_NUMBER = 0.8;
-const LIFT_HELP_CLEARANCE_M = 0.3;
-/**
- * A dink: a hand's shot off the paddle slower than this, metres a second, is helped to drop into the rival's kitchen, at
- * least this far past the net, further by this much for each metre a second, never slower than this, clearing the net
- * by this much; the help this share of the way, so the paddle's tilt still steers it.
- */
-const DINK_MAXIMUM_PACE_M_PER_SEC = 8;
-const DINK_NEAREST_M = 0.6;
-const DINK_DEPTH_PER_M_PER_SEC = 0.13;
-const DINK_SLOWEST_PACE_M_PER_SEC = 4.5;
-const DINK_CLEARANCE_M = 0.15;
-const DINK_HELP_SHARE_NUMBER = 0.7;
-/** A rival answering a dink dinks back this many times as often as it otherwise would, up to this share. */
-const DINK_BACK_TIMES_NUMBER = 1.8;
-const DINK_BACK_MOST_SHARE_NUMBER = 0.85;
-/** The body's place is settled this long before the ball arrives, seconds: from then on the swing is the player's alone. */
-const PLACE_SETTLED_BEFORE_SEC = 0.18;
-/** The serve: the ball's dropped from this height, this far in front of the shoulder; let fall this long, it's dropped again. */
-const DROP_HEIGHT_M = 1.05;
-const DROP_FORWARD_M = 0.5;
+const SLOWEST_SHOT_M_PER_SEC = 6.5;
+const HARDEST_SHOT_M_PER_SEC = 17;
+const SHORTEST_PAST_KITCHEN_M = 1.4;
+const DEEPEST_INSIDE_BASELINE_M = 0.8;
+/** Swung softer than this it's a dink, dropped over the net into the rival's kitchen, this far from the net. */
+const DINK_STRENGTH_NUMBER = 0.2;
+const DINK_NEAREST_M = 0.8;
+const DINK_FURTHEST_M = 1.8;
+const DINK_PACE_M_PER_SEC = 4.6;
+/** A ball met this high, this near the net, is there to be put away: a full swing at it goes this many times as hard, down at the court. */
+const PUT_AWAY_HEIGHT_M = 0.95;
+const PUT_AWAY_DEPTH_M = 4.6;
+const PUT_AWAY_TIMES_NUMBER = 1.45;
+/** No shot's sent slower than this for each metre it has to go: from the back of the court a slower one would fall short of the net. */
+const SLOWEST_PACE_PER_M = 0.85;
+/** How high shots pass over the net, metres: hit clean, and floated by one badly timed, which sits up to be punished. */
+const CLEAN_CLEARANCE_M = 0.15;
+/** A shot timed worse than this floats: a computer player steps in and puts it away. */
+const FLOATED_CLEAN_SHARE_NUMBER = 0.6;
+const FLOATED_CLEARANCE_M = 0.95;
+const SERVE_CLEARANCE_M = 0.25;
+/** A serve's pace, metres a second, from the gentlest swing to the hardest. */
+const SLOWEST_SERVE_M_PER_SEC = 7.5;
+const HARDEST_SERVE_M_PER_SEC = 15;
+/** A dropped ball let lie this long is dropped again, seconds. */
 const DROP_WAIT_SEC = 2.6;
-/** A serve is a swing: a dropped ball falling on a paddle moving slower than this, metres a second, falls past it. */
-const SERVE_FACE_SPEED_M_PER_SEC = 2.5;
+/** A dropped ball is struck no lower than this, metres: a swing as it's on the court waits for it to come up. */
+const LOWEST_SERVE_STRIKE_M = 0.28;
+const HIGHEST_SERVE_STRIKE_M = 1.12;
 /** How long the ball flies on after the call before the rally is over, seconds. */
 const AFTER_CALL_SEC = 1.2;
 /**
@@ -104,10 +124,18 @@ const SHOT_REACH_PER_M_PER_SEC = 0.04;
 const FASTEST_SHOT_M_PER_SEC = 32;
 /** A drop is made within this far of the server's own shoulder, metres. */
 const DROP_REACH_M = 1.6;
-/** A swing that moves the face this fast, metres a second, is a swing at the ball (for saying how a miss was missed). */
-const SWING_FACE_SPEED_M_PER_SEC = 3.5;
+/** A rival answering a dink dinks back this many times as often as it otherwise would, up to this share. */
+const DINK_BACK_TIMES_NUMBER = 1.8;
+const DINK_BACK_MOST_SHARE_NUMBER = 0.85;
 
-/** The rivals: how hard and how well each hits, how often it dinks, how fast it reads and runs, and how often it misses. */
+/**
+ * A hard ball is harder to send back: a computer player's chance of a miss is this many times its own off a ball sent
+ * at the slowest, up to this many off one at the hardest; so a hard, well-timed shot wins points a soft one doesn't.
+ */
+const EASY_BALL_MISS_TIMES_NUMBER = 0.35;
+const HARD_BALL_MISS_TIMES_NUMBER = 1.8;
+
+/** The rivals: how hard and how well each hits, how often it dinks, how fast it reads and runs, how far it stretches, and how often it misses. */
 /** Dinks in a row before a computer player grows impatient, and how much likelier a speed-up gets with each one after. */
 const DINK_PATIENCE_COUNT = 4;
 const DINK_PATIENCE_FALL_SHARE_NUMBER = 0.15;
@@ -116,9 +144,9 @@ const LONG_RALLY_SHOT_COUNT = 16;
 const LONG_RALLY_MISS_SHARE_NUMBER_PER_SHOT = 0.012;
 
 export const RIVAL_LEVELS = {
-  easy: { title: "Easy", drivePaceMPerSec: 10, aimSpreadM: 0.8, dinkShare: 0.35, missShare: 0.16, reactionSec: 0.3, runSpeedMPerSec: 4.2, servePaceMPerSec: 9, faultShare: 0.08 },
-  club: { title: "Club", drivePaceMPerSec: 13, aimSpreadM: 0.55, dinkShare: 0.55, missShare: 0.09, reactionSec: 0.22, runSpeedMPerSec: 4.7, servePaceMPerSec: 11, faultShare: 0.06 },
-  pro: { title: "Pro", drivePaceMPerSec: 16, aimSpreadM: 0.35, dinkShare: 0.7, missShare: 0.05, reactionSec: 0.16, runSpeedMPerSec: 5.3, servePaceMPerSec: 13, faultShare: 0.05 },
+  easy: { title: "Easy", drivePaceMPerSec: 10, aimSpreadM: 0.8, dinkShare: 0.35, missShare: 0.16, reactionSec: 0.3, runSpeedMPerSec: 4.2, reachM: 0.6, servePaceMPerSec: 9, faultShare: 0.08 },
+  club: { title: "Club", drivePaceMPerSec: 13, aimSpreadM: 0.55, dinkShare: 0.55, missShare: 0.09, reactionSec: 0.22, runSpeedMPerSec: 4.7, reachM: 1.0, servePaceMPerSec: 11, faultShare: 0.06 },
+  pro: { title: "Pro", drivePaceMPerSec: 16, aimSpreadM: 0.35, dinkShare: 0.7, missShare: 0.035, reactionSec: 0.16, runSpeedMPerSec: 5.8, reachM: 1.5, servePaceMPerSec: 13, faultShare: 0.05 },
 };
 
 /** A way in a player's own frame (x their right, z toward them) put into the court's, at their end, turned by yawRad. */
@@ -129,6 +157,14 @@ function toCourt(way, side, yawRad = 0) {
   const cosineNumber = Math.cos(yawRad);
   const sineNumber = Math.sin(yawRad);
   return { x: x * cosineNumber + z * sineNumber, y: way.y, z: z * cosineNumber - x * sineNumber };
+}
+
+/** A way in the court's frame put into a player's own: toCourt's other way round. */
+function toOwn(way, side, yawRad = 0) {
+  const signNumber = signOf(side);
+  const cosineNumber = Math.cos(yawRad);
+  const sineNumber = Math.sin(yawRad);
+  return { x: (way.x * cosineNumber - way.z * sineNumber) * signNumber, y: way.y, z: (way.z * cosineNumber + way.x * sineNumber) * signNumber };
 }
 
 /**
@@ -168,16 +204,14 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
       isServing: false,
       waitsAt: "baseline",
       recoverFromSec: null,
-      /** How the paddle's held (its pitch), followed: the game stoops the player so the ball comes through it. */
-      heldPitchRad: CONTACT_PITCH_RAD,
       handShare: null,
       handShareAtSec: -Infinity,
       /** How far a hand's player has ducked, as a share of their standing height (hands.js), or null without a camera body. */
       duckShare: null,
-      /** Where a tracked hand is held lately, in the player's frame (hands.js's handShare), or null without one. */
-      heldHandShare: null,
-      /** The fastest the face moved near the ball's arrival, and when: for saying how a miss was missed. */
-      swingPeak: null,
+      /** A hand's swings, put to the balls that come to them. */
+      striker: createStriker(),
+      /** How fast they'd have to run for the ball coming, as a share of a sprint past unhurried: what it costs the shot. */
+      hurryShare: 0,
     };
   });
   let ball = null;
@@ -268,7 +302,7 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
    * height to volley, else after its bounce; and where their body goes so it comes through their paddle's swing. Null
    * when the ball lands out, or on the wrong side, and should be let go.
    */
-  function planFor(player) {
+  function planFor(player, isBounceOnly = false) {
     const signNumber = signOf(player.side);
     const samples = predictBall(ball, { durationSec: 3.5 });
     const bounceIndex = samples.findIndex((sample) => sample.bounceCount >= 1);
@@ -278,7 +312,7 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     const landsIn = Math.sign(bounceAt.z) === signNumber && (isServe ? isInServiceCourt(bounceAt.x, bounceAt.z, player.side, point.courtSide) : isInCourt(bounceAt.x, bounceAt.z, player.side));
     if (!landsIn) return null;
     // Out of the air only from the fourth shot on (the serve and its return bounce), and from outside the kitchen.
-    const mayVolley = point.shotCount >= 3;
+    const mayVolley = point.shotCount >= 3 && !isBounceOnly;
     let contact = null;
     let isVolley = false;
     if (mayVolley && isHand(player)) {
@@ -323,60 +357,63 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
       }
       contact ??= samples[peakIndex];
     }
+    // Where the ball is as a swing timed for that moment lands; a computer player's lands on it.
+    const strikeSample = isHand(player) ? samples[Math.min(samples.length - 1, samples.indexOf(contact) + Math.round(STRIKE_AFTER_SEC * 120))] : contact;
     // Forehand or backhand: which side of the body the ball comes on, in the player's own frame.
     const handSignNumber = isHand(player) ? handSignOf(player) : 1;
     const ownAcrossM = (contact.positionM.x - player.positionM.x) * signNumber;
     const reactionSec = isRival(player) ? levelOf(player).reactionSec : HAND_REACTION_SEC;
-    const plan = { runFromSec: nowSec + reactionSec, contactSec: nowSec + contact.sec, contactM: { ...contact.positionM }, isForehand: ownAcrossM * handSignNumber >= -0.3, isVolley, shoulderHeightM: STANDING_SHOULDER_HEIGHT_M, bodyM: null };
+    const plan = { runFromSec: nowSec + reactionSec, contactSec: nowSec + contact.sec, contactM: { ...strikeSample.positionM }, sentAtSec: nowSec, isForehand: ownAcrossM * handSignNumber >= -0.3, isVolley, shoulderHeightM: STANDING_SHOULDER_HEIGHT_M, bodyM: null };
     placeFor(player, plan);
+    const runM = Math.hypot(plan.bodyM.x - player.positionM.x, plan.bodyM.z - player.positionM.z);
+    const neededMPerSec = runM / Math.max(0.15, contact.sec - reactionSec);
+    player.hurryShare = Math.max(0, Math.min(1, (neededMPerSec / legsShareNow() - UNHURRIED_SPEED_M_PER_SEC) / (SPRINT_SPEED_M_PER_SEC - UNHURRIED_SPEED_M_PER_SEC)));
     return plan;
   }
 
   /**
    * Where the body goes, and how low, for the ball to come through the paddle's swing: the paddle meets it pointing out
-   * to that side, at the pitch it's held at now, so the shoulder is that far back across and that far above it. Kept up
-   * to date as the hand changes how it holds the paddle, until the ball arrives.
+   * to that side, so the shoulder is that far back across and that far above it.
    */
   function placeFor(player, plan) {
     const signNumber = signOf(player.side);
     const handSignNumber = isHand(player) ? handSignOf(player) : 1;
-    const pitchRad = isHand(player) ? Math.max(-1.0, Math.min(0.6, player.heldPitchRad)) : CONTACT_PITCH_RAD;
-    // At contact the paddle points out to the side the ball comes on, a little forward, at the pitch it's held at now.
+    // At contact the paddle points out to the side the ball comes on, a little forward.
     const ownHeadingRad = (plan.isForehand ? handSignNumber > 0 : handSignNumber < 0) ? CONTACT_HEADING_RAD : Math.PI - CONTACT_HEADING_RAD;
-    const contactWay = wayOf(ownHeadingRad, pitchRad);
-    let reach = reachOf(contactWay, { x: 0, y: 0, z: -1 });
-    // A tracked hand: met where it's held, how high and how far out, on the side the ball comes.
-    if (isHand(player) && player.heldHandShare) {
-      const held = player.heldHandShare;
-      reach = reachOfHand({ x: Math.sign(reach.handM.x || 1) * Math.abs(held.x), y: held.y, z: held.z }, contactWay);
-    }
+    const reach = reachOf(wayOf(ownHeadingRad, CONTACT_PITCH_RAD), { x: 0, y: 0, z: -1 });
     plan.shoulderHeightM = Math.max(LOWEST_SHOULDER_HEIGHT_M, Math.min(HIGHEST_SHOULDER_HEIGHT_M, plan.contactM.y - reach.centerM.y));
     // The body, so the face's middle comes to the ball: the reach back from it, and the shoulder's own place on the body.
     const ownBodyAcrossM = -reach.centerM.x - handSignNumber * SHOULDER_SIDE_M;
     plan.bodyM = { x: plan.contactM.x + ownBodyAcrossM * signNumber, z: plan.contactM.z - reach.centerM.z * signNumber };
   }
 
-  /** Whether a player has got to where the ball's met: near enough to reach it. */
-  const isThere = (player) => player.plan && Math.hypot(player.positionM.x - player.plan.bodyM.x, player.positionM.z - player.plan.bodyM.z) < 0.5;
+  /** Whether a computer player has got to where the ball's met: near enough to reach it. */
+  const isThere = (player) => player.plan && Math.hypot(player.positionM.x - player.plan.bodyM.x, player.positionM.z - player.plan.bodyM.z) < levelOf(player).reachM;
 
   /** A shot's bookkeeping, whoever hit it: who's next, where they go, and the sound of it. */
   function afterShot(hitter, isServe) {
     const side = hitter.side;
     point.lastHitterSide = side;
     point.isServeFlight = isServe;
+    if (!isHand(hitter)) point.isFloated = false;
     point.shotCount += 1;
     point.stage = "rally";
     // Once a side has hit the serve's return or the shot after it, the two bounces are played: they move up.
     for (const player of teamOf(side)) {
       if (point.shotCount >= 2) player.waitsAt = "kitchen";
       player.plan = null;
-      player.swingPeak = null;
       player.recoverFromSec = nowSec + RECOVERY_DELAY_SEC;
     }
-    for (const player of teamOf(1 - side)) player.swingPeak = null;
     planReceivers(1 - side);
     const speedMPerSec = Math.hypot(ball.velocityMPerSec.x, ball.velocityMPerSec.y, ball.velocityMPerSec.z);
+    point.sentMPerSec = speedMPerSec;
     onEvent("hit", { side, playerIndex: hitter.index, paceMPerSec: speedMPerSec, isServe, spinPct: ball.spinPct, positionM: { ...ball.positionM }, velocityMPerSec: { ...ball.velocityMPerSec }, hitterPositionM: { ...hitter.positionM } });
+  }
+
+  /** A computer player's chance of missing the ball coming, by how hard it was sent. */
+  function missShareOf(player) {
+    const hardShareNumber = Math.max(0, Math.min(1, (point.sentMPerSec - SLOWEST_SHOT_M_PER_SEC) / (HARDEST_SHOT_M_PER_SEC - SLOWEST_SHOT_M_PER_SEC)));
+    return levelOf(player).missShare * (EASY_BALL_MISS_TIMES_NUMBER + (HARD_BALL_MISS_TIMES_NUMBER - EASY_BALL_MISS_TIMES_NUMBER) * hardShareNumber);
   }
 
   /** A rival's shot from where the ball is now toward target, at pace with spin. */
@@ -384,6 +421,7 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     const fromM = { x: ball.positionM.x, y: Math.max(0.3, ball.positionM.y), z: ball.positionM.z };
     const shot = aimShot(fromM, targetM, paceMPerSec, spinPct, clearanceM);
     ball = createBall(fromM, shot.velocityMPerSec, spinPct);
+    player.striker.struck(fromM, vector.times(shot.velocityMPerSec, 1 / Math.hypot(shot.velocityMPerSec.x, shot.velocityMPerSec.y, shot.velocityMPerSec.z)), nowSec);
     afterShot(player, isServe);
   }
 
@@ -411,9 +449,9 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
       // The return, or the server's third: deep, to bounce, giving time to come up.
       targetM = { x: across(0.35 + random() * 0.4) + spread(), z: -signNumber * (COURT.halfLengthM - 1.2 - random() * 1.4) };
       paceMPerSec = level.drivePaceMPerSec * 0.8;
-    } else if (contactHeightM > 1.15 && ownDepthM < 4.4) {
+    } else if ((contactHeightM > 1.15 && ownDepthM < 4.4) || point.isFloated) {
       // A ball sitting up near the net: put away, at the feet or into the open side.
-      targetM = { x: across(0.6 + random() * 0.3), z: -signNumber * (otherDepthM < 3.6 ? otherDepthM - 0.3 : COURT.halfLengthM - 1.5) };
+      targetM = { x: across(0.65 + random() * 0.25), z: -signNumber * (otherDepthM < 3.6 && random() < 0.4 ? otherDepthM - 0.3 : COURT.halfLengthM - 0.8 - random() * 1.2) };
       paceMPerSec = level.drivePaceMPerSec * 1.3;
       clearanceM = 0.08;
       spinPct = 40;
@@ -437,7 +475,7 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     }
     point.isDinkComing = isDink;
     point.dinkCount = isDink ? point.dinkCount + 1 : 0;
-    if (random() < level.missShare + Math.max(0, point.shotCount - LONG_RALLY_SHOT_COUNT) * LONG_RALLY_MISS_SHARE_NUMBER_PER_SHOT) {
+    if (random() < missShareOf(player) + Math.max(0, point.shotCount - LONG_RALLY_SHOT_COUNT) * LONG_RALLY_MISS_SHARE_NUMBER_PER_SHOT) {
       // A miss: wide, long, or into the net.
       const missRollNumber = random();
       if (missRollNumber < 0.4) targetM.x = Math.sign(targetM.x || 1) * (COURT.halfWidthM + 0.3 + random() * 0.6);
@@ -485,60 +523,16 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     if (ball.bounceCount === 2 && isCalling) callPoint(hitter, point.shotCount === 1 ? "Ace" : "Winner");
   }
 
-  /** A hand's paddle met the ball: the rules on when it may be hit, then the shot. */
-  function onHandHit(player, bouncesBefore, met) {
-    const isServe = point.stage === "serve_drop";
-    if (!isServe && isCalling) {
-      const shotNumber = point.shotCount + 1;
-      // The two-bounce rule: the serve's return and the shot after it are hit only after they bounce.
-      if (bouncesBefore === 0 && shotNumber <= 3) return callPoint(1 - player.side, "Two-bounce rule");
-      // No volley from the kitchen.
-      if (bouncesBefore === 0 && isInKitchen(player.positionM.z, player.side)) return callPoint(1 - player.side, "Kitchen fault");
-    }
-    onEvent("swing", { side: player.side, playerIndex: player.index, isHit: true, faceSpeedMPerSec: met.faceSpeedMPerSec, reason: null });
-    afterShot(player, isServe);
-  }
-
   function drop(player) {
-    const pose = player.paddle.pose();
-    const forwardWay = toCourt({ x: 0, y: 0, z: -1 }, player.side, serveYawOf(player));
-    // Out in front of the paddle's face: where a player drops the ball to swing the face through it once it's bounced.
-    const fromM = pose ? pose.centerM : shoulderOf(player);
-    let aheadWay = forwardWay;
-    if (pose) {
-      const facing = pose.normal.x * forwardWay.x + pose.normal.z * forwardWay.z >= 0 ? pose.normal : vector.times(pose.normal, -1);
-      const flatLengthNumber = Math.hypot(facing.x, facing.z);
-      if (flatLengthNumber > 0.3) aheadWay = { x: facing.x / flatLengthNumber, y: 0, z: facing.z / flatLengthNumber };
-    }
-    ball = createBall({ x: fromM.x + aheadWay.x * DROP_AHEAD_OF_PADDLE_M, y: DROP_SERVE_HEIGHT_M, z: fromM.z + aheadWay.z * DROP_AHEAD_OF_PADDLE_M }, { x: 0, y: 0, z: 0 }, 0);
+    // Out in front, to the paddle's side: where a player drops the ball to swing at it.
+    const yawRad = serveYawOf(player);
+    const shoulder = shoulderOf(player, yawRad);
+    const ahead = toCourt({ x: handSignOf(player) * DROP_OUT_M, y: 0, z: -DROP_FORWARD_M }, player.side, yawRad);
+    ball = createBall({ x: shoulder.x + ahead.x, y: DROP_SERVE_HEIGHT_M, z: shoulder.z + ahead.z }, { x: 0, y: 0, z: 0 }, 0);
     ball.firstBounceUpShare = DROP_BOUNCE_UP_SHARE_NUMBER;
     point.stage = "serve_drop";
     point.droppedSec = nowSec;
     onEvent("drop", { side: player.side, positionM: { ...ball.positionM } });
-  }
-
-  /** A hand's shot, helped over the net: its flight drawn toward one that clears it and lands deep, in the direction it was sent. */
-  function helpLift(player, isServe) {
-    const signNumber = signOf(player.side);
-    const velocity = ball.velocityMPerSec;
-    const flatSpeedMPerSec = Math.hypot(velocity.x, velocity.z);
-    const paceMPerSec = Math.hypot(velocity.x, velocity.y, velocity.z);
-    // Only a shot heading for the other side.
-    if (flatSpeedMPerSec < 0.5 || velocity.z * signNumber >= 0) return;
-    // A soft one is a dink: dropped just over the net into the kitchen, shorter the softer. Anything harder goes past the
-    // kitchen, deeper the harder.
-    const isDink = !isServe && paceMPerSec < DINK_MAXIMUM_PACE_M_PER_SEC;
-    point.isDinkComing = isDink;
-    point.dinkCount = isDink ? point.dinkCount + 1 : 0;
-    if (!isDink && paceMPerSec < 3) return;
-    const depthM = isDink
-      ? Math.min(COURT.kitchenM - 0.25, DINK_NEAREST_M + paceMPerSec * DINK_DEPTH_PER_M_PER_SEC)
-      : Math.max(COURT.kitchenM + 0.6, Math.min(COURT.halfLengthM - 0.5, 2.2 + paceMPerSec * 0.28));
-    const alongSec = (-signNumber * depthM - ball.positionM.z) / (velocity.z / flatSpeedMPerSec);
-    const targetM = { x: ball.positionM.x + (velocity.x / flatSpeedMPerSec) * alongSec, y: 0, z: -signNumber * depthM };
-    const aimedPaceMPerSec = isDink ? Math.max(DINK_SLOWEST_PACE_M_PER_SEC, paceMPerSec) : paceMPerSec;
-    const aimed = aimShot(ball.positionM, targetM, aimedPaceMPerSec, ball.spinPct, isDink ? DINK_CLEARANCE_M : LIFT_HELP_CLEARANCE_M).velocityMPerSec;
-    ball.velocityMPerSec = vector.mix(velocity, aimed, isServe ? SERVE_LIFT_HELP_SHARE_NUMBER : isDink ? DINK_HELP_SHARE_NUMBER : LIFT_HELP_SHARE_NUMBER);
   }
 
   /** A rival's paddle this frame: ready, or swinging through the ball as it meets it. Answers its way in its own frame. */
@@ -561,6 +555,127 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     return wayOf(0.95, -0.35);
   }
 
+  /** The ball a hand's player can swing at now, as the striker asks for it (swing.js), or null: their own serve, or the ball coming. */
+  function swungAtBy(player) {
+    if (!point || !ball) return null;
+    const handSignNumber = handSignOf(player);
+    if (point.stage === "serve_drop" && player.isServing) return { readySec: null, sentAtSec: point.droppedSec, acrossSignNumber: -handSignNumber, isOverhead: false };
+    if (point.stage !== "rally" || point.lastHitterSide === player.side || !player.plan) return null;
+    return { readySec: player.plan.contactSec, sentAtSec: player.plan.sentAtSec, acrossSignNumber: player.plan.isForehand ? -handSignNumber : handSignNumber, isOverhead: false };
+  }
+
+  /** Where a player's paddle is carried this frame, so it's seen meeting the ball: { ballM, share, outWay } or null. */
+  function carryFor(player, deltaSec) {
+    if (isRemote(player)) return null;
+    const coming = isHand(player) ? swungAtBy(player) : null;
+    // Toward where it'll be met, then the ball itself once it's there.
+    const meetM = coming ? (coming.readySec === null || nowSec >= coming.readySec ? ball.positionM : player.plan.contactM) : null;
+    return player.striker.carry(coming, meetM, nowSec, deltaSec);
+  }
+
+  /** How a player's seen holding their paddle, in their own frame: what another room is sent (online-game.js). */
+  function shownFor(player, yawRad) {
+    const pose = player.paddle.pose();
+    if (!pose) return;
+    const reach = vector.times({ x: pose.handM.x - pose.shoulderM.x, y: pose.handM.y - pose.shoulderM.y, z: pose.handM.z - pose.shoulderM.z }, 1 / PADDLE.straightArmM);
+    const reachNumber = Math.hypot(reach.x, reach.y, reach.z);
+    player.shown = { way: toOwn(pose.along, player.side, yawRad), face: toOwn(pose.normal, player.side, yawRad), handShare: toOwn(vector.times(reach, Math.min(1, 1.9 / reachNumber)), player.side, yawRad) };
+  }
+
+  /** A hand's player past the ball's moment without a swing yet steps back with it, so one a little late still meets it. */
+  function stepBackWith(player) {
+    const { bodyM, contactM, contactSec } = player.plan;
+    if (!ball || nowSec < contactSec) return bodyM;
+    return { x: bodyM.x + (ball.positionM.x - contactM.x), z: bodyM.z + (ball.positionM.z - contactM.z) };
+  }
+
+  /** Whether the rules let a player hit the ball coming now: it has bounced, or it's a volley from outside the kitchen. */
+  const mayStrike = (player) => ball.bounceCount > 0 || (point.shotCount >= 3 && player.plan.isVolley && !isInKitchen(player.positionM.z, player.side));
+
+  /** A hand's player strikes the ball, if their swing has met it, or is said to have missed it. */
+  function strike(player) {
+    const coming = swungAtBy(player);
+    if (!coming) return;
+    const isServe = coming.readySec === null;
+    const shoulder = shoulderOf(player, serveYawOf(player));
+    const ballM = ball.positionM;
+    const offM = Math.hypot(ballM.x - shoulder.x, ballM.y - shoulder.y, ballM.z - shoulder.z);
+    const isStrikeable = isServe ? ballM.y >= LOWEST_SERVE_STRIKE_M && ballM.y <= HIGHEST_SERVE_STRIKE_M : offM <= STRIKE_REACH_M && mayStrike(player);
+    if (isStrikeable) {
+      const struck = player.striker.strikeAt(coming, nowSec, offM <= EARLY_STRIKE_REACH_M);
+      if (struck) return isServe ? serveShot(player, struck) : returnShot(player, struck);
+    }
+    if (isServe || nowSec < coming.readySec + LATEST_SWING_SEC + 0.08) return;
+    // A volley let by is still theirs once it has bounced.
+    if (player.plan.isVolley && ball.bounceCount === 0) {
+      player.plan = planFor(player, true);
+      if (player.plan) return;
+    }
+    onEvent("swing", { side: player.side, playerIndex: player.index, isHit: false, reason: player.striker.missReasonFor(coming), timingKind: null, cleanShareNumber: 0 });
+    player.plan = null;
+  }
+
+  /** Sends the ball off a hand's swing to targetM, and tells who listens how it was struck. */
+  function sendFrom(player, struck, { targetM, paceMPerSec, spinPct, clearanceM, cleanShareNumber, isServe }) {
+    const fromM = { ...ball.positionM };
+    ball = createBall(fromM, aimShot(fromM, targetM, paceMPerSec, spinPct, clearanceM).velocityMPerSec, spinPct);
+    const { x, y, z } = ball.velocityMPerSec;
+    player.striker.struck(fromM, vector.times({ x, y, z }, 1 / Math.hypot(x, y, z)), nowSec);
+    player.paddle.carry(fromM, 1, { x, y, z });
+    shownFor(player, serveYawOf(player));
+    onEvent("swing", { side: player.side, playerIndex: player.index, isHit: true, reason: null, timingKind: struck.timingKind, cleanShareNumber, strengthNumber: struck.strengthNumber });
+    afterShot(player, isServe);
+  }
+
+  /** A serve, from the swing: into the service court across, deeper and harder the sharper it was, and across it where it was aimed. */
+  function serveShot(player, struck) {
+    const signNumber = signOf(player.side);
+    const courtSignNumber = -signNumber * ownRightSignOf(point.courtSide);
+    const halfCourtM = COURT.halfWidthM / 2;
+    sendFrom(player, struck, {
+      targetM: { x: courtSignNumber * halfCourtM + signNumber * struck.aimNumber * halfCourtM * WIDEST_AIM_SHARE_NUMBER, z: -signNumber * (COURT.kitchenM + 1.6 + struck.strengthNumber * (COURT.halfLengthM - COURT.kitchenM - 2.3)) },
+      paceMPerSec: SLOWEST_SERVE_M_PER_SEC + struck.strengthNumber * (HARDEST_SERVE_M_PER_SEC - SLOWEST_SERVE_M_PER_SEC),
+      spinPct: 10 + Math.max(0, struck.travelWay.y) * 50,
+      clearanceM: SERVE_CLEARANCE_M,
+      cleanShareNumber: 1,
+      isServe: true,
+    });
+  }
+
+  /** How much of their speed everyone's legs still have, this far into the rally. */
+  function legsShareNow() {
+    return point ? Math.max(MOST_TIRED_SHARE_NUMBER, 1 - Math.max(0, point.shotCount - FRESH_SHOT_COUNT) * TIRED_SHARE_NUMBER_PER_SHOT) : 1;
+  }
+
+  /** A shot back over the net, from the swing: how hard it was is its pace and depth, where it was aimed is across, and how well it was timed is how much of that comes off. */
+  function returnShot(player, struck) {
+    const signNumber = signOf(player.side);
+    const { strengthNumber, aimNumber, travelWay } = struck;
+    const cleanShareNumber = struck.cleanShareNumber * (1 - SPRINT_COST_SHARE_NUMBER * player.hurryShare);
+    const isDink = strengthNumber < DINK_STRENGTH_NUMBER;
+    point.isDinkComing = isDink;
+    point.dinkCount = isDink ? point.dinkCount + 1 : 0;
+    const isPutAway = !isDink && ball.positionM.y > PUT_AWAY_HEIGHT_M && Math.abs(ball.positionM.z) < PUT_AWAY_DEPTH_M;
+    const cleanDepthM = isDink
+      ? DINK_NEAREST_M + (strengthNumber / DINK_STRENGTH_NUMBER) * (DINK_FURTHEST_M - DINK_NEAREST_M)
+      : COURT.kitchenM + SHORTEST_PAST_KITCHEN_M + Math.sqrt(strengthNumber) * (COURT.halfLengthM - COURT.kitchenM - SHORTEST_PAST_KITCHEN_M - DEEPEST_INSIDE_BASELINE_M);
+    // Badly timed it lands short, in the middle of the court, wherever it was meant.
+    const depthM = cleanDepthM + (COURT.kitchenM + 1.2 - cleanDepthM) * (1 - cleanShareNumber) * 0.8;
+    const aimedAcrossM = aimNumber * COURT.halfWidthM * WIDEST_AIM_SHARE_NUMBER;
+    const mostAcrossM = Math.max(Math.abs(aimedAcrossM), COURT.halfWidthM * 0.8);
+    const strayedAcrossM = Math.max(-mostAcrossM, Math.min(mostAcrossM, aimedAcrossM * (0.4 + 0.6 * cleanShareNumber) + (random() - 0.5) * 2 * STRAY_M * (1 - cleanShareNumber)));
+    const paceMPerSec = isDink ? DINK_PACE_M_PER_SEC : (SLOWEST_SHOT_M_PER_SEC + strengthNumber * (HARDEST_SHOT_M_PER_SEC - SLOWEST_SHOT_M_PER_SEC)) * (isPutAway ? PUT_AWAY_TIMES_NUMBER : 1);
+    point.isFloated = cleanShareNumber < FLOATED_CLEAN_SHARE_NUMBER;
+    sendFrom(player, struck, {
+      targetM: { x: signNumber * strayedAcrossM, z: -signNumber * depthM },
+      paceMPerSec: Math.max(DINK_PACE_M_PER_SEC, (Math.abs(ball.positionM.z) + depthM) * SLOWEST_PACE_PER_M, paceMPerSec * (0.5 + 0.5 * cleanShareNumber)),
+      spinPct: Math.max(-50, Math.min(60, 15 + travelWay.y * 70)),
+      clearanceM: (isPutAway ? CLEAN_CLEARANCE_M / 2 : CLEAN_CLEARANCE_M) + (FLOATED_CLEARANCE_M - CLEAN_CLEARANCE_M) * (1 - cleanShareNumber),
+      cleanShareNumber,
+      isServe: false,
+    });
+  }
+
   function update(deltaSec) {
     nowSec += deltaSec;
     // Every paddle, where it is this frame.
@@ -574,17 +689,12 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
         player.handSide = reading.handSide;
         ownWay = reading.way;
         ownFace = reading.face;
-        // How the paddle's held, followed: the body stoops or stretches with it up to the ball's arrival.
-        player.heldPitchRad += (Math.asin(Math.max(-1, Math.min(1, ownWay.y))) - player.heldPitchRad) * Math.min(1, deltaSec * PITCH_FOLLOW_PER_SEC);
         // A tracked hand missing for a moment (a picture the camera lost) keeps where it was: never a straight arm for a frame.
         if (reading.handShare) {
           player.handShare = reading.handShare;
           player.handShareAtSec = nowSec;
         } else if (nowSec - player.handShareAtSec > HAND_SHARE_HELD_SEC) player.handShare = null;
-        if (!player.handShare) player.heldHandShare = null;
-        else player.heldHandShare = player.heldHandShare ? vector.mix(player.heldHandShare, player.handShare, Math.min(1, deltaSec * PITCH_FOLLOW_PER_SEC)) : { ...player.handShare };
-        // Settled a moment before the ball arrives, so the swing's own rise isn't taken back.
-        if (player.plan && nowSec < player.plan.contactSec - PLACE_SETTLED_BEFORE_SEC) placeFor(player, player.plan);
+        player.striker.read({ way: ownWay, face: ownFace, handM: player.handShare ? vector.times(player.handShare, PADDLE.straightArmM) : null, isPlaced: reading.isPlaced === true, deltaSec, nowSec });
         player.isDropAsked = reading.isDropPressed && point?.stage === "serve_wait" && player.isServing;
         player.duckShare = Number.isFinite(reading.duckShare) ? reading.duckShare : null;
       } else if (isRemote(player)) {
@@ -616,16 +726,14 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
       const forwardWay = toCourt({ x: 0, y: 0, z: -1 }, player.side, yawRad);
       const handShare = !isRival(player) && player.handShare ? toCourt(player.handShare, player.side, yawRad) : null;
       player.paddle.set(shoulderOf(player, yawRad), player.way, toCourt(ownFace, player.side, yawRad), { x: player.velocityMPerSec.x, y: 0, z: player.velocityMPerSec.z }, { x: forwardWay.x, y: 0, z: forwardWay.z }, deltaSec, handShare, !isRival(player));
-      // Dropped where the paddle is now.
+      // Dropped beside the paddle.
       if (player.isDropAsked) {
         player.isDropAsked = false;
         drop(player);
       }
-      // The fastest the face has moved near the ball's arrival, for saying how a miss was missed.
-      if (isHand(player) && player.plan && Math.abs(nowSec - player.plan.contactSec) < 0.45) {
-        const speed = player.paddle.speedMPerSec();
-        if (speed > SWING_FACE_SPEED_M_PER_SEC && (!player.swingPeak || speed > player.swingPeak.speedMPerSec)) player.swingPeak = { speedMPerSec: speed, atSec: nowSec };
-      }
+      const carried = carryFor(player, deltaSec);
+      if (carried) player.paddle.carry(carried.ballM, carried.share, carried.outWay);
+      shownFor(player, yawRad);
     }
     if (point && point.stage !== "called") {
       const server = point.server;
@@ -649,27 +757,7 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
     if (ball) {
       const stepCount = Math.max(1, Math.ceil(deltaSec / (1 / 240)));
       for (let stepIndex = 0; stepIndex < stepCount && ball; stepIndex += 1) {
-        const fromM = { ...ball.positionM };
-        const bouncesBefore = ball.bounceCount;
         const happened = stepBall(ball, deltaSec / stepCount);
-        // A hand's paddle meets the ball coming to it, or the ball it dropped to serve.
-        if (point && point.stage !== "called") {
-          for (const player of players) {
-            if (!isHand(player)) continue;
-            const isServing = point.stage === "serve_drop" && player.isServing;
-            const isComing = point.stage === "rally" && point.lastHitterSide !== player.side;
-            if (!isServing && !isComing) continue;
-            if (isServing && player.paddle.speedMPerSec() < SERVE_FACE_SPEED_M_PER_SEC) continue;
-            const met = player.paddle.meet(ball, fromM, stepIndex / stepCount, (stepIndex + 1) / stepCount);
-            if (met) {
-              // Only the drop's own bounce is lively: once hit, the court's bounce.
-              ball.firstBounceUpShare = null;
-              helpLift(player, isServing);
-              onHandHit(player, bouncesBefore, met);
-              break;
-            }
-          }
-        }
         if (point && point.stage === "rally") {
           for (const event of happened) {
             if (point.stage !== "rally") break;
@@ -682,33 +770,31 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
           }
         }
       }
-      // A ball the hand let go past them: say how it was missed.
-      for (const player of players) {
-        if (!isHand(player) || !player.plan || point?.stage !== "rally" || point.lastHitterSide === player.side || nowSec < player.plan.contactSec + 0.2) continue;
-        const peak = player.swingPeak;
-        const reason = !peak ? "no_swing" : peak.atSec < player.plan.contactSec - 0.07 ? "early" : peak.atSec > player.plan.contactSec + 0.09 ? "late" : "off_face";
-        onEvent("swing", { side: player.side, playerIndex: player.index, isHit: false, reason });
-        player.plan = null;
-      }
+      for (const player of players) if (isHand(player)) strike(player);
       // A ball that's flown off well past everything is gone.
       if (ball && (Math.abs(ball.positionM.z) > COURT.halfLengthM + 14 || Math.abs(ball.positionM.x) > 14)) ball.positionM.y = -50;
     }
     // Everyone runs to where they're going; a player in another room is where their own game ran them.
     for (const player of players) {
       if (isRemote(player)) continue;
-      if (player.plan && nowSec >= player.plan.runFromSec) player.targetM = player.plan.bodyM;
+      if (player.plan && nowSec >= player.plan.runFromSec) player.targetM = isHand(player) ? stepBackWith(player) : player.plan.bodyM;
+      // Reading the shot they stop, so a ball sent behind them doesn't catch them running the other way.
+      else if (player.plan && isHand(player)) player.targetM = { ...player.positionM };
       else if (!player.plan && player.recoverFromSec !== null && nowSec >= player.recoverFromSec) {
         player.targetM = readyTarget(player);
         player.recoverFromSec = null;
       }
-      const speedLimit = isRival(player) ? levelOf(player).runSpeedMPerSec : RUN_SPEED_M_PER_SEC;
-      const wayX = player.targetM.x - player.positionM.x;
+            const wayX = player.targetM.x - player.positionM.x;
       const wayZ = player.targetM.z - player.positionM.z;
       const distanceM = Math.hypot(wayX, wayZ);
-      const wantSpeedMPerSec = Math.min(speedLimit, Math.sqrt(2 * RUN_SPEEDUP_M_PER_SEC_PER_SEC * 0.7 * distanceM));
+      // A hand's player runs as fast as it takes to be there in time, up to a sprint.
+      const inTimeMPerSec = player.plan ? (distanceM / Math.max(0.1, player.plan.contactSec - nowSec)) * 1.4 : 0;
+      const speedLimitMPerSec = (isRival(player) ? levelOf(player).runSpeedMPerSec : Math.max(RUN_SPEED_M_PER_SEC, Math.min(SPRINT_SPEED_M_PER_SEC, inTimeMPerSec))) * legsShareNow();
+      const speedupMPerSecPerSec = isRival(player) ? RUN_SPEEDUP_M_PER_SEC_PER_SEC : HAND_RUN_SPEEDUP_M_PER_SEC_PER_SEC;
+      const wantSpeedMPerSec = Math.min(speedLimitMPerSec, Math.sqrt(2 * speedupMPerSecPerSec * 0.7 * distanceM));
       const wantX = distanceM > 0.01 ? (wayX / distanceM) * wantSpeedMPerSec : 0;
       const wantZ = distanceM > 0.01 ? (wayZ / distanceM) * wantSpeedMPerSec : 0;
-      const stepLimitMPerSec = RUN_SPEEDUP_M_PER_SEC_PER_SEC * deltaSec;
+      const stepLimitMPerSec = speedupMPerSecPerSec * deltaSec;
       const changeX = wantX - player.velocityMPerSec.x;
       const changeZ = wantZ - player.velocityMPerSec.z;
       const changeMPerSec = Math.hypot(changeX, changeZ);
@@ -761,12 +847,12 @@ export function createRally({ sides, partners = null, onEvent = () => {}, random
       return new Promise((resolve) => {
         ball = null;
         const server = players.find((player) => player.side === serverSide && player.memberIndex === serverMemberIndex) ?? players[serverSide];
-        point = { serverSide, server, courtSide, stage: "serve_wait", startSec: nowSec, lastHitterSide: serverSide, isServeFlight: true, shotCount: 0, resolve, droppedSec: 0, isDinkComing: false, dinkCount: 0 };
+        point = { serverSide, server, courtSide, stage: "serve_wait", startSec: nowSec, lastHitterSide: serverSide, isServeFlight: true, shotCount: 0, sentMPerSec: 0, isFloated: false, resolve, droppedSec: 0, isDinkComing: false, dinkCount: 0 };
         for (const player of players) {
           const signNumber = signOf(player.side);
           player.plan = null;
-          player.swingPeak = null;
           player.lastSwing = null;
+          player.striker.rest();
           player.isServing = player === server;
           player.waitsAt = "baseline";
           player.recoverFromSec = null;

@@ -48,7 +48,7 @@ const COURT_COLOR = "#2a62c9";
 const KITCHEN_COLOR = "#3a7fe0";
 const SURROUND_COLOR = "#2f7a57";
 const LINE_COLOR = "#f6f6f2";
-/** Each court's fence, from its middle, metres: the camera stays inside the match court's. */
+/** Each court's fence, from its middle, metres. */
 export const FENCE_HALF_WIDTH_M = 4.6;
 export const FENCE_HALF_LENGTH_M = 10.5;
 /** Where each court's middle is across, metres: the match court, then its two neighbours. */
@@ -215,11 +215,14 @@ function buildMembers(scene) {
 
 /**
  * Builds the club into scene with the parts piece (parts): the place, each court's paint and net, and the members.
- * Answers the members, to cheer: { cheer(sizePct), update(deltaSec, nowSec), place }.
+ * Answers the members, to cheer, and the fence behind the near player: { cheer(sizePct), showNearFence(isShown), update(deltaSec, nowSec), place }.
  */
 export async function buildCourt({ scene, parts }) {
   const placeFile = await fetch(new URL("./club.json", import.meta.url)).then((answer) => answer.json());
-  const place = parts.load(placeFile);
+  // The fence behind the near player is a place of its own, taken down while they play: their camera stands past it.
+  const isNearFence = ({ position_m: atM }) => Boolean(atM) && atM.z === FENCE_HALF_LENGTH_M && Math.abs(atM.x) < FENCE_HALF_WIDTH_M;
+  const place = parts.load({ ...placeFile, parts: placeFile.parts.filter((part) => !isNearFence(part)) });
+  const nearFence = parts.load({ ...placeFile, name: "paddle_up_near_fence", parts: placeFile.parts.filter(isNearFence) });
   const picture = courtPicture();
   const courtMaterial = new THREE.MeshStandardMaterial({ map: picture.texture, roughness: 0.62 });
   for (const courtX of COURT_XS_M) {
@@ -241,6 +244,9 @@ export async function buildCourt({ scene, parts }) {
   let cheerSec = 0;
   return {
     place,
+    showNearFence(isShown) {
+      nearFence.group.visible = isShown;
+    },
     cheer(sizePct) {
       cheerSec = 0.4 + (sizePct / 100) * 1.4;
       for (let index = 0; index < bob.length; index += 1) bob[index] = random() < 0.3 + sizePct / 140 ? 0.05 + random() * 0.12 : 0;

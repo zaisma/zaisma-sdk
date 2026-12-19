@@ -170,7 +170,7 @@ function clearsNet(fromM, velocityMPerSec, spinPct, clearanceM) {
  * The velocity that sends a ball from fromM to bounce at toM (x, z) with the given pace along the ground, metres a
  * second, and spin, clearing the net by at least clearanceM: the lift is found by halving, with the real flight. Too
  * much pace to come down there over the net is eased off until it does. The rivals aim with it, and a player's shot
- * is helped over the net with it; a player's own shots come off the paddle (paddle.js).
+ * is helped over the net with it; a player's own shots are sent by how they swung (rally.js).
  */
 export function aimShot(fromM, toM, paceMPerSec, spinPct, clearanceM = 0.2) {
   let pace = paceMPerSec;

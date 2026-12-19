@@ -1,7 +1,7 @@
 {
   "name": "@zaisma/tennis",
-  "version": "1.2.7",
-  "description": "The Zaisma Open: tennis with the phone as the racket's grip, turning on the court exactly as the phone does, the ball coming off its strings as off a real racket. Forehands, backhands and a toss to serve. Three rivals, two phones on one screen, or a friend online from a link; a stadium crowd, and a camera that keeps the ball in sight all the way to the strings. Its look in a folder to swap.",
+  "version": "1.3.0",
+  "description": "The Zaisma Open: tennis with the phone as the racket's grip. A swing in time always meets the ball: your player steps and stretches to it. Forehands, backhands and a toss to serve, three rivals, two phones on one screen, or a friend online from a link, in a stadium with a crowd. Everyone plays as their own Zaisma avatar. Its look in a folder to swap.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,7 +35,10 @@
     "look/effects.js",
     "look/stadium.js",
     "look/players.js",
+    "look/avatar.js",
     "main.js",
+    "swing.js",
+    "hit-view.js",
     "music.js",
     "coach.js",
     "online-game.js",
@@ -53,11 +56,11 @@
     "zaisma-server/online.js",
     "zaisma-server/racket.js",
     "zaisma-server/rally.js",
+    "zaisma-server/swing.js",
     "zaisma-server/rules.js",
     "CHANGELOG.md",
     "RELEASE-NOTES.md",
-    "release-notes/before.webp",
-    "release-notes/after.webp"
+    "release-notes/swing.jpg"
   ],
   "publishConfig": {
     "access": "public"

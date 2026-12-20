@@ -9,7 +9,8 @@
  * A live switch (a version published at once) reloads the game in front of its players, so the page holds the game's last
  * picture over the frame while the new version loads: asked for at the switch (zaisma:switch-picture-request), handed back
  * whole as an image, never sent anywhere. And every game page says once when its biggest canvas first shows a picture
- * (zaisma:drawn), or that it has none, so the page takes the held picture away as a cut. Plain JavaScript, no dependencies, MIT licensed.
+ * (zaisma:drawn), or that it has none, so the page takes the held picture away as a cut. It also says once when anything at all
+ * shows (zaisma:shown: a loading bar, a menu's words, the first frame), so the page takes the game's cover away from over it. Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
   "use strict";
@@ -106,7 +107,25 @@
   var startedAtMs = Date.now();
   var lastDrawnCheckAtMs = 0;
   var isDrawnSaid = false;
+  var isShownSaid = false;
+  function sayShown() {
+    if (isShownSaid) return;
+    isShownSaid = true;
+    window.parent.postMessage({ type: "zaisma:shown" }, site);
+  }
+  // Words, a picture or a control a player can see, outside the canvas: the game's own loading screen or menu.
+  function isPageShowing() {
+    if (!document.body) return false;
+    if (document.body.innerText && document.body.innerText.trim()) return true;
+    var parts = document.body.querySelectorAll("img, svg, video, progress, button, input");
+    for (var i = 0; i < parts.length && i < 50; i++) {
+      var box = parts[i].getBoundingClientRect();
+      if (box.width >= 16 && box.height >= 4 && (!parts[i].checkVisibility || parts[i].checkVisibility({ opacityProperty: true, visibilityProperty: true }))) return true;
+    }
+    return false;
+  }
   function sayDrawn() {
+    sayShown();
     isDrawnSaid = true;
     window.parent.postMessage({ type: "zaisma:drawn" }, site);
   }
@@ -114,6 +133,7 @@
     var nowMs = Date.now();
     if (isDrawnSaid || nowMs - lastDrawnCheckAtMs < DRAWN_CHECK_INTERVAL_MS) return;
     lastDrawnCheckAtMs = nowMs;
+    if (!isShownSaid && isPageShowing()) sayShown();
     if (nowMs - startedAtMs > DRAWN_CHECK_DURATION_MS) return sayDrawn();
     var canvas = biggestCanvas();
     if (!canvas) {

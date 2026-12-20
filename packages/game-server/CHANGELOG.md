@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.50.5
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.50.4
 
 - The player's camera motion and first-person view width settings in the SDK it serves for local play.

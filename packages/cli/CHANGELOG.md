@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.194.0
+
+- zaisma upload packs the code a game of many files starts with into a few, in what it sends, so it opens sooner; --code-packing off sends it as it is.
+
 ## 0.193.1
 
 - The skill's guide to the test bench says how many blind players fit on a computer: memory decides, since each still holds its whole game.

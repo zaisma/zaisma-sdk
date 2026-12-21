@@ -17,6 +17,7 @@ import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
 import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
+import { CODE_PACKING_MODES, packCode } from "./code-packing.mjs";
 import { addModelCopies } from "./model-copies.mjs";
 import { PICTURE_COMPRESSION_MODES, compressPictures } from "./picture-compression.mjs";
 import { BOT_MATCH_LIMITS, botMatchLines, runBotMatch } from "./bot-match.mjs";
@@ -271,7 +272,7 @@ const COMMANDS = {
   upload: {
     about:
       "Upload a version; only changed files are sent. It runs the check first, and downloads files the game loads from outside sites and unpacks pre-compressed builds in what it sends, never in the folder; " +
-      "for a game on @zaisma/engine 1.26 or newer, its models carry their meshes' simpler copies, made by the game's engine",
+      "for a game on @zaisma/engine 1.26 or newer, its models carry their meshes' simpler copies, made by the game's engine; a game of many code files has the ones it starts with packed into a few",
     arguments: [{ name: "folder" }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game to upload to" },
@@ -285,6 +286,11 @@ const COMMANDS = {
         about:
           "For a game on @zaisma/engine: how its pictures are compressed for the graphics card, in what's sent (KTX2 copies beside them; a model carries a stand-in of each picture's colour). " +
           "high_quality (close to the picture, a quarter of the graphics memory; the default), small (an eighth, a much smaller download, softer; normal maps stay as they are) or off",
+      },
+      "code-packing": {
+        hasValue: true,
+        choices: CODE_PACKING_MODES,
+        about: "Whether a game of many code files has the ones it starts with packed into a few, in what's sent, so it opens sooner: on (the default) or off (index.html starts your files one by one)",
       },
     },
   },
@@ -1779,6 +1785,10 @@ async function upload({ folder }, flags) {
     const copied = await addModelCopies(fixed.files, { temporaryFolder: fixed.temporaryFolder, progress: (text) => (hasShownProgress = true) && showProgress(text) });
     fixed.files = copied.files;
     fixed.changes.push(...copied.changes);
+    // Packed last, from the code as it's sent; packed code Zaisma would refuse is left in its own files.
+    const packed = await packCode(fixed.files, { temporaryFolder: fixed.temporaryFolder, packingMode: flags["code-packing"] ?? "on", isPassing: async (files) => !(await serverRefusals(files))?.size });
+    fixed.files = packed.files;
+    fixed.changes.push(...packed.changes);
     if (hasShownProgress && !isJson) process.stdout.write("\n");
     if (fixed.changes.length) {
       say("Changed in this upload only (your folder stays as it is):");

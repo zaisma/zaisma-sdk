@@ -19028,7 +19028,7 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
   if (!cover) return;
   const picture = cover.querySelector("img"), pressed = document.getElementById("play");
   const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let isClearing = false, growing = null, hasSpoken = false;
+  let isClearing = false, growing = null, hasSpoken = false, isHeld = false, isClearWanted = false;
   // The picture is fetched as Play is reached for, so it's here by the press.
   const ready = () => { picture.loading = "eager"; };
   if (pressed) ["pointerenter", "focus", "pointerdown"].forEach((kind) => pressed.addEventListener(kind, ready, { once: true, passive: true }));
@@ -19045,6 +19045,7 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
     ], { duration: ${GROW_DURATION_MS}, easing: "cubic-bezier(0.45, 0, 0.15, 1)" });
   }
   function clear() {
+    if (isHeld) { isClearWanted = true; return; }
     if (isClearing || cover.hidden) return;
     isClearing = true;
     const go = () => {
@@ -19062,12 +19063,18 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
     if (growing) document.documentElement.classList.add("has-cover-growing");
   }
   // A question before the game (Cloudflare's One more step, any sheet Play waits on) is asked over the page, never over the cover, so
-  // nothing looks as if the game had started; once it's answered, the game starts and the cover grows again.
-  new MutationObserver(() => { if (document.querySelector("dialog[open]:not(.guide)") && !cover.hidden && !isClearing) { cover.hidden = true; document.documentElement.classList.remove("has-cover-growing"); } })
+  // nothing looks as if the game had started; once it's answered, the game starts and the cover grows again. Held, the game already loads
+  // under the cover, so the cover stays and the question is asked over it: the game shows only once it's answered.
+  new MutationObserver(() => { if (!isHeld && document.querySelector("dialog[open]:not(.guide)") && !cover.hidden && !isClearing) { cover.hidden = true; document.documentElement.classList.remove("has-cover-growing"); } })
     .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
   window.zaismaPlayCover = {
     ready: ready,
     show: show,
+    // The game loads while something still has to be settled before it shows (Cloudflare's check): the cover stays until then, whatever the game says.
+    holdUntil: (settled) => {
+      isHeld = true;
+      settled.then(() => { isHeld = false; if (isClearWanted) clear(); });
+    },
     // The game is starting in this frame.
     start: (opening) => {
       show();
@@ -27860,6 +27867,20 @@ go.addEventListener("click", () => {
     return load(false);
   }
 
+  // The account's save, asked for as Play goes down, so it's here once the restore page wants it. Older than this, it's asked for again.
+  const SAVE_AHEAD_KEEP_DURATION_MS = 5000;
+  let saveAhead = null;  // { loading, askedAtMs }
+  window.savesRestoreUrl = guest ? null : SAVES.root + "_zaisma/restore";
+  window.prepareSaves = function () {
+    if (guest || frame || (saveAhead && Date.now() - saveAhead.askedAtMs < SAVE_AHEAD_KEEP_DURATION_MS)) return;
+    saveAhead = { loading: load(), askedAtMs: Date.now() };
+  };
+  const takeSave = () => {
+    const ahead = saveAhead;
+    saveAhead = null;
+    return ahead && Date.now() - ahead.askedAtMs < SAVE_AHEAD_KEEP_DURATION_MS ? ahead.loading : load();
+  };
+
   // Open the game through the restore page. If that page doesn't answer, open the game
   // directly so the player is never stuck, and leave saving off for this visit.
   let fallback = null;
@@ -27876,7 +27897,7 @@ go.addEventListener("click", () => {
     retryTimer = null;
     retryDelayMs = 0;
     stopRetrying();
-    cloud = load();
+    cloud = takeSave();
     openAt("_zaisma/restore#" + encodeURIComponent(SAVES.query));
     clearTimeout(fallback);
     fallback = setTimeout(() => {
@@ -31604,6 +31625,13 @@ function placeStart() {
   style.visibility = isStartReady && box.width > 0 && startPlay.getClientRects().length > 0 ? "visible" : "hidden";
   requestAnimationFrame(placeStart);
 }
+// What stands before the game's own loading screen, a few small files, is asked for once the start is there, so it shows as Play is pressed:
+// the game's page and, signed in, the saves' restore page before it. Not with Data Saver, nor for a room's link, whose page opens its room's version.
+function prepareStart() {
+  if ((navigator.connection && navigator.connection.saveData === true) || !startFrame.dataset.opens || gamePage.is_accounts_only || gamePage.room_code) return;
+  const urls = [startFrame.dataset.opens, ...(window.savesRestoreUrl ? [window.savesRestoreUrl] : [])].map((address) => new URL(address, location.href).href);
+  startFrame.contentWindow.postMessage({ type: "zaisma:start-prepare", urls }, new URL(gamePage.start_url).origin);
+}
 if (gamePage.start_url && startPlay && gamePage.autoplay !== "always") {
   startFrame = document.getElementById("game-frame").content.firstElementChild.cloneNode(true);
   startFrame.dataset.opens = startFrame.getAttribute("src") || "";
@@ -31631,10 +31659,10 @@ if (gamePage.start_url && startPlay && gamePage.autoplay !== "always") {
   addEventListener("message", (event) => {
     const told = event.data;
     if (!startFrame || frame || event.source !== startFrame.contentWindow || event.origin !== startOrigin || !told) return;
-    if (told.type === "zaisma:start-ready") { isStartReady = true; if (document.activeElement === startPlay && !isCouchView()) startFrame.focus(); }
+    if (told.type === "zaisma:start-ready") { isStartReady = true; prepareStart(); if (document.activeElement === startPlay && !isCouchView()) startFrame.focus(); }
     // The press goes to Play's own handler, whatever it does now (signing in first, an ask before the game).
     else if (told.type === "zaisma:start-pressed") startPlay.click();
-    else if (told.type === "zaisma:start-pointer") { if (window.zaismaPlayCover) zaismaPlayCover.ready(); startPlay.classList.toggle("is-pointed", told.is_pointed === true); startPlay.classList.toggle("is-pressed", told.is_pressed === true); }
+    else if (told.type === "zaisma:start-pointer") { if (told.is_pressed === true && window.prepareSaves) prepareSaves(); if (window.zaismaPlayCover) zaismaPlayCover.ready(); startPlay.classList.toggle("is-pointed", told.is_pointed === true); startPlay.classList.toggle("is-pressed", told.is_pressed === true); }
     else if (told.type === "zaisma:start-focus") startPlay.classList.toggle("is-focused", told.is_focused === true);
     else if (told.type === "zaisma:start-tab") focusBeside(told.is_backward === true);
   });
@@ -31678,14 +31706,16 @@ function play() {
   if (frame) return;
   // Pressed is pressed, whatever still stands before the game: a question, or Cloudflare's check.
   if (window.zaismaPlayMeasures) zaismaPlayMeasures.playPressed();
+  if (window.prepareSaves) prepareSaves();
   // A game whose online play runs on its developer's own servers asks first, once a session (ownServerSheet).
   const restCover = () => { if (window.zaismaPlayCover) zaismaPlayCover.rest(); };
   if (gamePage.has_own_servers && !ownServersSeen()) { restCover(); document.getElementById("own-server-ask").showModal(); document.getElementById("own-server-play").focus(); return; }
   if (isMicrophoneAskNeeded()) { restCover(); document.getElementById("microphone-ask").showModal(); document.getElementById("microphone-allow").focus(); return; }
   // Cloudflare's check, never over a game: a press it wants is asked for here, in the One more step sheet, before the game shows (play-check.ts).
-  // Meanwhile the game's cover stands there and its first files come.
+  // Meanwhile the game loads under its cover, which stays until the check is settled. A page with no cover waits for the check itself.
   const checkFirst = typeof window.zaismaPlayCheckFirst === "function" ? zaismaPlayCheckFirst() : null;
-  if (checkFirst) { if (window.zaismaPlayCover) zaismaPlayCover.show(); if (!warming) warmUp(); if (window.zaismaWait) zaismaWait(startPlay, checkFirst); checkFirst.then(play); return; }
+  if (checkFirst && window.zaismaPlayCover) { zaismaPlayCover.show(); zaismaPlayCover.holdUntil(checkFirst); }
+  else if (checkFirst) { if (!warming) warmUp(); if (window.zaismaWait) zaismaWait(startPlay, checkFirst); checkFirst.then(play); return; }
   // A tester link's game stays off Continue playing and out of the play stats; its play is checked only for multiplayer.
   if (!gamePage.tester_token && !gamePage.is_preview) remember();
   if ((!gamePage.is_preview || gamePage.is_own_preview) && (!gamePage.tester_token || gamePage.is_multiplayer)) countPlay();

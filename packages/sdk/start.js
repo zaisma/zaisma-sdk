@@ -7,6 +7,9 @@
  * Safari lets sound start only inside a press, so a game that makes its sound context while it loads would wait for another: the press makes one,
  * started, and the game's first `new AudioContext()` is handed that one (unless it asks for another sample rate or output).
  *
+ * What stands before the game's own loading screen (its page, and that page's scripts and styles) is asked for while the player still reads
+ * Zaisma's page, which says where (zaisma:start-prepare), so the loading screen shows as Play is pressed. None of it runs before the press.
+ *
  * The page tells Zaisma's page how the pointer and focus are on it, so Zaisma's Play shows them, and hands Tab back to it. Plain JavaScript, no
  * dependencies, MIT licensed.
  */
@@ -45,6 +48,45 @@
     }, 120000);
   };
 
+  /* ---- The game's page, asked for ahead ---- */
+
+  // A page asked for ahead opens once, and not past this: a page left open longer asks again, so an update reaches it.
+  var PREPARED_PAGE_KEEP_DURATION_MS = 5 * 60 * 1000;
+  var MAXIMUM_PREPARED_PAGE_COUNT = 2;
+  var MAXIMUM_PREPARED_FILE_COUNT = 24;
+  var preparedPages = Object.create(null);
+  // A page of this game as { url, text }, its own address after any redirect.
+  var readPage = function (address) {
+    return fetch(address, { credentials: "include" }).then(function (response) {
+      var type = response.headers.get("content-type") || "";
+      if (!response.ok || !/^text\/html/i.test(type) || response.url.indexOf(location.origin + "/") !== 0) throw new Error("not_a_page");
+      return response.text().then(function (text) { return { url: response.url.split("#")[0], text: text }; });
+    });
+  };
+  // The files a page waits for before it shows anything: its scripts but modules, and its styles, from the game's own address.
+  var readFirstFiles = function (page) {
+    var parts = new DOMParser().parseFromString(page.text, "text/html").querySelectorAll('head script[src]:not([type="module"]):not([async]):not([defer]), link[rel~="stylesheet"][href]');
+    for (var i = 0; i < parts.length && i < MAXIMUM_PREPARED_FILE_COUNT; i++) {
+      var file;
+      try { file = new URL(parts[i].getAttribute("src") || parts[i].getAttribute("href"), page.url); } catch (error) { continue; }
+      if (file.origin === location.origin) fetch(file.href, { credentials: "same-origin" }).then(function (response) { return response.arrayBuffer(); }).catch(function () {});
+    }
+  };
+  var prepare = function (address) {
+    var target;
+    try { target = new URL(address, location.href); } catch (error) { return; }
+    var key = target.href.split("#")[0];
+    if (target.origin !== location.origin || preparedPages[key]) return;
+    var reading = readPage(key);
+    preparedPages[key] = { reading: reading, preparedAtMs: performance.now() };
+    reading.then(readFirstFiles).catch(function () { delete preparedPages[key]; });
+  };
+  var takePrepared = function (key) {
+    var prepared = preparedPages[key];
+    delete preparedPages[key];
+    return prepared && performance.now() - prepared.preparedAtMs < PREPARED_PAGE_KEEP_DURATION_MS ? prepared.reading.catch(function () { return readPage(key); }) : readPage(key);
+  };
+
   /* ---- Opening the game in this page ---- */
 
   // Opens a page of this game in place: fetched, then written over this one, so this page's press still counts for it. The cloud saves' restore
@@ -54,16 +96,12 @@
     try { target = new URL(address, location.href); } catch (error) { return; }
     if (target.origin !== location.origin) return;
     window.__zaismaOpenedAtMs = performance.timeOrigin + performance.now();
-    fetch(target.href, { credentials: "include" })
-      .then(function (response) {
-        var type = response.headers.get("content-type") || "";
-        if (!/^text\/html/i.test(type) || response.url.indexOf(location.origin + "/") !== 0) throw new Error("not_a_page");
-        return response.text().then(function (page) {
-          history.replaceState(null, "", response.url.split("#")[0] + target.hash);
-          document.open();
-          document.write(page);
-          document.close();
-        });
+    takePrepared(target.href.split("#")[0])
+      .then(function (page) {
+        history.replaceState(null, "", page.url + target.hash);
+        document.open();
+        document.write(page.text);
+        document.close();
       })
       .catch(function () { location.replace(target.href); });
   };
@@ -108,7 +146,12 @@
 
   window.addEventListener("message", function (event) {
     var told = event.data;
-    if (event.origin !== site || event.source !== window.parent || !told || told.type !== "zaisma:start-open" || isOpened || typeof told.url !== "string") return;
+    if (event.origin !== site || event.source !== window.parent || !told || isOpened) return;
+    if (told.type === "zaisma:start-prepare" && Array.isArray(told.urls)) {
+      told.urls.slice(0, MAXIMUM_PREPARED_PAGE_COUNT).forEach(function (url) { if (typeof url === "string") prepare(url); });
+      return;
+    }
+    if (told.type !== "zaisma:start-open" || typeof told.url !== "string") return;
     isOpened = true;
     openInPlace(told.url);
   });

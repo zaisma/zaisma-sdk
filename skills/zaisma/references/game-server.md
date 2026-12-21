@@ -504,12 +504,13 @@ A phone joins the bench's screen as a remote, a controller or a camera (Add a ph
 
 #### Blind players
 
-A blind player plays with nothing drawn. Their game runs as any player's does, at 60 steps a second: it moves, sends, answers and is corrected the same, the others see it the same, and no game changes a line for it. What's left out is the drawing, most of what a second or an eighth player costs your computer, so a room full of real players runs where a few drawn ones would crawl.
+A blind player plays with nothing drawn. Their game runs as any player's does, at 60 steps a second: it moves, sends, answers and is corrected the same, the others see it the same, and no game changes a line for it. What's left out is the drawing, most of what another player costs your graphics card and much of what they cost the rest of your computer.
 
 - **Add one:** Add a player, then the blind tab; `POST /bench/api/open-players` with `{ is_blind: true }`, its `url` opened like any other; or a bot match, which draws one player and blinds the rest.
 - **Show or blind anyone, at any moment:** the Blind button on their dev bar, Show on a blind player's page, or `PATCH /bench/api/open-players/<player_number>` with `{ is_blind }`. The game plays on through it, and a shown player's picture is up within a second or two.
 - **Use one** for every player whose screen you aren't looking at: joining, moving, hitting, scoring, leaving, coming back, bad connections, full rooms, the game server's CPU and memory. Draw the one you look at.
 - **What a blind player can't tell you:** how anything looks, how fast the game draws (their frame times say nothing about a player's device), and what goes wrong only because a real player's game takes time to load and draw. Look at those with a drawn player, and play once with everyone drawn before a big release.
+- **How many fit:** your memory decides. Each blind player still holds the whole game, about 1.4 GB in a large 3D one like Splinterfleet, so four play well on a 24 GB computer and eight only when little else is open. When a computer runs out, every player slows down and the test tells you nothing: close other apps or add fewer players.
 - **What still runs for them:** the game's own code, its physics and its loading, work it does in its own web workers, and WebGPU compute. A picture the game builds a little at a time over many frames (a trail on the ground, say) may miss what happened while they were blind.
 
 #### The bench's API, for your AI

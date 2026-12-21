@@ -14,13 +14,64 @@ const lengthOf = (vector) => Math.hypot(vector[0], vector[1], vector[2]);
 const AXES = [0, 1, 2];
 const totalOf = (numbers) => numbers.reduce((first, second) => first + second, 0);
 
-/** The spot on the line from one point to another nearest a point, as the two ends' shares of it. */
-function sharesOnEdge(pointM, fromM, toM) {
-  const edge = subtract(toM, fromM);
-  const edgeLengthM = lengthOf(edge);
-  if (!edgeLengthM) return [1, 0];
-  const alongM = Math.min(edgeLengthM, Math.max(0, dot(subtract(pointM, fromM), edge) / edgeLengthM));
-  return [1 - alongM / edgeLengthM, alongM / edgeLengthM];
+// Where the last triangle measured was nearest: the spot (three numbers), the corners' shares of it (three) and how far.
+const measured = new Float64Array(7);
+
+/** Measures the spot on the line between two corners nearest a point, for nearestOnTriangle: kept when it's nearer than the last. */
+function measureEdge(pointM, fromM, toM, fromIndex, toIndex) {
+  const edgeX = toM[0] - fromM[0], edgeY = toM[1] - fromM[1], edgeZ = toM[2] - fromM[2];
+  const edgeLengthM = Math.hypot(edgeX, edgeY, edgeZ);
+  let fromShareNumber = 1, toShareNumber = 0;
+  if (edgeLengthM) {
+    const alongM = Math.min(edgeLengthM, Math.max(0, ((pointM[0] - fromM[0]) * edgeX + (pointM[1] - fromM[1]) * edgeY + (pointM[2] - fromM[2]) * edgeZ) / edgeLengthM));
+    fromShareNumber = 1 - alongM / edgeLengthM;
+    toShareNumber = alongM / edgeLengthM;
+  }
+  const x = fromM[0] * fromShareNumber + toM[0] * toShareNumber, y = fromM[1] * fromShareNumber + toM[1] * toShareNumber, z = fromM[2] * fromShareNumber + toM[2] * toShareNumber;
+  const distanceM = Math.hypot(pointM[0] - x, pointM[1] - y, pointM[2] - z);
+  if (!(distanceM < measured[6])) return;
+  measured[0] = x;
+  measured[1] = y;
+  measured[2] = z;
+  measured[3] = measured[4] = measured[5] = 0;
+  measured[3 + fromIndex] = fromShareNumber;
+  measured[3 + toIndex] = toShareNumber;
+  measured[6] = distanceM;
+}
+
+/** Measures the spot on a triangle nearest a point into `measured`, making nothing: a body asks this millions of times as it's made. Answers how far it is. */
+function measureTriangle(pointM, first, second, third) {
+  // Straight down onto the triangle's own flat: the spot is inside when every corner's share of it is at least none.
+  const secondEdgeX = second[0] - first[0], secondEdgeY = second[1] - first[1], secondEdgeZ = second[2] - first[2];
+  const thirdEdgeX = third[0] - first[0], thirdEdgeY = third[1] - first[1], thirdEdgeZ = third[2] - first[2];
+  const normalX = secondEdgeY * thirdEdgeZ - secondEdgeZ * thirdEdgeY, normalY = secondEdgeZ * thirdEdgeX - secondEdgeX * thirdEdgeZ, normalZ = secondEdgeX * thirdEdgeY - secondEdgeY * thirdEdgeX;
+  const normalSquareNumber = normalX * normalX + normalY * normalY + normalZ * normalZ;
+  if (normalSquareNumber > 0) {
+    const firstX = first[0] - pointM[0], firstY = first[1] - pointM[1], firstZ = first[2] - pointM[2];
+    const secondX = second[0] - pointM[0], secondY = second[1] - pointM[1], secondZ = second[2] - pointM[2];
+    const thirdX = third[0] - pointM[0], thirdY = third[1] - pointM[1], thirdZ = third[2] - pointM[2];
+    const firstShareNumber = (normalX * (secondY * thirdZ - secondZ * thirdY) + normalY * (secondZ * thirdX - secondX * thirdZ) + normalZ * (secondX * thirdY - secondY * thirdX)) / normalSquareNumber;
+    const secondShareNumber = (normalX * (thirdY * firstZ - thirdZ * firstY) + normalY * (thirdZ * firstX - thirdX * firstZ) + normalZ * (thirdX * firstY - thirdY * firstX)) / normalSquareNumber;
+    const thirdShareNumber = (normalX * (firstY * secondZ - firstZ * secondY) + normalY * (firstZ * secondX - firstX * secondZ) + normalZ * (firstX * secondY - firstY * secondX)) / normalSquareNumber;
+    if (firstShareNumber >= 0 && secondShareNumber >= 0 && thirdShareNumber >= 0) {
+      const x = first[0] * firstShareNumber + second[0] * secondShareNumber + third[0] * thirdShareNumber;
+      const y = first[1] * firstShareNumber + second[1] * secondShareNumber + third[1] * thirdShareNumber;
+      const z = first[2] * firstShareNumber + second[2] * secondShareNumber + third[2] * thirdShareNumber;
+      measured[0] = x;
+      measured[1] = y;
+      measured[2] = z;
+      measured[3] = firstShareNumber;
+      measured[4] = secondShareNumber;
+      measured[5] = thirdShareNumber;
+      return (measured[6] = Math.hypot(pointM[0] - x, pointM[1] - y, pointM[2] - z));
+    }
+  }
+  // Otherwise the nearest spot is on an edge: the nearest of the three edges' nearest.
+  measured[6] = Infinity;
+  measureEdge(pointM, first, second, 0, 1);
+  measureEdge(pointM, second, third, 1, 2);
+  measureEdge(pointM, third, first, 2, 0);
+  return measured[6];
 }
 
 /**
@@ -28,34 +79,8 @@ function sharesOnEdge(pointM, fromM, toM) {
  * of that spot (they sum to 1).
  */
 export function nearestOnTriangle(pointM, firstCorner, secondCorner, thirdCorner) {
-  const corners = [firstCorner, secondCorner, thirdCorner];
-  const spotAt = (shares) => AXES.map((axisIndex) => firstCorner[axisIndex] * shares[0] + secondCorner[axisIndex] * shares[1] + thirdCorner[axisIndex] * shares[2]);
-  // Straight down onto the triangle's own flat: the spot is inside when every corner's share of it is at least none.
-  const normal = cross(subtract(secondCorner, firstCorner), subtract(thirdCorner, firstCorner));
-  let shares = null;
-  if (dot(normal, normal) > 0) {
-    const towards = corners.map((corner) => subtract(corner, pointM));
-    const flatShares = [cross(towards[1], towards[2]), cross(towards[2], towards[0]), cross(towards[0], towards[1])].map((turned) => dot(normal, turned) / dot(normal, normal));
-    if (Math.min(...flatShares) >= 0) shares = flatShares;
-  }
-  // Otherwise the nearest spot is on an edge: the nearest of the three edges' nearest.
-  if (!shares) {
-    let leastDistanceM = Infinity;
-    for (const fromIndex of AXES) {
-      const toIndex = (fromIndex + 1) % 3;
-      const edgeShares = sharesOnEdge(pointM, corners[fromIndex], corners[toIndex]);
-      const candidate = [0, 0, 0];
-      candidate[fromIndex] = edgeShares[0];
-      candidate[toIndex] = edgeShares[1];
-      const candidateDistanceM = lengthOf(subtract(pointM, spotAt(candidate)));
-      if (candidateDistanceM < leastDistanceM) {
-        leastDistanceM = candidateDistanceM;
-        shares = candidate;
-      }
-    }
-  }
-  const nearest = spotAt(shares);
-  return { pointM: nearest, shares, distanceM: lengthOf(subtract(pointM, nearest)) };
+  measureTriangle(pointM, firstCorner, secondCorner, thirdCorner);
+  return { pointM: [measured[0], measured[1], measured[2]], shares: [measured[3], measured[4], measured[5]], distanceM: measured[6] };
 }
 
 /**
@@ -259,16 +284,23 @@ export function makeStandard(standardData, bones) {
       leastReaches[triangleIndex] = Math.sqrt(xM * xM + yM * yM + zM * zM) - reaches[triangleIndex];
       if (leastReaches[triangleIndex] < leastReaches[firstIndex]) firstIndex = triangleIndex;
     }
+    const { triangles, vertices_m: verticesM } = standardData;
     const measure = (triangleIndex) => {
-      const triangle = standardData.triangles[triangleIndex];
-      return { ...nearestOnTriangle(pointM, standardData.vertices_m[triangle[0]], standardData.vertices_m[triangle[1]], standardData.vertices_m[triangle[2]]), triangleIndex };
+      const triangle = triangles[triangleIndex];
+      return measureTriangle(pointM, verticesM[triangle[0]], verticesM[triangle[1]], verticesM[triangle[2]]);
     };
-    let best = measure(firstIndex);
+    let bestIndex = firstIndex;
+    let bestDistanceM = measure(firstIndex);
     for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
-      if (triangleIndex === firstIndex || leastReaches[triangleIndex] > best.distanceM) continue;
-      const found = measure(triangleIndex);
-      if (found.distanceM < best.distanceM || (found.distanceM === best.distanceM && triangleIndex < best.triangleIndex)) best = found;
+      if (leastReaches[triangleIndex] > bestDistanceM || triangleIndex === firstIndex) continue;
+      const distanceM = measure(triangleIndex);
+      if (distanceM < bestDistanceM || (distanceM === bestDistanceM && triangleIndex < bestIndex)) {
+        bestIndex = triangleIndex;
+        bestDistanceM = distanceM;
+      }
     }
+    measure(bestIndex);
+    const best = { triangleIndex: bestIndex, pointM: [measured[0], measured[1], measured[2]], shares: [measured[3], measured[4], measured[5]], distanceM: bestDistanceM };
     const triangle = standardData.triangles[best.triangleIndex];
     // Outward at that spot: the corners' own outward directions, blended, so the answer holds on an edge or a corner too.
     const outward = AXES.map((axisIndex) => standardData.vertex_shell_directions[triangle[0]][axisIndex] * best.shares[0] + standardData.vertex_shell_directions[triangle[1]][axisIndex] * best.shares[1] + standardData.vertex_shell_directions[triangle[2]][axisIndex] * best.shares[2]);

@@ -470,6 +470,7 @@
   // The page's last key gave no pass (refused, spent or run out): the next ask says so, and the page gets a fresh one.
   var isKeySpent = false;
   var UNCHECKED = "Zaisma couldn't check this browser, so it can't play online. Reload the game to try again.";
+  var CHECK_BLOCKED = "Something on this device or network blocks challenges.cloudflare.com, which online play needs. Allow that address, then reload the game.";
   var NO_ONLINE_PLAY_IN_PREVIEW = "Online play is off in a preview of a version players don't have yet. Test online play with npx @zaisma/cli play-locally, or publish the version and play it through a tester link.";
 
   /**
@@ -496,7 +497,7 @@
           if (typeof event.data.key === "string") resolve({ key: event.data.key, playerKind: event.data.playerKind === "account" ? "account" : "guest", guestPlayerId: typeof event.data.guestPlayerId === "string" ? event.data.guestPlayerId : null });
           // A preview of a version players don't have yet has no key on purpose, and the page says so, instead of the browser check.
           else if (event.data.code === "no_online_play_in_preview") failInPreview(typeof event.data.message === "string" && event.data.message ? event.data.message.slice(0, 300) : NO_ONLINE_PLAY_IN_PREVIEW);
-          else fail(UNCHECKED);
+          else fail(event.data.is_check_blocked === true ? CHECK_BLOCKED : UNCHECKED);
         }
         addEventListener("message", onMessage);
         window.parent.postMessage(isAgain ? { type: "zaisma:room-key", is_again: true } : { type: "zaisma:room-key" }, config.site);

@@ -111,10 +111,10 @@
   var isDrawnSaid = false;
   var isShownSaid = false;
   var isCanvasDrawn = false;
-  function sayShown() {
+  function sayShown(isTimedOut) {
     if (isShownSaid) return;
     isShownSaid = true;
-    window.parent.postMessage({ type: "zaisma:shown", is_loading: !isGameShowing() }, site);
+    window.parent.postMessage({ type: "zaisma:shown", is_loading: !isGameShowing(), is_timed_out: isTimedOut === true }, site);
   }
   // Whether something stands over an element's middle: a loading screen over a game that already draws under it. A part players see through doesn't.
   function isCovered(element) {
@@ -155,20 +155,21 @@
     }
     return false;
   }
-  function sayDrawn() {
-    sayShown();
+  // Timed out, nothing was ever seen: a page still showing something else (its loading screen) said so already.
+  function sayDrawn(isTimedOut) {
+    sayShown(isTimedOut);
     isDrawnSaid = true;
-    window.parent.postMessage({ type: "zaisma:drawn" }, site);
+    window.parent.postMessage({ type: "zaisma:drawn", is_timed_out: isTimedOut === true }, site);
   }
   function checkDrawn() {
     var nowMs = Date.now();
     if (isDrawnSaid || nowMs - lastDrawnCheckAtMs < DRAWN_CHECK_INTERVAL_MS) return;
     lastDrawnCheckAtMs = nowMs;
     if (!isShownSaid && isPageShowing()) sayShown();
-    if (nowMs - startedAtMs > DRAWN_CHECK_DURATION_MS) return sayDrawn();
+    if (nowMs - startedAtMs > DRAWN_CHECK_DURATION_MS) return sayDrawn(true);
     var canvas = biggestCanvas();
     if (!canvas) {
-      if (document.readyState === "complete" && nowMs - startedAtMs > NO_CANVAS_WAIT_MS) sayDrawn();
+      if (document.readyState === "complete" && nowMs - startedAtMs > NO_CANVAS_WAIT_MS && isPageShowing()) sayDrawn();
       return;
     }
     try {

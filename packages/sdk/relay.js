@@ -73,6 +73,7 @@
         window.removeEventListener("message", onMessage);
         window.clearTimeout(timerNumber);
         if (typeof event.data.key === "string") resolve(event.data.key);
+        else if (event.data.is_check_blocked === true) reject(new Error("Something on this device or network blocks challenges.cloudflare.com, which online play needs. Allow that address, then reload the game."));
         else reject(new Error("Zaisma couldn't check this browser, or this game doesn't use online play. Reload the game to try again."));
       }
       window.addEventListener("message", onMessage);

@@ -128,7 +128,7 @@ export const ANSWERS_BYTES: DoorAnswer = { kind: "bytes" };
 export const answersJson = (schema: Readonly<Record<string, unknown>>): DoorAnswer => ({ kind: "json", schema });
 
 /** A door's limit in calls a minute, from this short list. Each is a rate limit binding in the Workers that use it: LIMIT_<LEVEL>. */
-export const DOOR_LIMIT_LEVELS = { very_rare: 2, guess: 5, rare: 10, steady: 30, busy: 120, building: 1000 } as const;
+export const DOOR_LIMIT_LEVELS = { very_rare: 2, guess: 5, rare: 10, steady: 30, busy: 120, building: 1000, game_files: 20_000 } as const;
 export type DoorLimitLevel = keyof typeof DOOR_LIMIT_LEVELS;
 
 /** Why a door has no limit of its own: from this list only, and the daily review reads every door that gives one. */
@@ -150,6 +150,8 @@ export type DoorNoLimitReason = keyof typeof DOOR_NO_LIMIT_REASONS;
 export type DoorLimit =
   | { level: DoorLimitLevel; counts: "player" | "account" | "game"; group?: string }
   | { level: "building"; counts: "address"; group?: string }
+  /** Game files only: one first open of a game can ask for hundreds, so a building's players opening it together need this many. */
+  | { level: "game_files"; counts: "address"; group?: string }
   | { whyNoLimit: DoorNoLimitReason };
 
 export interface DoorContractFields {
@@ -177,7 +179,7 @@ export interface LimitNeedsDataset {
 export type DoorLimitBindings = { [Level in DoorLimitLevel as `LIMIT_${Uppercase<Level>}`]?: DoorLimitBinding } & { LIMIT_NEEDS?: LimitNeedsDataset };
 
 /** The level just below each one, whose number a counter's real traffic is held against before a lower limit ships (scripts/limit-needs.mjs). */
-export const LOWER_DOOR_LIMIT_LEVEL: { readonly [Level in DoorLimitLevel]: DoorLimitLevel | null } = { very_rare: null, guess: "very_rare", rare: "guess", steady: "rare", busy: "steady", building: "busy" };
+export const LOWER_DOOR_LIMIT_LEVEL: { readonly [Level in DoorLimitLevel]: DoorLimitLevel | null } = { very_rare: null, guess: "very_rare", rare: "guess", steady: "rare", busy: "steady", building: "busy", game_files: "building" };
 
 const bindingOf = (env: DoorLimitBindings, level: DoorLimitLevel) => env[`LIMIT_${level.toUpperCase()}` as Exclude<keyof DoorLimitBindings, "LIMIT_NEEDS">];
 const isRefused = (answer: object) => !("success" in answer && answer.success === true);

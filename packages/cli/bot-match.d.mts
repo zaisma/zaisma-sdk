@@ -1,8 +1,9 @@
-export const BOT_MATCH_LIMITS: { maximumBotPlayerCount: number; minimumMatchDurationSec: number; maximumMatchDurationSec: number; defaultMatchDurationSec: number; roomWaitSec: number };
+export const BOT_MATCH_LIMITS: { maximumBotPlayerCount: number; minimumMatchDurationSec: number; maximumMatchDurationSec: number; defaultMatchDurationSec: number; defaultShownPlayerCount: number; roomWaitSec: number };
 export function botPlayerName(botPlayerIndex: number): string;
 export interface BotPlayer {
   player_number: number;
   player_id: string;
+  is_blind: boolean;
   room_code: string | null;
   has_bot_player: boolean;
   step_count: number;
@@ -35,6 +36,6 @@ export interface BotMatch {
   bot_players: BotPlayer[];
   problems: BotMatchProblem[];
 }
-export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; say: (line: string) => void }): Promise<BotMatch>;
+export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; shownPlayerCount?: number; say: (line: string) => void }): Promise<BotMatch>;
 export function problemsOf(botPlayers: BotPlayer[], options?: { hasRooms?: boolean }): BotMatchProblem[];
 export function botMatchLines(match: BotMatch): string[];

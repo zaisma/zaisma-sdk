@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.51.0
+
+- Blind players on the test bench: a player whose game runs, steps, sends and answers as any player's does, with nothing drawn, so a room full of real players fits on one computer. Add one from Add a player or with is_blind on POST /bench/api/open-players, and show or blind anyone while they play with the Blind button or PATCH /bench/api/open-players/<player_number>.
+
 ## 2.50.5
 
 - Upkeep: nothing a game needs to change.

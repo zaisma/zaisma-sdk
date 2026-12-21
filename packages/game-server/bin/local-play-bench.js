@@ -47,7 +47,7 @@ function devScript() {
     else {
       sessionStorage.setItem("zaisma-bench:player", String(playerNumber));
       // The page's own query, besides the player, for the way back from a sign-in (KEPT_SCRIPT_SOURCE).
-      const rest = new URLSearchParams(location.search); rest.delete("player");
+      const rest = new URLSearchParams(location.search); rest.delete("player"); rest.delete("blind");
       if (!isPage) sessionStorage.setItem("zaisma-bench:query", rest.toString());
     }
   } catch {
@@ -57,6 +57,7 @@ function devScript() {
   const panel = document.getElementById("bench-panel");
   const playersButton = document.getElementById("bench-players-open");
   const addTab = document.getElementById("bench-add-tab");
+  const addBlindTab = document.getElementById("bench-add-blind-tab");
   let reloadNumber = null;
   let roomCode = null;
 
@@ -280,6 +281,32 @@ function devScript() {
     passInspection({ request_id: event.data.requestId, inspection: event.data.inspection });
   });
 
+  // --- A blind player (_zaisma/blind.js): the game runs whole and nothing is drawn, until Show. Every page of the game is told, whichever frame it's in ---
+  let isBlind = scriptUrl.searchParams.get("blind") === "yes";
+  const blindButton = document.getElementById("bench-blind");
+  const blindNote = document.getElementById("bench-blind-note");
+  const showBlind = () => {
+    blindButton?.setAttribute("aria-pressed", String(isBlind));
+    if (blindNote) blindNote.hidden = !isBlind;
+  };
+  const tellBlind = (gameWindow, gameOrigin) => {
+    gameWindow.postMessage({ kind: "zaisma-bench-blind", isBlind }, gameOrigin);
+    for (let frameIndex = 0; frameIndex < gameWindow.length; frameIndex += 1) tellBlind(gameWindow[frameIndex], gameOrigin);
+  };
+  const setBlind = (isBlindNow) => {
+    api("PATCH", `/bench/api/open-players/${playerNumber}`, { is_blind: isBlindNow }).catch(() => {});
+    setTimeout(check, 50);
+  };
+  blindButton?.addEventListener("click", () => setBlind(!isBlind));
+  document.getElementById("bench-show")?.addEventListener("click", () => setBlind(false));
+  showBlind();
+  // The address asked for a blind player as the tab opened; the bench keeps it from there, so a reload after Show stays shown.
+  const address = new URL(location.href);
+  if (address.searchParams.has("blind")) {
+    address.searchParams.delete("blind");
+    history.replaceState(null, "", address.href);
+  }
+
   // About once a second: the player is still here, a game file changed (reload the game), and the room they're in (Add a player joins it).
   const check = () =>
     fetch(`/bench/state?player=${playerNumber}`)
@@ -300,16 +327,20 @@ function devScript() {
         if (answer.inspectRequestId && answer.inspectRequestId !== inspectRequestId) inspect(answer.inspectRequestId);
         // How fast this player's device runs the game (PUT /bench/api/open-players/<number>/conditions): the game's frame slows itself to it (_zaisma/device.js).
         // And the room the player is in, so a saved file that reloads the game brings it back into that room (_zaisma/live.js), as a reload of zaisma.com's game page does.
+        isBlind = answer.isBlind;
+        showBlind();
         const game = frame.contentDocument?.getElementById("game");
         if (game?.contentWindow && game.getAttribute("src")) {
           const gameOrigin = new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin;
           game.contentWindow.postMessage({ kind: "zaisma-bench-device", deviceSpeedPct: answer.deviceSpeedPct }, gameOrigin);
           game.contentWindow.postMessage({ kind: "zaisma-bench-room", roomCode: answer.roomCode }, gameOrigin);
+          tellBlind(game.contentWindow, gameOrigin);
         }
         if (answer.roomCode !== roomCode) {
           roomCode = answer.roomCode;
           // A new tab is a new player (a link to a new tab starts with nothing of this one's), into this room.
           addTab.href = roomCode ? `/?room=${roomCode}` : "/";
+          addBlindTab.href = roomCode ? `/?room=${roomCode}&blind=yes` : "/?blind=yes";
         }
       })
       .catch(() => {});
@@ -320,6 +351,18 @@ function devScript() {
     const game = frame.contentDocument?.getElementById("game");
     if (!event.data || event.data.kind !== "zaisma-bench-room-ask" || !game?.contentWindow || event.source !== game.contentWindow) return;
     check();
+  });
+  // A page of the game opened and asks whether its player is blind (told at once, before it draws; and once a second from a tab behind another,
+  // whose own checks the browser slows), or says it has changed over, which the bench's API waits for.
+  addEventListener("message", (event) => {
+    const game = frame.contentDocument?.getElementById("game");
+    if (!event.data || !game?.getAttribute("src") || event.origin !== new URL(game.getAttribute("src"), frame.contentWindow.location.href).origin) return;
+    if (event.data.kind === "zaisma-bench-blind-ask") {
+      event.source.postMessage({ kind: "zaisma-bench-blind", isBlind }, event.origin);
+      check();
+    } else if (event.data.kind === "zaisma-bench-blind-set" && event.source === game.contentWindow) {
+      fetch(`/bench/blind-changes?player=${playerNumber}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ is_blind: event.data.isBlind === true, is_picture_up: event.data.isPictureUp === true }) }).catch(() => {});
+    }
   });
   addEventListener("pagehide", () => navigator.sendBeacon(`/bench/leave?player=${playerNumber}`));
   if (new URLSearchParams(location.search).get("panel") === "players") showPanel(true);

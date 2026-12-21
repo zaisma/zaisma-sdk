@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.193.0
+
+- A bot match draws one player and plays the rest blind, the same game with nothing drawn, so each keeps its pace; --shown-player-count draws more of them, or none. Each player's answer says is_blind.
+
 ## 0.192.4
 
 - Upkeep: nothing a game needs to change.

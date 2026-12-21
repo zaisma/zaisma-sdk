@@ -3,6 +3,8 @@
 // bench's API like Add a player, so each is a real player to the room. Before a page's first script runs, the
 // match is left on it as zaismaBotMatch; a game that plays its own player as a bot there (@zaisma/bots'
 // createBotPlayer) writes what it saw back on the same object, and this reads it when the match is over.
+// One player is drawn unless --shown-player-count says otherwise; the rest play blind (the bench's is_blind): the same game, stepping,
+// sending and answering as a drawn one does, with nothing drawn, since the drawing is most of what each more player costs.
 import { openChrome } from "./chrome.mjs";
 
 export const BOT_MATCH_LIMITS = {
@@ -10,6 +12,7 @@ export const BOT_MATCH_LIMITS = {
   minimumMatchDurationSec: 5,
   maximumMatchDurationSec: 600,
   defaultMatchDurationSec: 60,
+  defaultShownPlayerCount: 1,
   /** How long the first player gets to join a room, which the others then join; for a game with no rooms, to load its game. */
   roomWaitSec: 30,
 };
@@ -34,16 +37,16 @@ function reportOf(left) {
 
 /**
  * Runs one match. given: { benchUrl (the bench's address, as play-locally answers it), botPlayerCount,
- * matchDurationSec, chromePath, say (a line for people) }.
+ * matchDurationSec, chromePath, shownPlayerCount (how many are drawn, the first to join; 1 unless given), say (a line for people) }.
  *
  * Answers { is_ok, bot_player_count, match_duration_sec, has_rooms (false for a game whose game server runs no rooms,
  * only requests, schedules or webhooks), room_code (the room they played in, or null), bot_players (one for each, in the
- * order they joined: { player_number, player_id (the same bench player every run: Bot 1, Bot 2…), room_code, has_bot_player, step_count, travelled_m,
+ * order they joined: { player_number, player_id (the same bench player every run: Bot 1, Bot 2…), is_blind (played with nothing drawn), room_code, has_bot_player, step_count, travelled_m,
  * other_player_count, correction_count, snap_count, late_input_tick_count, mismatch_count, mismatch_fix, error_count,
  * first_error_message, console_error_count, frame_count, average_frame_duration_ms, worst_frame_duration_ms }),
  * problems ({ code, message, field, fix } each) }.
  */
-export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, chromePath, say }) {
+export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, chromePath, shownPlayerCount = BOT_MATCH_LIMITS.defaultShownPlayerCount, say }) {
   const benchApi = async (method, path, body) => {
     const response = await fetch(`${benchUrl}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
     const answer = await response.json().catch(() => null);
@@ -82,8 +85,9 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
 
     async function open(botPlayerIndex, roomCode) {
       const playerId = botPlayerIds[botPlayerIndex];
-      const opened = await benchApi("POST", "/bench/api/open-players", { player_id: playerId, ...(roomCode ? { room_code: roomCode } : {}) });
-      const player = { botPlayerIndex, playerId, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0 };
+      // A bench from before blind players leaves is_blind out of its answer, and draws them all.
+      const opened = await benchApi("POST", "/bench/api/open-players", { player_id: playerId, is_blind: botPlayerIndex >= shownPlayerCount, ...(roomCode ? { room_code: roomCode } : {}) });
+      const player = { botPlayerIndex, playerId, isBlind: opened.is_blind === true, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0 };
       players.push(player);
       // A window of its own: a tab behind another is slowed down, and every player must keep its frame rate.
       const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", newWindow: true });
@@ -104,7 +108,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       const kept = bench.players.find((benchPlayer) => benchPlayer.name === name);
       botPlayerIds.push(kept ? kept.player_id : (await benchApi("POST", "/bench/api/players", { name })).player.player_id);
     }
-    say(`Bot match: ${botPlayerCount} player${botPlayerCount === 1 ? "" : "s"}, ${matchDurationSec} s. Opening the first…`);
+    say(`Bot match: ${botPlayerCount} player${botPlayerCount === 1 ? "" : "s"}, ${matchDurationSec} s, ${shownPlayerCount >= botPlayerCount ? "each drawn" : `${shownPlayerCount} drawn and the rest blind`}. Opening the first…`);
     const first = await open(0, null);
     let roomCode = null;
     if (hasRooms) {
@@ -146,6 +150,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       botPlayers.push({
         player_number: player.playerNumber,
         player_id: player.playerId,
+        is_blind: player.isBlind,
         room_code: openPlayers.find((openPlayer) => openPlayer.player_number === player.playerNumber)?.room_code ?? null,
         has_bot_player: report !== null,
         ...(report ?? reportOf({})),
@@ -196,11 +201,11 @@ export function botMatchLines(match) {
   const lines = [`Bot match: ${match.bot_player_count} player${match.bot_player_count === 1 ? "" : "s"}, ${match.match_duration_sec} s${match.room_code ? `, room ${match.room_code}` : ""}.`];
   for (const botPlayer of match.bot_players) {
     if (!botPlayer.has_bot_player) {
-      lines.push(`  Player ${botPlayer.player_number}: nobody played${botPlayer.room_code || match.has_rooms === false ? "" : ", in no room"}${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`);
+      lines.push(`  Player ${botPlayer.player_number}${botPlayer.is_blind ? " (blind)" : ""}: nobody played${botPlayer.room_code || match.has_rooms === false ? "" : ", in no room"}${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`);
       continue;
     }
     lines.push(
-      `  Player ${botPlayer.player_number}: ${botPlayer.room_code ? "in the room" : match.has_rooms === false ? "no rooms in this game" : "in no room"}, saw ${botPlayer.other_player_count} other${botPlayer.other_player_count === 1 ? "" : "s"}, went ${numberText(botPlayer.travelled_m)} m in ${numberText(botPlayer.step_count)} steps; ` +
+      `  Player ${botPlayer.player_number}${botPlayer.is_blind ? " (blind)" : ""}: ${botPlayer.room_code ? "in the room" : match.has_rooms === false ? "no rooms in this game" : "in no room"}, saw ${botPlayer.other_player_count} other${botPlayer.other_player_count === 1 ? "" : "s"}, went ${numberText(botPlayer.travelled_m)} m in ${numberText(botPlayer.step_count)} steps; ` +
         `corrected ${numberText(botPlayer.correction_count)} time${botPlayer.correction_count === 1 ? "" : "s"} (${numberText(botPlayer.snap_count)} snapped), ${numberText(botPlayer.late_input_tick_count)} late input steps` +
         `${botPlayer.frame_count ? `; frames ${botPlayer.average_frame_duration_ms.toFixed(1)} ms, worst ${botPlayer.worst_frame_duration_ms.toFixed(0)}` : ""}` +
         `${botPlayer.error_count ? `; ${botPlayer.error_count} error${botPlayer.error_count === 1 ? "" : "s"}` : ""}.`,

@@ -29,6 +29,7 @@ import { hasMlDsa } from "./node-parts.js";
 import { BUSY_CLOSE_CODE, CLIP_LIMITS, checkClip, GameServerError, PASS_VERSION_NUMBER, RECEIPT_TOKEN_TYPE, RECEIPT_VERSION_NUMBER, generateSigningKey, guestName, isRoomCode, jwks, loadSigningKey, roomCode, signPass, signToken, verifyPass } from "../src/internal.ts";
 import { qrCodeModules, qrCodeSvg } from "../src/qr-code.ts";
 import { ARRIVE_SCRIPT_SOURCE, FRAME_ALLOW, KEPT_SCRIPT_SOURCE, devScriptSource } from "./local-play-bench.js";
+import { BLIND_LIMITS, blindScriptSource } from "./local-play-blind.js";
 import { CLIP_RECORDING, clipScriptSource } from "./local-play-clip.js";
 import { testHookScriptSource } from "./local-play-test-hook.js";
 import { isCertificateGood, makeCertificate } from "./local-play-certificate.js";
@@ -49,8 +50,8 @@ export const LOCAL_VERSION_ID = "version_local";
 export const LOCAL_FOLDER = ".zaisma-local";
 /** Every _zaisma/ file the games Worker serves, split by whether it works here or only loads and does nothing (test/node/local-play-parity.test.ts holds this to apps/games/src/index.ts). */
 export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
-/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, its slow device for a player's game, and the live look's link (local-play-live.js). */
-export const ONLY_ON_BENCH_PATHS = ["_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js", "_zaisma/test-hook.js"];
+/** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, its slow device for a player's game, the live look's link (local-play-live.js), its test hook and its blind players (local-play-blind.js). */
+export const ONLY_ON_BENCH_PATHS = ["_zaisma/blind.js", "_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js", "_zaisma/test-hook.js"];
 export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/touch-pad.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "isPostQuantum", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -644,6 +645,9 @@ export async function startLocalPlay(givenOptions) {
   const tell = (event) => {
     if (event === "reload") reloadNumber++;
   };
+  /** The players who play blind (local-play-blind.js), by number, kept through a reload; and the change each one's tab is waited on for. */
+  const blindPlayerNumbers = new Set();
+  const blindChanges = new Map();
   const alive = { has: (playerNumber) => now() - (heardAtMs.get(playerNumber) ?? 0) < PLAYER_OPEN_MS };
   const openPlayerNumbers = () => [...heardAtMs.keys()].filter((playerNumber) => alive.has(playerNumber)).sort((first, second) => first - second);
   const nextPlayerNumber = () => {
@@ -661,6 +665,7 @@ export async function startLocalPlay(givenOptions) {
       return keptNumber;
     }
     const playerNumber = nextPlayerNumber();
+    blindPlayerNumbers.delete(playerNumber);
     heardAtMs.set(playerNumber, now());
     state.tabs[playerNumber] = "guest";
     delete state.guests[playerNumber];
@@ -771,7 +776,7 @@ export async function startLocalPlay(givenOptions) {
   function devViewFor(playerNumber) {
     const account = playingAccount(playerNumber);
     return {
-      gameSlug, playerNumber, accountName: account?.username ?? null, tabName: tabNameOf(playerNumber), roomCode: roomOfPlayerId(playerIdOf(playerNumber)),
+      gameSlug, playerNumber, isBlind: blindPlayerNumbers.has(playerNumber), accountName: account?.username ?? null, tabName: tabNameOf(playerNumber), roomCode: roomOfPlayerId(playerIdOf(playerNumber)),
       players: playersByName().map((each) => ({ playerId: each.playerId, name: each.username, isThisTab: each.id === account?.id, isInAnotherTab: openPlayerNumbers().some((openNumber) => openNumber !== playerNumber && asOf(openNumber) === each.id) })),
       networkUrl: networkOrigin, logLines: logLines.slice(-LOG_LIMITS.defaultLineCount),
     };
@@ -798,7 +803,7 @@ export async function startLocalPlay(givenOptions) {
   const apiOpenPlayer = (playerNumber) => {
     const dropEndsAtMs = dropEndsAtMsByPlayer.get(playerNumber) ?? 0;
     return {
-      player_number: playerNumber, player_id: playingAccount(playerNumber)?.playerId ?? null, kind: playingAccount(playerNumber) ? "account" : "guest", room_code: roomOfPlayerId(playerIdOf(playerNumber)), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}`,
+      player_number: playerNumber, player_id: playingAccount(playerNumber)?.playerId ?? null, kind: playingAccount(playerNumber) ? "account" : "guest", room_code: roomOfPlayerId(playerIdOf(playerNumber)), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}`, is_blind: blindPlayerNumbers.has(playerNumber),
       conditions: apiConditions(conditionsOf(playerNumber)), drop_ends_at: dropEndsAtMs > now() ? isoOf(dropEndsAtMs) : null,
     };
   };
@@ -955,12 +960,14 @@ export async function startLocalPlay(givenOptions) {
       return reply(201, { player: apiPlayer(account) });
     }
     if (path === "/bench/api/open-players" && method === "GET") return reply(200, { open_players: openPlayerNumbers().map(apiOpenPlayer) });
-    // A new player (tab) for the AI or a script to open: as a guest, or signed in as one of the bench's players; in a room when it names one.
+    // A new player (tab) for the AI or a script to open: as a guest, or signed in as one of the bench's players; in a room when it names one; blind when it says so.
     if (path === "/bench/api/open-players" && method === "POST") {
+      if (body.is_blind !== undefined && typeof body.is_blind !== "boolean") return fail(400, "bad_is_blind", "is_blind isn't true or false.", "Give true for a player with nothing drawn, or leave it out.");
       const account = body.player_id ? accountOfPlayer(body.player_id) : null;
       if (body.player_id && !account) return noPlayer();
       const playerNumber = claimPlayer();
       scriptedPlayerNumbers.add(playerNumber);
+      if (body.is_blind) blindPlayerNumbers.add(playerNumber);
       if (account) signInAs(playerNumber, account);
       const room = typeof body.room_code === "string" && /^[A-Z0-9]{6}$/.test(body.room_code) ? body.room_code : null;
       return reply(201, { ...apiOpenPlayer(playerNumber), url: `${localhostOrigin(ports.bench)}/?player=${playerNumber}${room ? `&room=${room}` : ""}` });
@@ -968,8 +975,9 @@ export async function startLocalPlay(givenOptions) {
     // A clip of the game as it plays now, for the developer's AI: the open tab records it (the one given, else the one last heard from).
     if (path === "/bench/api/clips" && method === "POST") {
       const open = openPlayerNumbers();
-      const playerNumber = Number.isInteger(body.player_number) ? body.player_number : [...open].sort((first, second) => (heardAtMs.get(second) ?? 0) - (heardAtMs.get(first) ?? 0))[0];
+      const playerNumber = Number.isInteger(body.player_number) ? body.player_number : [...open].sort((first, second) => Number(blindPlayerNumbers.has(first)) - Number(blindPlayerNumbers.has(second)) || (heardAtMs.get(second) ?? 0) - (heardAtMs.get(first) ?? 0))[0];
       if (!playerNumber || !open.includes(playerNumber)) return fail(409, "no_open_player", "No open tab of the bench to record the game in.", "Open the bench in a browser (POST /bench/api/open-players gives a url), press Play, then ask again.");
+      if (blindPlayerNumbers.has(playerNumber)) return fail(409, "player_is_blind", `Player ${playerNumber} plays blind, so there's no picture to record.`, `Show them first (PATCH /bench/api/open-players/${playerNumber} with is_blind false), or give a shown player's player_number.`);
       const durationSec = Number.isFinite(body.duration_sec) ? Math.min(CLIP_RECORDING.maximumDurationSec, Math.max(CLIP_RECORDING.minimumDurationSec, body.duration_sec)) : CLIP_RECORDING.maximumDurationSec;
       clipRequests.get(playerNumber)?.settle({ error: { code: "recording_replaced", message: "Another recording was asked for.", fix: "Ask once at a time." } });
       const answer = await new Promise((settle) => {
@@ -1087,6 +1095,24 @@ export async function startLocalPlay(givenOptions) {
         scriptedPlayerNumbers.add(playerNumber);
         const given = await passFor(asOf(playerNumber), playerNumber);
         return reply(200, { pass: given.pass, player: given.player, expires_at: given.expiresAt, game_slug: gameSlug, rooms_url: issuerUrl, game_site_url: localhostOrigin(ports.game) });
+      }
+      // Blind, or shown: the running game changes over without starting again. Answered once it has, a shown player's picture up.
+      if (!openMatch[2] && method === "PATCH") {
+        const unknown = Object.keys(body).find((field) => field !== "is_blind");
+        if (unknown) return fail(400, "unknown_field", `${unknown} isn't something of an open player to change here.`, "Give is_blind alone; who they play as is a PUT, their connection and device a PUT to /conditions.");
+        if (typeof body.is_blind !== "boolean") return fail(400, "bad_is_blind", "is_blind isn't true or false.", "Give true to draw nothing for this player, or false to show them.");
+        if (!openPlayerNumbers().includes(playerNumber)) return fail(409, "no_open_player", `Player ${playerNumber} has no open tab.`, "Open the player's url in a browser first (POST /bench/api/open-players takes is_blind too), then ask again.");
+        const wasBlind = blindPlayerNumbers.has(playerNumber);
+        if (body.is_blind) blindPlayerNumbers.add(playerNumber);
+        else blindPlayerNumbers.delete(playerNumber);
+        if (wasBlind !== body.is_blind) log(`${tabNameOf(playerNumber)} (player ${playerNumber}) ${body.is_blind ? "plays blind: nothing is drawn for them" : "is shown"}.`);
+        blindChanges.get(playerNumber)?.settle(false);
+        const isPictureUp = wasBlind === body.is_blind ? !body.is_blind : await new Promise((settle) => {
+          const timer = setTimeout(() => done(false), body.is_blind ? TEST_HOOK_ANSWER_TIMEOUT_MS : BLIND_LIMITS.pictureWaitTimeoutMs + 2000);
+          const done = (isUp) => { clearTimeout(timer); blindChanges.delete(playerNumber); settle(isUp); };
+          blindChanges.set(playerNumber, { isBlind: body.is_blind, settle: done });
+        });
+        return reply(200, { ...apiOpenPlayer(playerNumber), is_picture_up: isPictureUp });
       }
       // Who this player plays as: one of the bench's players, or null for a new guest.
       if (!openMatch[2] && method === "PUT") {
@@ -1588,7 +1614,7 @@ export async function startLocalPlay(givenOptions) {
       const clipRequest = clipRequests.get(playerNumber);
       const moveRoomCode = movesByPlayer.get(playerNumber) ?? null;
       movesByPlayer.delete(playerNumber);
-      return reply(200, { reloadNumber, roomCode, moveRoomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, inspectRequestId: inspectRequests.get(playerNumber)?.requestId ?? null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct });
+      return reply(200, { reloadNumber, roomCode, moveRoomCode, openPlayerNumbers: openPlayerNumbers(), clipRequest: clipRequest ? { requestId: clipRequest.requestId, durationSec: clipRequest.durationSec } : null, inspectRequestId: inspectRequests.get(playerNumber)?.requestId ?? null, deviceSpeedPct: conditionsOf(playerNumber).deviceSpeedPct, isBlind: blindPlayerNumbers.has(playerNumber) });
     }
     if (path === "/bench/claim" && request.method === "POST") {
       const given = await readJson(request);
@@ -1613,6 +1639,14 @@ export async function startLocalPlay(givenOptions) {
       const given = await readJson(request).catch(() => null);
       const waiting = inspectRequests.get(playerNumber);
       if (waiting && given && waiting.requestId === given.request_id) waiting.settle(given.inspection && typeof given.inspection === "object" ? { inspection: given.inspection } : { errorCode: given.error_code === "game_not_playing" ? "game_not_playing" : "no_answer" });
+      return reply(200, { is_passed: true });
+    }
+    // A player's game changed over to blind or shown (local-play-blind.js), passed on by the bench's own page alone.
+    if (path === "/bench/blind-changes" && request.method === "POST") {
+      if (!isBenchPage(request)) return reply(403, { error: { code: "bad_origin", message: "Only the bench's own page passes on what its game says.", fix: "Ask PATCH /bench/api/open-players/<player_number> with is_blind." } });
+      const given = await readJson(request).catch(() => null);
+      const waiting = blindChanges.get(playerNumber);
+      if (waiting && given?.is_blind === waiting.isBlind) waiting.settle(given.is_picture_up === true);
       return reply(200, { is_passed: true });
     }
     const clipFileMatch = /^\/bench\/clip-files\/(clip-[0-9TZ-]+\.(mp4|jpg))$/.exec(path);
@@ -1673,12 +1707,14 @@ export async function startLocalPlay(givenOptions) {
           return response.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test bench</title><body style="margin:0;background:#000"><script src="/bench/arrive.js"></script>`);
         }
         heardAtMs.set(givenNumber, now());
+        // Add a player's "blind", for a tab that opens as one; the bench keeps it from here.
+        if (url.searchParams.get("blind") === "yes") blindPlayerNumbers.add(givenNumber);
         // Back from a sign-in that left the page: into the room the player was in, while it's still going.
         const lastRoom = lastRoomCodes.get(givenNumber);
         if (!room && lastRoom && roomsTracked.has(lastRoom)) room = lastRoom;
         // The page's own query goes on to the player's game page, as it would on zaisma.com.
         const rest = new URLSearchParams(url.searchParams);
-        for (const name of ["player", "room", "play"]) rest.delete(name);
+        for (const name of ["player", "room", "play", "blind"]) rest.delete(name);
         const framePath = `/p/${givenNumber}/g/${gameSlug}${room ? `?room=${room}` : "?play"}${rest.size ? `&${rest}` : ""}`;
         // The player page holds the camera beside the game as zaisma.com's own page does; the game's frame inside it never gets it.
         return sendPage(response, await glass.devPage(placesFor(request), devViewFor(givenNumber), { path: framePath, allow: `${FRAME_ALLOW}; camera` }));
@@ -1828,6 +1864,7 @@ export async function startLocalPlay(givenOptions) {
           return send(200, js, withSetup("__ZAISMA__", config, sdkText("zaisma.js")));
         }
         if (path === "_zaisma/v1.d.ts") return send(200, "text/plain; charset=utf-8", sdkText("zaisma.d.ts"));
+        if (path === "_zaisma/blind.js") return send(200, js, blindScriptSource(benchOrigin));
         if (path === "_zaisma/clip.js") return send(200, js, clipScriptSource(benchOrigin));
         if (path === "_zaisma/device.js") return send(200, js, deviceScriptSource(benchOrigin));
         if (path === "_zaisma/live.js") return send(200, js, liveScriptSource(benchOrigin));
@@ -1860,7 +1897,7 @@ export async function startLocalPlay(givenOptions) {
       const contentType = TYPES[extname(target).toLowerCase()] ?? "application/octet-stream";
       const bytes = readFileSync(target);
       if (contentType.startsWith("text/html")) {
-        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/live.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/test-hook.js?v=${SCRIPTS_VERSION_NUMBER}`]);
+        const injected = withScripts(bytes.toString("utf8"), [`/_zaisma/blind.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/sound.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/game-view.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/saves.js?v=${SCRIPTS_VERSION_NUMBER}&version_id=${LOCAL_VERSION_ID}`, `/_zaisma/clip.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/device.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/live.js?v=${SCRIPTS_VERSION_NUMBER}`, `/_zaisma/test-hook.js?v=${SCRIPTS_VERSION_NUMBER}`]);
         return send(200, contentType, injected);
       }
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");

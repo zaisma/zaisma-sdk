@@ -184,6 +184,7 @@ const COMMAND_ERROR_CODES = {
   ...RULES_ERROR_CODES,
   bad_bot_player_count: "play-locally: --bot-player-count isn't a whole number from 1 to 16.",
   bad_match_duration_sec: "play-locally: --match-duration-sec isn't a whole number from 5 to 600, or came without --bot-player-count.",
+  bad_shown_player_count: "play-locally: --shown-player-count isn't a whole number from 0 to --bot-player-count, or came without it.",
   flag_not_for_bot_match: "play-locally: --on-network or --no-open came with --bot-player-count; nothing but the match's own Chrome opens the bench.",
   bench_not_started: "play-locally --bot-player-count: the bench stopped before it was listening.",
   bot_match_not_run: "play-locally --bot-player-count: the match couldn't run, in the Chrome on this computer or on the bench.",
@@ -247,7 +248,7 @@ const COMMANDS = {
   },
   "play-locally": {
     about:
-      "Play your game on this computer, with its game server and a test bench: Add a player opens another tab as someone else, so you play together, with made-up accounts, friends, blocks and items between them, and Zaisma's buy sheet with a test card that's never charged; " +
+      "Play your game on this computer, with its game server and a test bench: Add a player opens another tab as someone else (blind, if you like: the whole game with nothing drawn, which costs far less), so you play together, with made-up accounts, friends, blocks and items between them, and Zaisma's buy sheet with a test card that's never charged; " +
       "needs no key and no internet. A saved file reaches the running game (the live look: what its makers made changes in place, anything else reloads it); a change to the game server starts it again with its rooms kept. It runs @zaisma/game-server's play-locally",
     arguments: [{ name: "folder", isOptional: true }],
     flags: {
@@ -263,6 +264,7 @@ const COMMANDS = {
           `A bot match, to test online play with nobody else: open the game as this many players (1 to ${BOT_MATCH_LIMITS.maximumBotPlayerCount}) in the Chrome on this computer with nobody at the keys, let them play, say what each saw and stop. ` +
           "The game plays its own player as a bot where @zaisma/bots' botMatch() answers a match. The last line is PASS or FAIL",
       },
+      "shown-player-count": { hasValue: true, placeholder: "<count>", about: `With --bot-player-count: how many of the players are drawn, 0 or more; ${BOT_MATCH_LIMITS.defaultShownPlayerCount} unless given. The rest play blind: the same game, stepping and sending as ever, with nothing drawn, so a match costs this computer far less. Draw them all to see how each one's game looks or how long its frames take` },
       "match-duration-sec": { hasValue: true, placeholder: "<seconds>", about: `With --bot-player-count: how long they play, ${BOT_MATCH_LIMITS.minimumMatchDurationSec} to ${BOT_MATCH_LIMITS.maximumMatchDurationSec} seconds; ${BOT_MATCH_LIMITS.defaultMatchDurationSec} by default` },
     },
   },
@@ -3576,6 +3578,7 @@ async function playLocally(values, flags) {
   const { spawn } = await import("node:child_process");
   let botMatch = null;
   if (flags["match-duration-sec"] !== undefined && flags["bot-player-count"] === undefined) refuse("bad_match_duration_sec", { message: "--match-duration-sec is for a bot match.", field: "match-duration-sec", fix: "Give --bot-player-count <count> with it, or leave it out." });
+  if (flags["shown-player-count"] !== undefined && flags["bot-player-count"] === undefined) refuse("bad_shown_player_count", { message: "--shown-player-count is for a bot match.", field: "shown-player-count", fix: "Give --bot-player-count <count> with it, or leave it out." });
   if (flags["bot-player-count"] !== undefined) {
     const botPlayerCount = Number(flags["bot-player-count"]);
     if (!Number.isInteger(botPlayerCount) || botPlayerCount < 1 || botPlayerCount > BOT_MATCH_LIMITS.maximumBotPlayerCount)
@@ -3583,10 +3586,13 @@ async function playLocally(values, flags) {
     const matchDurationSec = flags["match-duration-sec"] === undefined ? BOT_MATCH_LIMITS.defaultMatchDurationSec : Number(flags["match-duration-sec"]);
     if (!Number.isInteger(matchDurationSec) || matchDurationSec < BOT_MATCH_LIMITS.minimumMatchDurationSec || matchDurationSec > BOT_MATCH_LIMITS.maximumMatchDurationSec)
       refuse("bad_match_duration_sec", { message: `--match-duration-sec isn't a whole number from ${BOT_MATCH_LIMITS.minimumMatchDurationSec} to ${BOT_MATCH_LIMITS.maximumMatchDurationSec}.`, field: "match-duration-sec", fix: "Give how many seconds they play, like --match-duration-sec 60." });
+    const shownPlayerCount = flags["shown-player-count"] === undefined ? BOT_MATCH_LIMITS.defaultShownPlayerCount : Number(flags["shown-player-count"]);
+    if (!Number.isInteger(shownPlayerCount) || shownPlayerCount < 0 || shownPlayerCount > botPlayerCount)
+      refuse("bad_shown_player_count", { message: `--shown-player-count isn't a whole number from 0 to the match's ${botPlayerCount}.`, field: "shown-player-count", fix: "Give how many of the players are drawn, like --shown-player-count 1." });
     for (const flagName of ["on-network", "no-open"]) if (flags[flagName]) refuse("flag_not_for_bot_match", { message: `--${flagName} isn't for a bot match: nothing but its own Chrome opens the bench.`, field: flagName, fix: `Leave --${flagName} out.` });
     const chromePath = findChrome([join(process.cwd(), ".wrangler/chrome"), join(process.cwd(), "chrome")]);
     if (!chromePath) refuse("no_chrome", { message: "There's no Chrome on this computer to open the players in.", field: "bot-player-count", fix: "Install Chrome, or set CHROME_PATH to one." }, EXIT_CODES.failed);
-    botMatch = { botPlayerCount, matchDurationSec, chromePath };
+    botMatch = { botPlayerCount, matchDurationSec, shownPlayerCount, chromePath };
   }
   const given = [values.folder ?? ".", ...(flags.port !== undefined ? ["--port", flags.port] : []), ...(flags.game !== undefined ? ["--game", flags.game] : []), ...(flags["on-network"] ? ["--on-network"] : []), ...(flags["post-quantum"] ? ["--post-quantum"] : []), ...(flags["no-open"] || botMatch ? ["--no-open"] : []), ...(isJson || botMatch ? ["--json"] : [])];
   const { existsSync: isThere } = await import("node:fs");
@@ -3630,7 +3636,7 @@ async function playLocally(values, flags) {
 }
 
 /** A bot match: the bench started with no browser, the match played on it (bot-match.mjs), the bench stopped, the match printed. */
-async function playBotMatch(spawn, file, list, { botPlayerCount, matchDurationSec, chromePath }) {
+async function playBotMatch(spawn, file, list, { botPlayerCount, matchDurationSec, shownPlayerCount, chromePath }) {
   const notRun = () => refuse("game_server_not_run", { message: "npx couldn't run @zaisma/game-server.", fix: "Check that Node 22.18 or newer and npm are installed, and that npm can reach its registry once to download the package." }, EXIT_CODES.failed);
   let child;
   try {
@@ -3666,7 +3672,7 @@ async function playBotMatch(spawn, file, list, { botPlayerCount, matchDurationSe
   }
   let match;
   try {
-    match = await runBotMatch({ benchUrl: started.bench_url.replace(/\/$/, ""), botPlayerCount, matchDurationSec, chromePath, say: (line) => console.error(line) });
+    match = await runBotMatch({ benchUrl: started.bench_url.replace(/\/$/, ""), botPlayerCount, matchDurationSec, shownPlayerCount, chromePath, say: (line) => console.error(line) });
   } catch (error) {
     await stop();
     if (error instanceof CommandError) throw error;

@@ -116,7 +116,7 @@ function liveScript(benchOrigin) {
   var connect = function () {
     socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/_zaisma/live");
     socket.onopen = function () {
-      report({ kind: "hello", has_engine: handlers.length > 0 });
+      report({ kind: "hello", has_engine: handlers.length > 0, is_blind: Boolean(window.ZaismaBlind && window.ZaismaBlind.isBlind) });
       unsent.splice(0).forEach(function (text) { socket.send(text); });
     };
     socket.onmessage = function (message) {
@@ -127,6 +127,8 @@ function liveScript(benchOrigin) {
     socket.onclose = function () { setTimeout(connect, 1000); };
   };
   connect();
+  // A blind player's page (_zaisma/blind.js) has no picture to take, so another page is asked first.
+  if (window.ZaismaBlind) window.ZaismaBlind.listen(function (change) { report({ kind: "blind_set", is_blind: change.isBlind }); });
   window.ZaismaLive = {
     listen: function (handler) {
       handlers.push(handler);
@@ -156,7 +158,7 @@ export class LiveError extends Error {
  * the game's folder. Answers { join, tellFiles, ask, takePictures, state }.
  */
 export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.now() }) {
-  /** Each open page of the game: its socket, and whether an engine joined its link. */
+  /** Each open page of the game: its socket, whether an engine joined its link, and whether its player is blind. */
   const pages = new Map();
   /** What the developer's AI asked and no page has answered yet, by request_id. */
   const waiting = new Map();
@@ -180,7 +182,10 @@ export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.n
   function takeReport(socket, report) {
     const page = pages.get(socket);
     if (!page || typeof report !== "object" || report === null) return;
-    if (report.kind === "hello") page.hasEngine = report.has_engine === true;
+    if (report.kind === "hello") {
+      page.hasEngine = report.has_engine === true;
+      page.isBlind = report.is_blind === true;
+    } else if (report.kind === "blind_set") page.isBlind = report.is_blind === true;
     else if (report.kind === "joined") page.hasEngine = true;
     else if (report.kind === "swapped") {
       const filePath = typeof report.url === "string" ? pathOf(report.url) : null;
@@ -212,8 +217,10 @@ export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.n
   /** Asks one open page with an engine, and answers what it reports back. */
   function ask(kind, given = {}) {
     if (pages.size === 0) throw new LiveError(409, "no_open_game", "No game is open on the bench to ask.", "Open the bench in a browser (POST /bench/api/open-players gives a url), press Play, then ask again.");
-    const asked = [...pages.entries()].find(([, page]) => page.hasEngine);
+    const enginePages = [...pages.entries()].filter(([, page]) => page.hasEngine);
+    const asked = enginePages.find(([, page]) => !page.isBlind) ?? enginePages[0];
     if (!asked) throw new LiveError(409, "no_engine", "The game that's open isn't drawn by @zaisma/engine, so it has nothing to answer with.", "Draw the game with @zaisma/engine (createEngine), or look at it with a clip: POST /bench/api/clips.");
+    if (kind === "take_pictures" && asked[1].isBlind) throw new LiveError(409, "player_is_blind", "Every open player plays blind, so there's no picture to take.", "Show one first: PATCH /bench/api/open-players/<player_number> with is_blind false.");
     const requestId = `r${++requestNumber}`;
     return new Promise((done, failed) => {
       const timeoutId = setTimeout(() => {
@@ -232,7 +239,7 @@ export function createLiveLook({ log, picturesFolder, pathOf, now = () => Date.n
   return {
     /** A page of the game connected (the game site's /_zaisma/live). */
     join(socket) {
-      pages.set(socket, { hasEngine: false });
+      pages.set(socket, { hasEngine: false, isBlind: false });
       socket.on("message", (received) => {
         try {
           takeReport(socket, JSON.parse(received.toString("utf8")));

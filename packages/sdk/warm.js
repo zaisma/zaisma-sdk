@@ -4,7 +4,7 @@
  * needed before its first frame are in the browser's cache for this game when the player taps Play. The
  * browser keeps each site's cache apart, which is why it runs here and not on zaisma.com. One file at a time,
  * at low priority, up to 100 MB, and nothing is kept but the cache. The page's query goes on to warm.json: an iPhone's asks for
- * a small game's files only (maximum_start_size_bytes), all of them or none. Plain JavaScript, no dependencies, MIT licensed.
+ * only so much of a game (maximum_start_size_bytes), its code first. Plain JavaScript, no dependencies, MIT licensed.
  *
  * A file an update didn't change redirects to an address the browser already has. Safari reads its cache for a
  * redirect it kept, never for where a fresh one leads, so outside Chromium this first keeps the redirects, which

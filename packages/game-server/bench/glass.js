@@ -19028,7 +19028,7 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
   if (!cover) return;
   const picture = cover.querySelector("img"), pressed = document.getElementById("play");
   const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let isClearing = false, growing = null, hasSpoken = false, isHeld = false, isClearWanted = false;
+  let isClearing = false, growing = null, hasSpoken = false, isHeld = false, isClearWanted = false, isLifted = false;
   // The picture is fetched as Play is reached for, so it's here by the press.
   const ready = () => { picture.loading = "eager"; };
   if (pressed) ["pointerenter", "focus", "pointerdown"].forEach((kind) => pressed.addEventListener(kind, ready, { once: true, passive: true }));
@@ -19046,6 +19046,7 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
   }
   function clear() {
     if (isHeld) { isClearWanted = true; return; }
+    if (cover.hidden && isLifted) return cover.remove();
     if (isClearing || cover.hidden) return;
     isClearing = true;
     const go = () => {
@@ -19053,6 +19054,23 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
       if (fading) fading.onfinish = () => cover.remove(); else cover.remove();
     };
     if (growing && growing.playState === "running") growing.onfinish = go; else go();
+  }
+  const fadeTo = (opacity) => isStill || !cover.animate ? null : cover.animate([{ opacity: 1 - opacity }, { opacity: opacity }], { duration: ${CLEAR_DURATION_MS}, easing: "ease-in-out" });
+  // Held, the game's own loading screen shows all the same; the game itself never does until what's held for is settled.
+  function lift() {
+    if (isLifted || isClearing || cover.hidden) return;
+    isLifted = true;
+    const go = () => {
+      if (!isLifted || isClearing) return;
+      const fading = fadeTo(0), hide = () => { if (isLifted) cover.hidden = true; };
+      if (fading) fading.onfinish = hide; else hide();
+    };
+    if (growing && growing.playState === "running") growing.onfinish = go; else go();
+  }
+  function comeBack() {
+    if (!isLifted) return;
+    isLifted = false;
+    if (cover.hidden) { cover.hidden = false; fadeTo(1); }
   }
   // At the press, even while the browser check still runs: the wait is the cover's, never a page that seems not to have heard.
   function show() {
@@ -19063,14 +19081,15 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
     if (growing) document.documentElement.classList.add("has-cover-growing");
   }
   // A question before the game (Cloudflare's One more step, any sheet Play waits on) is asked over the page, never over the cover, so
-  // nothing looks as if the game had started; once it's answered, the game starts and the cover grows again. Held, the game already loads
-  // under the cover, so the cover stays and the question is asked over it: the game shows only once it's answered.
+  // nothing looks as if the game had started; once it's answered, the game starts and the cover grows again. Held, the game already
+  // loads, so the question is asked over its loading screen or its cover: the game shows only once it's answered.
   new MutationObserver(() => { if (!isHeld && document.querySelector("dialog[open]:not(.guide)") && !cover.hidden && !isClearing) { cover.hidden = true; document.documentElement.classList.remove("has-cover-growing"); } })
     .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
   window.zaismaPlayCover = {
     ready: ready,
     show: show,
-    // The game loads while something still has to be settled before it shows (Cloudflare's check): the cover stays until then, whatever the game says.
+    // The game loads while something still has to be settled before it shows (Cloudflare's check): its own loading screen shows, and the cover
+    // stands over the game itself until then.
     holdUntil: (settled) => {
       isHeld = true;
       settled.then(() => { isHeld = false; if (isClearWanted) clear(); });
@@ -19081,6 +19100,8 @@ ${shelfShownRules} { opacity: 1; visibility: visible; }
       addEventListener("message", (event) => {
         if (!opening.contentWindow || event.source !== opening.contentWindow || !event.data) return;
         if (event.data.type !== "zaisma:start-ready" && event.data.type !== "zaisma:start-pressed") hasSpoken = true;
+        if (isHeld && event.data.type === "zaisma:shown" && event.data.is_loading === true) lift();
+        if (isHeld && event.data.type === "zaisma:game-shown") comeBack();
         if (event.data.type === "zaisma:shown" || event.data.type === "zaisma:drawn") clear();
       });
       opening.addEventListener("load", () => setTimeout(() => { if (!hasSpoken) clear(); }, ${SILENT_FRAME_DELAY_MS}));
@@ -31712,7 +31733,7 @@ function play() {
   if (gamePage.has_own_servers && !ownServersSeen()) { restCover(); document.getElementById("own-server-ask").showModal(); document.getElementById("own-server-play").focus(); return; }
   if (isMicrophoneAskNeeded()) { restCover(); document.getElementById("microphone-ask").showModal(); document.getElementById("microphone-allow").focus(); return; }
   // Cloudflare's check, never over a game: a press it wants is asked for here, in the One more step sheet, before the game shows (play-check.ts).
-  // Meanwhile the game loads under its cover, which stays until the check is settled. A page with no cover waits for the check itself.
+  // Meanwhile the game loads: its own loading screen shows, and its cover stands over the game itself until the check is settled. A page with no cover waits for the check itself.
   const checkFirst = typeof window.zaismaPlayCheckFirst === "function" ? zaismaPlayCheckFirst() : null;
   if (checkFirst && window.zaismaPlayCover) { zaismaPlayCover.show(); zaismaPlayCover.holdUntil(checkFirst); }
   else if (checkFirst) { if (!warming) warmUp(); if (window.zaismaWait) zaismaWait(startPlay, checkFirst); checkFirst.then(play); return; }
@@ -31773,8 +31794,8 @@ const playStart = document.getElementById("play");
 if (playStart) playStart.onclick = play;
 // Game files start before Play: while the player reads the page, the files the game needs first download, up to
 // 100 MB, in a hidden frame on the game's own address (the browser keeps each site's cache apart). On computers, and
-// on Android phones and tablets that say they're on Wi-Fi; on iPhones, which never say, only a game whose start files
-// come to ${PERFORMANCE_CHECK_LIMITS.maximumPhoneWarmUpSizeBytes/1e3**2} MB or less, all or none; never on other phones and tablets, or with Data Saver.
+// on Android phones and tablets that say they're on Wi-Fi; on iPhones, which never say, up to
+// ${PERFORMANCE_CHECK_LIMITS.maximumPhoneWarmUpSizeBytes/1e3**2} MB of any game, its code first; never on other phones and tablets, or with Data Saver.
 // On a page prepared ahead, this script waits until the page is opened (prepared-pages.ts), so nothing warms for a page never opened.
 let warming = null;
 function warmUp() {

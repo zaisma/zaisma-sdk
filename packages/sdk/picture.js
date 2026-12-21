@@ -10,7 +10,9 @@
  * picture over the frame while the new version loads: asked for at the switch (zaisma:switch-picture-request), handed back
  * whole as an image, never sent anywhere. And every game page says once when its biggest canvas first shows a picture
  * (zaisma:drawn), or that it has none, so the page takes the held picture away as a cut. It also says once when anything at all
- * shows (zaisma:shown: a loading bar, a menu's words, the first frame), so the page takes the game's cover away from over it. Plain JavaScript, no dependencies, MIT licensed.
+ * shows (zaisma:shown: a loading bar, a menu's words, the first frame), so the page takes the game's cover away from over it,
+ * with is_loading while that's the game's loading screen, and once the game itself shows (zaisma:game-shown), so nothing Zaisma still has to
+ * settle before a game is ever settled over one. Plain JavaScript, no dependencies, MIT licensed.
  */
 (function () {
   "use strict";
@@ -108,11 +110,40 @@
   var lastDrawnCheckAtMs = 0;
   var isDrawnSaid = false;
   var isShownSaid = false;
+  var isCanvasDrawn = false;
   function sayShown() {
     if (isShownSaid) return;
     isShownSaid = true;
-    window.parent.postMessage({ type: "zaisma:shown" }, site);
+    window.parent.postMessage({ type: "zaisma:shown", is_loading: !isGameShowing() }, site);
   }
+  // Whether something stands over an element's middle: a loading screen over a game that already draws under it. A part players see through doesn't.
+  function isCovered(element) {
+    var box = element.getBoundingClientRect();
+    var over = document.elementFromPoint(Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1), Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1));
+    for (; over && over !== element && !over.contains(element) && !element.contains(over); over = over.parentElement) {
+      var style = getComputedStyle(over);
+      var isSeeThrough = /^(transparent|rgba\(.*, ?0(\.[0-4]\d*)?\))$/.test(style.backgroundColor) && style.backgroundImage === "none";
+      if (!isSeeThrough || /^(img|video)$/i.test(over.tagName)) return true;
+    }
+    return false;
+  }
+  // The game itself, not its loading screen: its canvas drawn with nothing over it, or a control to press.
+  function isGameShowing() {
+    if (!document.body) return false;
+    var canvas = biggestCanvas();
+    if (canvas && isCanvasDrawn && !isCovered(canvas)) return true;
+    var controls = document.body.querySelectorAll("button, input, select, textarea, a[href]");
+    for (var i = 0; i < controls.length && i < 50; i++) {
+      var box = controls[i].getBoundingClientRect();
+      if (box.width >= 16 && box.height >= 16 && (!controls[i].checkVisibility || controls[i].checkVisibility({ opacityProperty: true, visibilityProperty: true })) && !isCovered(controls[i])) return true;
+    }
+    return false;
+  }
+  var gameShownTimer = setInterval(function () {
+    if (!isShownSaid || (!isGameShowing() && Date.now() - startedAtMs < DRAWN_CHECK_DURATION_MS)) return;
+    clearInterval(gameShownTimer);
+    window.parent.postMessage({ type: "zaisma:game-shown" }, site);
+  }, DRAWN_CHECK_INTERVAL_MS);
   // Words, a picture or a control a player can see, outside the canvas: the game's own loading screen or menu.
   function isPageShowing() {
     if (!document.body) return false;
@@ -143,8 +174,9 @@
     try {
       // A game may draw its first frames unseen (hidden while it gets ready): only a canvas players can see counts.
       var isSeen = canvas.checkVisibility ? canvas.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : getComputedStyle(canvas).visibility === "visible";
-      if (isSeen && !blank(canvas, 3)) sayDrawn();
+      if (isSeen && !blank(canvas, 3)) { isCanvasDrawn = true; sayDrawn(); }
     } catch (error) {
+      isCanvasDrawn = true;
       sayDrawn();
     }
   }

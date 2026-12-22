@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.194.6
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.194.5
 
 - The Chrome that `zaisma check` opens never takes the computer's own cursor: a game that locks the pointer gets a pretend lock.

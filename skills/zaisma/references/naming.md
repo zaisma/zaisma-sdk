@@ -48,6 +48,7 @@ The only unit suffixes:
 | `_years` | years, for ages (`minimum_player_age_years`) |
 | `_bytes` | bytes |
 | `_px` | CSS pixels |
+| `_mm` | millimetres, for whole-number heights every device has to agree on bit for bit (ground that changes) |
 | `_m` | metres, for lengths and distances in a game's world (one three.js unit is a metre) |
 | `_m2`, `_m3` | square and cubic metres, for areas and volumes in a game's world (`volume_m3`, `flow_m3_per_sec`) |
 | `_kg` | kilograms, for how heavy a thing in a game's world is, and the weight a character carries (`mass_kg`, `carry_strength_kg`) |

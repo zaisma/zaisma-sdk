@@ -161,6 +161,14 @@ export function makeStandard(standardData, bones) {
     return standardData.vertices_m.map((unused, vertexIndex) => AXES.map((axisIndex) => totalOf(moving.map(([shapeName, share]) => share * shapeByName[shapeName].point_steps_m[vertexIndex][axisIndex]))));
   }
 
+  /** The figure last asked for, and its shares: each character's frame asks for its own a few times as it's dressed, and a crowd's together are tens of thousands of lists. */
+  let lastFigure = { sharesText: null, vertexSteps: null };
+  function keptFigureSteps(shapeShares) {
+    const sharesText = JSON.stringify(shapeShares);
+    if (lastFigure.sharesText !== sharesText) lastFigure = { sharesText, vertexSteps: figureSteps(shapeShares) };
+    return lastFigure.vertexSteps;
+  }
+
   /** How far a mix's figure moves a bound point: as the spot of skin it's tied to moves. */
   const boundStep = (binding, vertexSteps) => AXES.map((axisIndex) => totalOf(standardData.triangles[binding.triangleIndex].map((vertexIndex, cornerIndex) => binding.shares[cornerIndex] * vertexSteps[vertexIndex][axisIndex])));
 
@@ -203,9 +211,9 @@ export function makeStandard(standardData, bones) {
     pointsOnFigure(standardData.vertices_m, shapeShares).forEach((pointM, vertexIndex) => {
       lowestM = Math.min(lowestM, movedPoint(pointM, vertexWeights[vertexIndex], scales, joints)[1]);
     });
-    const vertexSteps = figureSteps(shapeShares);
     const settled = joints.map((jointM) => [jointM[0], jointM[1] - lowestM, jointM[2]]);
-    return { scales, vertexSteps, joints: settled, steps: bones.map((bone, boneIndex) => (bone.parentName === null ? settled[boneIndex] : add(stretched(restSteps[boneIndex], scales[boneIndexOf[bone.parentName]]), rotatePoint(bindRotationsBack[boneIndexOf[bone.parentName]], ownSteps[boneIndex])))) };
+    const ownShares = { ...shapeShares };
+    return { scales, get vertexSteps() { return keptFigureSteps(ownShares); }, joints: settled, steps: bones.map((bone, boneIndex) => (bone.parentName === null ? settled[boneIndex] : add(stretched(restSteps[boneIndex], scales[boneIndexOf[bone.parentName]]), rotatePoint(bindRotationsBack[boneIndexOf[bone.parentName]], ownSteps[boneIndex])))) };
   }
 
   /** Points under a mix of shapes, in the pose the body was made in: each point follows the bones in its weights, as the body's own skin does. */
@@ -272,40 +280,54 @@ export function makeStandard(standardData, bones) {
   // How near each triangle could be to the point asked about: its middle's distance less its reach.
   const leastReaches = new Float64Array(triangleCount);
 
-  /** The nearest spot on the body's skin to a point, as made: its triangle, the corners' shares, and how far out the point is (negative inside the body). */
-  function nearestOnBody(pointM) {
+  /** The point nearestOnBodyInto was asked about last, and its row for nearestOnBody: both used again each time. */
+  const asked = [0, 0, 0];
+  const nearestRow = new Float64Array(7);
+  const { triangles, vertices_m: verticesM, vertex_shell_directions: shellDirections } = standardData;
+  const measureAsked = (triangleIndex) => {
+    const triangle = triangles[triangleIndex];
+    return measureTriangle(asked, verticesM[triangle[0]], verticesM[triangle[1]], verticesM[triangle[2]]);
+  };
+  /**
+   * The nearest spot on the body's skin to a point, as made, written into a row of seven numbers and making nothing (a
+   * crowd's clothes ask it hundreds of thousands of times): the spot, its triangle's corners' shares of it, and how far out
+   * the point is (negative inside the body). Answers the triangle's index.
+   */
+  function nearestOnBodyInto(xM, yM, zM, row) {
+    asked[0] = xM;
+    asked[1] = yM;
+    asked[2] = zM;
     // The triangle that could be nearest is measured first, so nearly every other is passed over without measuring.
     // Of two as near, the one earlier in the list is the answer, whichever was measured first.
     let firstIndex = 0;
     for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
-      const xM = pointM[0] - middles[triangleIndex * 3];
-      const yM = pointM[1] - middles[triangleIndex * 3 + 1];
-      const zM = pointM[2] - middles[triangleIndex * 3 + 2];
-      leastReaches[triangleIndex] = Math.sqrt(xM * xM + yM * yM + zM * zM) - reaches[triangleIndex];
+      const awayX = xM - middles[triangleIndex * 3], awayY = yM - middles[triangleIndex * 3 + 1], awayZ = zM - middles[triangleIndex * 3 + 2];
+      leastReaches[triangleIndex] = Math.sqrt(awayX * awayX + awayY * awayY + awayZ * awayZ) - reaches[triangleIndex];
       if (leastReaches[triangleIndex] < leastReaches[firstIndex]) firstIndex = triangleIndex;
     }
-    const { triangles, vertices_m: verticesM } = standardData;
-    const measure = (triangleIndex) => {
-      const triangle = triangles[triangleIndex];
-      return measureTriangle(pointM, verticesM[triangle[0]], verticesM[triangle[1]], verticesM[triangle[2]]);
-    };
     let bestIndex = firstIndex;
-    let bestDistanceM = measure(firstIndex);
+    let bestDistanceM = measureAsked(firstIndex);
     for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
       if (leastReaches[triangleIndex] > bestDistanceM || triangleIndex === firstIndex) continue;
-      const distanceM = measure(triangleIndex);
+      const distanceM = measureAsked(triangleIndex);
       if (distanceM < bestDistanceM || (distanceM === bestDistanceM && triangleIndex < bestIndex)) {
         bestIndex = triangleIndex;
         bestDistanceM = distanceM;
       }
     }
-    measure(bestIndex);
-    const best = { triangleIndex: bestIndex, pointM: [measured[0], measured[1], measured[2]], shares: [measured[3], measured[4], measured[5]], distanceM: bestDistanceM };
-    const triangle = standardData.triangles[best.triangleIndex];
+    measureAsked(bestIndex);
+    for (let index = 0; index < 6; index++) row[index] = measured[index];
     // Outward at that spot: the corners' own outward directions, blended, so the answer holds on an edge or a corner too.
-    const outward = AXES.map((axisIndex) => standardData.vertex_shell_directions[triangle[0]][axisIndex] * best.shares[0] + standardData.vertex_shell_directions[triangle[1]][axisIndex] * best.shares[1] + standardData.vertex_shell_directions[triangle[2]][axisIndex] * best.shares[2]);
-    const isInside = dot(subtract(pointM, best.pointM), outward) < 0;
-    return { triangleIndex: best.triangleIndex, shares: best.shares, nearestPointM: best.pointM, distanceM: isInside ? -best.distanceM : best.distanceM, regionName: regionOfTriangle[best.triangleIndex] };
+    const [first, second, third] = [shellDirections[triangles[bestIndex][0]], shellDirections[triangles[bestIndex][1]], shellDirections[triangles[bestIndex][2]]];
+    let outwardNumber = 0;
+    for (let axisIndex = 0; axisIndex < 3; axisIndex++) outwardNumber += (asked[axisIndex] - row[axisIndex]) * (first[axisIndex] * row[3] + second[axisIndex] * row[4] + third[axisIndex] * row[5]);
+    row[6] = outwardNumber < 0 ? -bestDistanceM : bestDistanceM;
+    return bestIndex;
+  }
+  /** The nearest spot on the body's skin to a point, as made: its triangle, the corners' shares, and how far out the point is (negative inside the body). */
+  function nearestOnBody(pointM) {
+    const triangleIndex = nearestOnBodyInto(pointM[0], pointM[1], pointM[2], nearestRow);
+    return { triangleIndex, shares: [nearestRow[3], nearestRow[4], nearestRow[5]], nearestPointM: [nearestRow[0], nearestRow[1], nearestRow[2]], distanceM: nearestRow[6], regionName: regionOfTriangle[triangleIndex] };
   }
 
   /** Ties each point of a part to the body: the triangle of skin nearest it, the corners' shares of that spot, how far out it lies, and the body region it's over. */
@@ -395,5 +417,5 @@ export function makeStandard(standardData, bones) {
     return { name: found.name, kind: found.kind, boneName: found.bone_name, pointsM: pointsOnShape(found.points_m, weights, shapeShares), summary: found.summary };
   }
 
-  return { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, bindPointsToBody, skinWeightsFor, spineWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
+  return { boneScales, shapeFrame, jointPositions, figureMover, pointsOnFigure, pointsOnShape, pointsInPose, bodyPoints, bodyPointsInPose, nearestOnBody, nearestOnBodyInto, bindPointsToBody, skinWeightsFor, spineWeightsFor, shellPoints, distanceFromBodyM, fitsShell, fitsOutline, landmark, regionOfTriangle };
 }

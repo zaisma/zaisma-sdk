@@ -710,6 +710,8 @@ export function createGameClock(given = {}) {
      * time now). Every piece calls it as it updates and only the first call of a frame moves it, so a game needn't.
      */
     advance(realMs) {
+      // Asked again and again in a frame: answered before a clock is read.
+      if (isFrameHeld && isFrameOpen && !(typeof realMs === "number" && realMs > openedAtDeviceMs)) return;
       const deviceMs = readRealMs();
       const isGivenNear = typeof realMs === "number" && Math.abs(realMs - deviceMs) < CLOCK_FRAME_NEAR_MS;
       if (isFrameHeld) {

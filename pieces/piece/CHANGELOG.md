@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.2
+
+- Asking the game's clock again in the same frame costs nothing.
+
 ## 1.5.1
 
 - noteRoomMessage and takeNetworkWork count the time a page spends reading room messages, for the engine's frame panel.

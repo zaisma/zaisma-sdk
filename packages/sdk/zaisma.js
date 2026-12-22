@@ -991,6 +991,7 @@
     // ping and the room's time. The last 8 clock offsets are kept across reconnects, since the room's clock doesn't change.
     this.pingDurationMs = null;
     this._clockOffsetsMs = [];
+    this._clockOffsetMs = 0;
     // How often a ticking room probes (from welcome), or null, and when this connection last heard from the room.
     this._probeIntervalSec = null;
     this._heardAtMs = 0;
@@ -1248,8 +1249,7 @@
   /** The room's clock now, in epoch milliseconds, estimated from its probes: Date.now() until the first one. */
   Room.prototype.serverTimeMs = function () {
     if (!this._clockOffsetsMs.length) return Date.now();
-    // Queueing only delays a probe, which makes its sample smaller: the largest is the least delayed.
-    return Math.round(performance.timeOrigin + performance.now() + Math.max.apply(null, this._clockOffsetsMs));
+    return Math.round(performance.timeOrigin + performance.now() + this._clockOffsetMs);
   };
 
   /** A probe from the room: answered at once, before anything else, and never a game message. */
@@ -1269,6 +1269,9 @@
     if (typeof message.serverTimeMs !== "number") return;
     this._clockOffsetsMs.push(message.serverTimeMs + (this.pingDurationMs || 0) / 2 - (performance.timeOrigin + performance.now()));
     if (this._clockOffsetsMs.length > 8) this._clockOffsetsMs.shift();
+    // Queueing only delays a probe, which makes its sample smaller: the largest is the least delayed. Kept, for a game
+    // asks the clock thousands of times a frame.
+    this._clockOffsetMs = Math.max.apply(null, this._clockOffsetsMs);
   };
 
   /** Send a message to the room if the connection is open. */
@@ -5023,7 +5026,9 @@
     cameraSensitivityPct: [10, 300], invertLookYEnabled: "boolean", shiftLockEnabled: "boolean", cameraMotionPct: [0, 100], firstPersonFieldOfViewPct: [70, 140],
     keyBindings: "key_bindings", toggledActionNames: "action_names", controlSchemeNames: "scheme_names", gamepadSticksSwappedEnabled: "boolean", rumbleEnabled: "boolean",
     touchButtonSizePct: [50, 200], touchSidesSwappedEnabled: "boolean",
-    graphicsMode: ["automatic", "low", "medium", "high"], resolutionMode: ["automatic", "fixed"], resolutionPct: [50, 100], hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
+    graphicsMode: ["automatic", "low", "medium", "high", "ultra"], resolutionMode: ["automatic", "fixed"], resolutionPct: [50, 100],
+    frameRateMode: ["automatic", "fixed"], maximumFramesPerSec: [30, 240], shadowsMode: ["automatic", "low", "medium", "high", "ultra"], effectsMode: ["automatic", "low", "medium", "high", "ultra"], reflectionsMode: ["automatic", "low", "medium", "high", "ultra"], motionBlurMode: ["automatic", "off", "on"],
+    hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
   };
   var PLAYER_SETTING_NAMES = Object.keys(PLAYER_SETTING_RULES);
   var PLAYER_SETTINGS_ERROR_CODES = ["needs_player_tap", "unknown_option", "bad_player_settings", "request_failed"];
@@ -5059,7 +5064,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, cameraMotionPct: 100, firstPersonFieldOfViewPct: 100, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, cameraMotionPct: 100, firstPersonFieldOfViewPct: 100, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, frameRateMode: "automatic", maximumFramesPerSec: 60, shadowsMode: "automatic", effectsMode: "automatic", reflectionsMode: "automatic", motionBlurMode: "automatic", hiddenParts: [] };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

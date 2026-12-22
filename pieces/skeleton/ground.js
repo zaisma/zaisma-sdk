@@ -75,6 +75,8 @@ export function createFootPlacement() {
     left: { isSet: false, groundM: 0, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
     right: { isSet: false, groundM: 0, groundWorldM: 0, edge: { offset: 0, speed: 0 }, normal: [0, 1, 0] },
   };
+  /** The joints of the pose being placed, filled again each frame. */
+  const placedJoints = {};
   let hipsOffsetM = null;
   let lastBodyHeightM = 0;
   let lastWeightNumber = 0;
@@ -101,7 +103,7 @@ export function createFootPlacement() {
       const leastNormalY = Math.cos((maximumSlopeDeg * Math.PI) / 180);
       const mostSlopeNumber = Math.tan((maximumSlopeDeg * Math.PI) / 180);
       const sizeNumber = measures.legSizePct / 100;
-      const joints = poseJoints(pose, measures);
+      const joints = poseJoints(pose, measures, placedJoints);
       const hipsRotation = pose.rotations.hips ?? IDENTITY;
       // Further than a step since it last stood: it climbed, fell or was moved there, and stands afresh.
       if (Math.abs(bodyHeightM - lastBodyHeightM) > maximumStepM) {

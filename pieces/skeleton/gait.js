@@ -353,19 +353,39 @@ export function solveLegs(hipsPositionM, hipsRotation, feet, measures = STANDARD
 
 /**
  * Where every bone's joint is in a pose, and how each bone is turned in the world: boneName to
- * { positionM, rotation }. measures are the rig's (gaitMeasures), the standard skeleton's when left out.
+ * { positionM, rotation }. measures are the rig's (gaitMeasures), the standard skeleton's when left out. With into
+ * (an earlier answer, or {}), that's filled again: every body's hands and feet ask for it every frame.
  */
-export function poseJoints(pose, measures = STANDARD_MEASURES) {
-  const world = {};
+export function poseJoints(pose, measures = STANDARD_MEASURES, into = {}) {
   for (const bone of BONES) {
     const rotation = pose.rotations[bone.name] ?? NO_ROTATION;
-    if (!bone.parentName) world[bone.name] = { positionM: pose.hipsPositionM, rotation };
-    else {
-      const parent = world[bone.parentName];
-      world[bone.name] = { positionM: add(parent.positionM, rotatePoint(parent.rotation, measures.offsetsM[bone.name])), rotation: multiplyRotations(parent.rotation, rotation) };
+    const joint = (into[bone.name] ??= { positionM: [0, 0, 0], rotation: [0, 0, 0, 1] });
+    const parent = bone.parentName ? into[bone.parentName] : null;
+    const { positionM: ownM, rotation: own } = joint;
+    if (!parent) {
+      ownM[0] = pose.hipsPositionM[0];
+      ownM[1] = pose.hipsPositionM[1];
+      ownM[2] = pose.hipsPositionM[2];
+      own[0] = rotation[0];
+      own[1] = rotation[1];
+      own[2] = rotation[2];
+      own[3] = rotation[3];
+      continue;
     }
+    // The parent's place and its turn of the bone's offset, then the two turns one after the other: rotatePoint and multiplyRotations, written into the joint.
+    const [px, py, pz] = measures.offsetsM[bone.name];
+    const x = parent.rotation[0], y = parent.rotation[1], z = parent.rotation[2], real = parent.rotation[3];
+    const crossX = 2 * (y * pz - z * py), crossY = 2 * (z * px - x * pz), crossZ = 2 * (x * py - y * px);
+    ownM[0] = parent.positionM[0] + (px + real * crossX + (y * crossZ - z * crossY));
+    ownM[1] = parent.positionM[1] + (py + real * crossY + (z * crossX - x * crossZ));
+    ownM[2] = parent.positionM[2] + (pz + real * crossZ + (x * crossY - y * crossX));
+    const bx = rotation[0], by = rotation[1], bz = rotation[2], bw = rotation[3];
+    own[0] = real * bx + x * bw + y * bz - z * by;
+    own[1] = real * by - x * bz + y * bw + z * bx;
+    own[2] = real * bz + x * by - y * bx + z * bw;
+    own[3] = real * bw - x * bx - y * by - z * bz;
   }
-  return world;
+  return into;
 }
 
 /** A rotation part of the way from one to another, the short way round: blendNumber 0 is first, 1 is second. */
@@ -433,7 +453,7 @@ const STRIDE_AHEAD = Object.freeze({ isBackward: false, legsYawDeg: 0, style: AH
 // Multi-entry quantized gait cache per measures: crowds of 30–100+ characters sharing STANDARD_MEASURES walk at many
 // speeds and angles without thrashing a single-entry cache (avoiding recomputing the 384-sample hip table every frame).
 const resolvedGaits = new WeakMap();
-const MAX_GAITS_PER_MEASURES = 512;
+const MAX_GAITS_PER_MEASURES = 96;
 let nextGaitSettingsId = 1;
 const gaitSettingsIds = new WeakMap();
 function gaitSettingsIdOf(settings) {
@@ -582,6 +602,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
   // so they ease down before a leg's tightest moment and ease back up after it instead of bouncing off it.
   const bendM = HIPS_BEND_M * mix(1, RUN_HIPS_BEND_SHARE_NUMBER, runNumber) * legSizeNumber;
   let heightsM = new Float64Array(HIPS_SAMPLE_COUNT);
+  let smoothedM = new Float64Array(HIPS_SAMPLE_COUNT);
   let lowestLimitM = Infinity;
   for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) lowestLimitM = Math.min(lowestLimitM, limitsM[sampleIndex]);
   for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) {
@@ -596,12 +617,14 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     heightsM[sampleIndex] = heightM;
   }
   for (let passIndex = 0; passIndex < Math.round(mix(6, 80, runNumber)); passIndex += 1) {
-    const smoothedM = new Float64Array(HIPS_SAMPLE_COUNT);
     for (let sampleIndex = 0; sampleIndex < HIPS_SAMPLE_COUNT; sampleIndex += 1) smoothedM[sampleIndex] = Math.min(limitsM[sampleIndex], (heightsM[(sampleIndex + HIPS_SAMPLE_COUNT - 1) % HIPS_SAMPLE_COUNT] + 2 * heightsM[sampleIndex] + heightsM[(sampleIndex + 1) % HIPS_SAMPLE_COUNT]) / 4);
+    const beforeM = heightsM;
     heightsM = smoothedM;
+    smoothedM = beforeM;
   }
   gait.hipsHeightsM = heightsM;
-  if (cache.size >= MAX_GAITS_PER_MEASURES) cache.clear();
+  // The one made longest ago goes: characters of thirty sizes each keeping hundreds held more memory than their bodies.
+  if (cache.size >= MAX_GAITS_PER_MEASURES) cache.delete(cache.keys().next().value);
   cache.set(cacheKey, gait);
   return gait;
 }

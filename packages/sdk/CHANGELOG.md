@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.34.0
+
+- The player's settings say more of how to draw: graphicsMode can be "ultra", and frameRateMode, maximumFramesPerSec, shadowsMode, effectsMode, reflectionsMode and motionBlurMode are new.
+
 ## 1.33.1
 
 - Upkeep: nothing a game needs to change.

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.10.1
+
+- A crowd's walking leaves far less for the browser to clear away each frame.
+
 ## 1.10.0
 
 - Ladders climbed with hands and feet on the rungs, and over the edge at the top (climb.js); stops bring the feet together with no lunge, sidesteps take as many steps as walking ahead, and a body moved somewhere stands on its new ground at once; a sprint past the run's fastest look leans in with long strides and pumping arms, and runs, stops and take-offs move the body with no jolt.

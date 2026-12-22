@@ -919,12 +919,24 @@ declare namespace Zaisma {
     touchButtonSizePct: number;
     /** Whether a touch screen's stick is on the right and its buttons on the left, for playing the other way round or with one hand; false as made. */
     touchSidesSwappedEnabled: boolean;
-    /** How the game should draw: "automatic" (as made: the game picks from how the device runs), "low", "medium" or "high". */
-    graphicsMode: "automatic" | "low" | "medium" | "high";
+    /** How the game should draw: "automatic" (as made: the game picks from how the device runs), "low", "medium", "high" or "ultra". */
+    graphicsMode: "automatic" | "low" | "medium" | "high" | "ultra";
     /** How sharp the game draws: "automatic" (as made: the picture's size follows how busy the device is, so it keeps its frames and stays cool) or "fixed" (always resolutionPct). */
     resolutionMode: "automatic" | "fixed";
     /** The picture's size against the screen's with resolutionMode "fixed", from 50 to 100; 100 as made. */
     resolutionPct: number;
+    /** How many frames a second the game draws: "automatic" (what the screen shows and the device holds) or "fixed" (at most maximumFramesPerSec). */
+    frameRateMode: "automatic" | "fixed";
+    /** The most frames a second with frameRateMode "fixed", from 30 to 240; 60 as made. */
+    maximumFramesPerSec: number;
+    /** How fine the shadows are: "automatic" follows graphicsMode. */
+    shadowsMode: "automatic" | "low" | "medium" | "high" | "ultra";
+    /** How much the effects draw: "automatic" follows graphicsMode. */
+    effectsMode: "automatic" | "low" | "medium" | "high" | "ultra";
+    /** How fine the reflections are: "automatic" follows graphicsMode. */
+    reflectionsMode: "automatic" | "low" | "medium" | "high" | "ultra";
+    /** Whether what moves fast blurs: "automatic" is as the game made it. */
+    motionBlurMode: "automatic" | "off" | "on";
     /** What the player hid from the screen: any of "chat", "player_list", "name_tags" and "bubbles". Empty as made. */
     hiddenParts: ("chat" | "player_list" | "name_tags" | "bubbles")[];
   }

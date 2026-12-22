@@ -100,6 +100,8 @@ function readReach(side, reach) {
   return { positionM: reach.positionM, rotation: reach.rotation ?? null, elbowPole: reach.elbowPole ?? null, weightNumber: weightPct / 100 };
 }
 
+/** The joints of the pose being reached from, filled again for each. */
+const reachJoints = {};
 /**
  * A pose with one hand or both reaching a place: reaches is { left, right }, each { positionM (where the hand's
  * joint, the wrist, goes, in the body's axes), rotation (how the hand is turned there, in the body's axes; as the
@@ -110,7 +112,7 @@ function readReach(side, reach) {
 export function reachArms(pose, reaches = {}, measures = STANDARD_MEASURES) {
   const read = { left: readReach("left", reaches.left), right: readReach("right", reaches.right) };
   if (!read.left && !read.right) return pose;
-  const joints = poseJoints(pose, measures);
+  const joints = poseJoints(pose, measures, reachJoints);
   const rotations = { ...pose.rotations };
   for (const { side, sideX } of SIDES) {
     const reach = read[side];

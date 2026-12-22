@@ -64,7 +64,7 @@ export function chromeFlags({ isDrawingOnCpu = false, fakeCameraVideoPath = "" }
 
 /**
  * Headless Chrome at path, without the machine's GPU (chromeFlags), and a DevTools connection to it: send(method, parameters, sessionId),
- * listen(sessionId, onEvent) and close(). A Chrome that doesn't answer is started again (startWithinTries), and then fails by name.
+ * listen(sessionId, onEvent) and close(). Its pointer lock is a pretend one (pretendPointerLock). A Chrome that doesn't answer is started again (startWithinTries), and then fails by name.
  */
 export async function openChrome(path, profilePrefix, { isDrawingOnCpu = false, startLimitMs = CHROME_START_LIMIT_MS, fakeCameraVideoPath = "", ...others } = {}) {
   const unknownOptions = Object.keys(others);
@@ -90,6 +90,119 @@ export async function startWithinTries(startOnce, say = (line) => process.stderr
       say(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}${error.message} It's started again.`);
     }
   }
+}
+
+/** A DevTools connection to a Chrome's browser address: send(method, parameters, sessionId), and listeners, each called with every event. */
+async function connectDevTools(address) {
+  const socket = new WebSocket(address);
+  await new Promise((resolve, reject) => ((socket.onopen = resolve), (socket.onerror = reject)));
+  let nextMessageNumber = 1;
+  const waiting = new Map();
+  const listeners = new Set();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id && waiting.has(message.id)) {
+      const { resolve, reject } = waiting.get(message.id);
+      waiting.delete(message.id);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
+    } else if (message.method) for (const listener of listeners) listener(message);
+  };
+  const send = (method, parameters = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      const id = nextMessageNumber++;
+      waiting.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params: parameters, ...(sessionId ? { sessionId } : {}) }));
+    });
+  return { socket, listeners, send };
+}
+
+/**
+ * Runs in every page and frame before its own scripts: the pointer lock, pretended. Asking remembers the element, answers it as
+ * pointerLockElement and fires pointerlockchange, and letting go does the same; the browser's own is replaced and never kept, so
+ * nothing on the page can call it.
+ */
+function replacePointerLock() {
+  const marker = Symbol.for("zaisma.pretend_pointer_lock");
+  if (globalThis[marker]) return;
+  Object.defineProperty(globalThis, marker, { value: true });
+  let lockedElement = null;
+  const sayChanged = (page) => setTimeout(() => page.dispatchEvent(new Event("pointerlockchange", { bubbles: true })));
+  const replace = (target, name, pretendCall) => name in target && Object.defineProperty(target, name, { configurable: true, writable: true, value: pretendCall });
+  async function requestPointerLock() {
+    if (!this.isConnected) throw new DOMException("The element isn't in the page.", "WrongDocumentError");
+    lockedElement = this;
+    sayChanged(this.ownerDocument);
+  }
+  function exitPointerLock() {
+    if (!lockedElement) return;
+    lockedElement = null;
+    sayChanged(this);
+  }
+  for (const name of ["requestPointerLock", "webkitRequestPointerLock"]) replace(Element.prototype, name, requestPointerLock);
+  for (const name of ["exitPointerLock", "webkitExitPointerLock"]) replace(Document.prototype, name, exitPointerLock);
+  // As the browser answers it: the element itself to the document or shadow root it's in, and its host to the ones around that.
+  const pointerLockElement = {
+    configurable: true,
+    get() {
+      let element = lockedElement?.isConnected ? lockedElement : null;
+      while (element && element.getRootNode() !== this) element = element.getRootNode().host ?? null;
+      return element;
+    },
+  };
+  for (const root of [Document.prototype, ShadowRoot.prototype]) {
+    for (const name of ["pointerLockElement", "webkitPointerLockElement"]) if (name in root) Object.defineProperty(root, name, pointerLockElement);
+  }
+}
+
+/** The pretend pointer lock as a script for a page, for a browser another tool drives (Playwright's addInitScript). */
+export const PRETEND_POINTER_LOCK_SOURCE = `(${replacePointerLock})()`;
+
+/**
+ * Puts the pretend pointer lock into every page, tab and frame of the Chrome at address, for as long as it runs. The browser's own takes
+ * the computer's real cursor, even headless, from whoever is using it. It has a DevTools connection of its own, on which each page and
+ * frame waits before its first script until the lock is in, so whoever drives Chrome does nothing for it and can't miss a frame. If
+ * it can't be put into one, Chrome closes. Under it, the browser's own permission to lock the pointer is denied too, where Chrome has one.
+ * Answers waitForTab(targetId), for whoever opens a tab and sends it on at once, and denyRealLock(browserContextId), for a new context.
+ */
+export async function pretendPointerLock(address) {
+  const { listeners, send } = await connectDevTools(address);
+  // An older Chrome has no such permission, and says so.
+  const denyRealLock = (browserContextId) => send("Browser.setPermission", { permission: { name: "pointer-lock" }, setting: "denied", ...(browserContextId ? { browserContextId } : {}) }).catch(() => {});
+  await denyRealLock();
+  const attaching = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+  // Each page's and frame's lock going in, by target id; a tab may be asked about before Chrome has said it's there.
+  const preparedTargets = new Map();
+  const toldTargets = new Map();
+  // Sent in order without waiting in between: a tab opened with noopener answers only once it runs.
+  const prepare = (sessionId) =>
+    Promise.all([
+      send("Page.enable", {}, sessionId),
+      send("Page.addScriptToEvaluateOnNewDocument", { source: PRETEND_POINTER_LOCK_SOURCE, runImmediately: true }, sessionId),
+      send("Target.setAutoAttach", attaching, sessionId),
+      send("Runtime.runIfWaitingForDebugger", {}, sessionId),
+    ]);
+  listeners.add(({ method, params: attached }) => {
+    if (method !== "Target.attachedToTarget") return;
+    // Everything a page starts waits, its workers too, which have no pointer to lock: they only need letting go.
+    if (!["page", "iframe"].includes(attached.targetInfo.type)) return void send("Runtime.runIfWaitingForDebugger", {}, attached.sessionId).catch(() => {});
+    const prepared = prepare(attached.sessionId);
+    preparedTargets.set(attached.targetInfo.targetId, prepared);
+    toldTargets.get(attached.targetInfo.targetId)?.(prepared);
+    // A page or frame that closed meanwhile needs none. Any other would play with the real one, so Chrome closes.
+    prepared.catch((error) => {
+      if (/not found|closed|detached/i.test(error.message)) return;
+      process.stderr.write(`The test Chrome is closed: the pretend pointer lock couldn't be put into a page (${error.message}).\n`);
+      send("Browser.close").catch(() => {});
+    });
+  });
+  await send("Target.setAutoAttach", { ...attaching, filter: [{ type: "page" }, { type: "iframe" }] });
+  await Promise.all(preparedTargets.values());
+  return {
+    denyRealLock,
+    /** Settles once the lock is in a tab just opened. */
+    waitForTab: (targetId) => preparedTargets.get(targetId) ?? new Promise((resolve) => toldTargets.set(targetId, resolve)),
+  };
 }
 
 async function startChrome(path, profilePrefix, flagOptions, startLimitMs) {
@@ -130,34 +243,22 @@ async function startChrome(path, profilePrefix, flagOptions, startLimitMs) {
     child.on("error", (error) => reject(error));
     child.on("exit", (code) => reject(new Error(`Chrome stopped (${code}): ${output.slice(-500)}`)));
   })]).catch(giveUp);
-  const socket = new WebSocket(address);
-  await Promise.race([stalled, new Promise((resolve, reject) => ((socket.onopen = resolve), (socket.onerror = reject)))]).catch(giveUp);
-  let nextMessageNumber = 1;
-  const waiting = new Map();
-  const listeners = new Set();
-  socket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && waiting.has(message.id)) {
-      const { resolve, reject } = waiting.get(message.id);
-      waiting.delete(message.id);
-      if (message.error) reject(new Error(message.error.message));
-      else resolve(message.result);
-    } else if (message.method) for (const listener of listeners) listener(message);
-  };
-  const send = (method, parameters = {}, sessionId) =>
-    new Promise((resolve, reject) => {
-      const id = nextMessageNumber++;
-      waiting.set(id, { resolve, reject });
-      socket.send(JSON.stringify({ id, method, params: parameters, ...(sessionId ? { sessionId } : {}) }));
-    });
+  const { socket, listeners, send } = await Promise.race([stalled, connectDevTools(address)]).catch(giveUp);
   // Its first answer: only then is it up.
-  await Promise.race([stalled, send("Browser.getVersion")]).catch((error) => {
+  const { waitForTab, denyRealLock } = await Promise.race([stalled, send("Browser.getVersion").then(() => pretendPointerLock(address))]).catch((error) => {
     socket.close();
     giveUp(error);
   });
   clearTimeout(limitTimer);
   return {
-    send,
+    // A tab opened straight at an address loads it without waiting for the pretend pointer lock; a blank one sent there waits.
+    send: async (method, parameters, sessionId) => {
+      if (method === "Target.createTarget" && parameters?.url !== "about:blank") throw new Error("Open the tab at about:blank, then send it to its address with Page.navigate: only then is the pretend pointer lock in before the page's first script.");
+      const answer = await send(method, parameters, sessionId);
+      if (method === "Target.createTarget") await waitForTab(answer.targetId);
+      if (method === "Target.createBrowserContext") await denyRealLock(answer.browserContextId);
+      return answer;
+    },
     listen: (sessionId, onEvent) => {
       const listener = (message) => message.sessionId === sessionId && onEvent(message.method, message.params);
       listeners.add(listener);

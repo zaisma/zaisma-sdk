@@ -13,3 +13,8 @@ export function openChrome(path: string, profilePrefix: string, options?: { isDr
 export const CHROME_START_LIMIT_MS: number;
 export class ChromeStartStalled extends Error {}
 export function startWithinTries<Started>(startOnce: () => Promise<Started> | Started, say?: (line: string) => void): Promise<Started>;
+
+/** Puts the pretend pointer lock into every page and frame of the Chrome at a DevTools address; waitForTab settles once it's in a tab just opened. */
+export function pretendPointerLock(address: string): Promise<{ waitForTab(targetId: string): Promise<unknown>; denyRealLock(browserContextId?: string): Promise<unknown> }>;
+/** The pretend pointer lock as a script for a page, for a browser another tool drives. */
+export const PRETEND_POINTER_LOCK_SOURCE: string;

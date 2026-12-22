@@ -668,17 +668,17 @@
    */
   var DEFAULT_AVATARS = [
     ["boy", "#e7aa79", "#231c1a", "#2f86d6", "boy_confident", "side_grin", [["grid_jacket", "#1f2a44", "#f07a1e"], ["joggers", "#3a3b42", null], ["running_shoes", "#f2f0ea", "#f07a1e"]], "fighter_hair"],
-    ["girl", "#efc3a4", "#7a3b23", "#3a963e", "girl_smiling", "open_smile", [["tee_overshirt", "#ece6d8", "#1f8c8c"], ["straight_trousers", "#3b5d8f", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["rounded_backpack", "#1f8c8c", "#3b5d8f"]], "bob_hair"],
-    ["boy", "#8d5524", "#231c1a", "#7a4a26", "boy_smiling", "open_smile", [["utility_vest", "#d9a531", "#f2f0ea"], ["cargo_trousers", "#5c6640", null], ["chunky_sneakers", "#3a3b42", "#f2f0ea"]], "crop_hair"],
-    ["girl", "#c68642", "#4a2f1f", "#c28a2e", "girl_confident", "smirk", [["streak_windbreaker", "#ece6d8", "#c8322c"], ["joggers", "#1c1c21", null], ["running_shoes", "#f2f0ea", "#c8322c"], ["round_glasses", "#1d1d21", null]], "ponytail_hair"],
-    ["boy", "#f6d7c3", "#d9a441", "#3a963e", "boy_kind", "smirk", [["tee_overshirt", "#5c6640", "#efd77a"], ["straight_trousers", "#b9a888", null], ["canvas_sneakers", "#3a3b42", "#f2f0ea"], ["knit_beanie", "#efd77a", null]], "fighter_hair"],
-    ["girl", "#6e3f1f", "#231c1a", "#7a4a26", "girl_calm", "side_grin", [["grid_jacket", "#ece6d8", "#b9a3de"], ["straight_trousers", "#1f2a44", null], ["chunky_sneakers", "#f2f0ea", "#b9a3de"]], "bob_hair"],
-    ["boy", "#c68642", "#7a3b23", "#2f86d6", "boy_excited", "open_smile", [["streak_windbreaker", "#1f2a44", "#3fb7c9"], ["joggers", "#55575f", null], ["running_shoes", "#f2f0ea", "#3fb7c9"], ["neck_headphones", "#f1f0ec", "#3a3a42"]], "crop_hair"],
-    ["girl", "#e7aa79", "#e8d3a0", "#2f86d6", "girl_kind", "parted", [["utility_vest", "#1f8c8c", "#ece6d8"], ["cargo_trousers", "#b9a888", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["chunky_scarf", "#d9a531", null]], "ponytail_hair"],
-    ["boy", "#4f2c18", "#231c1a", "#3b2a1e", "boy_calm", "parted", [["grid_jacket", "#c8322c", "#1c1c21"], ["straight_trousers", "#1c1c21", null], ["chunky_sneakers", "#f2f0ea", "#1c1c21"]], "fighter_hair"],
-    ["girl", "#f6d7c3", "#b5672c", "#3a963e", "girl_curious", "unsure", [["tee_overshirt", "#f2f0ea", "#2f4a3a"], ["joggers", "#2f4a3a", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["belt_bag", "#ee7a62", "#2e2e34"]], "bob_hair"],
-    ["boy", "#d99a6c", "#4a2f1f", "#7a4a26", "boy_serious", "parted", [["utility_vest", "#3a3b42", "#d9a531"], ["cargo_trousers", "#1c1c21", null], ["chunky_sneakers", "#8a8d94", "#f2f0ea"], ["sling_bag", "#3a3b42", "#d9a531"]], "crop_hair"],
-    ["girl", "#a8683f", "#231c1a", "#c28a2e", "girl_excited", "open_smile", [["streak_windbreaker", "#b9a3de", "#1f2a44"], ["straight_trousers", "#ece6d8", null], ["running_shoes", "#3a3b42", "#b9a3de"]], "ponytail_hair"],
+    ["girl", "#edb78e", "#7a3b23", "#3a963e", "girl_smiling", "open_smile", [["tee_overshirt", "#ece6d8", "#1f8c8c"], ["straight_trousers", "#3b5d8f", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["rounded_backpack", "#1f8c8c", "#3b5d8f"]], "soft_bob_hair"],
+    ["boy", "#8d5524", "#231c1a", "#7a4a26", "boy_smiling", "open_smile", [["utility_vest", "#d9a531", "#f2f0ea"], ["cargo_trousers", "#5c6640", null], ["chunky_sneakers", "#3a3b42", "#f2f0ea"]], "swept_shag_hair"],
+    ["girl", "#c68642", "#4a2f1f", "#c28a2e", "girl_confident", "smirk", [["streak_windbreaker", "#ece6d8", "#c8322c"], ["joggers", "#1c1c21", null], ["running_shoes", "#f2f0ea", "#c8322c"], ["round_glasses", "#1d1d21", null]], "high_tail_hair"],
+    ["boy", "#edb78e", "#d9a441", "#3a963e", "boy_kind", "smirk", [["tee_overshirt", "#5c6640", "#efd77a"], ["straight_trousers", "#b9a888", null], ["canvas_sneakers", "#3a3b42", "#f2f0ea"], ["knit_beanie", "#efd77a", null]], "fighter_hair"],
+    ["girl", "#6e3f1f", "#231c1a", "#7a4a26", "girl_calm", "side_grin", [["grid_jacket", "#ece6d8", "#b9a3de"], ["straight_trousers", "#1f2a44", null], ["chunky_sneakers", "#f2f0ea", "#b9a3de"]], "long_straight_hair"],
+    ["boy", "#e7aa79", "#7a3b23", "#2f86d6", "boy_excited", "open_smile", [["streak_windbreaker", "#1f2a44", "#3fb7c9"], ["joggers", "#55575f", null], ["running_shoes", "#f2f0ea", "#3fb7c9"], ["neck_headphones", "#f1f0ec", "#3a3a42"]], "wolf_cut_hair"],
+    ["girl", "#efc3a4", "#e8d3a0", "#2f86d6", "girl_kind", "parted", [["utility_vest", "#1f8c8c", "#ece6d8"], ["cargo_trousers", "#b9a888", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["chunky_scarf", "#d9a531", null]], "long_layered_hair"],
+    ["boy", "#e7aa79", "#231c1a", "#3b2a1e", "boy_calm", "parted", [["grid_jacket", "#c8322c", "#1c1c21"], ["straight_trousers", "#1c1c21", null], ["chunky_sneakers", "#f2f0ea", "#1c1c21"]], "half_tied_hair"],
+    ["girl", "#edb78e", "#b5672c", "#3a963e", "girl_curious", "unsure", [["tee_overshirt", "#f2f0ea", "#2f4a3a"], ["joggers", "#2f4a3a", null], ["canvas_sneakers", "#f2f0ea", "#e4e1d8"], ["belt_bag", "#ee7a62", "#2e2e34"]], "low_braid_hair"],
+    ["boy", "#e7aa79", "#4a2f1f", "#7a4a26", "boy_serious", "parted", [["utility_vest", "#3a3b42", "#d9a531"], ["cargo_trousers", "#1c1c21", null], ["chunky_sneakers", "#8a8d94", "#f2f0ea"], ["sling_bag", "#3a3b42", "#d9a531"]], "swept_spikes_hair"],
+    ["girl", "#edb78e", "#231c1a", "#c28a2e", "girl_excited", "open_smile", [["streak_windbreaker", "#b9a3de", "#1f2a44"], ["straight_trousers", "#ece6d8", null], ["running_shoes", "#3a3b42", "#b9a3de"]], "twin_tails_hair"],
   ];
   function defaultAvatar(randomNumber) {
     var look = DEFAULT_AVATARS[Math.min(DEFAULT_AVATARS.length - 1, Math.floor(randomNumber * DEFAULT_AVATARS.length))];

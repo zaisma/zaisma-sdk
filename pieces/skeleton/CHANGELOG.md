@@ -1,5 +1,9 @@
 # Changes
 
+## 1.11.0
+
+- Walking, running, sprinting, sidestepping, jumping and falling gone over from the hips out; emotes, live pointing, and layers that hold the feet.
+
 ## 1.10.1
 
 - A crowd's walking leaves far less for the browser to clear away each frame.

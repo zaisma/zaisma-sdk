@@ -50,6 +50,8 @@ export interface Layer {
   hipsPositionM?: Point | null;
   /** An additive layer's move of the hips, metres. */
   hipsOffsetM?: Point | null;
+  /** The feet stay where the pose has them, moved by these, while the layer moves the hips: the body solves the legs again. Zeros keep them still. */
+  feetOffsetM?: { left: Point; right: Point };
   /** Layers are laid lowest first; of one order, in the order they were first set. Default 0. */
   orderNumber?: number;
   /** How long its coming (and, cleared, its going) is carried over, seconds: 0 for at once. Default 0.2. */
@@ -87,6 +89,8 @@ export interface Layers {
   readonly layerNames: string[];
   /** Whether apply would change a pose now: a layer is laid, or a change is still being carried. */
   readonly isActive: boolean;
+  /** How far the layers laid now move the feet, or null where none says. With it, solve the legs again over the pose's own feet (gait.js: poseFeet, solveLegs). */
+  readonly feetOffsetM: { left: Point; right: Point } | null;
   /** The next pose given to apply is a jump to carry over (a pose under the layers that changes at once). */
   carryOver(durationSec?: number): void;
   /** Takes every layer away and forgets what was shown. */

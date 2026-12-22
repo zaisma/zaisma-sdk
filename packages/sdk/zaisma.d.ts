@@ -2141,7 +2141,7 @@ declare namespace Zaisma {
     bodyBaseName: "boy" | "girl";
     /** "#rrggbb", one of the body's skin tones. */
     skinColor: string;
-    /** "fighter_hair", "crop_hair", "bob_hair" or "ponytail_hair", or null for none. */
+    /** "fighter_hair", "swept_shag_hair", "long_layered_hair", "wolf_cut_hair", "high_tail_hair", "swept_spikes_hair", "long_straight_hair", "half_tied_hair", "twin_tails_hair", "soft_bob_hair", "low_braid_hair", "ribbon_queue_hair", "loose_queue_hair", an older look's "crop_hair", "bob_hair" or "ponytail_hair", or null for none. */
     hairName: string | null;
     /** "#rrggbb". */
     hairColor: string;

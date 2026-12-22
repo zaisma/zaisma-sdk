@@ -230,8 +230,12 @@ export interface PartStatement {
   hidden_region_names: RegionName[];
   /** "hair": it takes the body's hair colour. "own": it keeps its own. */
   color_kind: "hair" | "own";
-  /** Cloth that hangs (a skirt, a coat's tails), up to 16 panels; left out for a part with none. Only a "skin" part has them. */
+  /** Cloth that hangs (a skirt, a coat's tails), up to 16 panels; left out for a part with none. Only a "skin" part has them, and hair or a hat on the head. */
   swing_panels?: SwingPanel[];
+  /** Whether it's drawn in or let out onto what's worn under it (a belt, a sash, a strap), on every body shape. Left out it stays as made. Not on a "bone" part. */
+  is_snug?: boolean;
+  /** Pieces that move by themselves (a propeller, a tail, wings, an orb that hovers), up to 8; left out for a part with none. Not on a "spine" part. */
+  moving_parts?: MovingPart[];
   /** The colours a player may change, each once: left out for a part whose colours stay as made. Only an "own" part has them. */
   color_roles?: ColorRole[];
 }
@@ -241,6 +245,26 @@ export interface ColorRole {
   role_name: "main" | "accent";
   /** "#rrggbb", up to 8. */
   made_colors: string[];
+}
+
+/** One piece of a part that moves by itself, by the time of day, so every player sees it at the same moment of its movement. */
+export interface MovingPart {
+  /** "spin" turns round and round; "sway" goes there and back between turn_deg's two angles and move_m's two places. */
+  motion_kind: "spin" | "sway";
+  /** The bone that carries it: attach_bone_name's, for a "bone" part. */
+  bone_name: BoneName;
+  /** Where it turns, on the body standing in its bind pose, in metres. */
+  pivot_m: [number, number, number];
+  /** The line it turns about and moves along, in the body's axes. */
+  axis: [number, number, number];
+  /** How often it repeats, a whole number up to 600; below 0 it turns the other way. */
+  cycles_per_min: number;
+  /** Where in its movement it starts, 0 to 100. */
+  start_pct: number;
+  /** A sway's two angles; [0, 0] for a spin. */
+  turn_deg: [number, number];
+  /** A sway's two places along its axis, in metres from rest; [0, 0] for a spin. */
+  move_m: [number, number];
 }
 
 /** One panel of hanging cloth: it turns at its pivot, hangs straight down, and a leg that moves out under it carries it. */

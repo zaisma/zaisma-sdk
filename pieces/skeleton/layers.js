@@ -46,7 +46,7 @@ export const LAYER_BLEND_KINDS = Object.freeze(["override", "additive"]);
 /** What an additive layer's turns are about: the bone's own axes ("bone"), or the body's (x to its left, y up, z the way it faces: "body"), whatever the bones above it are doing. */
 export const LAYER_TURN_SPACE_KINDS = Object.freeze(["bone", "body"]);
 
-const LAYER_FIELDS = ["blendKind", "turnSpaceKind", "mask", "weightPct", "rotations", "hipsPositionM", "hipsOffsetM", "orderNumber", "transitionDurationSec"];
+const LAYER_FIELDS = ["blendKind", "turnSpaceKind", "mask", "weightPct", "rotations", "hipsPositionM", "hipsOffsetM", "orderNumber", "transitionDurationSec", "feetOffsetM"];
 /** How long a layer that comes or goes is carried over, seconds, unless it says. */
 const LAYER_TRANSITION_DURATION_SEC = 0.2;
 
@@ -302,6 +302,8 @@ function readLayer(layerName, given, earlier) {
   }
   if (given.hipsPositionM && blendKind !== "override") refuse("bad_layer", "Only an override layer places the hips.", "hipsPositionM", "An additive layer moves them by hipsOffsetM.");
   if (given.hipsOffsetM && blendKind !== "additive") refuse("bad_layer", "Only an additive layer moves the hips by an offset.", "hipsOffsetM", "An override layer places them with hipsPositionM.");
+  const { feetOffsetM } = given;
+  if (feetOffsetM !== undefined && !(isPoint(feetOffsetM?.left) && isPoint(feetOffsetM?.right))) refuse("bad_layer", "feetOffsetM isn't two places.", "feetOffsetM", "Give { left: [x, y, z], right: [x, y, z] } in metres, zeros to keep the feet where the pose has them, or leave it out.");
   const orderNumber = given.orderNumber ?? earlier?.orderNumber ?? 0;
   if (!Number.isFinite(orderNumber)) refuse("bad_layer", `orderNumber is ${given.orderNumber}.`, "orderNumber", "Give a number: layers are laid lowest first.");
   // A mask given is every bone it names; with none, the bones the layer has rotations for.
@@ -316,7 +318,7 @@ function readLayer(layerName, given, earlier) {
   }
   // The hips' place follows the hips' share of the mask, whether or not the layer turns them.
   if ((given.hipsPositionM || given.hipsOffsetM) && !rotations.hips) used[0] = weights ? weights[0] : 1;
-  return { layerName, blendKind, turnSpaceKind, weightPct, rotations, hipsPositionM: given.hipsPositionM ?? null, hipsOffsetM: given.hipsOffsetM ?? null, orderNumber, maskKey, maskWeights: weights, weights: used, boneIndexes };
+  return { layerName, blendKind, turnSpaceKind, weightPct, rotations, hipsPositionM: given.hipsPositionM ?? null, hipsOffsetM: given.hipsOffsetM ?? null, orderNumber, feetOffsetM: feetOffsetM ?? null, maskKey, maskWeights: weights, weights: used, boneIndexes };
 }
 
 /**
@@ -330,7 +332,8 @@ function readLayer(layerName, given, earlier) {
  * bones' own rotations, as a pose has them; an additive's are turns added), mask (BONE_MASKS' names, bone names, or
  * shares; the bones it has rotations for when left out), weightPct (0 to 100), turnSpaceKind (an additive's turns
  * are about the bone's own axes, "bone", or the body's, "body"), hipsPositionM (an override's place for the hips)
- * or hipsOffsetM (an additive's move of them), orderNumber, transitionDurationSec }.
+ * or hipsOffsetM (an additive's move of them), feetOffsetM ({ left, right }: the feet stay where the pose has them, moved by
+ * these, while the layer moves the hips: what applies the layers solves the legs again), orderNumber, transitionDurationSec }.
  */
 export function createLayers() {
   const layers = new Map();
@@ -376,6 +379,16 @@ export function createLayers() {
     /** The names of the layers laid, in the order they're laid in. */
     get layerNames() {
       return inOrder().map((layer) => layer.layerName);
+    },
+    /** How far the layers laid now move the feet, { left, right }, or null where none says: with it, the legs are to be solved again (gait.js: poseFeet, solveLegs). */
+    get feetOffsetM() {
+      let offsetM = null;
+      for (const { feetOffsetM, weightPct } of layers.values()) {
+        if (!feetOffsetM || weightPct <= 0) continue;
+        offsetM ??= { left: [0, 0, 0], right: [0, 0, 0] };
+        for (const side of ["left", "right"]) offsetM[side] = offsetM[side].map((placeM, axisIndex) => placeM + (feetOffsetM[side][axisIndex] * weightPct) / 100);
+      }
+      return offsetM;
     },
     /** Whether apply would change a pose now: a layer is laid, or a change is still being carried. */
     get isActive() {

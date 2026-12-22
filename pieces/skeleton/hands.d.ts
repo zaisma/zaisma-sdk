@@ -43,5 +43,20 @@ export interface Reach {
   /** The way the elbow points, in the body's axes: down and a little out when left out. */
   elbowPole?: Point;
 }
-/** A pose with one hand or both reaching a place, the upper and lower arm bent to it; a place too far is reached toward. Answers a new pose. Throws "bad_reach". */
+/** A pose with one hand or both reaching a place, the upper and lower arm bent to it and turned along with the hand, as a real arm shares a twist. The shoulder comes along near the end of its reach; a place too far is reached toward. Answers a new pose. Throws "bad_reach". */
 export declare function reachArms(pose: GaitPose, reaches?: { left?: Reach | null; right?: Reach | null }, measures?: GaitMeasures): GaitPose;
+
+/** A way an arm points: round from the way the body faces (to its left above 0), up above 0, and how much of it shows. */
+export interface ArmPoint {
+  turnDeg: number;
+  riseDeg?: number;
+  weightPct?: number;
+}
+
+/** A pose with an arm, or both, pointing a way, the trunk turning to help where the arm can't alone. Answers a new pose. Throws SkeletonError "bad_point". */
+export function pointArms(pose: Pose, points?: { left?: ArmPoint | null; right?: ArmPoint | null }, measures?: Measures): Pose;
+
+/** Which arm points a way: the one it had (keptSide), until that's well over to the other's side. */
+export function pointingSide(turnDeg: number, keptSide?: "left" | "right" | null): "left" | "right";
+
+export { emotePose, isEmoteOver, readEmote } from "./emotes.js";

@@ -67,6 +67,8 @@ export interface GaitMeasures {
   readonly legLengthM: number;
   /** How long the legs are beside the standard skeleton's: 100 for the default body. */
   readonly legSizePct: number;
+  /** How long the legs are for the feet under them, 0 (as the default body's) to 1 (a grown figure's): how much of the long-legged run it takes. */
+  readonly longLegsNumber: number;
   readonly hipWidthM: number;
   readonly hipJointM: Point;
   /** How high the foot's joint sits with the sole flat on the ground. */
@@ -90,7 +92,7 @@ export interface GaitMeasures {
  * the foot's joint sits with the sole flat on the ground, when the offsets don't add up to it. A body with longer
  * or shorter legs steps to its own legs, and counts as moving slower or faster for its size. Throws "bad_measures".
  */
-export declare function gaitMeasures(offsetsM?: Readonly<Record<BoneName, Point>>, settings?: { ankleHeightM?: number }): GaitMeasures;
+export declare function gaitMeasures(offsetsM?: Readonly<Record<BoneName, Point>>, settings?: { ankleHeightM?: number; footHeelBackM?: number; footTipForwardM?: number }): GaitMeasures;
 /** The standard skeleton's measures. */
 export declare const STANDARD_MEASURES: GaitMeasures;
 
@@ -112,6 +114,8 @@ export interface PoseArm {
   inward?: number;
   /** How far the shoulder is raised, carrying the arm up with it. Default 0. */
   liftDeg?: number;
+  /** How far the hand is bent on from the forearm. Default 0. */
+  wrist?: number;
 }
 
 /** A foot, as solvePose takes it: the leg's rotations are solved from where it is. */

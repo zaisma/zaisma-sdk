@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.34.1
+
+- The default avatars wear the new hairstyles and new skin tones.
+
 ## 1.34.0
 
 - The player's settings say more of how to draw: graphicsMode can be "ultra", and frameRateMode, maximumFramesPerSec, shadowsMode, effectsMode, reflectionsMode and motionBlurMode are new.

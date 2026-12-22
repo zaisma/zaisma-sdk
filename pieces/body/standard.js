@@ -41,9 +41,13 @@ const COLOR = /^#[0-9a-f]{6}$/;
 const MAXIMUM_MADE_COLOR_COUNT = 8;
 
 const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "standard", "summary", "model_path", "attach_kind", "attach_bone_name", "shell_name", "hidden_region_names", "color_kind"];
-/** The cloth of a part that hangs free of the body, as panels each swinging from a place of its own; a part with none leaves it out. */
+/** The cloth or hair of a part that hangs free of the body, as panels each swinging from a place of its own; a part with none leaves it out. */
 const PANEL_FIELDS = ["pivot_m", "outward_deg", "slope_deg", "length_m"];
 const MAXIMUM_PANEL_COUNT = 16;
+/** The pieces of a part that move by themselves (a propeller, a tail, a wing, a floating orb); a part with none leaves it out. */
+const MOVING_FIELDS = ["motion_kind", "bone_name", "pivot_m", "axis", "cycles_per_min", "start_pct", "turn_deg", "move_m"];
+const MOTION_KINDS = ["spin", "sway"];
+const [MAXIMUM_MOVING_COUNT, MAXIMUM_CYCLES_PER_MIN] = [8, 600];
 
 function refuse(code, message, field, fix) {
   const error = new Error(message);
@@ -60,7 +64,7 @@ export function readPart(statement) {
   const bad = (field, message, fix) => refuse("bad_part_statement", message, field, fix);
   if (typeof statement !== "object" || statement === null || Array.isArray(statement)) bad(null, "A part's statement is an object.", "Give the part.json's contents, parsed.");
   if (Number.isInteger(statement.part_statement_version_number) && statement.part_statement_version_number > 1) refuse("part_statement_newer", `This part's statement is written in format ${statement.part_statement_version_number}; this body reads format 1.`, "part_statement_version_number", "Move the game to a newer @zaisma/body.");
-  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels" && field !== "color_roles") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}; swing_panels when it has cloth that hangs, and color_roles when its colours may change.`);
+  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels" && field !== "moving_parts" && field !== "color_roles" && field !== "is_snug") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}; swing_panels when it has cloth that hangs, moving_parts when it has pieces that move by themselves, color_roles when its colours may change, and is_snug when it's drawn onto what's worn under it.`);
   for (const field of PART_FIELDS) if (!(field in statement)) bad(field, `The part's statement lacks "${field}".`, `Every field is there every time: ${PART_FIELDS.join(", ")}.`);
   const oneOf = (field, choices) => {
     if (!choices.includes(statement[field])) bad(field, `${field} is ${JSON.stringify(statement[field])}.`, `Use one of: ${choices.join(", ")}.`);
@@ -78,6 +82,10 @@ export function readPart(statement) {
   if (!Array.isArray(statement.hidden_region_names) || new Set(statement.hidden_region_names).size !== statement.hidden_region_names.length) bad("hidden_region_names", "hidden_region_names lists the body's regions the part covers whole, each once.", `Use any of: ${REGION_NAMES.join(", ")}; or an empty list.`);
   for (const regionName of statement.hidden_region_names) if (!REGION_NAMES.includes(regionName)) bad("hidden_region_names", `There's no region "${regionName}".`, `Use any of: ${REGION_NAMES.join(", ")}.`);
   oneOf("color_kind", COLOR_KINDS);
+  if (statement.is_snug !== undefined) {
+    if (typeof statement.is_snug !== "boolean") bad("is_snug", "is_snug says whether the part is drawn in or let out onto what's worn under it.", "Give true or false.");
+    if (statement.is_snug && statement.attach_kind === "bone") bad("is_snug", "A part on one bone isn't drawn onto what's under it.", 'Use attach_kind "skin", or "spine" for what hangs from the shoulders or neck.');
+  }
   if (statement.color_roles !== undefined) {
     const roles = statement.color_roles;
     const isRole = (role) => typeof role === "object" && role !== null && Object.keys(role).length === 2 && COLOR_ROLE_NAMES.includes(role.role_name) && Array.isArray(role.made_colors) && role.made_colors.length > 0 && role.made_colors.length <= MAXIMUM_MADE_COLOR_COUNT && role.made_colors.every((color) => typeof color === "string" && COLOR.test(color));
@@ -89,7 +97,16 @@ export function readPart(statement) {
     const isNumber = (given) => typeof given === "number" && Number.isFinite(given);
     const isPanel = (panel) => typeof panel === "object" && panel !== null && Object.keys(panel).length === PANEL_FIELDS.length && PANEL_FIELDS.every((field) => field in panel) && Array.isArray(panel.pivot_m) && panel.pivot_m.length === 3 && panel.pivot_m.every(isNumber) && PANEL_FIELDS.slice(1).every((field) => isNumber(panel[field])) && panel.length_m > 0;
     if (!Array.isArray(panels) || panels.length > MAXIMUM_PANEL_COUNT || !panels.every(isPanel)) bad("swing_panels", `swing_panels lists up to ${MAXIMUM_PANEL_COUNT} panels, each with ${PANEL_FIELDS.join(", ")}.`, "Leave it out for a part with no cloth that hangs.");
-    if (statement.attach_kind !== "skin") bad("swing_panels", "Only a part attached to the skin has panels that swing.", 'Use attach_kind "skin".');
+    if (statement.attach_kind !== "skin" && statement.attach_bone_name !== "head") bad("swing_panels", "Only a part attached to the skin or the head has panels that swing.", 'Use attach_kind "skin", or attach_bone_name "head" for hair that hangs.');
+  }
+  if (statement.moving_parts !== undefined) {
+    const isNumber = (given) => typeof given === "number" && Number.isFinite(given), isList = (given, count, most) => Array.isArray(given) && given.length === count && given.every((each) => isNumber(each) && Math.abs(each) <= most);
+    const isMoving = (moving) => typeof moving === "object" && moving !== null && Object.keys(moving).length === MOVING_FIELDS.length && MOVING_FIELDS.every((field) => field in moving)
+      && MOTION_KINDS.includes(moving.motion_kind) && BONES.some((bone) => bone.name === moving.bone_name) && isList(moving.pivot_m, 3, 5) && isList(moving.axis, 3, 1) && Math.hypot(...moving.axis) > 0.01
+      && Number.isInteger(moving.cycles_per_min) && Math.abs(moving.cycles_per_min) <= MAXIMUM_CYCLES_PER_MIN && isNumber(moving.start_pct) && Math.abs(moving.start_pct) <= 100 && isList(moving.turn_deg, 2, 360) && isList(moving.move_m, 2, 2);
+    if (!Array.isArray(statement.moving_parts) || statement.moving_parts.length === 0 || statement.moving_parts.length > MAXIMUM_MOVING_COUNT || !statement.moving_parts.every(isMoving)) bad("moving_parts", `moving_parts lists up to ${MAXIMUM_MOVING_COUNT} pieces, each with ${MOVING_FIELDS.join(", ")}.`, `motion_kind is ${MOTION_KINDS.join(" or ")}, bone_name what carries it, cycles_per_min a whole number up to ${MAXIMUM_CYCLES_PER_MIN}, turn_deg and move_m how far from and to. Leave it out for a part that stays as it is.`);
+    if (statement.attach_kind === "spine") bad("moving_parts", "A part carried along the spine has no pieces that move by themselves.", 'Use attach_kind "bone" with attach_bone_name "chest", or "skin".');
+    if (statement.attach_kind === "bone" && statement.moving_parts.some((moving) => moving.bone_name !== statement.attach_bone_name)) bad("moving_parts", "A part on one bone has its moving pieces on that bone too.", `Give bone_name "${statement.attach_bone_name}".`);
   }
   return statement;
 }

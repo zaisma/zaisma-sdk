@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.51.12
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.51.11
 
 - Upkeep: nothing a game needs to change.

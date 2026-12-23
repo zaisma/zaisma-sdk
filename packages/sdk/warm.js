@@ -48,9 +48,13 @@
   function buildPrograms(list, adapter) {
     // In the list's order: what the first picture waits for comes first.
     var waiting = list.programs.slice();
-    var limits = {};
-    for (var name in adapter.limits) if (typeof adapter.limits[name] === "number") limits[name] = adapter.limits[name];
-    var abilities = { featureNames: Array.from(adapter.features), limits: limits };
+    // On a device asked for as the game asks for its own: for another, Safari turns a program into other words and builds it anew.
+    var abilities = {
+      featureNames: list.device_descriptor.requiredFeatures.filter(function (name) {
+        return adapter.features.has(name);
+      }),
+      limits: list.device_descriptor.requiredLimits,
+    };
     var workers = [];
     function stop() {
       waiting = [];
@@ -94,7 +98,8 @@
     query.set("device_kind", navigator.maxTouchPoints > 0 ? "iphone" : "mac");
     Promise.all([fetch("warm-programs.json?" + query, { credentials: "same-origin" }).then(readList), navigator.gpu.requestAdapter()])
       .then(function (answers) {
-        if (answers[0] && answers[1]) buildPrograms(answers[0], answers[1]);
+        // A list that doesn't say what device its programs are for is an older check's: what's built from it is never found.
+        if (answers[0] && answers[0].device_descriptor && answers[1]) buildPrograms(answers[0], answers[1]);
       })
       .catch(function () {});
   }

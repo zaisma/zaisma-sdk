@@ -170,12 +170,15 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
   const isRealTime = gameServer.ticksPerSec !== undefined;
   /** How long a call's worth of ticks lasts: a group also closes by time, for a real-time room with no onTick. */
   const tickGroupDurationMs = isRealTime ? (GROUPED_TICK_COUNT * 1000) / gameServer.ticksPerSec : 0;
-  /** By room code (or OUTSIDE_ROOMS): its tick group, its calls over budget, its stops, and whether it ended. */
+  /**
+   * By room code (or OUTSIDE_ROOMS): its tick group, its calls over budget, its stops, and whether it ended. A place's
+   * numbers outlast its room, so it only refers to it: held here, every room ever opened would stay in memory.
+   */
   const places = new Map();
   /** States whose next tick is a start's (setup or onRestored gave or had them). */
   const startingStates = new WeakSet();
   const placeOf = (key) => {
-    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, room: null, numbers: emptyNumbers() });
+    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, roomReference: null, numbers: emptyNumbers() });
     return places.get(key);
   };
   const roomOf = (handlerArguments) => handlerArguments.find((given) => given !== null && typeof given === "object" && typeof given.roomCode === "string" && typeof given.end === "function") ?? null;
@@ -183,7 +186,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
   const end = (place, room) => {
     place.hasEnded = true;
     try {
-      (place.room ?? room)?.end(GAME_SERVER_STOPPED_TEXT);
+      (place.roomReference?.deref() ?? room)?.end(GAME_SERVER_STOPPED_TEXT);
     } catch {
       // Already ending.
     }
@@ -213,7 +216,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     }
     const room = roomOf(handlerArguments);
     const place = placeOf(room ? room.roomCode : OUTSIDE_ROOMS);
-    if (room && !READ_ONLY_HANDLER_NAMES.has(handlerName)) place.room = room;
+    if (room && !READ_ONLY_HANDLER_NAMES.has(handlerName) && place.roomReference?.deref() !== room) place.roomReference = new WeakRef(room);
     const numbers = place.numbers;
     numbers.callCount++;
     numbers.cpuDurationMs += durationMs;

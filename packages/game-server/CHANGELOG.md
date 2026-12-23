@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.52.1
+
+- The first join after a start has a start's CPU, as the first tick does, on Zaisma and in play-locally: a match's world is often built as its first player comes in, and that's no longer counted against a call's 50 ms.
+
 ## 2.52.0
 
 - Achievements: room.awardAchievement and server.awardAchievement give a player one of your game's achievements, and Zaisma shows its card over the game.

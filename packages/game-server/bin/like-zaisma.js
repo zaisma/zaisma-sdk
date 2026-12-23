@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
-/** Handlers whose call starts a room's game server: setup and onRestored, and a real-time room's first tick after either. */
+/** Handlers whose call starts a room's game server: setup and onRestored, and the first join and a real-time room's first tick after either. */
 const START_HANDLER_NAMES = new Set(["setup", "onRestored"]);
 /** What runs in the call that carries a real-time room's next tick, sharing its CPU: its players' input and their views. */
 const TICK_CALL_HANDLER_NAMES = new Set(["onMessage", "onBytes", "stateView"]);
@@ -164,7 +164,7 @@ export function memoryBaselineBytes() {
  * The game server with each handler timed against Zaisma's CPU, per room: print gets each line its logs would have
  * (level and text), and onStart is told after each start, when its memory is worth a look. A room whose game server
  * goes past its limits ends as on Zaisma, with what its players are told there. Each place's calls are counted for the
- * bench's numbers: the answer's NUMBERS function gives them, and its MARK_STARTING one makes a state's next tick a start's.
+ * bench's numbers: the answer's NUMBERS function gives them, and its MARK_STARTING one makes a state's next join and next tick a start's.
  */
 export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowMs = () => Date.now(), cpuMs = threadCpuMs }) {
   const isRealTime = gameServer.ticksPerSec !== undefined;
@@ -175,8 +175,14 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
    * numbers outlast its room, so it only refers to it: held here, every room ever opened would stay in memory.
    */
   const places = new Map();
-  /** States whose next tick is a start's (setup or onRestored gave or had them). */
-  const startingStates = new WeakSet();
+  /** States whose next tick is a start's, and those whose next join is (setup or onRestored gave or had them). */
+  const untickedStates = new WeakSet();
+  const unjoinedStates = new WeakSet();
+  const noteStarting = (state) => {
+    if (state === null || typeof state !== "object") return;
+    untickedStates.add(state);
+    unjoinedStates.add(state);
+  };
   const placeOf = (key) => {
     if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, roomReference: null, numbers: emptyNumbers() });
     return places.get(key);
@@ -264,32 +270,30 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     }
     held[name] = function (...handlerArguments) {
       const state = handlerArguments[0];
-      const isStartTick = name === "onTick" && state !== null && typeof state === "object" && startingStates.has(state);
-      if (isStartTick) startingStates.delete(state);
+      const startingOf = name === "onTick" ? untickedStates : name === "onJoin" ? unjoinedStates : null;
+      const isFirstAfterStart = startingOf !== null && state !== null && typeof state === "object" && startingOf.has(state);
+      if (isFirstAfterStart) startingOf.delete(state);
       const isStart = START_HANDLER_NAMES.has(name);
       const cpuStartedAtMs = cpuMs();
       let answer;
       try {
         answer = given.apply(gameServer, handlerArguments);
       } catch (error) {
-        measured(name, handlerArguments, isStart || isStartTick, cpuMs() - cpuStartedAtMs);
+        measured(name, handlerArguments, isStart || isFirstAfterStart, cpuMs() - cpuStartedAtMs);
         throw error;
       }
       // A start often awaits its data files before it builds from them: its CPU counts until it settles (other rooms' calls
       // meanwhile count too, which only errs high on a budget of seconds). Any other call counts until its first await.
-      if ((isStart || isStartTick) && answer && typeof answer.then === "function") answer.then(() => measured(name, handlerArguments, true, cpuMs() - cpuStartedAtMs), () => {});
-      else measured(name, handlerArguments, isStart || isStartTick, cpuMs() - cpuStartedAtMs);
+      if ((isStart || isFirstAfterStart) && answer && typeof answer.then === "function") answer.then(() => measured(name, handlerArguments, true, cpuMs() - cpuStartedAtMs), () => {});
+      else measured(name, handlerArguments, isStart || isFirstAfterStart, cpuMs() - cpuStartedAtMs);
       if (isStart) {
-        const noteStarting = (state) => {
-          if (state !== null && typeof state === "object") startingStates.add(state);
-        };
         if (name === "onRestored") noteStarting(handlerArguments[0]);
         if (name === "setup") {
           if (answer && typeof answer.then === "function") answer = answer.then((state) => (noteStarting(state), state));
           else noteStarting(answer);
         }
       }
-      if (isStart || isStartTick) {
+      if (isStart || isFirstAfterStart) {
         if (answer && typeof answer.then === "function") answer.then(onStart, () => {});
         else onStart();
       }
@@ -297,17 +301,13 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     };
   }
   Object.defineProperty(held, NUMBERS, { value: () => new Map([...places].map(([key, place]) => [key, { ...place.numbers }])) });
-  Object.defineProperty(held, MARK_STARTING, {
-    value: (state) => {
-      if (state !== null && typeof state === "object") startingStates.add(state);
-    },
-  });
+  Object.defineProperty(held, MARK_STARTING, { value: noteStarting });
   return held;
 }
 
 /** How a held game server's calls went, by room code (OUTSIDE_ROOMS for requests, schedules and webhooks): see heldToZaismaLimits. */
 export const NUMBERS = Symbol("numbers");
-/** Makes a state's next tick a start's, as a real-time room's first tick in a fresh copy is on Zaisma: see heldToZaismaLimits. */
+/** Makes a state's next join and next tick a start's, as the first of each in a fresh copy are on Zaisma: see heldToZaismaLimits. */
 export const MARK_STARTING = Symbol("markStarting");
 export { OUTSIDE_ROOMS };
 

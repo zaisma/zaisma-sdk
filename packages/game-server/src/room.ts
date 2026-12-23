@@ -964,7 +964,7 @@ export const GAME_SERVER_LIMITS = {
    * slow tick among fast ones is within it. It's never a limit on a single tick.
    */
   maximumCallCpuDurationMs: 50,
-  /** CPU for one start: loading the game server, setup, onRestored, and a real-time room's first tick after any of them, or after its state is put back in a fresh copy of the game server, onRestored or not. */
+  /** CPU for one start: loading the game server, setup, onRestored, and the first join and a real-time room's first tick after any of them, or after its state is put back in a fresh copy of the game server, onRestored or not. */
   maximumStartCpuDurationMs: 5000,
   /** CPU for the game server's top-level code (outside its handlers) as it loads: Cloudflare's own limit. Heavy work goes in the first tick. */
   maximumLoadCpuDurationMs: 1000,

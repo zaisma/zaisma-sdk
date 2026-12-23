@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.195.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.195.0
 
 - Pictures take achievement_art, and the skill covers achievements.

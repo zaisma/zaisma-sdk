@@ -18,7 +18,7 @@ export interface CallNumbers {
 export function emptyNumbers(): CallNumbers;
 /** How a held game server's calls went, by room code (OUTSIDE_ROOMS for requests, schedules and webhooks). */
 export const NUMBERS: unique symbol;
-/** Makes a state's next tick a start's, as a real-time room's first tick in a fresh copy is on Zaisma. */
+/** Makes a state's next join and next tick a start's, as the first of each in a fresh copy are on Zaisma. */
 export const MARK_STARTING: unique symbol;
 export const OUTSIDE_ROOMS: "outside_rooms";
 /** The game server with each handler's CPU held to Zaisma's, per room, ending a room that goes past its limits. */

@@ -2,17 +2,37 @@
 
 The cover guide, also at [zaisma.com/developers/covers](https://zaisma.com/developers/covers) with its pictures (`brand/cover-guide/`). Keep the two in step (`apps/site/src/cover-guide.ts`; the sizes come from `LISTING_MEDIA_GUIDE` in `packages/core/src/trailers.ts`).
 
-Your cover is your game's card everywhere players browse, shown alone with no title over or under it. This guide is advice from what tends to work, none of it required: your cover's style, words and look are yours. The only rules for pictures and titles are the content rules and no fake rewards, at the end.
+Give your game two things and Zaisma does the rest: **key art**, your game's own picture with no words on it, and a **logo** on a clear background. Zaisma shows the art at full strength on its big cards, your game page and the loading screen, lays your logo on it, and makes every cover from the two. This guide is advice from what tends to work, none of it required: the style, words and look are yours, and a cover you made yourself always takes the made one's place. The only rules for pictures and titles are the content rules and no fake rewards, at the end.
 
 ## Sizes, and where each shows
 
 What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): every card draws the small one, read at a glance, and the big spaces draw the large one, with room for art. Without a small one, the large one is drawn everywhere.
 
+### Key art
+
+**Make it at** 3840 by 2160 px (1.3 to 2.4 times as wide as tall), at least 1600 wide. Your game's own picture, with no words on it. It's cropped to every shape it fills, so mark the point to keep: a face, or the middle of the action.
+
+- **Home, the big cards:** the card's width on a phone, 440 to 1600 px on a big screen.
+- **Game page, behind the glass and its first screen:** the whole screen on a phone, the whole screen on a big screen.
+- **Loading and Play:** the whole player on a phone, the whole player on a big screen.
+
+### Tall key art (optional)
+
+**Make it at** 1440 by 2560 px (1.3 to 2.4 times as tall as wide), at least 1200 tall. The same world made for a phone held upright. Keep your subject in its top half: your logo and Play cover the bottom. Without it, phones show the wide one, cropped round its point.
+
+- **Home's big card, the game page and loading:** the whole card or screen on a phone, not shown on a big screen.
+
+### Logo
+
+**Make it at** 1600 px wide or more, a PNG or WebP with nothing behind the letters. Your game's name, drawn your way. Zaisma lays it on the key art and never prints the title beside it. The empty edges are cut off for you.
+
+- **On your key art, everywhere it shows:** up to the card's width on a phone, up to 580 px on a big screen.
+
 ### Cover (large)
 
-**Make it at** 2560 by 1440 px (16:9), at least 1280 by 720. Your game's card. The large one has room for art: it's what big cards draw.
+**Make it at** 2560 by 1440 px (16:9), at least 1280 by 720. Your game's card, made for you from your key art and logo; send one only to use your own. The large one has room for art.
 
-- **Home, the featured game:** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+- **Home, the big cards (when there's no key art or background):** the card's width on a phone, 440 to 1600 px on a big screen.
 - **Game page, first in the gallery (after a trailer):** 236 to 306 px on a phone, 790 to 960 px on a big screen.
 - **Home, This week's cards (when there's no small cover):** 136 to 196 px on a phone, 330 to 410 px on a big screen.
 - **Home and game page rows, Browse (when there's no small cover):** 108 to 314 px on a phone, 183 to 256 px on a big screen.
@@ -80,7 +100,7 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 
 - **Game page, the whole screen behind the glass:** the whole screen (the phone background) on a phone, the whole screen on a big screen.
 
-Pictures are PNG, JPEG or WebP, up to 10 MB. `preview_game_page`, and the dashboard's preview beside Images, show yours in place on a laptop and a phone before you send it.
+Pictures are PNG, JPEG or WebP, up to 10 MB. `preview_game_page` shows yours in place on a laptop and a phone, and the dashboard's Art page shows your art and logo as players see them.
 
 ## Show your game well
 
@@ -92,7 +112,7 @@ Whatever the game, from painted PC-scale art to a blocky battleground, great cov
 4. A simple background, with room around the subject.
 5. Still clear as a small card.
 
-The page shows them with `emberfall-painted.webp` (painted like a PC store's art: one knight, big, and the name), `brick-brawl-blocky.webp` (a blocky battleground: its fighters, bright colors and a name that reads small), and Zaisma's demo games with real captures and their names: `good-four-in-a-row.webp` (a real board from the game) and `good-arena.webp` (the game's own arena). Browsers run games as big as PC games now, so aim for their art: a cover that would sit well on a PC store, not one made for a quick mobile game. Study these on their store pages: [Hades](https://store.steampowered.com/app/1145360/Hades/), [Hollow Knight](https://store.steampowered.com/app/367520/Hollow_Knight/), [Celeste](https://store.steampowered.com/app/504230/Celeste/), [Octopath Traveler](https://store.steampowered.com/app/921570/OCTOPATH_TRAVELER/), [Dead Cells](https://store.steampowered.com/app/588650/Dead_Cells/) and [Balatro](https://store.steampowered.com/app/2379780/Balatro/).
+The page shows them with `emberfall-painted.webp` (painted like a PC store's art: one knight, big, and the name), `brick-brawl-blocky.webp` (a blocky battleground: its fighters, bright colors and a name that reads small), and Zaisma's demo games with real captures and their names: `good-four-in-a-row.webp` (a real board from the game) and `good-arena.webp` (the game's own arena). Let the picture promise the game you'll play. A blocky battleground sells itself with a blocky battle: a real moment from the game, or a scene staged in it, makes better key art than a painting of a game it isn't. These each look like the game they are, on their store pages: [Hades](https://store.steampowered.com/app/1145360/Hades/), [Hollow Knight](https://store.steampowered.com/app/367520/Hollow_Knight/), [Celeste](https://store.steampowered.com/app/504230/Celeste/), [Octopath Traveler](https://store.steampowered.com/app/921570/OCTOPATH_TRAVELER/), [Dead Cells](https://store.steampowered.com/app/588650/Dead_Cells/) and [Balatro](https://store.steampowered.com/app/2379780/Balatro/).
 
 ## What tends to read best
 
@@ -108,7 +128,7 @@ Your game page's gallery is yours (`add_image` kind `gallery_picture`, up to 8):
 
 ## Backgrounds
 
-A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. It's separate from your cover and carries no title, logo or words: those go on the cover (words that are part of the scene, like a sign on a building, are fine). Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says how to compose for the glass and what reads well under it, with live backgrounds whose sources are open to start from.
+A background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. With key art, you don't need one: the art shows there. It carries no title, logo or words (words that are part of the scene, like a sign on a building, are fine). Without a phone background, phones show the wide one. The background guide ([`docs/BACKGROUNDS.md`](BACKGROUNDS.md), also at [zaisma.com/developers/backgrounds](https://zaisma.com/developers/backgrounds)) says how to compose for the glass and what reads well under it, with live backgrounds whose sources are open to start from.
 
 ## Titles
 

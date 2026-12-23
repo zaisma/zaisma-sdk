@@ -4,7 +4,7 @@ The background guide, also at [zaisma.com/developers/backgrounds](https://zaisma
 
 Your background is your game's world behind Zaisma's glass on your game page: a picture, or a shader that paints it live. Style is yours. These lines keep the glass over it thin and the words on the glass clear, and anyone can check a background against them. The backgrounds further down are drawn live, and their sources are open to start from.
 
-What goes on your cover is in the cover guide ([`docs/COVERS.md`](COVERS.md)). How to send a background and choose where it shows is in [`docs/DEVELOPER-API.md`](DEVELOPER-API.md#backgrounds) (`add_image`, `add_shader` and `set_background` in the MCP).
+If your game has key art, it shows here in place of a background, softened behind the glass by Zaisma. Key art, logos and covers are in the cover guide ([`docs/COVERS.md`](COVERS.md)). How to send a background and choose where it shows is in [`docs/DEVELOPER-API.md`](DEVELOPER-API.md#backgrounds) (`add_image`, `add_shader` and `set_background` in the MCP).
 
 ## The lines
 
@@ -13,7 +13,7 @@ What keeps a background clear under the glass, each with why. The first four are
 1. **Keep most of it light, or most of it dark.** Zaisma reads your whole background once and makes its glass as thin as the words on it allow. A busy mix of bright and dark forces thick glass, which hides your world.
 2. **Keep your subject clear of the glass's words.** On a wide screen the game page's glass runs across the middle, under the header: up to 1680 px wide, so on a laptop your world shows round its edges and blurred through it, and past about 1730 px it shows clear on both sides. On a phone the glass takes the whole width. Spread the interest wide, keep it calm where the glass's words sit, and let the sides carry the world on big screens. `preview_game_page` pictures yours in place, laptop and phone, before you send it.
 3. **Size it for the biggest screens.** A wide picture is landscape, 1.3 to 2.4 times as wide as tall, at least 1600 px wide; 3840 by 2160 shows sharp on the largest screens. A phone picture is portrait, 1.6 to 2.4 times as tall as wide, at least 1600 px tall, like 1440 by 3120. A picture covers the screen from its middle. A shader fills any shape from 1.3 to 2.4 times as wide as tall on wide screens, and tall on phones.
-4. **No words, titles or logos.** Those go on your cover; players report a background with them. Words that are part of the scene, like a sign on a building, are fine.
+4. **No words, titles or logos.** Those go on your logo; players report a background with them. Words that are part of the scene, like a sign on a building, are fine.
 5. **Compose by the screen's shape.** Phones show your wide shader until you send one for them, drawn at the phone's shape. Place things by `iResolution`'s width over its height, never by fixed pixels, and one shader serves both.
 6. **Nothing flashes more than 3 times a second.** Flashing can cause seizures, so the check refuses a shader that does (`shader_flashes`).
 7. **No detail finer than about 2 pixels, and soft edges.** Players' browsers draw a shader at half the screen's resolution and scale it up, so finer or hard-edged detail shimmers as it moves.

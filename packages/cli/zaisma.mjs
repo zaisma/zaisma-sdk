@@ -324,21 +324,29 @@ const COMMANDS = {
       youtube: { hasValue: true, placeholder: "<link>", about: "A YouTube video's link, in place of a file" },
     },
   },
+  "trailer start": { about: "Choose where a game's trailer starts when it plays by itself over the game's art", arguments: [{ name: "seconds" }], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "trailer remove": { about: "Remove a game's trailer: its gallery opens on its cover again", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   picture: {
     about:
-      "Send a game's pictures from files on this computer: its cover (--small for its small size), square cover, icon (a small square made to read at a notice's size), share picture, gallery pictures (several at once; --screenshot tags them screenshots), or a wide or phone background. " +
+      "Send a game's pictures from files on this computer: its key art (its own art with no words on it; --focus says what every crop keeps), tall key art for upright phones, its logo on a clear background (Zaisma makes the covers from the art and the logo), or a cover of your own (--small for its small size), square cover, icon (a small square made to read at a notice's size), share picture, gallery pictures (several at once; --screenshot tags them screenshots), or a wide or phone background. " +
       "Each file is checked here first as Zaisma checks it (PNG, JPEG or WebP, up to 10 MB, each kind's shape and least size), and nothing is sent if one fails. --show shows a background on the game page once it passes",
     arguments: [{ name: "file", isList: true }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
-      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "cover, square, icon, gallery_picture, share, background (wide screens) or phone_background" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background or trailer_thumbnail" },
+      focus: { hasValue: true, placeholder: "<x,y>", about: "Kind key_art or tall_key_art: the point every crop keeps, as percents from the left and top, like 60,40" },
       small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
       screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },
       show: { hasValue: false, about: "Kind background or phone_background: show it on the game page once it passes" },
     },
   },
   "picture remove": { about: "Remove one of a game's pictures by its id (zaisma versions <slug> --json lists them)", arguments: [{ name: "image_id" }], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
+  "key-art-video": {
+    about: "Send a game's key art video: up to 30 silent seconds that loop over its key art, on home and on its page, in the trailer's place there. An MP4 (H.264), 1920 by 1080 shows best, up to 40 MB, with no words on it",
+    arguments: [{ name: "file" }],
+    flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game it's for" } },
+  },
+  "key-art-video remove": { about: "Remove a game's key art video: its trailer plays over its art again", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "clip remove": { about: "Remove a game's clip: its links go back to the share picture or cover", arguments: [], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   versions: { about: "List a game's versions and preview links", arguments: [{ name: "slug" }], flags: {} },
   publish: {
@@ -602,7 +610,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get", "collection", "collections"], clip: ["remove"], trailer: ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get", "collection", "collections"], clip: ["remove"], trailer: ["start", "remove"], "key-art-video": ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -1328,7 +1336,10 @@ async function picture(command, values, flags) {
   const isBackground = kind === "background" || kind === "phone_background";
   if (flags.show && !isBackground) refuse("conflicting_flags", { message: `--show is only for kind background or phone_background, and this is ${kind}.`, field: "show", fix: "Leave --show out: an approved cover, share picture or gallery picture shows by itself." });
   const paths = values.file ?? [];
-  if (paths.length > 1 && kind !== "gallery_picture") refuse("conflicting_flags", { message: `${paths.length} files were given for kind ${kind}, and a game has one ${kind === "square" ? "square cover" : kind.replace("_", " ")}${isSmall ? " in its small size" : ""}.`, field: "file", fix: "Give one file, or several with --kind gallery_picture." });
+  if (paths.length > 1 && kind !== "gallery_picture") refuse("conflicting_flags", { message: `${paths.length} files were given for kind ${kind}, and a game has one ${kind === "square" ? "square cover" : kind.replaceAll("_", " ")}${isSmall ? " in its small size" : ""}.`, field: "file", fix: "Give one file, or several with --kind gallery_picture." });
+  const focus = flags.focus === undefined ? null : /^(\d{1,2}|100),(\d{1,2}|100)$/.exec(String(flags.focus));
+  if (flags.focus !== undefined && !focus) refuse("bad_focus", { message: `--focus ${flags.focus} isn't two whole numbers from 0 to 100.`, field: "focus", fix: "Give the percents from the left and the top, like --focus 60,40." });
+  if (focus && kind !== "key_art" && kind !== "tall_key_art") refuse("conflicting_flags", { message: `--focus is only for kind key_art or tall_key_art, and this is ${kind}.`, field: "focus", fix: "Leave --focus out." });
   // Read and check every file before anything is sent.
   const pictures = [];
   for (const path of paths) {
@@ -1347,7 +1358,7 @@ async function picture(command, values, flags) {
       refuse("too_many_gallery_pictures", { message: `${flags.game}'s gallery has ${keptCount} pictures, and ${newPictures.length} more would pass ${PICTURE_LIMITS.maximumGalleryPictureCount}, the most it can have. Nothing was sent.`, field: "file", fix: `Send up to ${Math.max(0, PICTURE_LIMITS.maximumGalleryPictureCount - keptCount)}, or remove one first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
     }
   }
-  const query = `kind=${kind}${isSmall ? "&is_small=true" : ""}${isScreenshot ? "&is_screenshot=true" : ""}`;
+  const query = `kind=${kind}${isSmall ? "&is_small=true" : ""}${isScreenshot ? "&is_screenshot=true" : ""}${focus ? `&focus_x_pct=${focus[1]}&focus_y_pct=${focus[2]}` : ""}`;
   const sent = [];
   const knownImageIds = new Set(images.map((image) => image.id));
   for (const each of pictures) {
@@ -1359,7 +1370,7 @@ async function picture(command, values, flags) {
     // A picture isn't safe to send twice: when the answer is lost, the game's pictures say whether it landed first.
     const findLanded = async () => {
       const { images: now } = await api("GET", `/games/${flags.game}`);
-      const landed = now.find((image) => !knownImageIds.has(image.id) && image.kind === kind && image.is_small === isSmall && image.size_bytes === each.bytes.length);
+      const landed = now.find((image) => !knownImageIds.has(image.id) && image.kind === kind && image.is_small === isSmall && (kind === "logo" || image.size_bytes === each.bytes.length)); // A logo is kept trimmed, so its size changes.
       return landed ? { image: landed, review_message: landed.review_status === "approved" ? "It's on the game page now." : "It landed, and waits for its check: get_game shows when it's approved." } : null;
     };
     const answer = await api("POST", `/games/${flags.game}/images?${query}`, each.bytes, { findLanded });
@@ -1375,17 +1386,39 @@ async function picture(command, values, flags) {
   }
   if (isJson) return printAnswer({ sent_images: sent.map((each) => ({ path: each.path, image: each.image })), background });
   const isEveryApproved = sent.every((each) => each.image.review_status === "approved");
-  if (isBackground && !flags.show && isEveryApproved) console.log(`Show it on the game page with --show, set_background, or the dashboard's Background page.`);
+  if (isBackground && !flags.show && isEveryApproved) console.log(`Show it on the game page with --show or set_background.`);
   console.log(isEveryApproved ? "PASS" : "WAITING");
   return EXIT_CODES.done;
 }
 
-/** zaisma trailer <file.mp4> --game <slug>, zaisma trailer --youtube <link> --game <slug>, and zaisma trailer remove --game <slug>. */
+/** zaisma key-art-video <file.mp4> --game <slug>, and zaisma key-art-video remove --game <slug>. */
+async function keyArtVideo(command, values, flags) {
+  if (command === "key-art-video remove") {
+    const removed = await api("DELETE", `/games/${flags.game}/key-art-video`);
+    if (isJson) return printAnswer(removed);
+    console.log(`Removed ${flags.game}'s key art video.\nPASS`);
+    return EXIT_CODES.done;
+  }
+  const videoBytes = await readFile(values.file).catch(() => refuse("not_a_file", { message: `${values.file} can't be read.`, field: "file", fix: "Give the video's MP4 file." }));
+  const answer = await api("PUT", `/games/${flags.game}/key-art-video`, new Uint8Array(videoBytes));
+  if (isJson) return printAnswer(answer);
+  console.log(`${answer.review_message}\n${answer.key_art_video.review_status === "approved" ? "PASS" : "WAITING"}`);
+  return EXIT_CODES.done;
+}
+
+/** zaisma trailer <file.mp4> --game <slug>, zaisma trailer --youtube <link> --game <slug>, zaisma trailer start <seconds> --game <slug>, and zaisma trailer remove --game <slug>. */
 async function trailer(command, values, flags) {
   if (command === "trailer remove") {
     const answer = await api("DELETE", `/games/${flags.game}/trailer`);
     if (isJson) return printAnswer(answer);
     console.log(`Removed ${flags.game}'s trailer: its gallery opens on its cover again.\nPASS`);
+    return EXIT_CODES.done;
+  }
+  if (command === "trailer start") {
+    if (!/^\d{1,3}$/.test(values.seconds)) refuse("bad_highlight_start", { message: `${JSON.stringify(values.seconds)} isn't a whole number of seconds.`, field: "seconds", fix: "Like: npx @zaisma/cli trailer start 12 --game <slug>" });
+    const answer = await api("PATCH", `/games/${flags.game}/trailer`, { highlight_start_sec: Number(values.seconds) });
+    if (isJson) return printAnswer(answer);
+    console.log(`${flags.game}'s trailer starts ${answer.trailer.highlight_start_sec} seconds in when it plays by itself.\nPASS`);
     return EXIT_CODES.done;
   }
   if (Boolean(values.file) === Boolean(flags.youtube)) refuse("missing_field", { message: values.file ? "Give a file or --youtube, not both." : "Give the trailer's MP4 file, or --youtube <link>.", field: "file", fix: "Like: npx @zaisma/cli trailer trailer.mp4 --game <slug>, or npx @zaisma/cli trailer --youtube https://youtu.be/… --game <slug>" });
@@ -2896,8 +2929,9 @@ async function run({ command, values, flags, globalFlags, rest }) {
     return EXIT_CODES.done;
   }
   if (command === "check") return checkFolder(values, flags);
+  if (command === "key-art-video" || command === "key-art-video remove") return keyArtVideo(command, values, flags);
   if (command === "clip" || command === "clip remove") return clip(command, values, flags);
-  if (command === "trailer" || command === "trailer remove") return trailer(command, values, flags);
+  if (command === "trailer" || command === "trailer start" || command === "trailer remove") return trailer(command, values, flags);
   if (command === "picture" || command === "picture remove") return picture(command, values, flags);
   if (command === "play-locally") return playLocally(values, flags);
   if (command === "rules new" || command === "rules build") {

@@ -52,7 +52,7 @@ export const LOCAL_FOLDER = ".zaisma-local";
 export const SERVED_ZAISMA_PATHS = ["_zaisma/v1.js", "_zaisma/v1.d.ts", "_zaisma/relay.js", "_zaisma/picture.js", "_zaisma/sound.js", "_zaisma/game-view.js", "_zaisma/saves.js", "_zaisma/restore"];
 /** The _zaisma/ files only the bench serves, which Zaisma's games Worker never does: the bench's clip recorder, its slow device for a player's game, the live look's link (local-play-live.js), its test hook and its blind players (local-play-blind.js). */
 export const ONLY_ON_BENCH_PATHS = ["_zaisma/blind.js", "_zaisma/clip.js", "_zaisma/device.js", "_zaisma/live.js", "_zaisma/test-hook.js"];
-export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/touch-pad.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm.js"];
+export const ONLY_ON_ZAISMA_PATHS = ["_zaisma/performance.js", "_zaisma/pressure.js", "_zaisma/touch-pad.js", "_zaisma/warm", "_zaisma/warm.json", "_zaisma/warm-redirects.json", "_zaisma/warm-programs.json", "_zaisma/warm.js", "_zaisma/warm-programs.js"];
 const OPTION_NAMES = ["gameFolder", "port", "isOnNetwork", "isPostQuantum", "gameSlug", "benchFolder", "zaismaKey", "developerApiUrl", "log"];
 const SAVE_LIMIT_BYTES = 5 * 1024 * 1024;
 const PASS_DURATION_SEC = 24 * 3600;

@@ -9,6 +9,10 @@
  * A file an update didn't change redirects to an address the browser already has. Safari reads its cache for a
  * redirect it kept, never for where a fresh one leads, so outside Chromium this first keeps the redirects, which
  * are small and hold no file: then the game's own requests find what's there.
+ *
+ * Safari also builds a 3D game's graphics programs slowly, the longest wait of a first visit. Its upload's check wrote
+ * down which ones a game asks for as it starts (warm-programs.json): in Safari they're built here, in workers, so the
+ * browser knows them when the game asks. Each is drawn with once, showing nothing, and none of the game's own code runs.
  */
 (function () {
   "use strict";
@@ -25,6 +29,75 @@
   var readList = function (response) {
     return response.ok ? response.json() : null;
   };
+  /** Workers building side by side: a phone and its page keep the rest of their processor. */
+  var TOUCH_WORKER_COUNT = 2;
+  var COMPUTER_WORKER_COUNT = 4;
+  /** Longest a page builds: a game this doesn't cover builds the rest as it loads. */
+  var MAXIMUM_BUILD_DURATION_MS = 30000;
+  /** How long it goes on once Play is pressed: a game asks for its first program a second or two after. */
+  var PLAYED_BUILD_DURATION_MS = 1000;
+  function toWorkerProgram(list, program) {
+    var built = Object.assign({}, program.descriptor, { groupEntries: program.group_entries });
+    ["vertex", "fragment", "compute"].forEach(function (stageName) {
+      var stage = program[stageName];
+      if (!stage) return;
+      built[stageName] = Object.assign({}, stage.descriptor, { code: list.codes[stage.code_index] });
+    });
+    return built;
+  }
+  function buildPrograms(list, adapter) {
+    // In the list's order: what the first picture waits for comes first.
+    var waiting = list.programs.slice();
+    var limits = {};
+    for (var name in adapter.limits) if (typeof adapter.limits[name] === "number") limits[name] = adapter.limits[name];
+    var abilities = { featureNames: Array.from(adapter.features), limits: limits };
+    var workers = [];
+    function stop() {
+      waiting = [];
+      workers.forEach(giveNext);
+    }
+    function giveNext(each) {
+      if (each.isBuilding || document.hidden) return;
+      var next = waiting.shift();
+      if (!next) return each.worker.terminate();
+      each.isBuilding = true;
+      each.worker.postMessage({ program: toWorkerProgram(list, next) });
+    }
+    var workerCount = Math.min(waiting.length, navigator.maxTouchPoints > 0 ? TOUCH_WORKER_COUNT : COMPUTER_WORKER_COUNT);
+    while (workers.length < workerCount) {
+      (function (each) {
+        each.worker.onmessage = function (event) {
+          each.isBuilding = false;
+          if (event.data.canBuild === false) waiting = [];
+          giveNext(each);
+        };
+        each.worker.onerror = stop;
+        each.worker.postMessage({ abilities: abilities });
+        workers.push(each);
+        giveNext(each);
+      })({ worker: new Worker("warm-programs.js"), isBuilding: false });
+    }
+    // A page the player looks away from builds nothing until they're back.
+    document.addEventListener("visibilitychange", function () {
+      workers.forEach(giveNext);
+    });
+    // Play is pressed: these go on while the game's own code arrives, then the game builds what's left itself, and has
+    // the processor for it.
+    addEventListener("message", function (event) {
+      if (event.source === parent && event.data && event.data.type === "zaisma:warm-played") setTimeout(stop, PLAYED_BUILD_DURATION_MS);
+    });
+    setTimeout(stop, MAXIMUM_BUILD_DURATION_MS);
+  }
+  if (navigator.gpu && typeof Worker === "function" && /^Apple/.test(navigator.vendor)) {
+    var query = new URLSearchParams(location.search);
+    query.delete("maximum_start_size_bytes");
+    query.set("device_kind", navigator.maxTouchPoints > 0 ? "iphone" : "mac");
+    Promise.all([fetch("warm-programs.json?" + query, { credentials: "same-origin" }).then(readList), navigator.gpu.requestAdapter()])
+      .then(function (answers) {
+        if (answers[0] && answers[1]) buildPrograms(answers[0], answers[1]);
+      })
+      .catch(function () {});
+  }
   var redirectsRead = navigator.userAgentData ? Promise.resolve(null) : fetch("warm-redirects.json", { credentials: "same-origin" }).then(readList).catch(function () {});
   Promise.all([fetch("warm.json" + location.search, { credentials: "same-origin" }).then(readList), redirectsRead])
     .then(function (lists) {

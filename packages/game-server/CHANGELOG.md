@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.51.8
+
+- Local play knows the two addresses Zaisma's game page builds a game's graphics programs from before Play, and serves nothing there.
+
 ## 2.51.7
 
 - Upkeep: nothing a game needs to change.

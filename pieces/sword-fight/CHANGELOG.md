@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.1
+
+- The health bars and names show from a duel's first moment, not from its first hit.
+
 ## 1.6.0
 
 - Achievements for the ladder and for a duel won: make them on your own game by the names in the README.

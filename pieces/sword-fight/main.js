@@ -368,6 +368,10 @@ async function fightIn(room, waitingLine) {
   const nameRival = () => {
     const other = room.players.find((player) => player.id !== room.me.id);
     names = ["You", other?.name ?? "Your rival"];
+    if (room !== fightRoom || !isInFight) return;
+    // The fight's first word can come before it's shown: the bars are put up here, not left for the first hit.
+    showSides(fighting.state(), names);
+    if (other) showHint("");
   };
   nameRival();
   room.on("players", nameRival);

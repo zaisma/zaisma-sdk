@@ -1,4 +1,4 @@
-export type PictureKind = "cover" | "square" | "icon" | "key_art" | "tall_key_art" | "logo" | "gallery_picture" | "share" | "background" | "phone_background" | "trailer_thumbnail";
+export type PictureKind = "cover" | "square" | "icon" | "key_art" | "tall_key_art" | "logo" | "gallery_picture" | "share" | "background" | "phone_background" | "trailer_thumbnail" | "achievement_art";
 export const PICTURE_KINDS: PictureKind[];
 export const PICTURE_LIMITS: { maximumSizeBytes: number; maximumSidePx: number; maximumGalleryPictureCount: number; minimumWideBackgroundRatio: number; maximumWideBackgroundRatio: number; minimumPhoneBackgroundRatio: number; maximumPhoneBackgroundRatio: number };
 export interface PictureKindSizes {

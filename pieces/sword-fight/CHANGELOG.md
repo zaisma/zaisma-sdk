@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.0
+
+- Achievements for the ladder and for a duel won: make them on your own game by the names in the README.
+
 ## 1.5.5
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

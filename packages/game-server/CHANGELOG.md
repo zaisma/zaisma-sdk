@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.52.0
+
+- Achievements: room.awardAchievement and server.awardAchievement give a player one of your game's achievements, and Zaisma shows its card over the game.
+
 ## 2.51.12
 
 - Upkeep: nothing a game needs to change.

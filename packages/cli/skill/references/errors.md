@@ -352,6 +352,17 @@ Every error the developer API and MCP answer with, as `{ "error": { code, messag
 - `account_requirement_locked` (HTTP 400): A game that sells itself (full_game_item_name) needs account_requirement whole_game, since only accounts own it. Fix: Keep account_requirement whole_game, or stop selling the game with full_game_item_name null first. https://zaisma.com/developers/errors/account_requirement_locked
 - `full_game_not_owned` (HTTP 403): The game sells itself, and the player's account doesn't own it: buy it on its game page. Fix: Let the player buy the game on its game page, or grant it with grant_item. https://zaisma.com/developers/errors/full_game_not_owned
 
+## Achievements
+
+- `bad_achievement` (HTTP 400): An achievement's name, title, description, image_id, is_secret or page_awards_enabled isn't one set_achievement takes; field says which. Fix: Fix the field named in field, as set_achievement's input schema says. https://zaisma.com/developers/errors/bad_achievement
+- `no_achievement` (HTTP 404): The game has no achievement by that name. A game awards only its own. Fix: Call list_achievements for the game's achievement names, then call again with one of them. https://zaisma.com/developers/errors/no_achievement
+- `too_many_achievements` (HTTP 400): The game has 200 achievements, the most it can have. Fix: Remove achievements nobody earned with remove_achievement first. https://zaisma.com/developers/errors/too_many_achievements
+- `too_many_achievement_pictures` (HTTP 400): The game has 400 pieces of achievement art, the most it can keep. Fix: Remove achievement art no achievement shows with remove_image first. https://zaisma.com/developers/errors/too_many_achievement_pictures
+- `achievement_has_players` (HTTP 409): Players earned the achievement, so it can't be removed. Fix: Keep it, or change its words with set_achievement; players keep what they earned. https://zaisma.com/developers/errors/achievement_has_players
+- `no_achievement_award` (HTTP 404): The game has no achievement award with that ID. Fix: Call list_achievement_awards for the game's award IDs, then call again with one of them. https://zaisma.com/developers/errors/no_achievement_award
+- `award_already_taken_back` (HTTP 409): The achievement award was taken back already. Fix: Nothing to do: the player no longer has it. award_achievement gives it again. https://zaisma.com/developers/errors/award_already_taken_back
+- `bad_award_status` (HTTP 400): award_status isn't active or taken_back. Fix: Send active, taken_back, or leave it out for both. https://zaisma.com/developers/errors/bad_award_status
+
 ## Avatar items
 
 - `bad_avatar_item` (HTTP 400): An avatar item's name, label, part, colours or page_grants_enabled isn't one set_avatar_item takes; field says which. Fix: Fix the avatar item's field named in field, as set_avatar_item's input schema says; list_avatar_items lists the wardrobe parts and the colours each takes. https://zaisma.com/developers/errors/bad_avatar_item

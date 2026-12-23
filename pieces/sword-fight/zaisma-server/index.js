@@ -95,6 +95,10 @@ export default defineNetServer({
     for (const [playerId, intent] of Object.entries(state.intents ?? {})) judge.want(playerId, intent);
     const happened = judge.run();
     state.fight = judge.kept();
+    // A duel won is an achievement (README.md): the rules ran here, so nobody can claim it. A guest, or a game without it, has none.
+    const matchOver = happened.find((event) => event.eventKind === "match_over");
+    const winnerId = matchOver ? judge.playerIds[matchOver.winnerFighterIndex] : null;
+    if (winnerId) room.awardAchievement?.(winnerId, "duelist").catch(() => {});
     // A hit, a clash or a round is told at once; with nothing new, where the fighters stand a few times a second, and
     // nothing at all while a sword waits for its player.
     const nowMs = room.serverTimeMs();

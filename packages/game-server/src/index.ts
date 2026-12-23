@@ -47,6 +47,7 @@ export {
   type VersionAvailable,
   type VersionUpdate,
 } from "./room.ts";
+export { AchievementError, type Achievement, type AchievementAwardResult, type AchievementErrorCode } from "./achievements.ts";
 export { AvatarItemError, type AvatarItem, type AvatarItemErrorCode, type AvatarItemGrantResult } from "./avatar-items.ts";
 export { REQUEST_LIMITS, type RequestErrorCode } from "./requests.ts";
 export type { AwayReason, KickOptions, LiveRoom, RoomPlayer, RoomSelection, Server } from "./server.ts";

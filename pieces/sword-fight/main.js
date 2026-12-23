@@ -14,6 +14,7 @@ import { createControls, createGuestControls } from "./controls.js";
 import { createSplitScreen, splitPlaces } from "./pieces/@zaisma/input/index.js";
 import { PRACTICE_PARTNER, RIVALS } from "./rivals.js";
 import { isCameraOn, isPhoneConnected, startGuide } from "./ready.js";
+import { createLadderAchievements } from "./achievements.js";
 import { hideSides, showBanner, showCall, showHint, showSides } from "./hud.js";
 
 const mount = document.getElementById("game");
@@ -94,6 +95,8 @@ function setPhoneWalking(isWalking) {
   if (isWalking) link.hidePointer?.();
 }
 
+const achievements = createLadderAchievements();
+
 /** Every event of the fights so far, newest last: for a test to read. */
 const heardEvents = [];
 function heard(event) {
@@ -101,6 +104,7 @@ function heard(event) {
   guide?.heard(event);
   const state = fighting.state();
   const myIndex = state.myFighterIndex === 1 ? 1 : 0;
+  if (!guide && !versusSeat && !state.isOnline) achievements.heard(event, myIndex);
   if (event.eventKind === "clash" && event.isDisarm) showCall("Disarmed", event.parriedFighterIndex === myIndex ? "#ff8a6e" : "#e0b866");
   else if (event.eventKind === "clash" && event.isGuardBroken) showCall("Guard broken", event.parriedFighterIndex === myIndex ? "#ff8a6e" : "#e0b866");
   else if (event.eventKind === "clash" && event.isPerfect && event.parriedFighterIndex === 1 - myIndex) showCall("Perfect parry", "#e0b866");
@@ -159,6 +163,7 @@ async function startRival() {
   if (versusSeat) return;
   showHint(rivalIndex === 0 ? `${holdLine} ${moveLine}` : moveLine);
   isInFight = true;
+  achievements.started(rivalIndex);
   showSides(fighting.state(), names);
   leaveButton.hidden = false;
   setPhoneCursor(false);
@@ -182,6 +187,7 @@ function finishMatch(isWon) {
     return;
   }
   go.hidden = false;
+  achievements.ended({ isWon, rivalIndex, rivalCount: RIVALS.length });
   const isLadderDone = isWon && rivalIndex === RIVALS.length - 1;
   document.getElementById("result-title").textContent = isLadderDone ? "The ladder is yours" : isWon ? `${RIVALS[rivalIndex].title} falls` : `${RIVALS[rivalIndex].title} wins`;
   document.getElementById("result-line").textContent = isLadderDone ? "Five rivals, five lessons." : isWon ? `Next: ${RIVALS[rivalIndex + 1].title}` : RIVALS[rivalIndex].lesson;

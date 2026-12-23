@@ -95,7 +95,8 @@ declare namespace Zaisma {
      * tab's player; with one, anyone's, like a player in the room.
      * An account's is the look they chose on zaisma.com/avatar, or a random one until they do; a guest's is
      * random for the time they play, made from their guest ID, so every tab in the room draws them the same and
-     * nothing about them is kept. To put it in a character's state, @zaisma/character's dressAvatar. Fails with
+     * nothing about them is kept. In a game whose @zaisma/character is older than something they wear, that piece
+     * comes as the closest one the game has. To put it in a character's state, @zaisma/character's dressAvatar. Fails with
      * error.code "bad_player_id" for anything that isn't a player ID.
      *
      * @example
@@ -559,6 +560,72 @@ declare namespace Zaisma {
      * await Zaisma.items.markHandled(purchase.id);
      */
     markHandled(purchaseId: string): Promise<void>;
+  }
+
+  /**
+   * Achievements: what can be achieved in this game, kept on the player's Zaisma profile with your game beside it.
+   * Declare them with set_achievement; award one when the player earns it, from your game server
+   * (room.awardAchievement), your own server (award_achievement) or here. Zaisma's card shows over the game with its
+   * sound by itself, a longer one for a rare achievement, so the game draws nothing. Only players signed in keep them.
+   */
+  const achievements: Achievements;
+
+  /** The game's achievements ({@link achievements}). */
+  interface Achievements {
+    /**
+     * Every achievement the game has, in the order they were made, each saying whether the player has it: for a list in
+     * the game. A guest has none. A secret one the player doesn't have answers null for achievementName, title,
+     * description and imageUrl. Fails with error.code not_on_zaisma, bad_pass, slow_down and request_failed.
+     */
+    list(): Promise<ListedAchievement[]>;
+    /**
+     * Award the player one of this game's achievements, from the game's page. The page is the player's own browser, so
+     * anyone can call this by hand: it works only for one you set page_awards_enabled true for, right for a game with no
+     * server. Awarding one they have changes nothing, shows nothing and answers isAlreadyEarned true, so call it each
+     * time it's earned. Fails with error.code account_needed (a guest: {@link Player.signIn}, then award again),
+     * bad_achievement_name, no_achievement (the game has none by that name), page_awards_off, bad_pass, slow_down,
+     * not_on_zaisma and request_failed.
+     *
+     * @example
+     * if (jumpsInARow === 9) Zaisma.achievements.award("cloud_nine").catch(() => {});
+     */
+    award(achievementName: string): Promise<AchievementAwardResult>;
+  }
+
+  /** One of the game's achievements. */
+  interface Achievement {
+    /** "achievement_…". */
+    id: string;
+    /** Its name in this game, like "cloud_nine". */
+    achievementName: string;
+    /** What players see it called. */
+    title: string;
+    /** What a player did to earn it. */
+    description: string;
+    /** What share of the game's players have it, from 0 to 100; null until 20 accounts have played. */
+    earnedPct: number | null;
+    /** Whether at most 10% of the game's players have it. */
+    isRare: boolean;
+  }
+
+  /** An achievement as {@link Achievements.list} answers it, for the player playing. */
+  interface ListedAchievement extends Omit<Achievement, "achievementName" | "title" | "description"> {
+    /** Null for a secret one the player doesn't have, as are title and description. */
+    achievementName: string | null;
+    title: string | null;
+    description: string | null;
+    /** Its own picture; null for none, and for a secret one the player doesn't have. */
+    imageUrl: string | null;
+    isSecret: boolean;
+    isEarned: boolean;
+    /** When the player earned it, an ISO time; null while they haven't. */
+    earnedAt: string | null;
+  }
+
+  /** What {@link Achievements.award} answers: the achievement, and whether the player had it already. */
+  interface AchievementAwardResult {
+    achievement: Achievement;
+    isAlreadyEarned: boolean;
   }
 
   /**
@@ -2141,7 +2208,7 @@ declare namespace Zaisma {
     bodyBaseName: "boy" | "girl";
     /** "#rrggbb", one of the body's skin tones. */
     skinColor: string;
-    /** "fighter_hair", "swept_shag_hair", "long_layered_hair", "wolf_cut_hair", "high_tail_hair", "swept_spikes_hair", "long_straight_hair", "half_tied_hair", "twin_tails_hair", "soft_bob_hair", "low_braid_hair", "ribbon_queue_hair", "loose_queue_hair", an older look's "crop_hair", "bob_hair" or "ponytail_hair", or null for none. */
+    /** "fighter_hair", "swept_shag_hair", "long_layered_hair", "wolf_cut_hair", "high_tail_hair", "swept_spikes_hair", "long_straight_hair", "half_tied_hair", "twin_tails_hair", "soft_bob_hair", "low_braid_hair", "ribbon_queue_hair", "loose_queue_hair", "tousled_hair", "curtain_hair", "quiff_hair", "curly_hair", "undercut_hair", "pixie_hair", an older look's "crop_hair", "bob_hair" or "ponytail_hair", or null for none. */
     hairName: string | null;
     /** "#rrggbb". */
     hairColor: string;
@@ -2425,6 +2492,7 @@ declare namespace Zaisma {
    * - stripe_not_connected, stripe_cannot_take_payments: the game sells through Stripe, but the developer's Stripe account isn't connected or can't take payments yet (connect_stripe_account, then finish setting it up on Stripe).
    * - bad_purchase_id, no_purchase, already_handled, handled_by_server: {@link Items.markHandled} was given something that isn't a purchase ID, a purchase that isn't this player's or isn't paid, one another tab or device already marked, or one the game server marks (purchase_delivery isn't "game").
    * - bad_avatar_item_name, bad_avatar_item, no_avatar_item, page_grants_off: {@link AvatarItems} was given something that isn't an avatar item's name or an item to show, a name the game has no avatar item by, or an item whose page grants are off (set_avatar_item's page_grants_enabled).
+   * - bad_achievement_name, no_achievement, page_awards_off: {@link Achievements.award} was given something that isn't an achievement's name, a name the game has no achievement by, or one whose page awards are off (set_achievement's page_awards_enabled).
    * - And a request's ({@link RequestErrorCode}).
    *
    * More values may come; treat an unknown one as "request_failed".
@@ -2481,6 +2549,9 @@ declare namespace Zaisma {
     | "no_purchase"
     | "already_handled"
     | "handled_by_server"
+    | "bad_achievement_name"
+    | "no_achievement"
+    | "page_awards_off"
     | "bad_avatar_item_name"
     | "bad_avatar_item"
     | "no_avatar_item"

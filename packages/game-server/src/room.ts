@@ -7,6 +7,7 @@
  * running one copy of the game server. Names follow docs/NAMING.md.
  */
 
+import { NO_ACHIEVEMENT_AWARDS, type AchievementAwardResult } from "./achievements.ts";
 import { NO_AVATAR_ITEM_GRANTS, type AvatarItemGrantResult } from "./avatar-items.ts";
 import { CHAT_CHECK_LIMITS, CHAT_ROOM_LIMITS, VOICE_ROOM_LIMITS } from "./chat.ts";
 import { DatabaseError, type GameDatabase } from "./database.ts";
@@ -238,6 +239,15 @@ export interface Room {
    * error.name and error.code, not instanceof. On your own server it needs zaismaKey (ZAISMA_KEY).
    */
   grantAvatarItem(playerId: string, itemName: string): Promise<AvatarItemGrantResult>;
+  /**
+   * Award a player one of this game's achievements, by its name (set_achievement). Zaisma's card shows over their game
+   * with its sound by itself, and it's on their profile from then on. Awarding one they have changes nothing, shows
+   * nothing and answers isAlreadyEarned true, so it's safe to call again. Only accounts keep them: for a guest
+   * (player.kind isn't "account") it rejects with an error named AchievementError, code "account_needed". Other codes:
+   * no_achievement, bad_player_id, slow_down, unavailable. Check error.name and error.code, not instanceof. On your own
+   * server it needs zaismaKey (ZAISMA_KEY).
+   */
+  awardAchievement(playerId: string, achievementName: string): Promise<AchievementAwardResult>;
   /**
    * Whether two players in the room have a block between them, either way (never which one made it):
    * from their Zaisma accounts, or a block a player just made in the game. A block is a wall both ways,
@@ -1597,6 +1607,8 @@ export interface Transport {
   verifyReceipt?(receipt: string): Promise<ReceiptClaims>;
   /** room.grantAvatarItem, for this game. Without it, it rejects with AvatarItemError "unavailable". */
   grantAvatarItem?(playerId: string, itemName: string): Promise<AvatarItemGrantResult>;
+  /** room.awardAchievement, for this game. Without it, it rejects with AchievementError "unavailable". */
+  awardAchievement?(playerId: string, achievementName: string): Promise<AchievementAwardResult>;
   /** room.applyVersionUpdate(): switch to the version coming now. Without it (your own server), it does nothing. */
   applyVersionUpdate?(): void;
   /** A player went away, idle (they didn't answer "Still there?") or hidden: the runner's log says so. Without it, nothing is said. */
@@ -1617,7 +1629,7 @@ export interface Transport {
  * The game server's server (onRequest, onSchedule, onWebhook) from what the runtime gives it: its calls to the game's
  * rooms checked as a room's are, then made through roomReach, or throwing room_call_unavailable without one.
  */
-export function newServer(serverParts: Pick<Server, "database" | "secrets" | "verifyReceipt"> & Pick<Transport, "findDataFile" | "grantAvatarItem">, roomReach?: ServerRoomReach): Server {
+export function newServer(serverParts: Pick<Server, "database" | "secrets" | "verifyReceipt"> & Pick<Transport, "findDataFile" | "grantAvatarItem" | "awardAchievement">, roomReach?: ServerRoomReach): Server {
   const reachFor = (call: string): ServerRoomReach => {
     if (!roomReach) throw new GameServerError("room_call_unavailable", call, `${call} isn't available here.`, "Reaching rooms needs Zaisma's rooms or the Node runner.");
     return roomReach;
@@ -1632,6 +1644,7 @@ export function newServer(serverParts: Pick<Server, "database" | "secrets" | "ve
     readDataFile: (path) => checks.readDataFile(path, serverParts.findDataFile ?? NO_DATA_FILES, "server.readDataFile"),
     verifyReceipt: serverParts.verifyReceipt,
     grantAvatarItem: serverParts.grantAvatarItem ?? NO_AVATAR_ITEM_GRANTS,
+    awardAchievement: serverParts.awardAchievement ?? NO_ACHIEVEMENT_AWARDS,
     sendToRoom: (roomCode, message) => {
       const reach = reachFor("server.sendToRoom");
       const checked = checks.checkSendToRoom(roomCode, message, null, "server.sendToRoom");
@@ -2464,6 +2477,7 @@ export class RoomCore<S = any> {
       readDataFile: (path) => checks.readDataFile(path, transport.findDataFile ?? NO_DATA_FILES, "room.readDataFile"),
       verifyReceipt: transport.verifyReceipt ?? NO_RECEIPT_CHECK,
       grantAvatarItem: transport.grantAvatarItem ?? NO_AVATAR_ITEM_GRANTS,
+      awardAchievement: transport.awardAchievement ?? NO_ACHIEVEMENT_AWARDS,
       hasBlockBetween: (firstPlayerId, secondPlayerId) => this.hasBlockBetween(firstPlayerId, secondPlayerId),
       areFriends: (firstPlayerId, secondPlayerId) => this.areFriends(firstPlayerId, secondPlayerId),
       partyOf: (playerId) => this.partyOf(playerId),
@@ -4724,7 +4738,7 @@ export class RoomCore<S = any> {
 }
 
 /** The calls that change the room, send from it or grant from it: not for canJoin or stateView, which only decide and answer. */
-const CHANGING_CALLS = ["broadcast", "send", "broadcastBytes", "sendBytes", "end", "setListed", "setOpen", "setFriendJoinsEnabled", "setKept", "setInfo", "reserve", "kick", "moveTo", "sendToRoom", "sendToEveryRoom", "applyVersionUpdate", "grantAvatarItem"] as const;
+const CHANGING_CALLS = ["broadcast", "send", "broadcastBytes", "sendBytes", "end", "setListed", "setOpen", "setFriendJoinsEnabled", "setKept", "setInfo", "reserve", "kick", "moveTo", "sendToRoom", "sendToEveryRoom", "applyVersionUpdate", "grantAvatarItem", "awardAchievement"] as const;
 
 /** A room that reads like the room but throws room_call_unavailable for every call that changes it, for the handler named. */
 function readOnlyRoom(room: Room, handlerName: string): Room {

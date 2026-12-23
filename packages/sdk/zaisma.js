@@ -703,8 +703,34 @@
       return ((mixedNumber ^ (mixedNumber >>> 14)) >>> 0) / 4294967296;
     };
   }
+  /*
+   * A game keeps the copy of @zaisma/character it was made with, which knows only the starter items there were then and refuses a look
+   * with any other. So an item it doesn't know comes as the closest one it does, in the player's colours, or not at all. Each copy says
+   * how many it knows (starter_item_count); one that says nothing knows the first 49. In the wardrobe's order from item 50:
+   * [item, the closest older one or null, that one's own accent when it has one]. test/node/avatar-sdk.test.ts keeps it complete.
+   */
+  var FIRST_NEWER_ITEM_NUMBER = 50;
+  var NEWER_ITEMS = [["varsity_jacket", "grid_jacket", "#3c78ff"], ["block_hoodie", "streak_windbreaker", "#f07a1e"], ["puffer_jacket", "streak_windbreaker", "#f07a1e"], ["long_coat", "tee_overshirt", "#1f8c8c"], ["striped_shirt", "tee_overshirt", "#1f8c8c"], ["zaisma_hoodie", "grid_jacket", "#3c78ff"], ["zaisma_jacket", "grid_jacket", "#3c78ff"], ["wide_jeans", "straight_trousers", null], ["parachute_trousers", "cargo_trousers", null], ["pleated_skirt", "joggers", null], ["wide_shorts", "cargo_trousers", null], ["fitted_shorts", "joggers", null], ["high_tops", "canvas_sneakers", "#e4e1d8"], ["platform_boots", "chunky_sneakers", "#f2f0ea"], ["lace_boots", "chunky_sneakers", "#f2f0ea"], ["sock_slides", "canvas_sneakers", "#e4e1d8"], ["backward_cap", "knit_beanie", null], ["bucket_hat", "knit_beanie", null], ["fluffy_earmuffs", null, null], ["zaisma_cap", "knit_beanie", null], ["summer_dress", "tee_overshirt", "#1f8c8c"], ["linen_shirt", "tee_overshirt", "#1f8c8c"], ["suit_jacket", "grid_jacket", "#3c78ff"], ["plaid_shirt", "tee_overshirt", "#1f8c8c"], ["gingham_blouse", "tee_overshirt", "#1f8c8c"], ["linen_trousers", "straight_trousers", null], ["tailored_trousers", "straight_trousers", null], ["dungarees", "straight_trousers", null], ["denim_pinafore", "straight_trousers", null], ["espadrilles", "canvas_sneakers", "#e4e1d8"], ["loafers", "canvas_sneakers", "#e4e1d8"], ["rubber_boots", "chunky_sneakers", "#f2f0ea"], ["sun_hat", null, null], ["farm_hat", null, null], ["neckerchief", "chunky_scarf", null], ["pirate_coat", "tee_overshirt", "#1f8c8c"], ["pirate_breeches", "cargo_trousers", null], ["pirate_boots", "chunky_sneakers", "#f2f0ea"], ["tricorn", null, null], ["pirate_beard", null, null], ["pirate_sash", "sash", null], ["ronin_kimono", "tee_overshirt", "#1f8c8c"], ["ronin_hakama", "cargo_trousers", null], ["ronin_sandals", "canvas_sneakers", "#e4e1d8"], ["ronin_straw_hat", null, null], ["ronin_scarf", "chunky_scarf", null], ["ronin_shoulder_guard", "shoulder_pads", null], ["ronin_obi", "sash", null], ["witch_dress", "tee_overshirt", "#1f8c8c"], ["witch_boots", "chunky_sneakers", "#f2f0ea"], ["witch_hat", null, null], ["witch_cape", "hooded_cape", "#d8b24a"], ["witch_belt", "utility_belt", "#cfa64a"], ["diver_jacket", "utility_vest", "#efede8"], ["diver_trousers", "cargo_trousers", null], ["diver_boots", "chunky_sneakers", "#f2f0ea"], ["diver_helmet", null, null], ["diver_breastplate", "shoulder_pads", null], ["diver_tank", "rounded_backpack", "#1f5d63"], ["diver_belt", "utility_belt", "#cfa64a"], ["robot_chest", "grid_jacket", "#3c78ff"], ["robot_legs", "joggers", null], ["robot_boots", "chunky_sneakers", "#f2f0ea"], ["robot_helmet", null, null], ["robot_pack", "rounded_backpack", "#1f5d63"]];
+  function wornInThisGame(wornItem) {
+    var knownCount = window[Symbol.for("zaisma.starter_item_count")] || FIRST_NEWER_ITEM_NUMBER - 1;
+    var worn = wornItem;
+    for (;;) {
+      var index = NEWER_ITEMS.findIndex(function (newer) { return newer[0] === worn.itemName; });
+      if (index < 0 || index + FIRST_NEWER_ITEM_NUMBER <= knownCount) return worn;
+      if (!NEWER_ITEMS[index][1]) return null;
+      worn = { itemName: NEWER_ITEMS[index][1], mainColor: worn.mainColor, accentColor: NEWER_ITEMS[index][2] && (worn.accentColor || NEWER_ITEMS[index][2]) };
+    }
+  }
+  /* The same for hair, eyes and mouths: each newer one and the closest older one. A copy says which it knows (avatar_face_names); one that says nothing knows none of these. */
+  var OLDER_FACE_NAMES = {"tousled_hair":"fighter_hair","curtain_hair":"swept_shag_hair","quiff_hair":"swept_spikes_hair","curly_hair":"swept_shag_hair","undercut_hair":"fighter_hair","pixie_hair":"soft_bob_hair","boy_winking":"boy_smug","boy_angry":"boy_serious","boy_round":"boy_curious","boy_sparkly":"boy_excited","boy_puppy":"boy_kind","boy_lashes":"boy_smiling","boy_winged":"boy_smug","boy_cat":"boy_smug","boy_fox":"boy_smug","boy_narrow":"boy_calm","boy_bold":"boy_serious","boy_split":"boy_confident","boy_baggy":"boy_calm","boy_peaceful":"boy_laughing","boy_squeezed":"boy_laughing","boy_teary":"boy_kind","boy_starry":"boy_excited","boy_hearts":"boy_excited","boy_dizzy":"boy_curious","boy_rings":"boy_curious","boy_glowing":"boy_serious","boy_beads":"boy_calm","boy_dots":"boy_calm","boy_pixels":"boy_calm","boy_crosses":"boy_laughing","girl_angry":"girl_serious","girl_round":"girl_curious","girl_sparkly":"girl_excited","girl_puppy":"girl_kind","girl_lashes":"girl_smiling","girl_winged":"girl_smug","girl_cat":"girl_smug","girl_fox":"girl_smug","girl_narrow":"girl_calm","girl_bold":"girl_serious","girl_split":"girl_confident","girl_baggy":"girl_calm","girl_peaceful":"girl_laughing","girl_squeezed":"girl_laughing","girl_teary":"girl_kind","girl_starry":"girl_excited","girl_hearts":"girl_excited","girl_dizzy":"girl_curious","girl_rings":"girl_curious","girl_glowing":"girl_serious","girl_beads":"girl_calm","girl_dots":"girl_calm","girl_pixels":"girl_calm","girl_crosses":"girl_laughing","grin":"open_smile","big_laugh":"open_smile","flat":"unsure","frown":"unsure","clenched":"unsure","wobbly":"unsure","worried":"parted","cat":"smile","tongue_out":"open_smile","kiss":"pout","lips":"smile","gum":"pout","straw":"side_grin","fang":"smirk","vampire":"open_smile","buck_teeth":"smile","gap_grin":"open_smile","braces":"open_smile"};
+  function faceInThisGame(faceName) {
+    var knownNames = window[Symbol.for("zaisma.avatar_face_names")] || [];
+    while (Object.prototype.hasOwnProperty.call(OLDER_FACE_NAMES, faceName) && knownNames.indexOf(faceName) < 0) faceName = OLDER_FACE_NAMES[faceName];
+    return faceName;
+  }
   function avatarOfData(avatarData) {
-    return { bodyBaseName: avatarData.body_base_name, skinColor: avatarData.skin_color, hairName: avatarData.hair_name, hairColor: avatarData.hair_color, eyeColor: avatarData.eye_color, eyesName: avatarData.eyes_name, mouthName: avatarData.mouth_name, wornItemNames: avatarData.worn_item_names.slice(), wornItemColors: avatarData.worn_item_colors.map(function (entry) { return { itemName: entry.item_name, mainColor: entry.main_color, accentColor: entry.accent_color }; }) };
+    var worn = avatarData.worn_item_colors.map(function (entry) { return wornInThisGame({ itemName: entry.item_name, mainColor: entry.main_color, accentColor: entry.accent_color }); }).filter(Boolean);
+    return { bodyBaseName: avatarData.body_base_name, skinColor: avatarData.skin_color, hairName: faceInThisGame(avatarData.hair_name), hairColor: avatarData.hair_color, eyeColor: avatarData.eye_color, eyesName: faceInThisGame(avatarData.eyes_name), mouthName: faceInThisGame(avatarData.mouth_name), wornItemNames: worn.map(function (wornItem) { return wornItem.itemName; }), wornItemColors: worn };
   }
   /** A guest's look: a default one, from their guest ID, the same in every tab and kept nowhere. Outside Zaisma, one picked for the page. */
   var pageGuestAvatar = null;
@@ -4272,6 +4298,36 @@
   var avatarItems = { owned: ownedAvatarItems, grant: grantAvatarItem, showEarned: showEarned };
 
   /*
+   * Achievements (zaisma.d.ts: Zaisma.achievements): what can be achieved in this game, kept on the player's Zaisma profile.
+   * Zaisma shows its own card as one is awarded, whoever awards it, so nothing is drawn here. The page is the player's own
+   * browser, so it awards only one whose developer switched page awards on for it.
+   */
+  var ACHIEVEMENT_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/, ACHIEVEMENTS_NOT_HERE = "Achievements are kept by Zaisma, so they work only in games played on Zaisma.";
+  function achievementOf(given) {
+    return { id: given.id, achievementName: given.achievementName, title: given.title, description: given.description, earnedPct: given.earnedPct, isRare: given.isRare };
+  }
+  var achievements = {
+    list: function () {
+      if (!config.rooms) return Promise.reject(notOnZaisma(ACHIEVEMENTS_NOT_HERE));
+      return getPass().then(function (mine) { return post("/v1/achievements/list", { gameSlug: config.game, pass: mine.pass }); }).then(function (answer) {
+        return answer.achievements.map(function (given) {
+          var listed = achievementOf(given);
+          listed.imageUrl = given.imageUrl; listed.isSecret = given.isSecret; listed.isEarned = given.isEarned; listed.earnedAt = given.earnedAt;
+          return listed;
+        });
+      });
+    },
+    award: function (achievementName) {
+      if (typeof achievementName !== "string" || !ACHIEVEMENT_NAME.test(achievementName)) return Promise.reject(codedError("bad_achievement_name", "achievementName isn't an achievement's name, like \"dragon_slayer\": list_achievements names the game's achievements."));
+      if (!config.rooms) return Promise.reject(notOnZaisma(ACHIEVEMENTS_NOT_HERE));
+      return getPass().then(function (mine) {
+        if (mine.kind !== "account") throw codedError("account_needed", "Achievements are kept by players signed in to Zaisma: offer signing in with Zaisma.player.signIn, then award it again.");
+        return post("/v1/achievements/award", { gameSlug: config.game, pass: mine.pass, achievementName: achievementName });
+      }).then(function (answer) { return { achievement: achievementOf(answer.achievement), isAlreadyEarned: answer.isAlreadyEarned === true }; });
+    },
+  };
+
+  /*
    * A version the developer published "now", for a game that isn't in a match (single-player, or a menu):
    * the page beside it notices, and a game listening switches when it says (update.apply()); otherwise the
    * page offers Update beside the game. Never forced. Matches hear it from their room ("versionUpdate").
@@ -5126,7 +5182,7 @@
   };
 
   var friends = { list: listFriends, setRoom: setOwnRoom, sendRequest: sendFriendRequest };
-  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, milestones: milestones, items: items, avatarItems: avatarItems, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
+  var zaisma = { sdkVersionNumber: 1, gameSlug: config.game || null, player: player, setUpOffZaisma: setUpOffZaisma, joinRoom: joinRoom, rooms: rooms, server: server, invite: invite, checkChat: checkChat, links: links, demo: demo, milestones: milestones, items: items, avatarItems: avatarItems, achievements: achievements, friends: friends, saves: saves, versions: versions, page: zaismaPage, playerSettings: playerSettings };
 
   /**
    * Locked once loaded: window.Zaisma, every namespace and every call under it can't be replaced, redefined,

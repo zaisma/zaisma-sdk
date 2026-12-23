@@ -109,7 +109,7 @@ export declare const STANDARD: {
   /** The named faces: each an eyes set with its own mouth. */
   faces: { name: string; eyes_name: string; mouth_name: string }[];
   /** The eyes sets and the mouths, each a picture in the face frame; a face is an eyes picture with a mouth picture over it. */
-  eyes: { name: string; path: string }[];
+  eyes: { name: string; path: string; frames_path: string | null }[];
   mouths: { name: string; path: string }[];
   /** The skin's colour as made, "#rrggbb". */
   skin_color: string;

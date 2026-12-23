@@ -6,7 +6,7 @@
  */
 
 /** The kinds a game's page and cards show. A shader's textures go with zaisma shader. */
-export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail"];
+export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "achievement_art"];
 
 export const PICTURE_LIMITS = {
   maximumSizeBytes: 10 * 1024 * 1024,
@@ -33,6 +33,7 @@ export const PICTURE_KIND_SIZES = {
   background: { shapeWords: "landscape, 1.3 to 2.4 times as wide as tall", bestWidthPx: 3840, bestHeightPx: 2160, minimumLongSidePx: 1600, minimumShortSidePx: 667 },
   phone_background: { shapeWords: "portrait, 1.6 to 2.4 times as tall as wide", bestWidthPx: 1440, bestHeightPx: 3120, minimumLongSidePx: 1600, minimumShortSidePx: 667 },
   trailer_thumbnail: { shapeWords: "the trailer's own shape, 16:9 shows best", bestWidthPx: 1920, bestHeightPx: 1080, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
+  achievement_art: { shapeWords: "as wide as it is tall", bestWidthPx: 512, bestHeightPx: 512, minimumLongSidePx: 256, minimumShortSidePx: 256 },
 };
 
 /** A cover's and a square cover's small size (is_small), drawn where their card is small. */
@@ -120,6 +121,9 @@ export function checkPicture(bytes, kind, { isSmall = false, isScreenshot = fals
   }
   if (kind === "square" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
     return refused("not_square", `The square cover is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.square.bestWidthPx} by ${PICTURE_KIND_SIZES.square.bestHeightPx}; or send it as kind cover.`, "file", picture);
+  }
+  if (kind === "achievement_art" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
+    return refused("not_square", `The achievement art is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.achievement_art.bestWidthPx} by ${PICTURE_KIND_SIZES.achievement_art.bestHeightPx}.`, "file", picture);
   }
   if (kind === "icon" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
     return refused("not_square", `The icon is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.icon.bestWidthPx} by ${PICTURE_KIND_SIZES.icon.bestHeightPx}.`, "file", picture);

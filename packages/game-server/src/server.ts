@@ -1,3 +1,4 @@
+import type { AchievementAwardResult } from "./achievements.ts";
 import type { AvatarItemGrantResult } from "./avatar-items.ts";
 import type { GameDatabase } from "./database.ts";
 import type { PlayerKind, ReceiptClaims } from "./pass.ts";
@@ -21,6 +22,8 @@ export interface Server {
   verifyReceipt(receipt: string): Promise<ReceiptClaims>;
   /** Give a player one of this game's avatar items, as room.grantAvatarItem does: outside a room, for something a request, a schedule or a webhook found they earned. */
   grantAvatarItem(playerId: string, itemName: string): Promise<AvatarItemGrantResult>;
+  /** Award a player one of this game's achievements, as room.awardAchievement does: outside a room, for something a request, a schedule or a webhook found they earned. */
+  awardAchievement(playerId: string, achievementName: string): Promise<AchievementAwardResult>;
   /** Send a message to one of the game's live rooms by its code, as room.sendToRoom does. isDelivered is false when no such room is running or it's busy. */
   sendToRoom(roomCode: string, message: unknown): Promise<{ isDelivered: boolean }>;
   /** Send a message to every live room of the game with someone in it, or those holding every label given, as room.sendToEveryRoom does. */

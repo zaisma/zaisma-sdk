@@ -41,8 +41,24 @@ The starter ties together every part of Motion. Each is a piece of its own, whic
 | `rivals.js` | The five rivals: how each stands, cuts and reacts. |
 | `controls.js` | Footwork and the heavy button, from the body, the keys, a gamepad or the touch screen. |
 | `online.js` | What a fight and the courtyard send between rooms, and the judge that runs the rules online. |
+| `achievements.js` | What the ladder's fights earn. |
 | `look/` | How it looks: the courtyard, the fighters, and the sparks when blades meet. Swap these to make it your own. |
 | `zaisma-server/` | The game server: the word on every fight, and the courtyard's pairing. `fight.js`, `online.js` and `moving.js` there are the same files as the game's: copy them again when you change them. |
+
+## Achievements
+
+On Zaisma the game awards these to signed-in players. Make each on your own game with `set_achievement` (or on its Achievements page), or leave out the ones you don't want: a name your game doesn't have awards nothing. The ladder is fought alone, on the player's page, so its achievements need `page_awards_enabled`; a duel's comes from the game server.
+
+| Name | Earned by | Awarded by |
+| --- | --- | --- |
+| `first_rival` | Beating a rival on the ladder. | The page |
+| `perfect_parry` | A perfect parry against a rival. | The page |
+| `guard_broken` | Breaking a rival's guard. | The page |
+| `untouched` | Beating a rival without being hit. | The page |
+| `ladder_climbed` | Beating all five rivals. | The page |
+| `ladder_unbeaten` | Beating all five without losing to one. | The page |
+| `first_lesson` | Losing to the first rival. | The page |
+| `duelist` | Winning a duel against another player. | The game server |
 
 ## Make it yours
 

@@ -52,6 +52,7 @@ export default {
 // await room.database.query(sql, values), await room.database.batch([{ sql, values }])  (the game database, below)
 // await room.verifyReceipt(receipt)  (a purchase's signed receipt, checked; server.verifyReceipt the same)
 // await room.grantAvatarItem(playerId, "dragon_slayer_cape")  (an avatar item the player earned; server.grantAvatarItem the same; below)
+// await room.awardAchievement(playerId, "dragon_slayer")  (an achievement, with Zaisma's card over their game; server.awardAchievement the same; below)
 // room.readDataFile("maps/docks.bin")  (a data file beside the code, an ArrayBuffer; server.readDataFile the same; below)
 ```
 
@@ -405,6 +406,24 @@ npx @zaisma/cli secrets set <slug> DISCORD_WEBHOOK_URL   # asks for the value; n
 - **Hosts:** `game_server_allowed_hosts`, up to 20 host names like `api.github.com`, or `"*.example.com"` for every name under example.com. Every call is https, never to an IP address or Zaisma's own domains, sends up to 5 MB and gets 10 seconds; redirects come back to your code rather than being followed, and a game makes up to about 600 calls a minute in each place. Live within a minute, with no approval by Zaisma; players don't see the list. A call to anything else throws an `OutsideCallError` with a `code` (like `host_not_allowed`) and a `fix`, and `get_stats` shows every refused call with your other errors, whether or not your code catches it.
 - **Secrets:** names like `DISCORD_WEBHOOK_URL` (capitals, digits and underscores) with up to 8 KB of text, up to 50 a game, set with `set_secret`, the API or the upload command and never shown again, to anyone. Your game server reads them as `server.secrets` in `onRequest` and `onSchedule` and `room.secrets` in rooms; running rooms get a new value within a minute. Since your code reads them, anyone who can publish the game's code can use them. Never put a secret in the game's own files: players can read those.
 - **On your own server** the Node runner calls out freely, and `server.secrets` is its environment variables, so the same code runs with `DISCORD_WEBHOOK_URL=… npx @zaisma/game-server …`.
+
+#### Achievements
+
+What a player achieves in your game stays on their Zaisma profile, your game beside it. Declare each with `set_achievement`: a name, a title, a description and its own picture. Then award it when the player earns it:
+
+```ts
+onMessage(state, player, room, message) {
+  if (message.type === "boss_down") room.awardAchievement(player.id, "dragon_slayer").catch(() => {});
+  return state;
+},
+```
+
+- **Nothing to draw:** Zaisma's card shows over the player's game with its sound by itself. One that at most 10% of your players have is rare, counted by Zaisma, and gets a longer card and its own sound.
+- **Safe to repeat:** awarding one the player has changes nothing, shows nothing and answers `isAlreadyEarned: true`.
+- **Only accounts keep them:** for a guest (`player.kind` isn't `"account"`) it rejects with an `AchievementError` whose `code` is `account_needed`; other codes are `no_achievement`, `bad_player_id`, `slow_down` and `unavailable`. Check `error.name` and `error.code`, not `instanceof`. `canJoin`, `stateView` and `onChat` can't award.
+- `server.awardAchievement(playerId, achievementName)` does the same outside a room, in `onRequest`, `onSchedule` and `onWebhook`.
+- **On your own server** the Node runner awards through the developer API with the same key as `ZAISMA_KEY`; without one, an award rejects with `unavailable`.
+- **A game with no server** awards from its page: `Zaisma.achievements.award(achievementName)` works only for one you set `page_awards_enabled` for, since anyone can call the page's code by hand. `Zaisma.achievements.list()` gives them all, with which ones the player has, for a list in your game.
 
 #### Avatar items players earn
 

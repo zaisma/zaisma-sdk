@@ -333,7 +333,7 @@ const COMMANDS = {
     arguments: [{ name: "file", isList: true }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
-      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background or trailer_thumbnail" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background, trailer_thumbnail or achievement_art" },
       focus: { hasValue: true, placeholder: "<x,y>", about: "Kind key_art or tall_key_art: the point every crop keeps, as percents from the left and top, like 60,40" },
       small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
       screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },

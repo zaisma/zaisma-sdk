@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.35.0
+
+- Achievements: Zaisma.achievements.list and award. An avatar wearing something newer than the game's character piece comes in the closest one the game has.
+
 ## 1.34.1
 
 - The default avatars wear the new hairstyles and new skin tones.

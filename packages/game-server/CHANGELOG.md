@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.52.3
+
+- Local play gives prepareCopy a start's 5 seconds of CPU, as Zaisma does. It warned that the step went past a call's 50 ms, and since that warning is said once, a tick or message that really was slow went unsaid after it.
+
 ## 2.52.2
 
 - Local play says how much memory a game server really holds. From 80% of its 128 MB, garbage nobody has collected yet is collected before the number is read, so peak_memory_size_bytes and the bench's warning speak of what's in use, as it is when Cloudflare runs out of room and collects it.

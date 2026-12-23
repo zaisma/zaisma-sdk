@@ -17,8 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
-/** Handlers whose call starts a room's game server: setup and onRestored, and the first join and a real-time room's first tick after either. */
-const START_HANDLER_NAMES = new Set(["setup", "onRestored"]);
+/** Handlers whose call starts a copy or a room's game server: prepareCopy, setup and onRestored, and the first join and a real-time room's first tick after the last two. */
+const START_HANDLER_NAMES = new Set(["prepareCopy", "setup", "onRestored"]);
 /** What runs in the call that carries a real-time room's next tick, sharing its CPU: its players' input and their views. */
 const TICK_CALL_HANDLER_NAMES = new Set(["onMessage", "onBytes", "stateView"]);
 /** Handlers given a room that may only read: it can't end the room. */

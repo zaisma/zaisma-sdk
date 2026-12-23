@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.53.0
+
+- A test room gives one player a line of their own: join(playerId, { delayMs, jitterMs, streamLossPct }).
+
 ## 2.52.3
 
 - Local play gives prepareCopy a start's 5 seconds of CPU, as Zaisma does. It warned that the step went past a call's 50 ms, and since that warning is said once, a tick or message that really was slow went unsaid after it.

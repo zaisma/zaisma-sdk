@@ -100,6 +100,8 @@ export interface JoinOptions {
   /** This player's own one-way delay and jitter, when they differ from the world's. */
   delayMs?: number;
   jitterMs?: number;
+  /** This player's own share of lost packets of in-order sends, when it differs from the world's streamLossPct. */
+  streamLossPct?: number;
 }
 
 export type StandInRoom = ReturnType<TestRoom["join"]>;
@@ -181,7 +183,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
   const refusals: { playerId: string; code: string }[] = [];
   /** Links that hold everything for now, as a stalled connection does, sent all at once when it moves again. */
   const stalledLinks = new Map<string, (() => void)[]>();
-  const delays = new Map<string, { delayMs: number; jitterMs: number }>();
+  const delays = new Map<string, { delayMs: number; jitterMs: number; streamLossPct: number }>();
   const traffic = new Map<string, Traffic>();
   const trafficOf = (playerId: string) => {
     if (!traffic.has(playerId)) traffic.set(playerId, blankTraffic());
@@ -214,14 +216,14 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     run = () => {
       if (connectionNumberOf(playerId) === connectionNumber && rooms.has(playerId)) sending();
     };
-    const linkDelay = delays.get(playerId) ?? { delayMs, jitterMs };
+    const linkDelay = delays.get(playerId) ?? { delayMs, jitterMs, streamLossPct };
     if (isDatagram && datagramLossPct > 0) {
       if (random() * 100 < datagramLossPct) return;
       deliveries.push({ atMs: nowMs + linkDelay.delayMs + random() * linkDelay.jitterMs, deliveryIndex: deliveryIndex++, run });
       return;
     }
     // A lost packet of an in-order stream is sent again, and everything behind it waits for it.
-    const retransmitMs = streamLossPct > 0 && random() * 100 < streamLossPct ? (options.retransmitDelayMs ?? Math.max(200, linkDelay.delayMs * 2)) : 0;
+    const retransmitMs = linkDelay.streamLossPct > 0 && random() * 100 < linkDelay.streamLossPct ? (options.retransmitDelayMs ?? Math.max(200, linkDelay.delayMs * 2)) : 0;
     const atMs = Math.max(nowMs + linkDelay.delayMs + random() * linkDelay.jitterMs + retransmitMs, linkFreeAtMs.get(link) ?? 0);
     linkFreeAtMs.set(link, atMs);
     deliveries.push({ atMs, deliveryIndex: deliveryIndex++, run });
@@ -478,7 +480,7 @@ export function createTestRoom(options: TestRoomOptions = {}) {
     /** A player joins (or comes to watch), and their game has its room once the room has welcomed them. */
     join(playerId: string, joinOptions: JoinOptions = {}) {
       const room = standIn(playerId, Boolean(joinOptions.isSpectator));
-      if (joinOptions.delayMs !== undefined) delays.set(playerId, { delayMs: joinOptions.delayMs, jitterMs: joinOptions.jitterMs ?? 0 });
+      if (joinOptions.delayMs !== undefined || joinOptions.streamLossPct !== undefined) delays.set(playerId, { delayMs: joinOptions.delayMs ?? delayMs, jitterMs: joinOptions.jitterMs ?? (joinOptions.delayMs === undefined ? jitterMs : 0), streamLossPct: joinOptions.streamLossPct ?? streamLossPct });
       rooms.set(playerId, room);
       const answer = roomCall(() => coreOf(playerId).join({ id: playerId, name: playerId.toUpperCase(), kind: "guest" }, { isSpectator: joinOptions.isSpectator }));
       if (!answer.isAllowed) throw new Error(`${playerId} couldn't join: ${answer.code}`);

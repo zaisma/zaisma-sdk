@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.52.2
+
+- Local play says how much memory a game server really holds. From 80% of its 128 MB, garbage nobody has collected yet is collected before the number is read, so peak_memory_size_bytes and the bench's warning speak of what's in use, as it is when Cloudflare runs out of room and collects it.
+
 ## 2.52.1
 
 - The first join after a start has a start's CPU, as the first tick does, on Zaisma and in play-locally: a match's world is often built as its first player comes in, and that's no longer counted against a call's 50 ms.

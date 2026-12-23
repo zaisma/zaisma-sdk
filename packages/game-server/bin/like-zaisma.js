@@ -15,7 +15,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
-import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
+import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
 /** Handlers whose call starts a room's game server: setup and onRestored, and the first join and a real-time room's first tick after either. */
 const START_HANDLER_NAMES = new Set(["setup", "onRestored"]);
@@ -137,10 +137,15 @@ function webAssemblyMemorySizeBytes() {
   return sizeBytes;
 }
 
+/** How long what was in use after a clean-up is said again, where the game server is near its memory and not past it. */
+const MEMORY_KEPT_DURATION_MS = 60_000;
+let cleanedUp = { sizeBytes: 0, atMs: -Infinity };
 /**
  * The game server's memory now, without what the runner itself held before loading it (baselineBytes): the JavaScript
- * heap, every ArrayBuffer and its WebAssembly memories, as Cloudflare counts a copy's. Garbage is collected first only when it looks over, so a
- * game under its memory never pauses for it.
+ * heap, every ArrayBuffer and its WebAssembly memories, as Cloudflare counts a copy's. Much of what looks near its
+ * memory is garbage nobody has collected yet, which Cloudflare collects before it runs out: it's collected here first,
+ * so what's said is what's in use. Near its memory that's once a minute, and past it every time; under that a game never
+ * pauses for it.
  */
 export function memorySizeBytes(baselineBytes) {
   const measure = () => {
@@ -148,9 +153,11 @@ export function memorySizeBytes(baselineBytes) {
     return Math.max(0, usage.heapUsed + usage.arrayBuffers + webAssemblyMemorySizeBytes() - baselineBytes);
   };
   const sizeBytes = measure();
-  if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes || typeof globalThis.gc !== "function") return sizeBytes;
+  if (sizeBytes < MEMORY_WARNING_SIZE_BYTES || typeof globalThis.gc !== "function") return sizeBytes;
+  if (sizeBytes <= GAME_SERVER_LIMITS.maximumMemorySizeBytes && performance.now() - cleanedUp.atMs < MEMORY_KEPT_DURATION_MS) return cleanedUp.sizeBytes;
   globalThis.gc();
-  return measure();
+  cleanedUp = { sizeBytes: measure(), atMs: performance.now() };
+  return cleanedUp.sizeBytes;
 }
 
 /** What the runner holds before the game server loads, for memorySizeBytes. */

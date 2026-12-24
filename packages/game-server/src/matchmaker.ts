@@ -2,20 +2,25 @@ import { isRoomCode, roomCode as generateDefaultRoomCode } from "./names.ts";
 import { tidyRoomInfo } from "./room.ts";
 
 /**
- * Shared server-side matchmaker (GS97): one single-threaded registry per game that assigns seats for
+ * Shared server-side matchmaker: one single-threaded registry per game that assigns seats for
  * quickJoin on both Zaisma's rooms (apps/rooms/src/matchmaker-object.ts) and a developer's own Node
  * server (packages/game-server/bin/node.js).
  *
  * A crowd arriving in the same millisecond is serialized here: each caller receives a short-lived seat
  * hold (seatHoldId) that counts against the room's capacity immediately, so nobody races for the last
  * seat and overflow players fill the next room together instead of each opening an empty room of their
- * own. Rooms report live counts back alongside the seatHoldIds they consumed, swapping each hold for a
- * real seated player atomically with no double-counting.
+ * own. A party reserves all of its seats atomically under one hold and routes every member into the
+ * same room. Rooms report live counts back alongside the seatHoldIds they consumed, swapping each hold
+ * for real seated players (and room-held party seats) atomically with no double-counting.
  */
 
 export const MATCHMAKER_LIMITS = {
   /** How long a solo quick-join seat hold lasts before expiring if the player never connects. */
   seatHoldDurationMs: 15_000,
+  /** How long a party's held seats last while its other members arrive. */
+  partySeatHoldDurationMs: 45_000,
+  /** Most members a party may hold seats for together (matches PARTY_LIMITS.maximumMemberCount). */
+  maximumPartyMemberCount: 16,
   /** How long a pending (not-yet-reported) room survives after its last hold disappears. */
   pendingRoomExpireMs: 15_000,
   /** Reported non-kept rooms older than this without an update are dropped (matches ROOM_STALE_MS). */
@@ -85,17 +90,28 @@ export interface LocationHintPing {
   pingDurationMs: number;
 }
 
-/** An active seat hold inside one room. Holds 1 seat for solo quick-join, or a party's seats in Part 2. */
+/** An active seat hold inside one room. Holds 1 seat for solo quick-join, or a party's seats together. */
 export interface MatchmakerSeatHold {
   seatHoldId: string;
   seatCount: number;
-  /** Optional caller key (playerId when known) so repeat calls from the same player replace their prior hold. */
+  /** Optional caller key (playerId when known) so repeat solo calls from the same player replace their prior hold. */
   holderKey: string | null;
+  /** Optional party tag ID for a group hold shared by every member of the party. */
+  partyTagId: string | null;
   /** Optional address key (IP) for server-held unconfirmed-hold limiting; kept in memory only. */
   addressKey: string | null;
-  /** Optional specific player IDs whose seats are held (used by party seats). */
+  /** Optional specific player IDs whose seats are held. */
   playerIds: string[] | null;
   createdAtMs: number;
+  expiresAtMs: number;
+}
+
+/** Where a party was matched, kept while its hold is active or the room holds the remaining seats. */
+interface PartyAssignment {
+  roomCode: string;
+  seatHoldId: string | null;
+  seatCount: number;
+  assignedHolderKeys: Set<string>;
   expiresAtMs: number;
 }
 
@@ -174,9 +190,13 @@ export interface MatchmakerAsk {
   holderKey?: string | null;
   /** Optional address key (IP) for the per-address unconfirmed hold cap. */
   addressKey?: string | null;
-  /** Seats needed together (1 for solo quickJoin; party size for Part 2). */
+  /** Optional game-scoped party tag ID so a party reserves seats and joins one room together. */
+  partyTagId?: string | null;
+  /** Number of members in the party (clamped to maximumPartyMemberCount). */
+  partyMemberCount?: number;
+  /** Seats needed together (1 for solo quickJoin; overridden by partyMemberCount when partyTagId is set). */
   seatCount?: number;
-  /** Optional specific player IDs for a group hold (Part 2). */
+  /** Optional specific player IDs for a group hold. */
   playerIds?: readonly string[] | null;
   /** Optional custom hold duration (capped by server). */
   seatHoldDurationMs?: number;
@@ -270,6 +290,7 @@ export function cleanMatchmakerLabels(given: unknown): Record<string, string> {
 export class MatchmakerCore {
   private readonly rooms = new Map<string, MatchmakerRoom>();
   private readonly roomCodeByHoldId = new Map<string, string>();
+  private readonly partyAssignments = new Map<string, PartyAssignment>();
   private readonly defaultMaximumPlayerCount: number;
   private readonly generateRoomCode: () => string;
   private readonly generateSeatHoldId: () => string;
@@ -361,10 +382,12 @@ export class MatchmakerCore {
   reportRoom(report: MatchmakerRoomReport, nowMs = Date.now()): void {
     if (!isRoomCode(report.roomCode)) return;
     if (report.consumedSeatHoldIds?.length) {
-      for (const seatHoldId of report.consumedSeatHoldIds) this.deleteHoldById(seatHoldId);
+      // Consuming a party hold means the room itself now holds the remaining party seats in roomHeldSeatCount;
+      // keep the party's room assignment pointer so other party members calling quickJoin still land there.
+      for (const seatHoldId of report.consumedSeatHoldIds) this.deleteHoldById(seatHoldId, true);
     }
     if (report.releasedSeatHoldIds?.length) {
-      for (const seatHoldId of report.releasedSeatHoldIds) this.deleteHoldById(seatHoldId);
+      for (const seatHoldId of report.releasedSeatHoldIds) this.deleteHoldById(seatHoldId, false);
     }
     if (report.isRemoved) {
       this.removeRoom(report.roomCode);
@@ -378,6 +401,7 @@ export class MatchmakerCore {
       this.removeRoom(report.roomCode);
       return;
     }
+    if (!report.isOpen) this.clearPartyAssignmentsForRoom(report.roomCode);
     const updatedAtMs = report.updatedAtMs ?? nowMs;
     this.rooms.set(report.roomCode, {
       roomCode: report.roomCode,
@@ -402,7 +426,7 @@ export class MatchmakerCore {
 
   /** Releases one seat hold immediately (for example after a client retries or cancels). */
   releaseSeatHold(seatHoldId: string, nowMs = Date.now()): boolean {
-    const isDeleted = this.deleteHoldById(seatHoldId);
+    const isDeleted = this.deleteHoldById(seatHoldId, false);
     this.pruneExpired(nowMs);
     return isDeleted;
   }
@@ -413,6 +437,7 @@ export class MatchmakerCore {
     if (!existing) return;
     for (const seatHoldId of existing.holds.keys()) this.roomCodeByHoldId.delete(seatHoldId);
     this.rooms.delete(roomCode);
+    this.clearPartyAssignmentsForRoom(roomCode);
   }
 
   /**
@@ -421,14 +446,16 @@ export class MatchmakerCore {
    */
   match(ask: MatchmakerAsk, nowMs = Date.now()): MatchmakerOutcome {
     this.pruneExpired(nowMs);
-    if (ask.releaseSeatHoldId) this.deleteHoldById(ask.releaseSeatHoldId);
+    if (ask.releaseSeatHoldId) this.deleteHoldById(ask.releaseSeatHoldId, false);
     if (ask.holderKey) this.releaseHoldsForHolder(ask.holderKey);
 
-    const neededSeatCount = Math.max(1, Math.floor(ask.seatCount ?? 1));
-    const seatHoldDurationMs = Math.max(1000, Math.min(60_000, Math.floor(ask.seatHoldDurationMs ?? MATCHMAKER_LIMITS.seatHoldDurationMs)));
+    const partyTagId = typeof ask.partyTagId === "string" && ask.partyTagId ? ask.partyTagId : null;
+    const rawPartyMemberCount = partyTagId ? Math.max(1, Math.min(MATCHMAKER_LIMITS.maximumPartyMemberCount, Math.floor(ask.partyMemberCount ?? ask.seatCount ?? 1))) : 1;
+    const isPartyGroup = partyTagId !== null && rawPartyMemberCount >= 2;
+    const neededSeatCount = isPartyGroup ? rawPartyMemberCount : Math.max(1, Math.min(MATCHMAKER_LIMITS.maximumPartyMemberCount, Math.floor(ask.seatCount ?? 1)));
+    const defaultDurationMs = isPartyGroup ? MATCHMAKER_LIMITS.partySeatHoldDurationMs : MATCHMAKER_LIMITS.seatHoldDurationMs;
+    const seatHoldDurationMs = Math.max(1000, Math.min(60_000, Math.floor(ask.seatHoldDurationMs ?? defaultDurationMs)));
     const addressKey = ask.addressKey ?? null;
-    if (this.roomCodeByHoldId.size >= MATCHMAKER_LIMITS.maximumActiveHoldCount) return { status: "slow_down" };
-    if (addressKey && this.countHoldsForAddress(addressKey) >= MATCHMAKER_LIMITS.maximumUnconfirmedHoldCountPerAddress) return { status: "slow_down" };
 
     const region = ask.region && isMatchmakerRegion(ask.region) ? ask.region : null;
     const labels = cleanMatchmakerLabels(ask.labels);
@@ -439,6 +466,37 @@ export class MatchmakerCore {
     const callerVersionId = ask.callerVersionId ?? null;
     const country = ask.country ?? null;
     const continent = ask.continent ?? null;
+
+    // If another member of this party already holds seats in an open, matching room, send this member straight
+    // there without reserving a second set of seats.
+    if (isPartyGroup) {
+      const assignment = this.partyAssignments.get(partyTagId);
+      if (assignment && assignment.expiresAtMs > nowMs && !excluded.has(assignment.roomCode)) {
+        const assignedRoom = this.rooms.get(assignment.roomCode);
+        if (assignedRoom && this.roomMatchesFilters(assignedRoom, region, wantedLabels, wantedLabelsKey, liveVersionId, callerVersionId) !== null) {
+          const isAlreadyAssignedCaller = Boolean(ask.holderKey && assignment.assignedHolderKeys.has(ask.holderKey));
+          const hasCapacityInAssignment =
+            isAlreadyAssignedCaller ||
+            (assignment.seatHoldId !== null
+              ? assignment.assignedHolderKeys.size < assignment.seatCount
+              : assignedRoom.roomHeldSeatCount > 0 || assignedRoom.playerCount < assignedRoom.maximumPlayerCount);
+          if (hasCapacityInAssignment) {
+            if (ask.holderKey) assignment.assignedHolderKeys.add(ask.holderKey);
+            return {
+              status: "matched",
+              roomCode: assignedRoom.roomCode,
+              isNewRoom: false,
+              isOpeningRoom: assignedRoom.reportedAtMs === null,
+              seatHoldId: assignment.seatHoldId,
+              seatHoldDurationMs: Math.max(1000, assignment.expiresAtMs - nowMs),
+            };
+          }
+        }
+      }
+    }
+
+    if (this.roomCodeByHoldId.size >= MATCHMAKER_LIMITS.maximumActiveHoldCount) return { status: "slow_down" };
+    if (addressKey && this.countHoldsForAddress(addressKey) >= MATCHMAKER_LIMITS.maximumUnconfirmedHoldCountPerAddress) return { status: "slow_down" };
 
     const pingByHint = new Map<MatchmakerLocationHint, number>();
     for (const entry of (ask.locationHintPings ?? []).slice(0, MATCHMAKER_LIMITS.maximumPingHintCount)) {
@@ -460,28 +518,9 @@ export class MatchmakerCore {
 
     const candidates: Candidate[] = [];
     for (const room of this.rooms.values()) {
-      if (!room.isListed || !room.isOpen) continue;
       if (excluded.has(room.roomCode)) continue;
-      if (region && room.continent !== region) continue;
-      if (room.reportedAtMs === null) {
-        // Pending rooms only combine callers with identical label filters so whoever opens the room first sets the expected labels.
-        if (normalizedLabelsKey(room.labels) !== wantedLabelsKey) continue;
-      } else if (wantedLabels.length && !roomMatchesLabels(room.labels, wantedLabels)) {
-        continue;
-      }
-
-      let versionLevel = 0;
-      if (liveVersionId !== null) {
-        if (callerVersionId === null || callerVersionId === liveVersionId) {
-          // Never send a player on the live version into an older version's room (which would force a reload backwards).
-          if (room.versionId !== null && room.versionId !== liveVersionId) continue;
-        } else {
-          // A player on an older tab prefers a room on their version, else upgrades to a live-version room.
-          if (room.versionId === callerVersionId) versionLevel = 0;
-          else if (room.versionId === liveVersionId || room.versionId === null) versionLevel = 1;
-          else continue;
-        }
-      }
+      const versionLevel = this.roomMatchesFilters(room, region, wantedLabels, wantedLabelsKey, liveVersionId, callerVersionId);
+      if (versionLevel === null) continue;
 
       const occupiedSeatCount = this.occupiedSeatCountOf(room);
       if (occupiedSeatCount + neededSeatCount > room.maximumPlayerCount) continue;
@@ -535,14 +574,27 @@ export class MatchmakerCore {
       });
 
       const chosen = candidates[0]!.room;
+      const heldSeatCount = Math.min(neededSeatCount, chosen.maximumPlayerCount);
       const seatHoldId = this.addHold(chosen, {
-        seatCount: neededSeatCount,
-        holderKey: ask.holderKey ?? null,
+        seatCount: heldSeatCount,
+        holderKey: isPartyGroup ? null : (ask.holderKey ?? null),
+        partyTagId: isPartyGroup ? partyTagId : null,
         addressKey,
         playerIds: ask.playerIds ? [...ask.playerIds] : null,
         createdAtMs: nowMs,
         expiresAtMs: nowMs + seatHoldDurationMs,
       });
+      if (isPartyGroup) {
+        const assignedHolderKeys = new Set<string>();
+        if (ask.holderKey) assignedHolderKeys.add(ask.holderKey);
+        this.partyAssignments.set(partyTagId, {
+          roomCode: chosen.roomCode,
+          seatHoldId,
+          seatCount: heldSeatCount,
+          assignedHolderKeys,
+          expiresAtMs: nowMs + seatHoldDurationMs,
+        });
+      }
       return {
         status: "matched",
         roomCode: chosen.roomCode,
@@ -570,6 +622,7 @@ export class MatchmakerCore {
 
     const versionId = liveVersionId;
     const maximumPlayerCount = this.expectedMaximumPlayerCount(versionId);
+    const heldSeatCount = Math.min(neededSeatCount, maximumPlayerCount);
     const roomContinent = region ?? continent;
     const locationHint = inferLocationHint(roomContinent, region && region !== continent ? null : ask.latitudeDeg, region && region !== continent ? null : ask.longitudeDeg);
     const pendingRoom: MatchmakerRoom = {
@@ -592,13 +645,25 @@ export class MatchmakerCore {
     };
     this.rooms.set(freshCode, pendingRoom);
     const seatHoldId = this.addHold(pendingRoom, {
-      seatCount: neededSeatCount,
-      holderKey: ask.holderKey ?? null,
+      seatCount: heldSeatCount,
+      holderKey: isPartyGroup ? null : (ask.holderKey ?? null),
+      partyTagId: isPartyGroup ? partyTagId : null,
       addressKey,
       playerIds: ask.playerIds ? [...ask.playerIds] : null,
       createdAtMs: nowMs,
       expiresAtMs: nowMs + seatHoldDurationMs,
     });
+    if (isPartyGroup) {
+      const assignedHolderKeys = new Set<string>();
+      if (ask.holderKey) assignedHolderKeys.add(ask.holderKey);
+      this.partyAssignments.set(partyTagId, {
+        roomCode: freshCode,
+        seatHoldId,
+        seatCount: heldSeatCount,
+        assignedHolderKeys,
+        expiresAtMs: nowMs + seatHoldDurationMs,
+      });
+    }
     this.enforceRoomCap(nowMs);
     return {
       status: "matched",
@@ -610,24 +675,63 @@ export class MatchmakerCore {
     };
   }
 
-  /** Drops expired seat holds, abandoned pending rooms, and stale non-kept rooms. */
+  /** Drops expired seat holds, abandoned pending rooms, expired party assignments, and stale non-kept rooms. */
   pruneExpired(nowMs = Date.now()): void {
     for (const [roomCode, room] of this.rooms) {
       for (const [seatHoldId, hold] of room.holds) {
         if (hold.expiresAtMs <= nowMs) {
           room.holds.delete(seatHoldId);
           this.roomCodeByHoldId.delete(seatHoldId);
+          if (hold.partyTagId) {
+            const assignment = this.partyAssignments.get(hold.partyTagId);
+            if (assignment && assignment.seatHoldId === seatHoldId) this.partyAssignments.delete(hold.partyTagId);
+          }
         }
       }
       if (room.reportedAtMs === null) {
         if (room.holds.size === 0 && nowMs - room.updatedAtMs >= 0) {
           // An unopened room with zero active holds is abandoned immediately so nobody gets sent to a ghost room.
           this.rooms.delete(roomCode);
+          this.clearPartyAssignmentsForRoom(roomCode);
         }
       } else if (!room.isKept && room.holds.size === 0 && nowMs - room.reportedAtMs > MATCHMAKER_LIMITS.roomStaleMs) {
         this.rooms.delete(roomCode);
+        this.clearPartyAssignmentsForRoom(roomCode);
       }
     }
+    for (const [partyTagId, assignment] of this.partyAssignments) {
+      if (assignment.expiresAtMs <= nowMs || !this.rooms.has(assignment.roomCode)) {
+        this.partyAssignments.delete(partyTagId);
+      }
+    }
+  }
+
+  /** Checks whether a room satisfies region, labels, open/listed and version filters; returns its versionLevel or null. */
+  private roomMatchesFilters(
+    room: MatchmakerRoom,
+    region: MatchmakerRegion | null,
+    wantedLabels: readonly [string, string][],
+    wantedLabelsKey: string,
+    liveVersionId: string | null,
+    callerVersionId: string | null,
+  ): number | null {
+    if (!room.isListed || !room.isOpen) return null;
+    if (region && room.continent !== region) return null;
+    if (room.reportedAtMs === null) {
+      if (normalizedLabelsKey(room.labels) !== wantedLabelsKey) return null;
+    } else if (wantedLabels.length && !roomMatchesLabels(room.labels, wantedLabels)) {
+      return null;
+    }
+    if (liveVersionId !== null) {
+      if (callerVersionId === null || callerVersionId === liveVersionId) {
+        if (room.versionId !== null && room.versionId !== liveVersionId) return null;
+      } else {
+        if (room.versionId === callerVersionId) return 0;
+        if (room.versionId === liveVersionId || room.versionId === null) return 1;
+        return null;
+      }
+    }
+    return 0;
   }
 
   private heldSeatCountOf(room: MatchmakerRoom): number {
@@ -648,25 +752,42 @@ export class MatchmakerCore {
     return seatHoldId;
   }
 
-  private deleteHoldById(seatHoldId: string): boolean {
+  private deleteHoldById(seatHoldId: string, keepPartyAssignment = false): boolean {
     const roomCode = this.roomCodeByHoldId.get(seatHoldId);
     if (!roomCode) return false;
     this.roomCodeByHoldId.delete(seatHoldId);
     const room = this.rooms.get(roomCode);
     if (!room) return true;
+    const hold = room.holds.get(seatHoldId);
     room.holds.delete(seatHoldId);
-    if (room.reportedAtMs === null && room.holds.size === 0) this.rooms.delete(roomCode);
+    if (hold?.partyTagId) {
+      const assignment = this.partyAssignments.get(hold.partyTagId);
+      if (assignment && assignment.seatHoldId === seatHoldId) {
+        if (keepPartyAssignment) assignment.seatHoldId = null;
+        else this.partyAssignments.delete(hold.partyTagId);
+      }
+    }
+    if (!keepPartyAssignment && room.reportedAtMs === null && room.holds.size === 0) {
+      this.rooms.delete(roomCode);
+      this.clearPartyAssignmentsForRoom(roomCode);
+    }
     return true;
+  }
+
+  private clearPartyAssignmentsForRoom(roomCode: string): void {
+    for (const [partyTagId, assignment] of this.partyAssignments) {
+      if (assignment.roomCode === roomCode) this.partyAssignments.delete(partyTagId);
+    }
   }
 
   private releaseHoldsForHolder(holderKey: string): void {
     const matchingIds: string[] = [];
     for (const room of this.rooms.values()) {
       for (const hold of room.holds.values()) {
-        if (hold.holderKey === holderKey) matchingIds.push(hold.seatHoldId);
+        if (hold.holderKey === holderKey && hold.partyTagId === null) matchingIds.push(hold.seatHoldId);
       }
     }
-    for (const seatHoldId of matchingIds) this.deleteHoldById(seatHoldId);
+    for (const seatHoldId of matchingIds) this.deleteHoldById(seatHoldId, false);
   }
 
   private countHoldsForAddress(addressKey: string): number {

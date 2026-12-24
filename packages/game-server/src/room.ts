@@ -1552,6 +1552,10 @@ export interface SavedRoom extends RoomSettings {
   expected?: Record<string, Expected>;
   held?: Record<string, Held>;
   kept?: Record<string, AwayReason>;
+  /** Seats held for other members of a Zaisma party on their way into this room. */
+  partyHolds?: PartySeatHold[];
+  /** Each remembered player's party tag, so a room that sleeps remembers who belongs to an active party hold. */
+  parties?: Record<string, PlayerParty>;
   /** Players a reserved room was made for who haven't arrived yet: the room keeps remembering them. */
   reservedPlayerIds?: string[];
   /** Players whose connection dropped, with when their time to come back runs out (reconnectTimeoutSec). */
@@ -1575,6 +1579,19 @@ export interface SavedRoom extends RoomSettings {
   isKept?: boolean;
   /** Tasks (room.startTask) whose onTaskDone the saved state hasn't had, in the order they were started: they run again when the room comes back. */
   tasks?: Task[];
+}
+
+/** How long a room holds remaining seats for other members of a party after the first member arrives. */
+export const PARTY_SEAT_HOLD_DURATION_MS = 45_000;
+const PARTY_MAXIMUM_MEMBER_COUNT = 16;
+
+/** Seats reserved inside one room for other members of a Zaisma party on their way in. */
+export interface PartySeatHold {
+  partyTagId: string;
+  seatCount: number;
+  /** Specific player IDs in the party when known (Zaisma rooms); null on a developer's own server. */
+  expectedPlayerIds: string[] | null;
+  untilMs: number;
 }
 
 /** A seat held for a player out of the match: who, why they're out, and until when. */
@@ -2232,6 +2249,8 @@ export class RoomCore<S = any> {
   readonly expected = new Map<string, Expected>();
   /** Seats held for players out of the match (walked away, or lost their connection) until they come back or it runs out. */
   readonly held = new Map<string, Held>();
+  /** Seats held for other members of a Zaisma party on their way into this room, keyed by partyTagId. */
+  readonly partyHolds = new Map<string, PartySeatHold>();
   /** Players who walked away that onAway kept in the room, and players whose connection dropped (lost), and why. */
   readonly kept = new Map<string, AwayReason>();
   /** Players whose connection dropped (kept as "lost"): when their time to reconnect runs out. */
@@ -2404,6 +2423,17 @@ export class RoomCore<S = any> {
       this.keepOut(saved.keptOut);
       for (const [id, expected] of Object.entries(saved.expected ?? {})) this.expected.set(id, expected);
       for (const [id, held] of Object.entries(saved.held ?? {})) if (!this.players.has(id)) this.held.set(id, held);
+      for (const [id, party] of Object.entries(saved.parties ?? {})) if (party && typeof party.partyTagId === "string") this.parties.set(id, { partyTagId: party.partyTagId, isLeader: party.isLeader === true });
+      for (const partyHold of saved.partyHolds ?? []) {
+        if (partyHold && typeof partyHold.partyTagId === "string" && Number.isInteger(partyHold.seatCount) && partyHold.seatCount >= 2 && typeof partyHold.untilMs === "number") {
+          this.partyHolds.set(partyHold.partyTagId, {
+            partyTagId: partyHold.partyTagId,
+            seatCount: Math.min(PARTY_MAXIMUM_MEMBER_COUNT, partyHold.seatCount),
+            expectedPlayerIds: Array.isArray(partyHold.expectedPlayerIds) ? partyHold.expectedPlayerIds.filter((id): id is string => typeof id === "string") : null,
+            untilMs: partyHold.untilMs,
+          });
+        }
+      }
       // A room waking with its state keeps players whose connection dropped: they have no connection to be found by.
       if (startOptions.state !== undefined) {
         for (const [id, reconnecting] of Object.entries(saved.reconnecting ?? {})) {
@@ -2667,6 +2697,8 @@ export class RoomCore<S = any> {
       ...(this.expected.size ? { expected: Object.fromEntries(this.expected) } : {}),
       ...(this.held.size ? { held: Object.fromEntries(this.held) } : {}),
       ...(this.kept.size ? { kept: Object.fromEntries(this.kept) } : {}),
+      ...(this.partyHolds.size ? { partyHolds: [...this.partyHolds.values()] } : {}),
+      ...(this.parties.size ? { parties: Object.fromEntries([...this.parties].filter(([id]) => this.known.has(id))) } : {}),
       ...(this.reconnectUntilMs.size || this.dropped.size ? { reconnecting: Object.fromEntries([...this.reconnectUntilMs, ...this.droppedUntilMs()].map(([id, untilMs]) => [id, { player: this.players.get(id)!, untilMs }])) } : {}),
       ...(this.lobbyRoomCode ? { lobbyRoomCode: this.lobbyRoomCode } : {}),
       ...(this.endsAt ? { endsAt: this.endsAt } : {}),
@@ -3146,7 +3178,7 @@ export class RoomCore<S = any> {
     if (keptOutMessage !== undefined) return { isAllowed: false, code: "kept_out", message: keptOutMessage };
     if (this.players.has(id) || this.seat(id) || this.holding(id)) return null;
     if (!isMoving && !this.isOpen && !this.known.has(id)) return { isAllowed: false, code: "room_closed" };
-    if (this.players.size + this.countHeldSeats() >= this.maximumPlayerCount) return { isAllowed: false, code: "room_full" };
+    if (!this.hasPartySeatForPlayer(id) && this.players.size + this.countHeldSeats() >= this.maximumPlayerCount) return { isAllowed: false, code: "room_full" };
     return null;
   }
 
@@ -3199,11 +3231,116 @@ export class RoomCore<S = any> {
     return null;
   }
 
-  /** Seats held for players other rooms are sending and players out of the match, dropping those that ran out. */
+  /** Whether this room is holding a party seat for this player right now. */
+  hasPartySeatForPlayer(playerId: string): boolean {
+    const partyTagId = this.parties.get(playerId)?.partyTagId ?? null;
+    if (partyTagId) {
+      const hold = this.activePartyHold(partyTagId);
+      if (hold && this.remainingPartyHoldSeatCount(hold) > 0) return true;
+    }
+    for (const hold of [...this.partyHolds.values()]) {
+      const active = this.activePartyHold(hold.partyTagId);
+      if (active && active.expectedPlayerIds?.includes(playerId) && this.remainingPartyHoldSeatCount(active) > 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether this room has enough capacity right now to seat a party of seatCount together without
+   * splitting it. Used by quickJoin before seating the first arriving member.
+   */
+  canFitPartyJoin(playerId: string, partyTagId: string, seatCount: number): boolean {
+    if (this.ended) return false;
+    if (this.players.has(playerId)) return true;
+    const effectiveSeatCount = Math.max(1, Math.min(PARTY_MAXIMUM_MEMBER_COUNT, Math.floor(seatCount), this.maximumPlayerCount));
+    const alreadySeatedPartyCount = this.seatedCountForParty(partyTagId);
+    const existingHold = this.activePartyHold(partyTagId);
+    const currentlyHeldPartySeatCount = existingHold ? this.remainingPartyHoldSeatCount(existingHold) : 0;
+    const targetPartySeatCount = Math.max(alreadySeatedPartyCount + 1, effectiveSeatCount, existingHold?.seatCount ?? 0);
+    const alreadyOccupiedPartySeatCount = alreadySeatedPartyCount + currentlyHeldPartySeatCount;
+    const hasPersonalHold = this.seat(playerId) !== null || this.holding(playerId) !== null;
+    const extraNeededSeatCount = Math.max(0, targetPartySeatCount - alreadyOccupiedPartySeatCount - (hasPersonalHold ? 1 : 0));
+    return this.players.size + this.countHeldSeats() + extraNeededSeatCount <= this.maximumPlayerCount;
+  }
+
+  /**
+   * Reserves remaining seats for a party's other members for PARTY_SEAT_HOLD_DURATION_MS so strangers
+   * cannot take them while friends join. Clamped to free capacity and dropped automatically once all
+   * members are seated, all seated members leave, or the hold expires.
+   */
+  reservePartySeats(options: { partyTagId: string; seatCount: number; expectedPlayerIds?: readonly string[] | null; durationMs?: number }): void {
+    const { partyTagId } = options;
+    if (!partyTagId || this.ended) return;
+    const requestedSeatCount = Math.max(1, Math.min(PARTY_MAXIMUM_MEMBER_COUNT, Math.floor(options.seatCount)));
+    const alreadySeatedPartyCount = this.seatedCountForParty(partyTagId);
+    if (requestedSeatCount <= alreadySeatedPartyCount) {
+      if (this.partyHolds.delete(partyTagId)) {
+        this.listingChanged = true;
+        this.dirty = true;
+      }
+      return;
+    }
+    const existing = this.activePartyHold(partyTagId);
+    const currentlyHeldPartySeatCount = existing ? this.remainingPartyHoldSeatCount(existing) : 0;
+    const availableNonPartySeatCount = Math.max(0, this.maximumPlayerCount - (this.players.size + this.countHeldSeats() - currentlyHeldPartySeatCount));
+    const maximumReachableSeatCount = Math.min(this.maximumPlayerCount, alreadySeatedPartyCount + availableNonPartySeatCount);
+    const clampedSeatCount = Math.min(requestedSeatCount, maximumReachableSeatCount);
+    if (clampedSeatCount <= alreadySeatedPartyCount) return;
+    const durationMs = Math.max(1000, Math.min(60_000, Math.floor(options.durationMs ?? PARTY_SEAT_HOLD_DURATION_MS)));
+    const untilMs = Math.max(existing?.untilMs ?? 0, this.now() + durationMs);
+    const expectedPlayerIds = options.expectedPlayerIds ? [...new Set(options.expectedPlayerIds)].slice(0, PARTY_MAXIMUM_MEMBER_COUNT) : (existing?.expectedPlayerIds ?? null);
+    this.partyHolds.set(partyTagId, {
+      partyTagId,
+      seatCount: Math.max(existing?.seatCount ?? 0, clampedSeatCount),
+      expectedPlayerIds,
+      untilMs,
+    });
+    this.listingChanged = true;
+    this.dirty = true;
+  }
+
+  /** Number of currently seated players in the room who belong to this party. */
+  private seatedCountForParty(partyTagId: string): number {
+    let seatedCount = 0;
+    for (const playerId of this.players.keys()) {
+      if (this.parties.get(playerId)?.partyTagId === partyTagId) seatedCount++;
+    }
+    return seatedCount;
+  }
+
+  /** Remaining unseated seats held by one party hold (never double-counting players already expected/held). */
+  private remainingPartyHoldSeatCount(hold: PartySeatHold): number {
+    let accountedCount = this.seatedCountForParty(hold.partyTagId);
+    if (hold.expectedPlayerIds) {
+      for (const expectedId of hold.expectedPlayerIds) {
+        if (!this.players.has(expectedId) && (this.expected.has(expectedId) || this.held.has(expectedId))) accountedCount++;
+      }
+    }
+    return Math.max(0, hold.seatCount - accountedCount);
+  }
+
+  /** Returns an active party hold if not expired and still needing seats; drops it otherwise. */
+  private activePartyHold(partyTagId: string): PartySeatHold | null {
+    const hold = this.partyHolds.get(partyTagId);
+    if (!hold) return null;
+    if (hold.untilMs <= this.now() || this.remainingPartyHoldSeatCount(hold) <= 0) {
+      this.partyHolds.delete(partyTagId);
+      this.listingChanged = true;
+      this.dirty = true;
+      return null;
+    }
+    return hold;
+  }
+
+  /** Seats held for players other rooms are sending, players out of the match, and party members on their way, dropping those that ran out. */
   private countHeldSeats(): number {
     let heldSeatCount = 0;
     for (const id of [...this.expected.keys()]) if (!this.players.has(id) && this.seat(id)) heldSeatCount++;
     for (const id of [...this.held.keys()]) if (this.holding(id)) heldSeatCount++;
+    for (const partyTagId of [...this.partyHolds.keys()]) {
+      const hold = this.activePartyHold(partyTagId);
+      if (hold) heldSeatCount += this.remainingPartyHoldSeatCount(hold);
+    }
     return heldSeatCount;
   }
 
@@ -3299,6 +3436,8 @@ export class RoomCore<S = any> {
     this.toldBlocks.delete(player.id);
     this.tellBlocks();
     if (!isRejoin) {
+      const partyTagId = this.parties.get(player.id)?.partyTagId;
+      if (partyTagId) this.activePartyHold(partyTagId);
       this.listingChanged = true;
       this.run(() => this.server.onJoin?.(this.state, player, this.api, joinData, joinInfo), "onJoin");
       this.broadcastPlayers();
@@ -3393,6 +3532,15 @@ export class RoomCore<S = any> {
       return;
     }
     this.out(playerId);
+    // If every seated member of a party left intentionally before their friends arrived, release the party's held seats immediately.
+    if (reason === "left") {
+      const leftPartyTagId = this.parties.get(playerId)?.partyTagId;
+      if (leftPartyTagId && this.partyHolds.has(leftPartyTagId) && this.seatedCountForParty(leftPartyTagId) === 0) {
+        this.partyHolds.delete(leftPartyTagId);
+        this.listingChanged = true;
+        this.dirty = true;
+      }
+    }
     if (this.ended) return;
     this.run(() => this.server.onLeave?.(this.state, player, this.api, { reason }), "onLeave");
     this.broadcastPlayers();
@@ -3597,6 +3745,7 @@ export class RoomCore<S = any> {
     }
     for (const expected of this.expected.values()) dueAtMs.push(expected.untilMs);
     for (const held of this.held.values()) dueAtMs.push(held.untilMs);
+    for (const partyHold of this.partyHolds.values()) dueAtMs.push(partyHold.untilMs);
     return dueAtMs.length ? Math.min(...dueAtMs) : null;
   }
 
@@ -3621,6 +3770,7 @@ export class RoomCore<S = any> {
     }
     // Seats held for players on their way that ran out leave the room's row.
     for (const id of [...this.expected.keys()]) this.seat(id);
+    for (const partyTagId of [...this.partyHolds.keys()]) this.activePartyHold(partyTagId);
     for (const [id, held] of [...this.held]) {
       if (held.untilMs > nowMs) continue;
       this.held.delete(id);

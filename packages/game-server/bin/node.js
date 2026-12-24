@@ -27,7 +27,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, MATCHMAKER_LIMITS, MatchmakerCore, cleanMatchmakerLabels, isMatchmakerRegion, roomCode as newRoomCode, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, stateSaveIntervalMsOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, MATCHMAKER_LIMITS, MatchmakerCore, cleanMatchmakerLabels, isMatchmakerRegion, roomCode as newRoomCode, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, stateSaveIntervalMsOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, partyMemberCountOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
@@ -255,38 +255,66 @@ export function startServer(options) {
       request.on("data", (chunk) => {
         if (isQuickJoinTooBig) return;
         quickJoinText += chunk;
-        if (quickJoinText.length > 16 * 1024) isQuickJoinTooBig = true;
+        if (quickJoinText.length > 128 * 1024) isQuickJoinTooBig = true;
       });
-      request.on("end", () => {
-        if (isQuickJoinTooBig) return fail("too_big");
-        let parsed = {};
-        if (quickJoinText.trim()) {
-          try {
-            const read = JSON.parse(quickJoinText);
-            if (!read || typeof read !== "object" || Array.isArray(read)) return reply(400, { error: { code: "bad_request", message: "Expected a JSON object." } });
-            parsed = read;
-          } catch {
-            return reply(400, { error: { code: "bad_request", message: "Expected valid JSON." } });
+      request.on("end", async () => {
+        try {
+          if (isQuickJoinTooBig) return fail("too_big");
+          let parsed = {};
+          if (quickJoinText.trim()) {
+            try {
+              const read = JSON.parse(quickJoinText);
+              if (!read || typeof read !== "object" || Array.isArray(read)) return reply(400, { error: { code: "bad_request", message: "Expected a JSON object." } });
+              parsed = read;
+            } catch {
+              return reply(400, { error: { code: "bad_request", message: "Expected valid JSON." } });
+            }
           }
+          if (parsed.region !== undefined && parsed.region !== null && !isMatchmakerRegion(parsed.region)) {
+            return reply(400, { error: { code: "bad_region", message: "region is a continent code: AF, AN, AS, EU, NA, OC or SA." } });
+          }
+          let holderKey = null;
+          let partyTagId = null;
+          let partyMemberCount;
+          if (typeof parsed.pass === "string" && parsed.pass) {
+            try {
+              const checked = await passPlayer(parsed.pass);
+              if (checked?.claims && checked.claims.kind === "account") {
+                holderKey = checked.claims.sub;
+                const party = partyOfPass(checked.claims);
+                const memberCount = partyMemberCountOfPass(checked.claims);
+                if (party && memberCount >= 2) {
+                  partyTagId = party.partyTagId;
+                  partyMemberCount = memberCount;
+                }
+              }
+            } catch {
+              // Ignore expired or malformed pass here; hello checks it properly.
+            }
+          }
+          for (const [roomCodeKey, roomEntry] of rooms) {
+            void roomEntry.core.heldSeatCount;
+            if (roomEntry.core.listingChanged) syncMatchmaker(roomCodeKey, roomEntry);
+          }
+          const outcome = matchmaker.match({
+            region: parsed.region ? parsed.region : null,
+            labels: cleanMatchmakerLabels(parsed.labels),
+            isListed: parsed.isListed !== false,
+            excludedRoomCodes: Array.isArray(parsed.excludedRoomCodes) ? parsed.excludedRoomCodes.filter((roomCodeItem) => typeof roomCodeItem === "string").slice(0, MATCHMAKER_LIMITS.maximumExcludedRoomCodeCount) : [],
+            releaseSeatHoldId: typeof parsed.releaseSeatHoldId === "string" && parsed.releaseSeatHoldId ? parsed.releaseSeatHoldId : null,
+            isExistingRoomOnly: parsed.isExistingRoomOnly === true,
+            holderKey,
+            partyTagId,
+            ...(partyMemberCount !== undefined ? { partyMemberCount } : {}),
+            addressKey: request.socket?.remoteAddress ?? null,
+          });
+          if (outcome.status === "slow_down") return reply(429, { error: { code: "slow_down", message: "Too many requests. Try again in a minute." } });
+          if (outcome.status === "no_existing_room") return reply(200, { roomCode: null, isNewRoom: false, isOpeningRoom: false, seatHoldId: null, seatHoldDurationMs: null });
+          return reply(200, { roomCode: outcome.roomCode, isNewRoom: outcome.isNewRoom, isOpeningRoom: outcome.isOpeningRoom, seatHoldId: outcome.seatHoldId, seatHoldDurationMs: outcome.seatHoldDurationMs });
+        } catch (error) {
+          console.error("Couldn't handle quick-join:", error);
+          return fail("busy");
         }
-        if (parsed.region !== undefined && parsed.region !== null && !isMatchmakerRegion(parsed.region)) {
-          return reply(400, { error: { code: "bad_region", message: "region is a continent code: AF, AN, AS, EU, NA, OC or SA." } });
-        }
-        for (const [roomCodeKey, roomEntry] of rooms) {
-          if (roomEntry.core.listingChanged) syncMatchmaker(roomCodeKey, roomEntry);
-        }
-        const outcome = matchmaker.match({
-          region: parsed.region ? parsed.region : null,
-          labels: cleanMatchmakerLabels(parsed.labels),
-          isListed: parsed.isListed !== false,
-          excludedRoomCodes: Array.isArray(parsed.excludedRoomCodes) ? parsed.excludedRoomCodes.filter((roomCodeItem) => typeof roomCodeItem === "string").slice(0, MATCHMAKER_LIMITS.maximumExcludedRoomCodeCount) : [],
-          releaseSeatHoldId: typeof parsed.releaseSeatHoldId === "string" && parsed.releaseSeatHoldId ? parsed.releaseSeatHoldId : null,
-          isExistingRoomOnly: parsed.isExistingRoomOnly === true,
-          addressKey: request.socket?.remoteAddress ?? null,
-        });
-        if (outcome.status === "slow_down") return reply(429, { error: { code: "slow_down", message: "Too many requests. Try again in a minute." } });
-        if (outcome.status === "no_existing_room") return reply(200, { roomCode: null, isNewRoom: false, isOpeningRoom: false, seatHoldId: null, seatHoldDurationMs: null });
-        return reply(200, { roomCode: outcome.roomCode, isNewRoom: outcome.isNewRoom, isOpeningRoom: outcome.isOpeningRoom, seatHoldId: outcome.seatHoldId, seatHoldDurationMs: outcome.seatHoldDurationMs });
       });
       return;
     }
@@ -913,6 +941,7 @@ export function startServer(options) {
     for (const [code, room] of rooms) {
       for (const ws of room.sockets.values()) if (nowMs - ws.zaismaSeenAtMs > DEAD_MS) ws.terminate();
       room.core.sweep();
+      if (room.core.listingChanged) syncMatchmaker(code, room);
       pace(code, room);
       closeIfEmpty(code, room);
     }
@@ -1019,6 +1048,7 @@ export function startServer(options) {
       let isSpectator = false;
       // A join to a code Zaisma gave the player (a link, a friend's Join, an invite, a list): it never opens a room.
       let isStrictJoin = false;
+      let isQuickJoin = false;
       let avoidsBlockedPlayers = false;
       let seatHoldId = null;
       const refuseHello = (refusalCode, message, roomEntry = null) => {
@@ -1037,6 +1067,7 @@ export function startServer(options) {
         else pass = hello.pass;
         isSpectator = hello.isSpectator === true;
         isStrictJoin = hello.isStrictJoin === true;
+        isQuickJoin = hello.isQuickJoin === true;
         avoidsBlockedPlayers = hello.avoidBlockedPlayers === true;
         seatHoldId = typeof hello.seatHoldId === "string" && hello.seatHoldId ? hello.seatHoldId : null;
         joinReport = readJoinReport(hello.joinReport, hello.unusedLinkJoinSource);
@@ -1067,6 +1098,15 @@ export function startServer(options) {
           if (otherPlayerId !== player.id && room.core.players.has(otherPlayerId) && passesHaveBlockBetween(claims, otherClaims)) {
             return refuseHello("blocked_player_here", undefined, room);
           }
+        }
+      }
+      const party = !isSpectator && claims ? partyOfPass(claims) : null;
+      const partyMemberCount = !isSpectator && claims ? partyMemberCountOfPass(claims) : 1;
+      if (!isSpectator) {
+        room.core.setParty(player.id, party);
+        if (isQuickJoin && party && partyMemberCount >= 2 && !room.core.canFitPartyJoin(player.id, party.partyTagId, partyMemberCount)) {
+          closeIfEmpty(code, room);
+          return refuseHello("room_full", undefined, rooms.get(code) === room ? room : null);
         }
       }
       // The room's rules and the game's canJoin, before anyone hears about this player.
@@ -1112,6 +1152,9 @@ export function startServer(options) {
         room.sockets.delete(player.id);
         closeIfEmpty(code, room);
         return refuseHello(joined.code, joined.message, rooms.get(code) === room ? room : null);
+      }
+      if (!isSpectator && party && partyMemberCount >= 2 && (isQuickJoin || party.isLeader)) {
+        room.core.reservePartySeats({ partyTagId: party.partyTagId, seatCount: partyMemberCount });
       }
       syncMatchmaker(code, room, { consumedSeatHoldIds: seatHoldId && !isSpectator ? [seatHoldId] : undefined });
       if (!isSpectator && definition.ticksPerSec && ws.datagramWriter === undefined) {

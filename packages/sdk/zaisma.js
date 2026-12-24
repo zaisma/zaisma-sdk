@@ -478,6 +478,7 @@
   var isKeyHere = false;
   // The page's last key gave no pass (refused, spent or run out): the next ask says so, and the page gets a fresh one.
   var isKeySpent = false;
+  var isInParty = false;
   var UNCHECKED = "Zaisma couldn't check this browser, so it can't play online. Reload the game to try again.";
   var CHECK_BLOCKED = "Something on this device or network blocks challenges.cloudflare.com, which online play needs. Allow that address, then reload the game.";
   var NO_ONLINE_PLAY_IN_PREVIEW = "Online play is off in a preview of a version players don't have yet. Test online play with npx @zaisma/cli play-locally, or publish the version and play it through a tester link.";
@@ -502,6 +503,7 @@
           clearTimeout(timer);
           if (runningJoinClock && runningJoinClock._stepName === "browser_check") runningJoinClock.enter("player_pass");
           isKeyHere = true;
+          if (typeof event.data.isInParty === "boolean") isInParty = event.data.isInParty;
           // A guest who bought in this browser has a lasting guest player ID, so a pass this tab kept for another guest isn't theirs.
           if (typeof event.data.key === "string") resolve({ key: event.data.key, playerKind: event.data.playerKind === "account" ? "account" : "guest", guestPlayerId: typeof event.data.guestPlayerId === "string" ? event.data.guestPlayerId : null });
           // A preview of a version players don't have yet has no key on purpose, and the page says so, instead of the browser check.
@@ -779,9 +781,17 @@
   var signInWaiters = [];
 
   window.addEventListener("message", function (event) {
-    if (!config.site || event.origin !== config.site || event.source !== window.parent || !event.data || event.data.type !== "zaisma:signed-in") return;
+    if (!config.site || event.origin !== config.site || event.source !== window.parent || !event.data) return;
+    if (event.data.type === "zaisma:party") {
+      isInParty = event.data.isInParty === true;
+      earlyPass = null;
+      try { sessionStorage.removeItem(passKey); } catch (storageError) { /* fine */ }
+      return;
+    }
+    if (event.data.type !== "zaisma:signed-in") return;
     var given = event.data.player;
     if (!given || typeof given.id !== "string" || typeof given.name !== "string") return;
+    if (typeof event.data.isInParty === "boolean") isInParty = event.data.isInParty;
     keyPromise = null;
     friendsAsked = null;
     var signedIn = { id: given.id, name: given.name, kind: "account" };
@@ -3940,19 +3950,39 @@
     if (!isOffZaisma) getPassEarly();
     var linked = linkedRoomFor(serverUrl);
     function fresh() { return connect(null, joinOptions); }
+    // Send the player's pass to the matchmaker when they're in a party (so the whole party's seats are held together)
+    // or when an account pass is already in memory (zero extra wait for solo players and guests).
+    function quickJoinPass() {
+      if (isOffZaisma) return Promise.resolve(null);
+      if (earlyPass && Date.now() - earlyPass.gotAtMs < EARLY_PASS_DURATION_MS && earlyPass.mine) {
+        return Promise.resolve(earlyPass.mine.kind === "account" ? earlyPass.mine.pass : null);
+      }
+      if (isInParty) {
+        return getPass().then(function (mine) {
+          earlyPass = { mine: mine, gotAtMs: Date.now() };
+          return mine && mine.kind === "account" ? mine.pass : null;
+        }, function () { return null; });
+      }
+      var kept = keptPass();
+      if (kept && kept.kind === "account") return Promise.resolve(kept.pass);
+      return Promise.resolve(null);
+    }
     function askMatchmaker(excludedRoomCodes, releaseSeatHoldId, isExistingRoomOnly) {
-      var base = (serverUrl || config.rooms).replace(/^ws/, "http");
-      var slug = isOffZaisma ? offZaisma.gameSlug : config.game;
-      var url = base + "/v1/quick-join/" + slug + (!serverUrl && config.tester ? "?tester=" + config.tester : "");
-      var body = { isListed: joinOptions.isListed, excludedRoomCodes: excludedRoomCodes };
-      if (quickJoinOptions.region) body.region = quickJoinOptions.region;
-      if (quickJoinOptions.labels) body.labels = quickJoinOptions.labels;
-      if (config.version && !serverUrl) body.versionId = config.version;
-      if (releaseSeatHoldId) body.releaseSeatHoldId = releaseSeatHoldId;
-      if (isExistingRoomOnly) body.isExistingRoomOnly = true;
-      var pings = !serverUrl ? measuredLocationHintPings() : [];
-      if (pings.length) body.locationHintPings = pings;
-      return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) }).then(answered, requestFailed);
+      return quickJoinPass().then(function (playerPass) {
+        var base = (serverUrl || config.rooms).replace(/^ws/, "http");
+        var slug = isOffZaisma ? offZaisma.gameSlug : config.game;
+        var url = base + "/v1/quick-join/" + slug + (!serverUrl && config.tester ? "?tester=" + config.tester : "");
+        var body = { isListed: joinOptions.isListed, excludedRoomCodes: excludedRoomCodes };
+        if (playerPass) body.pass = playerPass;
+        if (quickJoinOptions.region) body.region = quickJoinOptions.region;
+        if (quickJoinOptions.labels) body.labels = quickJoinOptions.labels;
+        if (config.version && !serverUrl) body.versionId = config.version;
+        if (releaseSeatHoldId) body.releaseSeatHoldId = releaseSeatHoldId;
+        if (isExistingRoomOnly) body.isExistingRoomOnly = true;
+        var pings = !serverUrl ? measuredLocationHintPings() : [];
+        if (pings.length) body.locationHintPings = pings;
+        return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) }).then(answered, requestFailed);
+      });
     }
     function matchmake() {
       var excludedRoomCodes = linked ? [linked] : [];

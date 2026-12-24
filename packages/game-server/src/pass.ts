@@ -82,6 +82,8 @@ export interface PassClaims {
   party_tag_id?: string;
   /** Whether this account leads its party, with party_tag_id: the one whose room the party follows. */
   is_party_leader?: boolean;
+  /** How many accounts are in the party when the pass was made (1..16), with party_tag_id, so rooms hold seats together. */
+  party_member_count?: number;
   /**
    * The permanent items the player owns in this game (bought or granted, not refunded), by item_name, as
    * they were when the pass was made: an account's, or a guest's who bought on Zaisma (a guest who buys keeps
@@ -180,6 +182,10 @@ export interface PlayerParty {
 
 /** The party a checked pass says its player came in, or null. */
 export const partyOfPass = (claims: PassClaims): PlayerParty | null => (claims.kind === "account" && typeof claims.party_tag_id === "string" ? { partyTagId: claims.party_tag_id, isLeader: claims.is_party_leader === true } : null);
+
+/** How many members a checked pass says are in its player's party (1 when not in a party or omitted). */
+export const partyMemberCountOfPass = (claims: PassClaims): number =>
+  claims.kind === "account" && typeof claims.party_tag_id === "string" && Number.isInteger(claims.party_member_count) && claims.party_member_count! >= 1 ? Math.min(16, claims.party_member_count!) : 1;
 
 /**
  * Whether two players are Zaisma friends, by the passes your server checked (verifyPass): both accounts,
@@ -436,6 +442,7 @@ export async function verifyPass(token: string, keys: PublicKey[], expect: PassE
   if (claims.block_player_tag_ids !== undefined && !isStringList(claims.block_player_tag_ids)) throw new PassError("malformed");
   if (claims.party_tag_id !== undefined && typeof claims.party_tag_id !== "string") throw new PassError("malformed");
   if (claims.is_party_leader !== undefined && typeof claims.is_party_leader !== "boolean") throw new PassError("malformed");
+  if (claims.party_member_count !== undefined && (!Number.isInteger(claims.party_member_count) || claims.party_member_count < 1 || claims.party_member_count > 16)) throw new PassError("malformed");
   if (claims.owned_item_names === undefined) claims.owned_item_names = [];
   if (!isStringList(claims.owned_item_names)) throw new PassError("malformed");
   return claims;

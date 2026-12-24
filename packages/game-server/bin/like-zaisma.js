@@ -15,7 +15,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
-import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, FAILURE_WINDOW_MS, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, LONG_PIECE_CPU_DURATION_MS, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
+import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, FAILURE_WINDOW_MS, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, LONG_PIECE_CPU_DURATION_MS, longPieceText, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
 /** Handlers whose call starts a copy or a room's game server: prepareCopy, setup and onRestored, and the first join and a real-time room's first tick after the last two. */
 const START_HANDLER_NAMES = new Set(["prepareCopy", "setup", "onRestored"]);

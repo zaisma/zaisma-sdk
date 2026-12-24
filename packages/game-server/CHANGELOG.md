@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.54.1
+
+- play-locally no longer fails the first join of a game whose prepareCopy takes over 100 ms in one go: it says so, as meant.
+
 ## 2.54.0
 
 - prepareCopy can be written as a generator (*prepareCopy) that yields between pieces of about 10 ms: a match goes on between them while its next copy gets ready on the same thread. play-locally says when a piece runs long.

@@ -217,7 +217,10 @@
 
   function send(message) {
     try {
-      if (JSON.stringify(message).length <= limits.maximumReportSizeBytes) window.parent.postMessage(message, config.site);
+      var isTooLong = function () { return JSON.stringify(message).length > limits.maximumGameReportSizeBytes; };
+      // How the game ran matters more than which part took what.
+      if (message.frame_split && message.frame_split.parts && isTooLong()) message.frame_split.parts = [];
+      if (!isTooLong()) window.parent.postMessage(message, config.site);
     } catch (error) {}
   }
 
@@ -225,7 +228,7 @@
   function partsOf(split) {
     var parts = [];
     var add = function (partSide, partName, durationMs) {
-      if (typeof partName === "string" && typeof durationMs === "number" && durationMs >= 0 && parts.length < 24) parts.push({ part_side: partSide, part_name: partName, duration_ms: durationMs });
+      if (typeof partName === "string" && typeof durationMs === "number" && durationMs >= 0 && parts.length < 24) parts.push({ part_side: partSide, part_name: partName, duration_ms: Math.round(durationMs * 100) / 100 });
     };
     add("processor", "whole_frame", split.processor_frame_duration_ms);
     if (split.graphics_timing_status === "measured") add("graphics_card", "whole_frame", split.graphics_frame_duration_ms);

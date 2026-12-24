@@ -5,6 +5,7 @@
 // createBotPlayer) writes what it saw back on the same object, and this reads it when the match is over.
 // One player is drawn unless --shown-player-count says otherwise; the rest play blind (the bench's is_blind): the same game, stepping,
 // sending and answering as a drawn one does, with nothing drawn, since the drawing is most of what each more player costs.
+// `zaisma try-online` (try-online.mjs) plays the same match on worse connections and asks how it felt.
 import { openChrome } from "./chrome.mjs";
 
 export const BOT_MATCH_LIMITS = {
@@ -23,8 +24,113 @@ export const BOT_MATCH_LIMITS = {
  */
 export const botPlayerName = (botPlayerIndex) => `Bot ${botPlayerIndex + 1}`;
 
-const REPORT_NUMBER_NAMES = ["step_count", "travelled_m", "other_player_count", "correction_count", "snap_count", "late_input_tick_count", "mismatch_count", "frame_count", "average_frame_duration_ms", "worst_frame_duration_ms"];
 const sleep = (durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs));
+
+/** How long a game server gets to start before a match says it didn't. */
+const GAME_SERVER_START_WAIT_MS = 20_000;
+/**
+ * Waits until the bench runs the game's server, which takes a moment after the bench listens. Answers null once it does (or the game has none),
+ * else what stopped it, in the game server's own words: a match with no game server would only find that nobody joined a room.
+ */
+export async function gameServerStartError(benchUrl) {
+  const ask = async (path) => (await fetch(`${benchUrl}${path}`)).json();
+  for (let waitedMs = 0; ; waitedMs += 250) {
+    // null while it isn't running; a bench from before it said so leaves it out.
+    if ((await ask("/bench/api")).has_rooms !== null) return null;
+    const { log_lines: logLines } = await ask("/bench/api/log");
+    const saidAtIndex = logLines.findLastIndex((line) => line.includes("game server didn't start"));
+    if (saidAtIndex < 0 && waitedMs < GAME_SERVER_START_WAIT_MS) await sleep(250);
+    else {
+      const said = logLines.findLast((line) => line.includes("the game server didn't start: "));
+      return said ? said.slice(said.indexOf("didn't start: ") + "didn't start: ".length).trim().slice(0, 500) : "It said nothing about why.";
+    }
+  }
+}
+
+/** With everyone in, how long a match on worse connections runs before it counts. */
+const SETTLE_DURATION_MS = 3000;
+const REPORT_NUMBER_NAMES = ["step_count", "travelled_m", "other_player_count", "correction_count", "snap_count", "late_input_tick_count", "mismatch_count", "frame_count", "average_frame_duration_ms", "worst_frame_duration_ms"];
+
+/** What Zaisma.js tells the page around the game of how its room goes (packages/sdk/zaisma.js, RoomQuality): kept as it comes, for the match to read. */
+const ROOM_WORD_KINDS = ["zaisma:room-quality", "zaisma:room-dropped", "zaisma:room-drop-over"];
+const MAXIMUM_ROOM_WORD_COUNT = 2000;
+const KEEP_ROOM_WORDS_SOURCE = `(() => {
+  const roomWords = (globalThis.zaismaRoomWords = []);
+  addEventListener("message", (event) => {
+    // From the game's own frame in this page, or from this page where the game is the whole of it.
+    if (event.source?.parent !== window) return;
+    if (${JSON.stringify(ROOM_WORD_KINDS)}.includes(event.data?.type) && roomWords.length < ${MAXIMUM_ROOM_WORD_COUNT}) roomWords.push({ ...event.data, heardAtMs: Date.now() });
+  });
+})();`;
+
+/** Presses the button that starts a game, if it shows one: most say play, start, join or the like. Answers whether there was one. */
+const PRESS_START_SOURCE = `(() => {
+  const isStart = (button) => button.offsetWidth > 0 && /^\\W*(play|start|join|enter|begin|go|continue|ready|ok|skip|got it|close)\\b/i.test(button.innerText || button.value || button.getAttribute("aria-label") || "");
+  const button = [...document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"]')].find(isStart);
+  button?.click();
+  return Boolean(button);
+})()`;
+const START_PRESS_COUNT = 4;
+
+/** The keys most games walk by, letters and arrows together, and the one they jump by. */
+const WALK_KEYS = [
+  [{ key: "w", code: "KeyW", windowsVirtualKeyCode: 87 }, { key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }],
+  [{ key: "a", code: "KeyA", windowsVirtualKeyCode: 65 }, { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 }],
+  [{ key: "d", code: "KeyD", windowsVirtualKeyCode: 68 }, { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 }],
+  [{ key: "s", code: "KeyS", windowsVirtualKeyCode: 83 }, { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }],
+];
+const JUMP_KEY = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+
+/** The same numbers from 0 to 1 every run for the same player (mulberry32), so a match goes much the same way twice. */
+function drawsOf(botPlayerIndex) {
+  let seedNumber = (botPlayerIndex + 1) * 0x9e3779b1;
+  return () => {
+    seedNumber = (seedNumber + 0x6d2b79f5) | 0;
+    let mixedNumber = Math.imul(seedNumber ^ (seedNumber >>> 15), 1 | seedNumber);
+    mixedNumber = (mixedNumber + Math.imul(mixedNumber ^ (mixedNumber >>> 7), 61 | mixedNumber)) ^ mixedNumber;
+    return ((mixedNumber ^ (mixedNumber >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** How long one DevTools call to a page or frame gets before it's skipped, so a frozen frame never hangs the whole match. */
+const FRAME_ASK_TIMEOUT_MS = 5000;
+
+/**
+ * Plays a page whose game has no bot for its player: presses its start button if it shows one, then walks, turns, jumps and clicks about
+ * until isOver() says so. send is the page's own.
+ */
+async function playByKeys(send, { botPlayerIndex, pressStart, isOver }) {
+  const draw = drawsOf(botPlayerIndex);
+  const layout = await send("Page.getLayoutMetrics");
+  if (!layout?.cssVisualViewport) return;
+  const { cssVisualViewport } = layout;
+  // Clear of the top bar and of the centred Show button on a blind player's page.
+  const target = { x: Math.round(cssVisualViewport.clientWidth * 0.25), y: Math.round(cssVisualViewport.clientHeight * 0.75) };
+  const press = (key, isDown) => send("Input.dispatchKeyEvent", { type: isDown ? "keyDown" : "keyUp", ...key, ...(isDown && key.key.length === 1 ? { text: key.key } : {}) });
+  const click = async () => {
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...target, button: "left", clickCount: 1 });
+  };
+  for (let pressCount = 0; pressCount < START_PRESS_COUNT && !isOver(); pressCount += 1) {
+    // A click gives the game the keys, and starts one that waits for it.
+    if (!(await pressStart())) await click();
+    await sleep(700);
+  }
+  while (!isOver()) {
+    // Ahead half the time, so they go somewhere.
+    const keys = WALK_KEYS[draw() < 0.5 ? 0 : Math.floor(draw() * WALK_KEYS.length)];
+    for (const key of keys) await press(key, true);
+    await sleep(300 + draw() * 600);
+    if (draw() < 0.4) {
+      await press(JUMP_KEY, true);
+      await sleep(80);
+      await press(JUMP_KEY, false);
+    }
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(cssVisualViewport.clientWidth * (0.25 + draw() * 0.5)), y: target.y });
+    if (draw() < 0.15) await click();
+    await sleep(200 + draw() * 700);
+    for (const key of keys) await press(key, false);
+  }
+}
 
 /** What the page left as its report, held to its shape: a page is the game's own code, so nothing in it is taken as it comes. */
 function reportOf(left) {
@@ -35,9 +141,15 @@ function reportOf(left) {
   return report;
 }
 
+/** The game server's call in a room that took the most of its processor, or null when nothing was measured. */
+const slowestCallOf = (room) => (room?.slowest_call_handler_name ? { handler_name: room.slowest_call_handler_name, cpu_duration_ms: room.slowest_call_cpu_duration_ms } : null);
+
 /**
  * Runs one match. given: { benchUrl (the bench's address, as play-locally answers it), botPlayerCount,
- * matchDurationSec, chromePath, shownPlayerCount (how many are drawn, the first to join; 1 unless given), say (a line for people) }.
+ * matchDurationSec, chromePath, shownPlayerCount (how many are drawn, the first to join; 1 unless given), say (a line for people),
+ * conditionsOf (for try-online: the connection each bot has by its place in the match, as the bench's API takes them. A game with no bot
+ * of its own is then played by its keys, everyone is waited for before the match starts, and each bot player has room_words: what its
+ * room told the page around the game from then on, and the match slowest_call, { handler_name, cpu_duration_ms } or null) }.
  *
  * Answers { is_ok, bot_player_count, match_duration_sec, has_rooms (false for a game whose game server runs no rooms,
  * only requests, schedules or webhooks), room_code (the room they played in, or null), bot_players (one for each, in the
@@ -46,7 +158,7 @@ function reportOf(left) {
  * first_error_message, console_error_count, frame_count, average_frame_duration_ms, worst_frame_duration_ms }),
  * problems ({ code, message, field, fix } each) }.
  */
-export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, chromePath, shownPlayerCount = BOT_MATCH_LIMITS.defaultShownPlayerCount, say }) {
+export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, chromePath, shownPlayerCount = BOT_MATCH_LIMITS.defaultShownPlayerCount, conditionsOf = null, say }) {
   const benchApi = async (method, path, body) => {
     const response = await fetch(`${benchUrl}${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
     const answer = await response.json().catch(() => null);
@@ -55,46 +167,69 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
   };
   const chrome = await openChrome(chromePath, "zaisma-bot-match-");
   const players = [];
+  const sendWithin = (method, parameters, sessionId, timeoutMs = FRAME_ASK_TIMEOUT_MS) => {
+    let timer;
+    return Promise.race([
+      chrome.send(method, parameters, sessionId).catch(() => null),
+      new Promise((resolve) => (timer = setTimeout(() => resolve(null), timeoutMs))),
+    ]).finally(() => clearTimeout(timer));
+  };
   try {
     /** Everything a player's page says, from the page itself and every frame inside it (the game's own included). */
-    async function follow(player, sessionId) {
+    function follow(player, sessionId, isWaitingForDebugger = false) {
       const send = (method, parameters) => chrome.send(method, parameters, sessionId);
       chrome.listen(sessionId, (method, parameters) => {
         if (method === "Runtime.executionContextCreated") player.executionContexts.push({ sessionId, contextId: parameters.context.id });
         else if (method === "Runtime.executionContextDestroyed") player.executionContexts = player.executionContexts.filter((executionContext) => executionContext.sessionId !== sessionId || executionContext.contextId !== parameters.executionContextId);
         else if (method === "Runtime.executionContextsCleared") player.executionContexts = player.executionContexts.filter((executionContext) => executionContext.sessionId !== sessionId);
+        else if (method === "Target.detachedFromTarget") player.executionContexts = player.executionContexts.filter((executionContext) => executionContext.sessionId !== parameters.sessionId);
         else if (method === "Runtime.exceptionThrown") {
           player.errorCount += 1;
           const details = parameters.exceptionDetails;
           player.firstErrorMessage ??= String(details?.exception?.description?.split("\n")[0] ?? details?.text ?? "An error.").slice(0, 300);
         } else if (method === "Runtime.consoleAPICalled" && parameters.type === "error") player.consoleErrorCount += 1;
         else if (method === "Target.attachedToTarget") {
-          // A frame Chrome runs apart (the game's, sandboxed): followed the same way, then let run.
+          // Only pages and frames run the game; workers wait too under waitForDebuggerOnStart and only need letting go.
           const frameSessionId = parameters.sessionId;
-          follow(player, frameSessionId)
-            .catch(() => {})
-            .then(() => chrome.send("Runtime.runIfWaitingForDebugger", {}, frameSessionId).catch(() => {}));
+          if (!["page", "iframe"].includes(parameters.targetInfo?.type)) return void chrome.send("Runtime.runIfWaitingForDebugger", {}, frameSessionId).catch(() => {});
+          follow(player, frameSessionId, parameters.waitingForDebugger === true).catch(() => {});
         }
       });
-      await send("Page.enable").catch(() => {});
-      await send("Runtime.enable");
-      await send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.zaismaBotMatch = ${JSON.stringify({ bot_player_index: player.botPlayerIndex, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, report: null })};` }).catch(() => {});
-      await send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
-      await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }).catch(() => {});
+      // Sent in order without waiting in between: a paused frame may wait to run before answering an earlier call.
+      return Promise.all([
+        send("Page.enable").catch(() => {}),
+        send("Runtime.enable").catch(() => {}),
+        send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.zaismaBotMatch = ${JSON.stringify({ bot_player_index: player.botPlayerIndex, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, report: null })};${conditionsOf ? KEEP_ROOM_WORDS_SOURCE : ""}` }).catch(() => {}),
+        send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {}),
+        send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }).catch(() => {}),
+        ...(isWaitingForDebugger ? [send("Runtime.runIfWaitingForDebugger").catch(() => {})] : []),
+      ]);
     }
 
     async function open(botPlayerIndex, roomCode) {
       const playerId = botPlayerIds[botPlayerIndex];
       // A bench from before blind players leaves is_blind out of its answer, and draws them all.
       const opened = await benchApi("POST", "/bench/api/open-players", { player_id: playerId, is_blind: botPlayerIndex >= shownPlayerCount, ...(roomCode ? { room_code: roomCode } : {}) });
-      const player = { botPlayerIndex, playerId, isBlind: opened.is_blind === true, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0 };
+      const player = { botPlayerIndex, playerId, isBlind: opened.is_blind === true, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0, send: null };
       players.push(player);
+      if (conditionsOf) await benchApi("PUT", `/bench/api/open-players/${player.playerNumber}/conditions`, conditionsOf(botPlayerIndex));
       // A window of its own: a tab behind another is slowed down, and every player must keep its frame rate.
       const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", newWindow: true });
       const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
+      player.send = (method, parameters) => sendWithin(method, parameters, sessionId);
       await follow(player, sessionId);
       await chrome.send("Page.navigate", { url: opened.url }, sessionId);
       return player;
+    }
+
+    /** What an expression answers in each of a player's frames, the game's and the bench's own around it; one that can't be asked is left out. */
+    async function askFrames(player, expression) {
+      const evaluated = await Promise.all([...player.executionContexts].map((executionContext) => sendWithin("Runtime.evaluate", { expression, contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId)));
+      return evaluated.filter((answer) => answer && !answer.exceptionDetails).map((answer) => answer.result?.value ?? null);
+    }
+    async function reportNow(player) {
+      const reports = (await askFrames(player, "globalThis.zaismaBotMatch?.report ?? null")).map(reportOf).filter(Boolean);
+      return reports.sort((first, second) => second.step_count - first.step_count)[0] ?? null;
     }
 
     const roomCodeOf = async (playerNumber) => (await benchApi("GET", "/bench/api/open-players")).open_players.find((openPlayer) => openPlayer.player_number === playerNumber)?.room_code ?? null;
@@ -108,12 +243,18 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       const kept = bench.players.find((benchPlayer) => benchPlayer.name === name);
       botPlayerIds.push(kept ? kept.player_id : (await benchApi("POST", "/bench/api/players", { name })).player.player_id);
     }
+    /** Try-online alone: a game that joins only once Play is pressed gets it pressed, unless it plays its own player. */
+    const pressStart = async (player) => (await askFrames(player, `location.origin === ${JSON.stringify(bench.game_site_url)} && ${PRESS_START_SOURCE}`)).includes(true);
+    const pressStartOutside = async (player, waitedMs) => {
+      if (conditionsOf && waitedMs % 3000 === 2500 && (await reportNow(player)) === null) await pressStart(player);
+    };
     say(`Bot match: ${botPlayerCount} player${botPlayerCount === 1 ? "" : "s"}, ${matchDurationSec} s, ${shownPlayerCount >= botPlayerCount ? "each drawn" : `${shownPlayerCount} drawn and the rest blind`}. Opening the first…`);
     const first = await open(0, null);
     let roomCode = null;
     if (hasRooms) {
       for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !roomCode; waitedMs += 500) {
         await sleep(500);
+        await pressStartOutside(first, waitedMs);
         roomCode = await roomCodeOf(first.playerNumber);
       }
       if (roomCode) say(`It's in room ${roomCode}. Opening the rest…`);
@@ -121,13 +262,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
     } else {
       // No room to wait for, so the first player's game loading is: a second window opened while the first's game frame
       // is still starting stalls both games' pages in Chrome.
-      const isGameLoaded = async (player) => {
-        for (const executionContext of player.executionContexts) {
-          const evaluated = await chrome.send("Runtime.evaluate", { expression: "location.origin + ' ' + document.readyState", contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId).catch(() => null);
-          if (evaluated?.result?.value === `${bench.game_site_url} complete`) return true;
-        }
-        return false;
-      };
+      const isGameLoaded = async (player) => (await askFrames(player, "location.origin + ' ' + document.readyState")).includes(`${bench.game_site_url} complete`);
       for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !(await isGameLoaded(first)); waitedMs += 250) await sleep(250);
       say("The game runs no rooms (its game server answers requests alone). Opening the rest…");
     }
@@ -135,18 +270,34 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       await open(botPlayerIndex, roomCode);
       await sleep(300);
     }
+    let isOver = false;
+    const playing = [];
+    if (conditionsOf) {
+      for (let waitedMs = 0; hasRooms && waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000; waitedMs += 500) {
+        const inRooms = new Set((await benchApi("GET", "/bench/api/open-players")).open_players.filter((openPlayer) => openPlayer.room_code).map((openPlayer) => openPlayer.player_number));
+        const outside = players.filter((player) => !inRooms.has(player.playerNumber));
+        if (!outside.length) break;
+        for (const player of outside) await pressStartOutside(player, waitedMs);
+        await sleep(500);
+      }
+      for (const player of players) {
+        if ((await reportNow(player)) !== null) continue;
+        playing.push(playByKeys(player.send, { botPlayerIndex: player.botPlayerIndex, pressStart: () => pressStart(player), isOver: () => isOver }).catch(() => {}));
+      }
+      await sleep(SETTLE_DURATION_MS);
+    }
+    const startedAtMs = Date.now();
     say(`Playing for ${matchDurationSec} s…`);
     await sleep(matchDurationSec * 1000);
+    isOver = true;
+    await Promise.all(playing);
 
     const openPlayers = (await benchApi("GET", "/bench/api/open-players")).open_players;
     const botPlayers = [];
     for (const player of players) {
-      let report = null;
-      for (const executionContext of player.executionContexts) {
-        const evaluated = await chrome.send("Runtime.evaluate", { expression: "globalThis.zaismaBotMatch?.report ?? null", contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId).catch(() => null);
-        const found = reportOf(evaluated?.result?.value ?? null);
-        if (found && (!report || found.step_count > report.step_count)) report = found;
-      }
+      const report = await reportNow(player);
+      // Only what was said of the match itself: the words of its first moments also cover everyone still coming in.
+      const roomWords = conditionsOf ? (await askFrames(player, "globalThis.zaismaRoomWords ?? []")).flat().filter((words) => ROOM_WORD_KINDS.includes(words?.type) && words.heardAtMs - (words.openDurationMs || 0) >= startedAtMs - SETTLE_DURATION_MS) : null;
       botPlayers.push({
         player_number: player.playerNumber,
         player_id: player.playerId,
@@ -157,10 +308,13 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
         error_count: player.errorCount,
         first_error_message: player.firstErrorMessage,
         console_error_count: player.consoleErrorCount,
+        ...(roomWords ? { room_words: roomWords } : {}),
       });
     }
     const problems = problemsOf(botPlayers, { hasRooms });
-    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, has_rooms: hasRooms, room_code: botPlayers[0]?.room_code ?? null, bot_players: botPlayers, problems };
+    const roomCodeAtEnd = botPlayers[0]?.room_code ?? null;
+    const slowestCall = conditionsOf ? { slowest_call: slowestCallOf((await benchApi("GET", "/bench/api")).rooms.find((room) => room.room_code === roomCodeAtEnd)) } : {};
+    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, has_rooms: hasRooms, room_code: roomCodeAtEnd, bot_players: botPlayers, ...slowestCall, problems };
   } finally {
     await chrome.close().catch(() => {});
   }

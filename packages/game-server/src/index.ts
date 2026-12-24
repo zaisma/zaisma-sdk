@@ -52,6 +52,7 @@ export { AvatarItemError, type AvatarItem, type AvatarItemErrorCode, type Avatar
 export { REQUEST_LIMITS, type RequestErrorCode } from "./requests.ts";
 export type { AwayReason, KickOptions, LiveRoom, RoomPlayer, RoomSelection, Server } from "./server.ts";
 export { SCHEDULE_LIMITS, type Schedule, type ScheduledRun } from "./schedules.ts";
+export { TASK_LIMITS, type FinishedTask, type Task, type TaskOptions } from "./tasks.ts";
 export { WEBHOOK_LIMITS, verifyWebhook, type WebhookError, type WebhookErrorCode, type WebhookEvent, type WebhookEventKind, type WebhookHeaders } from "./webhooks.ts";
 export { DATABASE_LIMITS, DatabaseError, type DatabaseErrorCode, type DatabaseRow, type DatabaseStatement, type DatabaseValue, type GameDatabase } from "./database.ts";
 export { OUTSIDE_CALL_LIMITS, OutsideCallError, type OutsideCallErrorCode } from "./outside-calls.ts";

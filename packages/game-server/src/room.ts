@@ -19,6 +19,7 @@ import { readSchedules, type Schedule, type ScheduledRun } from "./schedules.ts"
 import { roomCallChecks, type CheckedDelivery } from "./room-calls.ts";
 import { JOIN_REPORT_SHAPE, UNUSED_LINK_JOIN_SOURCE_SHAPE } from "./room-reliability.ts";
 import { newStateTracker, type StateChange, type StateFrame, type StateTracker } from "./state-sync.ts";
+import { HANDLER_WAIT_NOTE_DURATION_MS, TASK_LIMITS, answerTask, handlerWaitNotes, taskLane, type FinishedTask, type Task, type TaskOptions } from "./tasks.ts";
 import type { WebhookEvent } from "./webhooks.ts";
 
 export interface Player {
@@ -198,9 +199,18 @@ export interface Room {
   /** The game's live rooms, or only those holding every label in roomSelection.labels, newest first, up to 500 (ROOM_MESSAGE_LIMITS.maximumListedRoomCount). */
   listRooms(roomSelection?: RoomSelection): Promise<{ rooms: LiveRoom[] }>;
   /**
+   * Start work the room doesn't wait for, like reading a joining player's save: onTask(task, server) runs it beside the
+   * room, awaiting the database or another server as long as it takes, while messages and ticks go on, and onTaskDone hears
+   * what it answered. A real-time room should wait this way: a handler that awaits holds everyone up. taskName is yours, like
+   * "load_player"; taskData is plain JSON up to 64 KB. Tasks with the same taskOptions.playerId (or, without one, the same
+   * name) run in the order they were started, one at a time, and others side by side. Up to 500 at once (TASK_LIMITS).
+   */
+  startTask(taskName: string, taskData?: unknown, taskOptions?: TaskOptions): void;
+  /**
    * The game's own SQLite database, shared by all its rooms and kept between matches: for what the
    * game server owns or must trust, like inventories, leaderboards and bans. Plain SQL, awaited in
-   * any handler (which then runs as async). In Zaisma rooms it's part of the game's hosting; on your
+   * any handler (which then runs as async); in a real-time room, await it in onTask (room.startTask), so
+   * the match never stands still for it. In Zaisma rooms it's part of the game's hosting; on your
    * own server the Node runner keeps it in a local file (--database), so the same code runs in both.
    */
   readonly database: GameDatabase;
@@ -513,8 +523,9 @@ export interface GameServer<S = any> {
    */
   adultChatFilterEnabled?: boolean;
   /**
-   * How often a real-time room saves its state, in seconds: 1 to 60, default 5. A restarted room comes
-   * back with the last saved state (onRestored). Turn-based rooms save after every change and ignore it.
+   * How often a real-time room saves its state, in seconds: 1 to 60. Left out, it's every second, or as often as saving
+   * it stays cheap, never less than every 5. A restarted room comes back with the last saved state (onRestored).
+   * Turn-based rooms save after every change and ignore it.
    */
   stateSaveIntervalSec?: number;
   /**
@@ -697,6 +708,19 @@ export interface GameServer<S = any> {
    * message was sent to it by its code.
    */
   onRoomMessage?(state: S, roomMessage: RoomMessage, room: Room): HandlerResult<S>;
+  /**
+   * Work a handler started with room.startTask: task.name says which, with the task.playerId and task.taskData it was given.
+   * It runs beside the room, so awaiting server.database or fetch() here holds nobody up. There's no room and no state: answer
+   * what the room needs, as plain JSON up to 256 KB, within 30 seconds, and onTaskDone puts it in the state. A task still running when
+   * the room restarts runs again, with the same task.id, so make it safe to repeat.
+   */
+  onTask?(task: Task, server: Server): unknown;
+  /**
+   * A task finished: finishedTask is the task with what onTask answered, or with finishedTask.error saying why it failed
+   * (answer is null then), so the game can go on without it. The player it was for may have left meanwhile. Not run once the
+   * room has ended, though the tasks started by then still finish.
+   */
+  onTaskDone?(state: S, finishedTask: FinishedTask, room: Room): HandlerResult<S>;
 }
 
 /**
@@ -815,6 +839,19 @@ export interface KeptRoomRestoreInfo {
  * (an update of its own), or your own server restarted.
  */
 export type RestartReason = "out_of_memory" | "out_of_cpu" | "version_switch" | "kept_room_restore" | "rooms_restarted";
+
+/** Saving takes this share of a server's time at most, unless the game server says how often. */
+const STATE_SAVE_TIME_PCT = 3;
+
+/**
+ * How long until a real-time room saves its state again, after a save that took saveDurationMs or wrote rowCount rows: as often as the
+ * game server asks, or every second while that's cheap. Whatever stops a room without warning, its match goes back this far at most.
+ */
+export function stateSaveIntervalMsOf(stateSaveIntervalSec: number | undefined, { saveDurationMs = 0, rowCount = 1 } = {}): number {
+  if (stateSaveIntervalSec !== undefined) return stateSaveIntervalSec * 1000;
+  const cheapIntervalMs = Math.max(ROOM_LIMITS.minimumStateSaveIntervalSec * 1000 * rowCount, (saveDurationMs * 100) / STATE_SAVE_TIME_PCT);
+  return Math.min(cheapIntervalMs, ROOM_LIMITS.defaultStateSaveIntervalSec * 1000);
+}
 
 /**
  * A restored room's restoreInfo, from when its state was saved and the version that saved it. A state
@@ -938,6 +975,8 @@ export const GAME_SERVER_OPTIONS = [
   "onVersionUpdate",
   "onVersionAvailable",
   "onRoomMessage",
+  "onTask",
+  "onTaskDone",
   "onRequest",
   "schedules",
   "onSchedule",
@@ -1026,7 +1065,7 @@ export const ROOM_LIMITS = {
   /** Rooms that share one copy of the game server on Zaisma by default, and at most (maximumRoomCountPerCopy). */
   defaultMaximumRoomCountPerCopy: 4,
   maximumRoomCountPerCopy: 4,
-  /** How often a real-time room saves its state by default, and the range (stateSaveIntervalSec). */
+  /** How long a real-time room goes without saving its state at most by default (it saves as often as the least of the range while that's cheap, stateSaveIntervalMsOf), and the range (stateSaveIntervalSec). */
   defaultStateSaveIntervalSec: 5,
   minimumStateSaveIntervalSec: 1,
   maximumStateSaveIntervalSec: 60,
@@ -1136,7 +1175,7 @@ export class GameServerError extends Error {
 }
 
 /** The checks every room call goes through, here and in a game's sandbox (room-calls.ts). */
-const checks = roomCallChecks(GameServerError, { ...ROOM_LIMITS, ...ROOM_MESSAGE_LIMITS, ...VOICE_ROOM_LIMITS });
+const checks = roomCallChecks(GameServerError, { ...ROOM_LIMITS, ...ROOM_MESSAGE_LIMITS, ...VOICE_ROOM_LIMITS, ...TASK_LIMITS });
 
 /** The error for an option a game server doesn't take, naming the ones it does. */
 export function unknownOptionError(field: string): GameServerError {
@@ -1206,7 +1245,7 @@ export function defineGameServer<S>(server: GameServer<S>): GameServer<S> {
     throw bad("maximumRoomCountPerCopy", `maximumRoomCountPerCopy is ${JSON.stringify(maximumRoomCountPerCopy)}.`, `Give an integer from 1 to ${ROOM_LIMITS.maximumRoomCountPerCopy}; leave it out for ${ROOM_LIMITS.defaultMaximumRoomCountPerCopy}.`);
   }
   if (stateSaveIntervalSec !== undefined && !(typeof stateSaveIntervalSec === "number" && stateSaveIntervalSec >= ROOM_LIMITS.minimumStateSaveIntervalSec && stateSaveIntervalSec <= ROOM_LIMITS.maximumStateSaveIntervalSec)) {
-    throw bad("stateSaveIntervalSec", `stateSaveIntervalSec is ${JSON.stringify(stateSaveIntervalSec)}.`, `Give a number of seconds from ${ROOM_LIMITS.minimumStateSaveIntervalSec} to ${ROOM_LIMITS.maximumStateSaveIntervalSec}, like ${ROOM_LIMITS.defaultStateSaveIntervalSec}, or leave it out for ${ROOM_LIMITS.defaultStateSaveIntervalSec}.`);
+    throw bad("stateSaveIntervalSec", `stateSaveIntervalSec is ${JSON.stringify(stateSaveIntervalSec)}.`, `Give a number of seconds from ${ROOM_LIMITS.minimumStateSaveIntervalSec} to ${ROOM_LIMITS.maximumStateSaveIntervalSec}, like ${ROOM_LIMITS.defaultStateSaveIntervalSec}, or leave it out: every ${ROOM_LIMITS.minimumStateSaveIntervalSec} to ${ROOM_LIMITS.defaultStateSaveIntervalSec} seconds then, as often as is cheap.`);
   }
   return server;
 }
@@ -1534,6 +1573,8 @@ export interface SavedRoom extends RoomSettings {
   endsAt?: string;
   /** Kept (room.setKept): it sleeps with its state when everyone leaves, instead of going a day later. */
   isKept?: boolean;
+  /** Tasks (room.startTask) whose onTaskDone the saved state hasn't had, in the order they were started: they run again when the room comes back. */
+  tasks?: Task[];
 }
 
 /** A seat held for a player out of the match: who, why they're out, and until when. */
@@ -1578,6 +1619,10 @@ const MAXIMUM_TOLD_PURCHASE_COUNT = 200;
 
 /** How long a room holds a seat for a player another room is sending. */
 const SEAT_MS = 60_000;
+
+/** How long a finished task is kept in case the match goes back to a copy of its state from before it, and how much of them. */
+const DONE_TASK_KEEP_MS = 30_000;
+const MAXIMUM_DONE_TASK_SIZE_BYTES = 2 * 1024 * 1024;
 
 /** How the room reaches players: a Durable Object's sockets, or a Node server's. */
 export interface Transport {
@@ -1624,8 +1669,10 @@ export interface Transport {
   isBackedUp?(playerId: string): boolean;
   /** Where the room hands purchases over (onPurchase, onRefund). Without it, purchases never reach the room. */
   purchaseHandling?: PurchaseHandling;
-  /** room.sendToRoom, sendToEveryRoom and listRooms, from this room. Without it, they throw room_call_unavailable. */
-  roomReach?: RoomReach;
+  /** room.sendToRoom, sendToEveryRoom and listRooms, from this room, and what onTask's server reaches. Without it, they throw room_call_unavailable. */
+  roomReach?: RoomReach & Partial<ServerRoomReach>;
+  /** A task finished and its onTaskDone is under way (settled waits for it), or none was left to wait for: the host saves and paces the room as after a message. */
+  taskFinished?(): void;
 }
 
 /**
@@ -2288,6 +2335,14 @@ export class RoomCore<S = any> {
   private readonly toldPurchaseIds = new Map<string, Set<string>>();
   /** Hand-overs running now, for settled(). */
   private purchaseDeliveries = new Set<Promise<void>>();
+  /** Tasks (room.startTask) running or waiting their turn, by ID, in the order they were started. */
+  private readonly tasks = new Map<string, { task: Task; sizeBytes: number; running: Promise<void> | null }>();
+  /** Tasks whose onTaskDone ran in the last moments of a match whose state is kept elsewhere: it may come back from a copy of before them (redoTasksSince). */
+  private doneTasks: { finishedTask: FinishedTask; sizeBytes: number; doneAtMs: number }[] = [];
+  private lastTaskNumber = 0;
+  /** What onTask gets as server. */
+  private readonly taskServer: Server;
+  private readonly noteHandlerWait = handlerWaitNotes((text) => console.warn(text));
 
   /**
    * startOptions.start makes a reserved room: closed, open only to the players it was made for, and
@@ -2484,6 +2539,7 @@ export class RoomCore<S = any> {
         return reach.sendToEveryRoom(checked.message, checked.labels);
       },
       listRooms: (roomSelection) => this.roomReachFor("room.listRooms").listRooms(checks.checkRoomSelection(roomSelection, "room.listRooms").labels),
+      startTask: (taskName, taskData, taskOptions) => this.startTask(taskName, taskData, taskOptions),
       database: transport.database ?? NO_DATABASE,
       secrets: transport.secrets ?? NO_SECRETS,
       readDataFile: (path) => checks.readDataFile(path, transport.findDataFile ?? NO_DATA_FILES, "room.readDataFile"),
@@ -2506,10 +2562,24 @@ export class RoomCore<S = any> {
     Object.defineProperty(this.api, RESERVE_WITH_ROOM_CODE, { value: (reserveOptions: ReserveOptions, newRoomCode: string) => this.reserve(reserveOptions, newRoomCode) });
     Object.defineProperty(this.api, PAIR_CHANGE_COUNT, { get: () => this.pairChangeCount });
     Object.defineProperty(this.api, STATE_SYNC, { value: { viewers: () => this.stateViewers(), send: (playerIds, frame) => this.sendStateFrom(playerIds, frame) } satisfies StateSyncHooks });
+    this.taskServer = newServer(
+      {
+        database: this.api.database,
+        secrets: this.api.secrets,
+        verifyReceipt: this.api.verifyReceipt,
+        findDataFile: transport.findDataFile,
+        grantAvatarItem: transport.grantAvatarItem,
+        awardAchievement: transport.awardAchievement,
+      },
+      transport.roomReach as ServerRoomReach | undefined,
+    );
     this.canJoinRoom = readOnlyRoom(this.api, "canJoin");
     this.chatRoom = readOnlyRoom(this.api, "onChat");
     this.stateViewRoom = readOnlyRoom(this.api, "stateView");
     if (restoreInfo) this.restored(restoreInfo, lostPlayers, startOptions.plannedRestart ?? null, startOptions.room?.reconnecting ?? {});
+    // Tasks the room was waiting on when it went: they run again, their onTaskDone after onRestored.
+    for (const task of server.onTask ? (saved?.tasks ?? []) : []) this.keepTask(task);
+    this.runTasks();
   }
 
   /**
@@ -2603,7 +2673,18 @@ export class RoomCore<S = any> {
       ...(this.voiceGroups.size ? { voiceGroups: Object.fromEntries([...this.voiceGroups].filter(([id]) => this.known.has(id))) } : {}),
       ...(this.heardSpeakers.size ? { heardSpeakers: Object.fromEntries([...this.heardSpeakers].filter(([id]) => this.known.has(id)).map(([id, speakerIds]) => [id, [...speakerIds]])) } : {}),
       ...(this.heardSpeakerCount !== VOICE_ROOM_LIMITS.defaultHeardSpeakerCount ? { heardSpeakerCount: this.heardSpeakerCount } : {}),
+      ...(this.tasks.size ? { tasks: [...this.tasks.values()].map(({ task }) => task) } : {}),
     };
+  }
+
+  /**
+   * The room to save beside a state taken at stateTakenAtMs, somewhere else than here (a sandboxed real-time game server's): tasks
+   * whose onTaskDone that state may have missed are saved as if they still ran.
+   */
+  savedWithStateOf(stateTakenAtMs: number): SavedRoom {
+    const missedTasks = this.doneTasks.filter((done) => done.doneAtMs >= stateTakenAtMs).map(({ finishedTask: { id, name, playerId, taskData } }) => ({ id, name, playerId, taskData }));
+    const { saved } = this;
+    return missedTasks.length ? { ...saved, tasks: [...missedTasks, ...(saved.tasks ?? [])] } : saved;
   }
 
   /** The blocks worth keeping while the room sleeps: those between players it still remembers. */
@@ -3892,6 +3973,90 @@ export class RoomCore<S = any> {
     this.roomSentAtMs.push(nowMs);
   }
 
+  /** room.startTask. It works in the handler that ends the room too: what a match leaves behind is still written. */
+  private startTask(taskName: unknown, taskData: unknown, taskOptions: unknown): void {
+    const checked = checks.checkStartTask(taskName, taskData, taskOptions, typeof this.server.onTask === "function");
+    if (this.tasks.size >= TASK_LIMITS.maximumTaskCount) {
+      throw new GameServerError("room_call_limit", "room.startTask", `This room has ${TASK_LIMITS.maximumTaskCount} tasks running and waiting.`, "Start fewer: put what one task can do together in one, and don't start one every tick.");
+    }
+    const totalSizeBytes = [...this.tasks.values()].reduce((sizeBytes, started) => sizeBytes + started.sizeBytes, checked.sizeBytes);
+    if (totalSizeBytes > TASK_LIMITS.maximumTotalTaskDataSizeBytes) {
+      throw new GameServerError("room_call_limit", "room.startTask", `This room's running and waiting tasks hold over ${TASK_LIMITS.maximumTotalTaskDataSizeBytes / 1024 / 1024} MB of taskData.`, "Give each task only what onTask needs.");
+    }
+    this.keepTask({ id: `task_${this.now().toString(36)}_${(++this.lastTaskNumber).toString(36)}`, name: checked.taskName, playerId: checked.playerId, taskData: checked.taskData }, checked.sizeBytes);
+    this.runTasks();
+  }
+
+  private keepTask(task: Task, sizeBytes = JSON.stringify(task.taskData ?? null).length): void {
+    this.tasks.set(task.id, { task, sizeBytes, running: null });
+    this.dirty = true;
+  }
+
+  /** Starts the tasks whose turn it is: the first of each lane (one player's, or one name's), TASK_LIMITS.maximumRunningTaskCount at once. */
+  private runTasks(): void {
+    const busyLanes = new Set<string>();
+    let runningCount = [...this.tasks.values()].filter((started) => started.running).length;
+    for (const started of this.tasks.values()) {
+      const lane = taskLane(started.task);
+      if (busyLanes.has(lane)) continue;
+      busyLanes.add(lane);
+      if (started.running || runningCount >= TASK_LIMITS.maximumRunningTaskCount) continue;
+      runningCount++;
+      started.running = this.runTask(started.task, started.sizeBytes);
+    }
+  }
+
+  private async runTask(task: Task, sizeBytes: number): Promise<void> {
+    const answered = await answerTask(this.server, task, this.taskServer);
+    this.tasks.delete(task.id);
+    this.dirty = true;
+    if (answered.failure) this.gameServerFailed(answered.failure);
+    this.finishTask({ ...task, answer: answered.answer, error: answered.failure?.message ?? null }, sizeBytes + answered.sizeBytes);
+    this.runTasks();
+    this.transport.taskFinished?.();
+  }
+
+  private finishTask(finishedTask: FinishedTask, sizeBytes: number, isRedone = false): void {
+    if (this.ended || !this.server.onTaskDone) return;
+    this.run(() => {
+      // Counted as done from when it runs: a copy of the state taken before that moment hasn't had it. Heard again once at most, so one that breaks the game server can't go round.
+      if (!isRedone && (this.server as { [QUEUES_INPUT]?: boolean })[QUEUES_INPUT]) this.keepDoneTask(finishedTask, sizeBytes);
+      return this.server.onTaskDone!(this.state, finishedTask, this.api);
+    }, "onTaskDone");
+  }
+
+  private keepDoneTask(finishedTask: FinishedTask, sizeBytes: number): void {
+    const nowMs = this.now();
+    this.doneTasks.push({ finishedTask, sizeBytes, doneAtMs: nowMs });
+    let keptSizeBytes = 0;
+    // The newest first, as far back and as much as a copy of the state can miss.
+    this.doneTasks = this.doneTasks.reverse().filter((done) => nowMs - done.doneAtMs < DONE_TASK_KEEP_MS && (keptSizeBytes += done.sizeBytes) <= MAXIMUM_DONE_TASK_SIZE_BYTES).reverse();
+  }
+
+  /** The match went back to its state of stateTakenAtMs (its copy of the game server was lost): onTaskDone hears again what that state hasn't had, answers and all. */
+  redoTasksSince(stateTakenAtMs: number): void {
+    const missed = this.doneTasks.filter((done) => done.doneAtMs >= stateTakenAtMs);
+    this.doneTasks = this.doneTasks.filter((done) => done.doneAtMs < stateTakenAtMs);
+    for (const { finishedTask, sizeBytes } of missed) this.finishTask(finishedTask, sizeBytes, true);
+  }
+
+  /** Whether tasks still run or wait. */
+  get hasTasks(): boolean {
+    return this.tasks.size > 0;
+  }
+
+  /** Resolves once no task runs or waits, those started meanwhile included, and their onTaskDone ran; or after waitMs, for a room about to go: what's left is saved with it. */
+  async tasksFinished(waitMs: number): Promise<void> {
+    const waitUntilMs = this.now() + waitMs;
+    while (this.tasks.size && this.now() < waitUntilMs) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const runnings = [...this.tasks.values()].flatMap((started) => (started.running ? [started.running] : []));
+      await Promise.race([...runnings, new Promise((resolve) => (timer = setTimeout(resolve, waitUntilMs - this.now())))]);
+      clearTimeout(timer);
+    }
+    await this.settled();
+  }
+
   /**
    * A room message for this room (room.sendToRoom, sendToEveryRoom, server.sendToRoom, the API): the game server's
    * onRoomMessage takes it, or, without one, every player and spectator hears it. False when the room ended, or took
@@ -4692,6 +4857,7 @@ export class RoomCore<S = any> {
   private run(handler: () => HandlerResult<S> | Promise<HandlerResult<S>>, handlerName: string, isTick = false): void {
     this.startedCount++;
     const isSyncing = this.stateTracker !== null && (isTick || !this.ticking);
+    let startedAtMs: number | null = null;
     if (!this.queue) {
       let next: HandlerResult<S> | Promise<HandlerResult<S>>;
       this.depth++;
@@ -4714,12 +4880,18 @@ export class RoomCore<S = any> {
       this.queue = Promise.resolve();
       const started = next;
       handler = () => started;
+      startedAtMs = this.now();
     }
     this.waitingCount++;
     this.chain(async () => {
       this.depth++;
       try {
-        const next = await handler();
+        const returned = handler();
+        const isWaiting = startedAtMs !== null || isPromise(returned);
+        // Measured after the handler returns its promise, so synchronous CPU work isn't mistaken for waiting on the database.
+        const waitStartedAtMs = startedAtMs ?? this.now();
+        const next = isWaiting ? await returned : returned;
+        if (isWaiting) this.noteWait(handlerName, this.now() - waitStartedAtMs);
         this.keepAnswer(handlerName, next);
         this.dirty = true;
         if (isSyncing) this.syncState();
@@ -4731,6 +4903,12 @@ export class RoomCore<S = any> {
         this.flush();
       }
     });
+  }
+
+  /** Names a handler that held a real-time room up while it waited, on your own server; in Zaisma's rooms the sandbox measures the wait itself. */
+  private noteWait(handlerName: string, waitDurationMs: number): void {
+    if (!this.ticking || handlerName === "setup" || (this.server as { [QUEUES_INPUT]?: boolean })[QUEUES_INPUT]) return;
+    if (waitDurationMs >= Math.max(HANDLER_WAIT_NOTE_DURATION_MS, 1000 / this.server.ticksPerSec!)) this.noteHandlerWait(handlerName, waitDurationMs, this.now());
   }
 
   /** Queue work after the handlers already queued. Work queued as a handler ends is that handler's own (settled waits for it). */
@@ -4750,7 +4928,7 @@ export class RoomCore<S = any> {
 }
 
 /** The calls that change the room, send from it or grant from it: not for canJoin or stateView, which only decide and answer. */
-const CHANGING_CALLS = ["broadcast", "send", "broadcastBytes", "sendBytes", "end", "setListed", "setOpen", "setFriendJoinsEnabled", "setKept", "setInfo", "reserve", "kick", "moveTo", "sendToRoom", "sendToEveryRoom", "applyVersionUpdate", "grantAvatarItem", "awardAchievement"] as const;
+const CHANGING_CALLS = ["broadcast", "send", "broadcastBytes", "sendBytes", "end", "setListed", "setOpen", "setFriendJoinsEnabled", "setKept", "setInfo", "reserve", "kick", "moveTo", "sendToRoom", "sendToEveryRoom", "startTask", "applyVersionUpdate", "grantAvatarItem", "awardAchievement"] as const;
 
 /** A room that reads like the room but throws room_call_unavailable for every call that changes it, for the handler named. */
 function readOnlyRoom(room: Room, handlerName: string): Room {

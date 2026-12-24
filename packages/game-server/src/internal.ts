@@ -14,6 +14,7 @@ export * from "./server.ts";
 export * from "./outside-calls.ts";
 export * from "./outside-players.ts";
 export * from "./schedules.ts";
+export * from "./tasks.ts";
 export * from "./webhooks.ts";
 export * from "./pass.ts";
 export * from "./names.ts";

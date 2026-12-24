@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.55.0
+
+- A room that stops without warning brings its match back about a second behind instead of five: real-time rooms save their state every second unless stateSaveIntervalSec says otherwise, less often for a very big state.
+- room.startTask runs slow work, like a player's save from the database, beside the match in onTask, and onTaskDone hears the answer in turn: nobody's room waits on it. The logs name a handler that held a room up while it waited.
+
 ## 2.54.1
 
 - play-locally no longer fails the first join of a game whose prepareCopy takes over 100 ms in one go: it says so, as meant.

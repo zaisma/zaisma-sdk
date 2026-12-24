@@ -26,7 +26,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, stateSaveIntervalMsOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
@@ -120,7 +120,6 @@ export function startServer(options) {
   const fastLaneCertificate = webtransportPort === undefined ? null : { certificatePem: readPem(certificatePath, "certificatePath"), keyPem: readPem(certificateKeyPath, "certificateKeyPath") };
   const purchaseHandling = definition.onPurchase || definition.onRefund ? ownServerPurchaseHandling(gameSlug, zaismaKey, developerApiUrl) : undefined;
   const roomStates = roomStateFile === null ? null : localRoomStates(roomStateFile);
-  const stateSaveIntervalMs = (definition.stateSaveIntervalSec ?? ROOM_LIMITS.defaultStateSaveIntervalSec) * 1000;
   // Schedules run while this server is up; one that's down when a run is due misses that run.
   // What onRequest, onSchedule and onWebhook get: the game's database, secrets, receipt checks and this server's rooms.
   // room.grantAvatarItem and server.grantAvatarItem: Zaisma keeps who owns what, so the grant goes through the developer API with the key.
@@ -346,6 +345,12 @@ export function startServer(options) {
         awardAchievement,
         purchaseHandling,
         roomReach: roomReachFrom(code),
+        // As after a message: a turn-based room is saved, and one everyone left while its tasks ran goes.
+        taskFinished: () => {
+          if (isStopping) return;
+          keep(code, room);
+          void core.settled().then(() => closeIfEmpty(code, room));
+        },
         // Only the local bench plays version updates (POST /bench/api/version-updates); on your own server these do nothing, as on Zaisma's docs.
         applyVersionUpdate: () => benchVersions.switchRoom(code),
         noteWalkAway: (player, reason) =>
@@ -532,6 +537,7 @@ export function startServer(options) {
     try {
       roomStates.write(code, { stateJson, matchPlayers, savedRoom: room.core.saved, savedAtMs: nowMs, isSavedEmpty });
       room.savedStateKey = stateKey;
+      room.stateSaveIntervalMs = stateSaveIntervalMsOf(definition.stateSaveIntervalSec, { saveDurationMs: Date.now() - nowMs });
     } catch (error) {
       console.error(`Couldn't save room ${code}'s state:`, error);
     }
@@ -564,7 +570,7 @@ export function startServer(options) {
         const nowMs = Date.now();
         room.core.tick((nowMs - lastTickAtMs) / 1000);
         lastTickAtMs = nowMs;
-        if (nowMs - room.core.savedAtMs >= stateSaveIntervalMs) saveRoom(code, room);
+        if (nowMs - room.core.savedAtMs >= (room.stateSaveIntervalMs ?? stateSaveIntervalMsOf(definition.stateSaveIntervalSec))) saveRoom(code, room);
       }, 1000 / definition.ticksPerSec);
     } else if (room.timer) {
       stopTimers(room);
@@ -657,6 +663,8 @@ export function startServer(options) {
   // A room with nobody connected stays while players whose connection dropped have time to come back, and while it holds seats.
   // One that empties keeps its saved state for a day (a kept one until it ends); one that ended keeps none.
   function closeIfEmpty(code, room) {
+    // One whose tasks still run goes once they're done (taskFinished), so what they answer is in its last save.
+    if (!room.core.ended && room.core.hasTasks) return;
     if (rooms.get(code) !== room || room.waiting || (!room.core.ended && (room.sockets.size > 0 || room.core.heldSeatCount > 0 || room.core.nextReconnectDeadlineMs() !== null))) return;
     stopTimers(room);
     rooms.delete(code);

@@ -1,6 +1,6 @@
 {
   "name": "@zaisma/cli",
-  "version": "0.195.2",
+  "version": "0.196.0",
   "description": "Upload and publish browser games on Zaisma from the command line.",
   "license": "MIT",
   "homepage": "https://zaisma.com",
@@ -51,6 +51,10 @@
     "chrome.mjs",
     "bot-match.mjs",
     "bot-match.d.mts",
+    "try-online.mjs",
+    "try-online.d.mts",
+    "play-feel.mjs",
+    "play-feel.d.mts",
     "pictures.mjs",
     "pictures.d.mts",
     "code-packing.mjs",

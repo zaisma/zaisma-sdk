@@ -1033,11 +1033,27 @@ Plays in testing are also kept one at a time, for 90 days: your testers are told
 
 ### Beside the days before
 
-`period_totals` in the stats answer: players' headline numbers over the period (`now`) and over the same number of days before it (`before`): `page_opened_count`, `play_pressed_count`, `pressed_play_pct`, `saw_game_pct`, `minute_played_pct`, `slow_join_pct`, `drops_per_hour`, `median_ping_duration_ms` and `average_frames_per_sec`. A number is `null` with too little behind it to say.
+`period_totals` in the stats answer: players' headline numbers over the period (`now`) and over the same number of days before it (`before`): `page_opened_count`, `play_pressed_count`, `pressed_play_pct`, `saw_game_pct`, `minute_played_pct`, `slow_join_pct`, `drops_per_hour`, `smooth_play_pct`, `median_ping_duration_ms` and `average_frames_per_sec`. A number is `null` with too little behind it to say.
 
 ### Play quality
 
-`play_quality` in the stats answer, `player` and `testing` apart: how the game's rooms feel from the players' side and why their connections drop, measured by Zaisma.js on the game's Zaisma page with no code in the game. Only totals a day are kept. Counted from Dec 2026.
+`play_quality` in the stats answer, `player` and `testing` apart: how online play feels to the game's players, counted in their own browsers on the game's Zaisma page with no code in the game. Only totals a day are kept, with no player IDs. Counted from Dec 2026. Start with these two:
+
+- **`smooth_play_pct`:** of the visits long enough in rooms to say (`judged_play_count`: 30 seconds, or a dropped connection; one that goes on after its tab was hidden counts again), the share that felt smooth. `smooth_play_devices` gives the same for computers, phones and tablets, and `smooth_play_days` day by day, to see whether a change helped.
+- **`faults`:** what kept the rest from it, the most visits first, one fault a visit, each with a `message` (what players saw, and what's likely behind it) and a `fix`. The `fault_kind`s, in the order that names a visit's, with the names in code their fixes speak of:
+  - `dropped`: their connection was gone for over a second, or never came back. Leaving the tab doesn't count.
+  - `room_paused`, `network_froze`, `game_froze`: everything stood still for over a second in all, or over 0.5% of the visit: the room's doing, the line's, or the game's own. A room pauses while a handler awaits the database, `onMessage`, `onJoin` and `onTick` alike: `room.startTask` waits beside the match instead. Heavy first work goes in `prepareCopy`.
+  - `pulled_back`: their own character was put back from where they had it over once a minute. A step that uses `Math.random` or `Date.now` differs between the browser and the game server.
+  - `things_jumped`: things the game shares jumped, or stood still while the room moved them on, over twice a minute. A thing put elsewhere on purpose calls `teleport()`; with too much to say, `entitySendInterval` says far ones less often and `maximumSnapshotSizeBytes` lets a snapshot hold more.
+  - `shown_late`: everyone else was drawn over 300 ms late, half the time or more.
+
+A game that shares its things through the online core (`@zaisma/net`, `is_feel_measured`), on Zaisma's rooms or on your own server, also gets what's behind the last three:
+
+- **`pull_backs_per_min` and `pull_backs`:** how often a player's own character was put back by 15 cm or more, by `pull_back_cause`: `steps_differ` (the browser and the game server worked out the same move differently: the game's own code), `late_input`, `bumped`, `room_paused`, `game_busy`.
+- **`shared_things`:** every kind of thing the game shares by its `thing_name` (what you call it, or `player` and `bot`), with `jump_count`, `standstill_count` and `faults_per_hour`. What a game draws only for looks on each screen is no fault and isn't counted.
+- **`median_others_behind_duration_ms`:** how far behind the room everyone else is drawn, and `room_pause_count`, times the room itself stood still.
+
+The numbers under them, for every game:
 
 - **Ping:** `median_ping_duration_ms` and `p95_ping_duration_ms`, there and back to the room, and `median_jitter_duration_ms` and `p95_jitter_duration_ms`, how much it moves from one to the next.
 - **Freezes:** `network_freezes_per_min`, times what the room sends came over 250 ms later than usual, and `game_busy_freezes_per_min`, the same while the game held the browser up. A lost packet shows as a freeze: a browser never counts packets itself. So does a connection that went quiet and then spoke again; one that was replaced is a drop.
@@ -1073,7 +1089,7 @@ A piece's maker reads what it costs across games as `piece_cost` on `GET /pieces
 - **Rewinds and restarts:** `rewind_count` (a room started again from a copy older than the moment it stopped, so the match jumped back), `rewound_duration_ms` (the play lost, added up), `rewound_player_count`, `room_restart_count`, `copy_loss_count` with `average_copy_loss_pause_duration_ms` (a room that lost its copy of the game's own game server and carried on with a fresh one; the logs' `copy_restart` says each one's cause) and `version_switch_count`.
 - **Where it goes wrong:** `join_sources`, the same counts by the way in and where the game was playing, the busiest first, each `join_source` (`friend_status`, `invite`, `room_link`, `room_list`, `quick_join`, `new_room`, `own_code`, `room_move`, or `unknown` from an older copy of the SDK), `page_kind` (`public`, `private`, `own_play` (you or an invited account, on a game that's out), `tester_link`, `preview`, `off_zaisma`, `unknown`), `stay_count`, `troubled_stay_count`, `failed_join_count`, `refused_join_count` and `drop_count`; and `join_failures`, every join that didn't land by its room error code, the most frequent first, each `error_code`, `is_failure`, `is_room_reached` (`false`: Zaisma's rooms turned the connection away before any room heard it) and `failure_count`.
 
-What lowers it and what to do: a rewind is shorter with a smaller `stateSaveIntervalSec`; a copy lost for memory or CPU is the game server's to fix (`game_server_memory`, `game_server_cpu`); slow joins usually mean a heavy `onJoin` or a big first state. Failed joins with `is_room_reached` `false` and drops with quick comebacks are Zaisma's side. A failed join with the code `link_not_used` is the game's: the player's link named a room, and the game joined a room code of its own without trying it. Call `joinRoom()` with no `roomCode` when the game starts, or join `Zaisma.rooms.linkedRoomCode`.
+What lowers it and what to do: a rewind is a second or so, unless the game server sets a longer `stateSaveIntervalSec` or its state is big; a copy lost for memory or CPU is the game server's to fix (`game_server_memory`, `game_server_cpu`); slow joins usually mean a heavy `onJoin` or a big first state. Failed joins with `is_room_reached` `false` and drops with quick comebacks are Zaisma's side. A failed join with the code `link_not_used` is the game's: the player's link named a room, and the game joined a room code of its own without trying it. Call `joinRoom()` with no `roomCode` when the game starts, or join `Zaisma.rooms.linkedRoomCode`.
 
 Rooms on your own server aren't counted here: the Node runner counts the same joins, failed joins, drops and comebacks, and prints a line to its own log once a minute when any happened. The local bench answers them as `room_reliability` (`GET /bench/api`).
 
@@ -1362,8 +1378,8 @@ A version you publish (or roll back to) reaches running matches at their next ma
 Zaisma restarts its rooms whenever Zaisma itself is updated, and a match carries on:
 
 - **An update of Zaisma's rooms loses nothing:** within a minute of it, each real-time room with players in it stops where it stands, saves that instant, and restarts on the new code. Its players' games reconnect by themselves and carry on from the same instant, usually within a second: nothing either side sent is lost or arrives twice, nobody is away, and the game server hears nothing (no `onRestored`, `onAway` or `onBack`). What the game server kept in its own variables, outside the room's state, is gone, as after any restart.
-- **Saved every few seconds, for the restarts nobody plans:** a real-time room saves its game server's state every `stateSaveIntervalSec` (5 by default, 1 to 60), only when it changed, as each player joins, and once more when everyone walks away or leaves; a turn-based room saves after every change. A state over 32 MB as JSON isn't saved: the game's logs say so once, and a restart starts that room fresh.
-- **Back a few seconds behind:** a room restarted without warning (Cloudflare moved it, or your own server stopped) starts from the last save instead of `setup`; a real-time room (one with `ticksPerSec`) also runs `onRestored(state, restoreInfo, room)` once, and so does a turn-based room that had players in its match (it loses no moves, only the connections): `restoreInfo.savedAt` (an ISO time), `restoreInfo.lostDurationSec`, the seconds of play since then that are lost, and `restoreInfo.restartReason`: `rooms_restarted` (Zaisma restarted its rooms, or your own server restarted), `version_switch` (the room moved to a newer version, `match_update_mode` `now`), `kept_room_restore` (you put a kept room's world back, `restoreInfo.keptRoomRestore` says which), `out_of_memory` (below) or `out_of_cpu` (a call ran on until Cloudflare stopped it, at about 2 seconds of CPU: a fresh copy carries on from the state, the room never stopped, its players all still there). Use it to resync clocks, load less or tell players.
+- **Saved every second, for the restarts nobody plans:** a real-time room saves its game server's state every second (a state of over about 600 KB as JSON less often, never less than every 5), or every `stateSaveIntervalSec` (1 to 60) when the game server says, only when it changed, as each player joins, and once more when everyone walks away or leaves; a turn-based room saves after every change. A state over 32 MB as JSON isn't saved: the game's logs say so once, and a restart starts that room fresh.
+- **Back about a second behind:** a room restarted without warning (Cloudflare moved it, or your own server stopped) starts from the last save instead of `setup`; a real-time room (one with `ticksPerSec`) also runs `onRestored(state, restoreInfo, room)` once, and so does a turn-based room that had players in its match (it loses no moves, only the connections): `restoreInfo.savedAt` (an ISO time), `restoreInfo.lostDurationSec`, the seconds of play since then that are lost, and `restoreInfo.restartReason`: `rooms_restarted` (Zaisma restarted its rooms, or your own server restarted), `version_switch` (the room moved to a newer version, `match_update_mode` `now`), `kept_room_restore` (you put a kept room's world back, `restoreInfo.keptRoomRestore` says which), `out_of_memory` (below) or `out_of_cpu` (a call ran on until Cloudflare stopped it, at about 2 seconds of CPU: a fresh copy carries on from the state, the room never stopped, its players all still there). Use it to resync clocks, load less or tell players.
 - **Over its memory:** a game server's copy has 128 MB (`GAME_SERVER_LIMITS.maximumMemorySizeBytes`), its data files included, shared by up to 4 of its version's rooms: the game server's `maximumRoomCountPerCopy`, 1 to 4, 4 by default. A new room takes the first copy with space, and one more copy is loaded only when the ones before it are full; the game server outside rooms (requests, schedules, webhooks) runs in the first. A game whose room needs more than a quarter of the memory sets the number lower: each copy loaded on a day is on the hosting meter (`loaded_copy_count`), and `get_stats`' `game_server_memory.maximum_room_count_per_copy` says the live version's number once one of its rooms has started. On your own server every room runs in the one process, and the option changes nothing. Past it, Cloudflare starts the copy again, empty: its rooms never stop, and carry on from their state (a real-time room's as of its last copy, taken as often as its cost allows: every half second or so while copying it takes under 3% of the room's time, every 5 seconds at most), with everything outside the state gone. Each room's `onRestored` runs then with `restartReason` `out_of_memory`, its players all still there. You hear it once a version (a game server error, `game_server_error_found` and an inbox notice), and the count goes on in `get_stats`. A room whose copy goes over 3 times within 5 minutes tells you once more to roll back to the last version that worked; at 5 it ends its match, as one over its CPU does, and players are told the game's server stopped working. A new version, or a rollback, starts the count fresh. The usual causes: maps or files loaded and never freed, lists that keep growing, caches with no cap. play-locally's bench measures the whole of it and warns at 80% (below).
 - **After a restart nobody planned, players come back as dropped players:** everyone who was in the match is away with reason `lost` (`room.awayReason` answers it in `onRestored`), `onAway` runs for each, and they have the whole `reconnectTimeoutSec` from the restart. Their connections drop (the Node runner closes them with code `1012` as it stops), the SDK reconnects to the same room by itself, and `onBack` runs for each one back; anyone who isn't leaves as `lost` (above).
 - **A room that empties** keeps its saved state for a day, so players rejoining it find the match as it was (a real-time room's `onRestored` runs then too, with `lostDurationSec` 0: it saved as the last player left). A kept room keeps it until it ends (see Kept rooms below). A match that ends keeps nothing.
@@ -1954,7 +1970,7 @@ curl -X POST https://zaisma.com/api/dev/games/frostbound/room-messages \
 
 ## A game server's logs
 
-Everything a game's own game server prints on Zaisma, kept 30 days and free: every `console.log`, `info`, `warn`, `error` and `debug` (`trace` counts as debug; `dir` and `table` as log), in rooms and in `onRequest`, `onSchedule` and `onWebhook`, plus each crash or stop written down in full as an `error` line starting `Zaisma:` (or with the error's stack). Read them with `get_logs` or `zaisma logs <slug> --follow`.
+Everything a game's own game server prints on Zaisma, kept 30 days and free: every `console.log`, `info`, `warn`, `error` and `debug` (`trace` counts as debug; `dir` and `table` as log), in rooms and in `onRequest`, `onSchedule` and `onWebhook`, plus each crash or stop written down in full as an `error` line starting `Zaisma:` (or with the error's stack). A handler that kept a real-time room waiting (for a database, a fetch) is named in a `warn` line with how long the match stood still and what to do: move the wait into `room.startTask` (at once the first time, then once a minute). Read them with `get_logs` or `zaisma logs <slug> --follow`.
 
 | Call | What it does |
 | --- | --- |
@@ -2213,7 +2229,42 @@ Each of `bot_players`: `player_number` (the bench's), `is_blind` (whether it pla
 | `bot_player_mismatch` | A player's game and whoever runs the room share different kinds, fields or `ticksPerSec` |
 | `bot_player_error` | A player's page had an error nothing caught |
 
-Corrections, late inputs and frame times are numbers to read, never a failure. The command's own refusals: `bad_bot_player_count`, `bad_shown_player_count`, `bad_match_duration_sec`, `flag_not_for_bot_match` (`--on-network` and `--no-open` aren't for a match), `no_chrome`, `bench_not_started` and `bot_match_not_run`.
+Corrections, late inputs and frame times are numbers to read, never a failure. The command's own refusals: `bad_bot_player_count`, `bad_shown_player_count`, `bad_match_duration_sec`, `flag_not_for_bot_match` (`--on-network` and `--no-open` aren't for a match), `no_chrome`, `bench_not_started`, `game_server_not_started` and `bot_match_not_run`.
+
+## Try online play before publishing
+
+How a game holds up when it's full and the connections aren't good, before anyone plays it: `npx @zaisma/cli try-online` in the game's folder. It fills a room on this computer with eight bots, each on a connection players really have, lets them play for a minute, and says how it felt to each: smooth, or what kept it from being so, with what's likely behind it and what to do. It judges by the same numbers and says the same words as the game's stats do once it's live (Play quality, above). It's advice: it needs no key, sends nothing to Zaisma, and nothing about uploading or publishing waits for it.
+
+It's a bot match (above) with nobody drawn. A game that plays its own player as a bot does, which tests what the game is really about; in any other, each player walks, jumps and clicks about by the usual keys (W, A, S, D, the arrows, Space, the mouse), once its start button, if it shows one, has been pressed.
+
+| Flag | What it is |
+| --- | --- |
+| `--bot-player-count` | How many players: 2 to 16, 8 unless given. Each runs the whole game on this computer |
+| `--match-duration-sec` | How long they play once everyone's in: 45 to 600, 60 unless given |
+| `--connection-kind` | `mixed` (unless given): what a room is made of, half of it ordinary. Or everyone on one: `good` (24 ms more each round trip), `ordinary` (70 ms, a little uneven), `weak_phone` (150 ms, uneven, 2% of packets lost and sent again) or `far_away` (240 ms) |
+
+The last line is `PASS` when it felt smooth to everyone and `ADVICE` when it didn't; the exit code is 0 for both, since neither is a failure. `--json` answers it as one object:
+
+| Field | What it is |
+| --- | --- |
+| `is_smooth` | Whether it felt smooth to every player, with no `problems` |
+| `bot_player_count`, `match_duration_sec`, `connection_kind` | As asked |
+| `has_rooms`, `room_code` | As a bot match's |
+| `judged_player_count`, `smooth_player_count` | Players in the room long enough to say how it felt (30 seconds), and those it felt smooth to |
+| `players` | One for each: `player_number`, `player_id`, `room_code`, `connection_kind`, `has_bot_player`, `fault_kind` (`none` when smooth, `null` when too short to say, or one of Play quality's), `median_ping_duration_ms`, `others_behind_duration_ms` (how late everyone else is shown), `freeze_duration_ms`, `pull_back_count`, `jump_count` and `standstill_count` (of the things the game shares), `drop_count`, `error_count`, `first_error_message` |
+| `faults` | What kept it from feeling smooth, the most players first: `{ fault_kind, player_count, message, fix }` |
+| `slowest_call` | The game server's call that took the most of its processor, `{ handler_name, cpu_duration_ms }`, or `null` |
+| `notes` | What to know of the match itself, each `{ code, message, fix }` (below) |
+| `problems` | What went wrong in it, as a bot match's, and `no_rooms` for a game whose game server runs none |
+
+| `notes` code | What it says |
+| --- | --- |
+| `not_judged` | Some players weren't in the room long enough to say how it felt |
+| `only_connection_measured` | The game shares nothing through `@zaisma/net` 3.6 or newer, so nobody can say whether they jumped or were pulled back: only how the connection held |
+| `computer_shared` | The game froze, which may be all those games running on one computer: try fewer players |
+| `played_by_keys` | The game has no bot for its own player, so the usual keys were pressed |
+
+Its own refusals: `bad_connection_kind`, and a bot match's `bad_bot_player_count`, `bad_match_duration_sec`, `no_chrome`, `game_server_not_run`, `bench_not_started`, `game_server_not_started` and `bot_match_not_run`.
 
 ## Game invites
 
@@ -2674,6 +2725,7 @@ The files a version needed before its first frame in its run in Chrome are prelo
 | `zaisma new <title> [--slug <slug>]` | Make a game (a draft) | `POST /games` |
 | `zaisma check <folder> [--game <slug>] [--screen wide\|phone] [--draw-on-zaisma]` | Check a game's folder before uploading, with no key (its code goes to Zaisma's server for the checks that run only there, and nothing is kept; with `--game` and a key, its own servers count); or draw a shader's folder as the shader check does, in Chrome on this computer, or on Zaisma when there's none | Checking a game, above; `POST /games/:slug/shader-checks` |
 | `zaisma play-locally [folder] [--port <port>] [--game <slug>] [--on-network] [--post-quantum] [--no-open] [--bot-player-count <count> [--match-duration-sec <seconds>] [--shown-player-count <count>]]` | Play the game on this computer with its game server and a test bench: each player on Zaisma's own game page, blocking and buying through it (Zaisma's buy sheet with a test card that's never charged), players made on this computer with an age band and social mode, their friends, blocks, items and refunds set in their details, and a dev bar to add or switch players; with no key and nothing sent, it runs `npx @zaisma/game-server@2 play-locally`. With `--bot-player-count` (1 to 16) it's a bot match instead (Bot matches, below): the game opened as that many players in the Chrome on this computer with nobody at the keys, for `--match-duration-sec` (5 to 600; 60 by default), `--shown-player-count` of them drawn (1 by default) and the rest blind, then what each saw, ending `PASS` or `FAIL` | none |
+| `zaisma try-online [folder] [--bot-player-count <count>] [--match-duration-sec <seconds>] [--connection-kind mixed\|good\|ordinary\|weak_phone\|far_away] [--port <port>] [--game <slug>]` | Before publishing: fill a room on this computer with bots (2 to 16; 8 by default) on the connections players have, for a minute (45 to 600 seconds), and say how it felt to each, what's likely behind anything that didn't feel smooth and what to do (Try online play before publishing, above). Advice only, ending `PASS` or `ADVICE` | none |
 | `zaisma upload <folder> --game <slug> [--patch-notes "…"] [--publish-when-approved [--match-update-mode next_match\|now\|at_once] [--big-update]] [--picture-compression high_quality\|small\|off] [--code-packing on\|off]` | Check, fix what it can, upload a version, sending only new files, and wait for its scan | Uploading versions, above |
 | `zaisma shader <folder> --game <slug> --screen wide\|phone` | Send a shader's folder: each texture as an image of kind `shader_texture` (one the game has already, byte for byte, is used again), waited for until approved, then the shader | `POST /games/:slug/images?kind=shader_texture`, `POST /games/:slug/shaders` |
 | `zaisma clip <file> --game <slug> [--still <picture>]` | Send a clip: the MP4 and its first frame as the still, taken in this computer's Chrome unless `--still` gives it | `PUT /games/:slug/clip` |
@@ -2806,9 +2858,9 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `unknown_shader_file` | A file in a shader's folder isn't one the command reads, or no channel in channels.json names it. |
 | `bad_channels_file` | A shader's channels.json isn't JSON, or isn't an object of the folder's passes, each a list of channels. |
 | `shader_texture_not_approved` | shader, check: a texture sent for the shader was rejected, or still waits for a person, so the shader wasn't sent. |
-| `no_chrome` | check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count: none to open the players in. |
+| `no_chrome` | check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count, try-online: none to open the players in. |
 | `local_chrome_failed` | check: the Chrome on this computer couldn't draw the shader; clip: it couldn't take the clip's first frame. |
-| `game_server_not_run` | play-locally: npx couldn't run @zaisma/game-server, which runs the game on this computer. |
+| `game_server_not_run` | play-locally, try-online: npx couldn't run @zaisma/game-server, which runs the game on this computer. |
 | `engine_missing` | rules: the game's folder has no @zaisma/engine with a rules kit, which the rules are written against and built with. |
 | `rules_exist` | rules new: the game already has a rules folder. |
 | `no_rules` | rules build: the game has no rules folder with a Cargo.toml. |
@@ -2816,12 +2868,14 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `rust_missing` | rules build: Rust's cargo isn't on this computer. |
 | `rust_target_missing` | rules build: Rust is here without its wasm32-unknown-unknown target. |
 | `rules_not_built` | rules build: the rules didn't compile; the message is the compiler's own words. |
-| `bad_bot_player_count` | play-locally: --bot-player-count isn't a whole number from 1 to 16. |
+| `bad_bot_player_count` | play-locally, try-online: --bot-player-count isn't a whole number from 1 (2 for try-online) to 16. |
+| `bad_connection_kind` | try-online: --connection-kind isn't mixed, good, ordinary, weak_phone or far_away. |
 | `bad_shown_player_count` | play-locally: --shown-player-count isn't a whole number from 0 to --bot-player-count, or came without it. |
-| `bad_match_duration_sec` | play-locally: --match-duration-sec isn't a whole number from 5 to 600, or came without --bot-player-count. |
+| `bad_match_duration_sec` | play-locally, try-online: --match-duration-sec isn't a whole number from 5 (45 for try-online) to 600, or came to play-locally without --bot-player-count. |
 | `flag_not_for_bot_match` | play-locally: --on-network or --no-open came with --bot-player-count; nothing but the match's own Chrome opens the bench. |
-| `bench_not_started` | play-locally --bot-player-count: the bench stopped before it was listening. |
-| `bot_match_not_run` | play-locally --bot-player-count: the match couldn't run, in the Chrome on this computer or on the bench. |
+| `bench_not_started` | play-locally --bot-player-count, try-online: the bench stopped before it was listening. |
+| `game_server_not_started` | play-locally --bot-player-count, try-online: the game server didn't start, so there was no match; message has its own words. |
+| `bot_match_not_run` | play-locally --bot-player-count, try-online: the match couldn't run, in the Chrome on this computer or on the bench. |
 | `server_unreachable` | Zaisma couldn't be reached: no connection, or a wrong ZAISMA_API. |
 | `unexpected_answer` | Zaisma answered without JSON, like a page from a network in between. |
 | `skill_not_ours` | skill: a zaisma skill this command didn't install is already in that folder, so nothing was written; field names the folder. |

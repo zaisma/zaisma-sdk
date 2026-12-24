@@ -356,6 +356,8 @@
    * move, what the room sends stopping, what the game sends waiting, and each drop with what happened around it.
    */
   var QUALITY_TELL_INTERVAL_MS = 10000;
+  /** Where the online core (@zaisma/net) leaves the function that hands over how play felt. */
+  var ROOM_FEEL = Symbol.for("zaisma.room.feel");
   /** What the room sends coming this much later than usual is a freeze the player sees. */
   var FREEZE_LATE_MS = 250;
   /** The browser held up this long just before a drop is what the drop came from. */
@@ -364,11 +366,16 @@
   var ASLEEP_AFTER_MS = 30000;
   // When the browser last said so, for every room: the network went, changed, the device or page woke, and the game held the browser up.
   var networkLostAtMs = 0, networkChangedAtMs = 0, wokeAtMs = 0, heldAtMs = 0, heldDurationMs = 0;
-  /** Whether the game held the browser up in the last withinMs, for longer than heldMs: noticed by the last quiet check, or by the next one being late. */
+  /** Recent pauses of the main thread ({ atMs, durationMs }), so several short stalls in one gap add up as game-busy. */
+  var recentHolds = [];
+  /** Whether the game held the browser up in the last withinMs, for longer than heldMs: noticed by the quiet checks, or by the next one being late. */
   function wasHeldWithin(withinMs, heldMs) {
     var nowMs = Date.now();
     var longerThanMs = heldMs || 100;
-    return (nowMs - heldAtMs < withinMs && heldDurationMs > longerThanMs) || nowMs - quietCheckedAtMs - QUIET_CHECK_MS > longerThanMs;
+    var totalHeldMs = Math.max(0, nowMs - quietCheckedAtMs - QUIET_CHECK_MS);
+    var sinceMs = nowMs - withinMs;
+    for (var i = recentHolds.length - 1; i >= 0 && recentHolds[i].atMs >= sinceMs; i--) totalHeldMs += recentHolds[i].durationMs;
+    return totalHeldMs > longerThanMs;
   }
   function RoomQuality(room) {
     this._room = room;
@@ -380,7 +387,7 @@
     this._clear();
   }
   RoomQuality.prototype._clear = function () {
-    this._told = { openDurationMs: 0, pingDurationsMs: [], jitterDurationsMs: [], networkFreezeCount: 0, gameBusyFreezeCount: 0, freezeDurationMs: 0, backedUpDurationMs: 0 };
+    this._told = { openDurationMs: 0, pingDurationsMs: [], jitterDurationsMs: [], networkFreezeCount: 0, gameBusyFreezeCount: 0, freezeDurationMs: 0, gameBusyFreezeDurationMs: 0, backedUpDurationMs: 0 };
   };
   RoomQuality.prototype.ping = function (pingDurationMs) {
     // A ping that waited on the game's own work says nothing of the line.
@@ -405,7 +412,9 @@
   RoomQuality.prototype.tell = function () {
     this._toldAtMs = Date.now();
     if (!this._told.openDurationMs) return;
-    tellJoinToPage(Object.assign({ type: "zaisma:room-quality", transport: this._room.transport }, this._told));
+    // What the game's online core counted of how play felt (pulled back, what jumped), where the game uses it.
+    var takeFeel = this._room[ROOM_FEEL];
+    tellJoinToPage(Object.assign({ type: "zaisma:room-quality", transport: this._room.transport, feel: typeof takeFeel === "function" ? takeFeel() : null }, this._told));
     this._clear();
   };
   RoomQuality.prototype.dropped = function (noticedBy, closeCode) {
@@ -423,7 +432,7 @@
     this._lastPingMs = null;
   };
   RoomQuality.prototype._freeze = function (gapMs) {
-    if (wasHeldWithin(gapMs, gapMs / 2)) this._told.gameBusyFreezeCount++;
+    if (wasHeldWithin(gapMs, gapMs / 2)) { this._told.gameBusyFreezeCount++; this._told.gameBusyFreezeDurationMs += gapMs; }
     else { this._told.networkFreezeCount++; this._frozeAtMs = Date.now(); }
     this._told.freezeDurationMs += gapMs;
   };
@@ -4772,7 +4781,11 @@
     var gapMs = nowMs - quietCheckedAtMs;
     quietCheckedAtMs = nowMs;
     if (gapMs > ASLEEP_AFTER_MS) wokeAtMs = nowMs;
-    else if (gapMs > QUIET_CHECK_MS + 100 && !document.hidden) { heldAtMs = nowMs; heldDurationMs = gapMs - QUIET_CHECK_MS; }
+    else if (gapMs > QUIET_CHECK_MS + 50 && !document.hidden) {
+      if (gapMs > QUIET_CHECK_MS + 100) { heldAtMs = nowMs; heldDurationMs = gapMs - QUIET_CHECK_MS; }
+      recentHolds.push({ atMs: nowMs, durationMs: gapMs - QUIET_CHECK_MS / 2 });
+      if (recentHolds.length > 40) recentHolds.shift();
+    }
     joined.forEach(function (room) { room._quality.pass(Math.min(gapMs, WAKE_GAP_MS)); });
     if (gapMs > WAKE_GAP_MS && !document.hidden) return awake();
     if (gapMs > QUIET_CHECK_MS * 2) return;

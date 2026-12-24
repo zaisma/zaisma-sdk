@@ -20,6 +20,14 @@ export interface BotPlayer {
   frame_count: number;
   average_frame_duration_ms: number;
   worst_frame_duration_ms: number;
+  /** With conditionsOf: what its room told the page around the game, as it came. */
+  room_words?: Record<string, unknown>[];
+}
+/** A connection as the bench's API takes it. */
+export interface ConnectionConditions {
+  added_ping_duration_ms: number;
+  jitter_duration_ms: number;
+  packet_loss_pct: number;
 }
 export interface BotMatchProblem {
   code: string;
@@ -34,8 +42,11 @@ export interface BotMatch {
   has_rooms: boolean;
   room_code: string | null;
   bot_players: BotPlayer[];
+  /** With conditionsOf: the game server's call that took the most of its processor. */
+  slowest_call?: { handler_name: string; cpu_duration_ms: number } | null;
   problems: BotMatchProblem[];
 }
-export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; shownPlayerCount?: number; say: (line: string) => void }): Promise<BotMatch>;
+export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; shownPlayerCount?: number; conditionsOf?: ((botPlayerIndex: number) => ConnectionConditions) | null; say: (line: string) => void }): Promise<BotMatch>;
+export function gameServerStartError(benchUrl: string): Promise<string | null>;
 export function problemsOf(botPlayers: BotPlayer[], options?: { hasRooms?: boolean }): BotMatchProblem[];
 export function botMatchLines(match: BotMatch): string[];

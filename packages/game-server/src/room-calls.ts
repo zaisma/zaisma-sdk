@@ -20,6 +20,9 @@ export interface RoomCallLimits {
   defaultHeardSpeakerCount: number;
   maximumHeardSpeakerCount: number;
   maximumVoiceGroupNameCharacterCount: number;
+  /** A task (room.startTask): TASK_LIMITS has them. */
+  maximumTaskNameCharacterCount: number;
+  maximumTaskDataSizeBytes: number;
 }
 
 /** The error a mistake in a room call throws: GameServerError, or the sandbox's copy of it. */
@@ -75,6 +78,14 @@ export interface CheckedMove {
   joinData: unknown;
 }
 
+export interface CheckedTask {
+  taskName: string;
+  playerId: string | null;
+  /** The task's data, copied, and its size as JSON. */
+  taskData: unknown;
+  sizeBytes: number;
+}
+
 export interface RoomCallChecks {
   checkBroadcast(message: unknown, broadcastOptions: unknown): CheckedBroadcast;
   checkSend(playerId: unknown, message: unknown, sendOptions: unknown): CheckedSend & { playerId: string };
@@ -101,6 +112,8 @@ export interface RoomCallChecks {
   checkSendToEveryRoom(message: unknown, roomSelection: unknown, call: string): { message: unknown; labels: Record<string, string> | null };
   /** Which rooms a call means: those holding every label given (tidied as room.setInfo tidies them), or null for every room. */
   checkRoomSelection(roomSelection: unknown, call: string): { labels: Record<string, string> | null };
+  /** room.startTask: the task's name, its data as plain JSON within the size, copied, and whom it's about. hasOnTask: the game server has an onTask to run it. */
+  checkStartTask(taskName: unknown, taskData: unknown, taskOptions: unknown, hasOnTask: boolean): CheckedTask;
   /** Text with hidden characters dropped, spaces collapsed, cut to the length. */
   tidy(given: unknown, maximumCharacterCount: number): string;
   /** A name and labels within the limits, with hidden characters dropped. Fields left out stay out. */
@@ -362,6 +375,23 @@ function roomCallChecksParts(): RoomCallChecksParts {
 
     const checkSendToEveryRoom = (message: unknown, roomSelection: unknown, call: string): { message: unknown; labels: Record<string, string> | null } => ({ message: readRoomMessage(message, call), ...checkRoomSelection(roomSelection, call) });
 
+    const checkStartTask = (taskName: unknown, taskData: unknown, taskOptions: unknown, hasOnTask: boolean): CheckedTask => {
+      const call = "room.startTask";
+      if (!hasOnTask) throw new ErrorClass("room_call_unavailable", call, "This game server has no onTask to run the task.", "Add onTask(task, server), which does the work and answers what the room needs, and onTaskDone(state, finishedTask, room), which hears the answer.");
+      if (typeof taskName !== "string" || taskName.length > limits.maximumTaskNameCharacterCount || !/^[a-z0-9][a-z0-9_]*$/.test(taskName)) {
+        throw mistake(call, `${call}'s task name is ${typeof taskName === "string" ? JSON.stringify(taskName.slice(0, 60)) : typeof taskName}.`, `Name it with lowercase letters, digits and underscores, up to ${limits.maximumTaskNameCharacterCount} characters, like "load_player".`);
+      }
+      const given = closed(taskOptions, ["playerId"], call);
+      const checked = checkRoomData(taskData, limits.maximumTaskDataSizeBytes);
+      if (!checked.isValid) throw mistake(call, `${call}'s taskData isn't plain JSON up to ${limits.maximumTaskDataSizeBytes / 1024} KB.`, "Give numbers, text, true or false, null, lists and plain objects: only what onTask needs.");
+      return {
+        taskName,
+        playerId: given.playerId === undefined || given.playerId === null ? null : readText(given.playerId, "playerId", call),
+        taskData: checked.checkedData,
+        sizeBytes: checked.checkedData === null ? 0 : new TextEncoder().encode(JSON.stringify(checked.checkedData)).length,
+      };
+    };
+
     const readDataFile = (path: unknown, find: (dataFilePath: string) => ArrayBuffer | null, call: string): ArrayBuffer => {
       const example = 'Give its path from the zaisma-server/ folder, like "maps/docks.bin".';
       if (typeof path !== "string" || !path) throw mistake(call, `${call} needs a data file's path.`, example);
@@ -372,7 +402,7 @@ function roomCallChecksParts(): RoomCallChecksParts {
       return found;
     };
 
-    return { checkBroadcast, checkSend, checkBroadcastBytes, checkSendBytes, checkKick, checkPlayerId, checkPlayerIds, checkVoiceGroupName, checkHeardSpeakerCount, checkReserve, checkMoveTo, checkSetInfo, checkEnd, checkRestoreToAt, checkKeptRoomRestoreId, keptRoomRestoreOf, keptRoomRestoreListOf, checkSendToRoom, checkSendToEveryRoom, checkRoomSelection, tidy, tidyRoomInfo, checkRoomData, readDataFile };
+    return { checkBroadcast, checkSend, checkBroadcastBytes, checkSendBytes, checkKick, checkPlayerId, checkPlayerIds, checkVoiceGroupName, checkHeardSpeakerCount, checkReserve, checkMoveTo, checkSetInfo, checkEnd, checkRestoreToAt, checkKeptRoomRestoreId, keptRoomRestoreOf, keptRoomRestoreListOf, checkSendToRoom, checkSendToEveryRoom, checkRoomSelection, tidy, tidyRoomInfo, checkRoomData, checkStartTask, readDataFile };
   }
 
   return { checksFor };

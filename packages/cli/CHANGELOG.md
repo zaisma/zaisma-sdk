@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.196.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.196.0
 
 - zaisma try-online: before you publish, a room full of bots on ordinary, weak phone and far-away connections plays your game on your computer, and it says how it felt to each, what's likely behind anything that wasn't smooth and what to do.

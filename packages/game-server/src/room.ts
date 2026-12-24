@@ -2027,6 +2027,7 @@ export const ROOM_MESSAGE_DOORS = {
           isStrictJoin: yesOrNo,
           isQuickJoin: yesOrNo,
           avoidBlockedPlayers: yesOrNo,
+          seatHoldId: orNothing(textUpTo(100)),
           // The player's game understands version_updated: a match may move to a version with its connection open.
           canStayConnectedOnVersionSwitch: yesOrNo,
           versionId: textUpTo(80),

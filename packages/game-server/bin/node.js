@@ -27,7 +27,7 @@ import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { readFileSync, realpathSync } from "node:fs";
-import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, stateSaveIntervalMsOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
+import { AchievementError, AvatarItemError, CHAT_CHECK_LIMITS, MATCHMAKER_LIMITS, MatchmakerCore, cleanMatchmakerLabels, isMatchmakerRegion, roomCode as newRoomCode, roomMessageProblem, BUSY_CLOSE_CODE, ENDED_CLOSE_CODE, VERSION_UPDATE_CLOSE_CODE, ERROR_TEXT, NO_ANSWER_CLOSE_CODE, PASS_ISSUER_URL, OUTSIDE_ZAISMA_CHAT_SETTINGS, PassError, ReceiptError, REMOVED_CLOSE_CODE, REQUEST_ERROR_HTTP_STATUS, REQUEST_LIMITS, ROOM_LIMITS, ROOM_MESSAGE_LIMITS, ROOM_TUNING, WEBHOOK_LIMITS, GameServerError, RoomCore, chatSettingsOf, checkChat, readChatMessage, restoreInfoOf, stateSaveIntervalMsOf, passesAreFriends, passesHaveBlockBetween, partyOfPass, answerRequest, startSchedules, checkRoomData, checkedOutsidePlayer, clientIdle, defineGameServer, errorMessage, guestPlayer, newServer, isPlayerToken, isRoomCode, readRequestBody, relay, requestError, runWebhook, tidyRoomInfo, verifyPassAtRoom, verifyReceipt, verifyWebhook } from "../src/internal.ts";
 import { addReliabilityRows, hasReliabilityRows, noReliabilityCounts, noReliabilityTotals, noteDrop, noteJoin, noteJoinFailure, noteLeft, readJoinReport, reliabilityLogLine, reliabilityPctOf, settleDrops, takeReliabilityRows } from "../src/internal.ts";
 import { OutsideCallError } from "../src/outside-calls.ts";
 import { startFastLane } from "./fast-lane.js";
@@ -129,6 +129,33 @@ export function startServer(options) {
   const server = newServer({ database, secrets, verifyReceipt: receiptClaims, grantAvatarItem, awardAchievement, findDataFile }, roomReachFrom(null));
   const schedules = startSchedules(definition, server, (run, failure) => console.error(`Game server error in onSchedule ("${run.name}", due ${run.scheduledAt}):`, failure));
   const rooms = new Map(); // code -> { core, sockets: Map<playerId, ws>, timer }
+  const matchmaker = new MatchmakerCore({
+    defaultMaximumPlayerCount: definition.maximumPlayerCount ?? ROOM_LIMITS.defaultMaximumPlayerCount,
+    generateRoomCode: newRoomCode,
+  });
+  function syncMatchmaker(code, room, options = {}) {
+    const core = room.core;
+    core.listingChanged = false;
+    const isRemoved = core.ended || (core.playingCount === 0 && core.heldSeatCount === 0 && !core.isKept);
+    matchmaker.reportRoom({
+      roomCode: code,
+      playerCount: core.playingCount,
+      roomHeldSeatCount: core.heldSeatCount,
+      maximumPlayerCount: core.maximumPlayerCount,
+      isOpen: core.isOpen,
+      isListed: core.isListed,
+      isKept: core.isKept,
+      labels: { ...core.labels },
+      country: null,
+      continent: null,
+      locationHint: null,
+      versionId: null,
+      createdAtMs: room.createdAtMs,
+      isRemoved,
+      ...(options.consumedSeatHoldIds?.length ? { consumedSeatHoldIds: options.consumedSeatHoldIds } : {}),
+      ...(options.releasedSeatHoldIds?.length ? { releasedSeatHoldIds: options.releasedSeatHoldIds } : {}),
+    });
+  }
   // When the game last sent to every room, within the last minute (ROOM_MESSAGE_LIMITS.maximumEveryRoomSendsPerMin).
   let everyRoomSentAtMs = [];
   const httpServer = createServer((request, response) => answerHttp(request, response));
@@ -218,7 +245,52 @@ export function startServer(options) {
       response.writeHead(204, { ...headers, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type" });
       return response.end();
     }
-    if (request.method !== "POST" || request.url !== `/v1/requests/${gameSlug}`) {
+    const pathname = (request.url ?? "").split("?")[0] ?? "";
+    if (request.method === "POST" && pathname === `/v1/quick-join/${gameSlug}`) {
+      if (!isAllowed) return fail("bad_origin");
+      if (typeof definition.setup !== "function") return reply(404, { error: { code: "game_unavailable", message: "This game server has no setup(), so it runs no rooms." } });
+      let quickJoinText = "";
+      let isQuickJoinTooBig = false;
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        if (isQuickJoinTooBig) return;
+        quickJoinText += chunk;
+        if (quickJoinText.length > 16 * 1024) isQuickJoinTooBig = true;
+      });
+      request.on("end", () => {
+        if (isQuickJoinTooBig) return fail("too_big");
+        let parsed = {};
+        if (quickJoinText.trim()) {
+          try {
+            const read = JSON.parse(quickJoinText);
+            if (!read || typeof read !== "object" || Array.isArray(read)) return reply(400, { error: { code: "bad_request", message: "Expected a JSON object." } });
+            parsed = read;
+          } catch {
+            return reply(400, { error: { code: "bad_request", message: "Expected valid JSON." } });
+          }
+        }
+        if (parsed.region !== undefined && parsed.region !== null && !isMatchmakerRegion(parsed.region)) {
+          return reply(400, { error: { code: "bad_region", message: "region is a continent code: AF, AN, AS, EU, NA, OC or SA." } });
+        }
+        for (const [roomCodeKey, roomEntry] of rooms) {
+          if (roomEntry.core.listingChanged) syncMatchmaker(roomCodeKey, roomEntry);
+        }
+        const outcome = matchmaker.match({
+          region: parsed.region ? parsed.region : null,
+          labels: cleanMatchmakerLabels(parsed.labels),
+          isListed: parsed.isListed !== false,
+          excludedRoomCodes: Array.isArray(parsed.excludedRoomCodes) ? parsed.excludedRoomCodes.filter((roomCodeItem) => typeof roomCodeItem === "string").slice(0, MATCHMAKER_LIMITS.maximumExcludedRoomCodeCount) : [],
+          releaseSeatHoldId: typeof parsed.releaseSeatHoldId === "string" && parsed.releaseSeatHoldId ? parsed.releaseSeatHoldId : null,
+          isExistingRoomOnly: parsed.isExistingRoomOnly === true,
+          addressKey: request.socket?.remoteAddress ?? null,
+        });
+        if (outcome.status === "slow_down") return reply(429, { error: { code: "slow_down", message: "Too many requests. Try again in a minute." } });
+        if (outcome.status === "no_existing_room") return reply(200, { roomCode: null, isNewRoom: false, isOpeningRoom: false, seatHoldId: null, seatHoldDurationMs: null });
+        return reply(200, { roomCode: outcome.roomCode, isNewRoom: outcome.isNewRoom, isOpeningRoom: outcome.isOpeningRoom, seatHoldId: outcome.seatHoldId, seatHoldDurationMs: outcome.seatHoldDurationMs });
+      });
+      return;
+    }
+    if (request.method !== "POST" || pathname !== `/v1/requests/${gameSlug}`) {
       response.writeHead(404, { "Content-Type": "text/plain" });
       return response.end("Not found");
     }
@@ -447,7 +519,10 @@ export function startServer(options) {
             : Promise.resolve({ movedPlayerIds: [], refusals: ask.players.map((player) => ({ playerId: player.id, code: "room_not_running", message: ERROR_TEXT.room_not_running })) });
           answer
             .then((moveAnswer) => {
-              if (target && moveAnswer.movedPlayerIds.length) wait(next, target, SEAT_MS);
+              if (target && moveAnswer.movedPlayerIds.length) {
+                wait(next, target, SEAT_MS);
+                syncMatchmaker(next, target);
+              }
               for (const id of moveAnswer.movedPlayerIds) tellMove(id, next);
               core.moved(next, moveAnswer, ask.players);
             })
@@ -626,6 +701,10 @@ export function startServer(options) {
 
   /** A real-time room ticks while someone's playing, saving its state every stateSaveIntervalSec, and stops while everyone's walked away. */
   function pace(code, room) {
+    if (room.core.listingChanged) syncMatchmaker(code, room);
+    void room.core.settled().then(() => {
+      if (rooms.get(code) === room && room.core.listingChanged) syncMatchmaker(code, room);
+    });
     if (isStopping) return;
     if (!definition.ticksPerSec) return keep(code, room);
     if (room.core.playingCount > 0 && !room.core.ended) {
@@ -738,6 +817,7 @@ export function startServer(options) {
     if (rooms.get(code) !== room || room.waiting || (!room.core.ended && (room.sockets.size > 0 || room.core.heldSeatCount > 0 || room.core.nextReconnectDeadlineMs() !== null))) return;
     stopTimers(room);
     rooms.delete(code);
+    syncMatchmaker(code, room);
     try {
       if (room.core.ended) roomStates?.remove(code);
       else saveRoom(code, room, true);
@@ -939,6 +1019,15 @@ export function startServer(options) {
       let isSpectator = false;
       // A join to a code Zaisma gave the player (a link, a friend's Join, an invite, a list): it never opens a room.
       let isStrictJoin = false;
+      let avoidsBlockedPlayers = false;
+      let seatHoldId = null;
+      const refuseHello = (refusalCode, message, roomEntry = null) => {
+        if (seatHoldId || (roomEntry && (refusalCode === "room_full" || refusalCode === "room_closed" || refusalCode === "ended"))) {
+          if (roomEntry) syncMatchmaker(code, roomEntry, { releasedSeatHoldIds: seatHoldId ? [seatHoldId] : undefined });
+          else if (seatHoldId) matchmaker.releaseSeatHold(seatHoldId);
+        }
+        return refuse(refusalCode, message);
+      };
       try {
         const hello = JSON.parse(text ?? "");
         // A Zaisma pass, or from a game played off Zaisma, its playerToken (null for a guest).
@@ -948,33 +1037,43 @@ export function startServer(options) {
         else pass = hello.pass;
         isSpectator = hello.isSpectator === true;
         isStrictJoin = hello.isStrictJoin === true;
+        avoidsBlockedPlayers = hello.avoidBlockedPlayers === true;
+        seatHoldId = typeof hello.seatHoldId === "string" && hello.seatHoldId ? hello.seatHoldId : null;
         joinReport = readJoinReport(hello.joinReport, hello.unusedLinkJoinSource);
         if (hello.room && typeof hello.room === "object") made = { ...(hello.room.isListed === true ? { isListed: true } : {}), ...(hello.room.friendJoinsEnabled === false ? { friendJoinsEnabled: false } : {}), ...tidyRoomInfo(hello.room) };
         made.clientIdle = clientIdle(hello);
         // The stay the player's game carries on after a dropped connection, which the room reads itself.
         made.resume = hello.resume;
         const checked = checkRoomData(hello.joinData, ROOM_LIMITS.maximumJoinDataSizeBytes);
-        if (!checked.isValid) return refuse("too_big");
+        if (!checked.isValid) return refuseHello("too_big");
         made.joinData = checked.checkedData;
       } catch {
-        return refuse("no_hello");
+        return refuseHello("no_hello");
       }
       const checked = await playerFrom({ pass, playerToken, origin, hasPlaceFor: (playerId) => rooms.get(code)?.core.hasPlaceFor(playerId) === true });
-      if (checked.code) return refuse(checked.code, checked.message);
+      if (checked.code) return refuseHello(checked.code, checked.message);
       const { player, claims } = checked;
       clearTimeout(helloTimer);
       // The bench's scripted players (opened through its API) don't press keys: "Still there?" stays off for them unless their game asks for it.
       if (benchIdleOffPlayerIds.has(player.id) && made.clientIdle && made.clientIdle.idleCheckEnabled === undefined) made.clientIdle.idleCheckEnabled = false;
       // A spectator watches a match: one with nobody in it isn't running, and a spectator never starts one.
-      if (isSpectator && !(rooms.get(code)?.core.players.size > 0)) return refuse("room_not_running");
+      if (isSpectator && !(rooms.get(code)?.core.players.size > 0)) return refuseHello("room_not_running");
       // As in Zaisma's rooms: a strict join to a room that isn't running, with no saved match to wake, says so and opens nothing.
-      if (isStrictJoin && !rooms.has(code) && !roomStates?.read(code)) return refuse("room_not_running");
+      if (isStrictJoin && !rooms.has(code) && !roomStates?.read(code)) return refuseHello("room_not_running");
       const room = roomFor(code);
+      // quickJoin prefers rooms without anyone the player has a block with, and comes back only when nothing else fits.
+      if (!isSpectator && avoidsBlockedPlayers && claims) {
+        for (const [otherPlayerId, otherClaims] of room.passes) {
+          if (otherPlayerId !== player.id && room.core.players.has(otherPlayerId) && passesHaveBlockBetween(claims, otherClaims)) {
+            return refuseHello("blocked_player_here", undefined, room);
+          }
+        }
+      }
       // The room's rules and the game's canJoin, before anyone hears about this player.
       const admitted = await room.core.admit(player, made.joinData, { isSpectator });
       if (!admitted.isAllowed) {
         closeIfEmpty(code, room);
-        return refuse(admitted.code, admitted.message);
+        return refuseHello(admitted.code, admitted.message, rooms.get(code) === room ? room : null);
       }
       room.closeLane(player.id);
       room.laneTokens.delete(player.id);
@@ -1012,8 +1111,9 @@ export function startServer(options) {
       if (!joined.isAllowed) {
         room.sockets.delete(player.id);
         closeIfEmpty(code, room);
-        return refuse(joined.code, joined.message);
+        return refuseHello(joined.code, joined.message, rooms.get(code) === room ? room : null);
       }
+      syncMatchmaker(code, room, { consumedSeatHoldIds: seatHoldId && !isSpectator ? [seatHoldId] : undefined });
       if (!isSpectator && definition.ticksPerSec && ws.datagramWriter === undefined) {
         const laneToken = randomUUID();
         room.laneTokens.set(player.id, laneToken);

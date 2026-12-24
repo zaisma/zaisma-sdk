@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.55.2
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.55.1
 
 - Self-hosted real-time rooms support the second lane for latest-only updates alongside Zaisma's rooms, and drop stale out-of-order client latest-only inputs before they reach the game server.

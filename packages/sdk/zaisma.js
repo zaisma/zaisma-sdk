@@ -23,8 +23,8 @@
   // What each call takes. Anything else is refused, so a misspelled or old option never goes quietly unused.
   var SET_UP_OFF_ZAISMA_OPTIONS = ["gameSlug", "playerToken"];
   var JOIN_OPTIONS = ["roomCode", "serverUrl", "transport", "isListed", "friendJoinsEnabled", "name", "labels", "joinData", "idleTimeoutSec", "idleCheckEnabled", "isSpectator", "sendCombiningEnabled", "unchangedSkippingEnabled"];
-  // quickJoin finds Zaisma rooms, so it takes no serverUrl.
-  var QUICK_JOIN_OPTIONS = ["isListed", "friendJoinsEnabled", "name", "labels", "joinData", "idleTimeoutSec", "idleCheckEnabled", "sendCombiningEnabled", "unchangedSkippingEnabled", "region"];
+  // quickJoin finds rooms on Zaisma or on your own server (serverUrl), so it takes every join option but roomCode and isSpectator, plus region.
+  var QUICK_JOIN_OPTIONS = ["serverUrl", "transport", "isListed", "friendJoinsEnabled", "name", "labels", "joinData", "idleTimeoutSec", "idleCheckEnabled", "sendCombiningEnabled", "unchangedSkippingEnabled", "region"];
   var LIST_OPTIONS = ["region", "labels"];
   // move.join joins the room the move names, on this room's server and over its transport, as a player: the game server moves only players.
   var MOVE_JOIN_OPTIONS = JOIN_OPTIONS.filter(function (name) { return name !== "roomCode" && name !== "serverUrl" && name !== "transport" && name !== "isSpectator"; });
@@ -1534,6 +1534,8 @@
       if (room._avoidsBlockedPlayers) hello.avoidBlockedPlayers = true;
       // Any quickJoin: Zaisma learns the game joins players by itself, for its Rooms tab.
       if (room._isQuickJoin) hello.isQuickJoin = true;
+      // A seat hold the matchmaker reserved for this join, swapped for the player's seat on arrival.
+      if (room._seatHoldId) hello.seatHoldId = room._seatHoldId;
       // The version this tab runs, so a Zaisma room on another one has the game reload at it first.
       if (config.version && !room._serverUrl) hello.versionId = config.version;
       if (room.isSpectator) hello.isSpectator = true;
@@ -3731,6 +3733,7 @@
       room._joinClock = joinClock;
       room._avoidsBlockedPlayers = joinOptions.avoidBlockedPlayers === true;
       room._isQuickJoin = joinOptions.isQuickJoin === true;
+      room._seatHoldId = joinOptions.seatHoldId || null;
       if (!isGivenUp) room._connectAhead();
     });
     return Promise.all([roomReady, passReady]).then(function (ready) {
@@ -3900,50 +3903,114 @@
 
   // A room that can't take this player, so another may: hosting_paused is an empty room that can't open again while its game's hosting is paused.
   var TRY_ANOTHER = ["room_full", "room_closed", "ended", "hosting_paused", "room_not_running"];
+  var MATCHMAKER_FATAL = ["hosting_paused", "game_unavailable", "zaisma_rooms_not_used", "bad_origin", "bad_region", "slow_down"];
+  var MAXIMUM_MATCHMAKER_TRY_COUNT = 6;
 
-  /** The linked room if it has space, else a listed room with space (the fastest measured first, then nearby and busy), else a new room. */
+  function measuredLocationHintPings() {
+    var pings = [];
+    Object.keys(pingDurationsMs).forEach(function (locationHint) {
+      if (LOCATION_HINTS.indexOf(locationHint) !== -1 && typeof pingDurationsMs[locationHint] === "number") {
+        pings.push({ locationHint: locationHint, pingDurationMs: pingDurationsMs[locationHint] });
+      }
+    });
+    return pings;
+  }
+
+  /** The linked room if it has space, else a room assigned by the matchmaker (filling rooms together with held seats), else a new room. */
   function quickJoin(quickJoinOptions) {
     var refused = unknownOption(quickJoinOptions, QUICK_JOIN_OPTIONS, "Zaisma.rooms.quickJoin");
     if (refused) return Promise.reject(refused);
     quickJoinOptions = quickJoinOptions || {};
+    var serverUrl = quickJoinOptions.serverUrl ? String(quickJoinOptions.serverUrl).replace(/\/+$/, "") : null;
+    var offRefusal = offZaismaRefusal(serverUrl, "Zaisma.rooms.quickJoin");
+    if (offRefusal) return Promise.reject(offRefusal);
+    if (serverUrl && !SERVER_URL.test(serverUrl)) return Promise.reject(codedError("bad_server_url", "serverUrl takes a full address starting with wss://, ws://, https:// or http://, like \"wss://play.example.com\"."));
+    if (quickJoinOptions.transport !== undefined && TRANSPORTS.indexOf(quickJoinOptions.transport) === -1) return Promise.reject(codedError("bad_transport", "transport is " + JSON.stringify(quickJoinOptions.transport) + '. Give "websocket" (the default) or "webtransport" (the fast lane to your own server).'));
     if (quickJoinOptions.region !== undefined && quickJoinOptions.region !== null && REGIONS.indexOf(quickJoinOptions.region) === -1) return Promise.reject(badRegion());
+    if (quickJoinOptions.idleTimeoutSec !== undefined && !(typeof quickJoinOptions.idleTimeoutSec === "number" && quickJoinOptions.idleTimeoutSec >= MINIMUM_IDLE_TIMEOUT_SEC && quickJoinOptions.idleTimeoutSec <= MAXIMUM_IDLE_TIMEOUT_SEC)) {
+      return Promise.reject(codedError("bad_idle_timeout", "idleTimeoutSec runs from " + MINIMUM_IDLE_TIMEOUT_SEC + " to " + MAXIMUM_IDLE_TIMEOUT_SEC + "."));
+    }
     var joinOptions = {};
     JOIN_OPTIONS.forEach(function (name) { if (quickJoinOptions[name] !== undefined) joinOptions[name] = quickJoinOptions[name]; });
     // Rooms quickJoin makes are for others to find too, unless the game says otherwise.
     if (joinOptions.isListed === undefined) joinOptions.isListed = true;
     joinOptions.isQuickJoin = true;
     joinOptions.joinSource = "quick_join";
-    getPassEarly();
-    var linked = linkedRoomFor(undefined);
+    var isOffZaisma = !config.rooms;
+    if (!isOffZaisma) getPassEarly();
+    var linked = linkedRoomFor(serverUrl);
     function fresh() { return connect(null, joinOptions); }
-    function busiest() {
-      joinOptions.joinClock.enter("room_search");
-      return listRooms({ region: quickJoinOptions.region, labels: quickJoinOptions.labels }).then(function (found) {
-        var tries = fastestFirst(found.rooms.filter(function (room) { return room.isOpen && room.playerCount + room.heldSeatCount < room.maximumPlayerCount && room.roomCode !== linked; })).slice(0, 3);
-        // Rooms with someone this player blocked come after the others, and before a new room.
-        var later = [];
-        function next() {
-          var room = tries.shift();
-          if (room) {
-            return connect(room.roomCode, Object.assign({}, joinOptions, { avoidBlockedPlayers: true, isStrictJoin: true })).catch(function (error) {
-              if (error.code === "blocked_player_here") later.push(room);
-              else if (TRY_ANOTHER.indexOf(error.code) === -1) throw error;
-              return next();
-            });
+    function askMatchmaker(excludedRoomCodes, releaseSeatHoldId, isExistingRoomOnly) {
+      var base = (serverUrl || config.rooms).replace(/^ws/, "http");
+      var slug = isOffZaisma ? offZaisma.gameSlug : config.game;
+      var url = base + "/v1/quick-join/" + slug + (!serverUrl && config.tester ? "?tester=" + config.tester : "");
+      var body = { isListed: joinOptions.isListed, excludedRoomCodes: excludedRoomCodes };
+      if (quickJoinOptions.region) body.region = quickJoinOptions.region;
+      if (quickJoinOptions.labels) body.labels = quickJoinOptions.labels;
+      if (config.version && !serverUrl) body.versionId = config.version;
+      if (releaseSeatHoldId) body.releaseSeatHoldId = releaseSeatHoldId;
+      if (isExistingRoomOnly) body.isExistingRoomOnly = true;
+      var pings = !serverUrl ? measuredLocationHintPings() : [];
+      if (pings.length) body.locationHintPings = pings;
+      return fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) }).then(answered, requestFailed);
+    }
+    function matchmake() {
+      var excludedRoomCodes = linked ? [linked] : [];
+      var blockedRoomCodes = [];
+      var releaseSeatHoldId = null;
+      var remainingTryCount = MAXIMUM_MATCHMAKER_TRY_COUNT;
+      function tryBlocked() {
+        var blockedRoomCode = blockedRoomCodes.shift();
+        if (!blockedRoomCode) return next();
+        return connect(blockedRoomCode, Object.assign({}, joinOptions, { isStrictJoin: true })).catch(function (error) {
+          if (TRY_ANOTHER.indexOf(error.code) !== -1) return tryBlocked();
+          throw error;
+        });
+      }
+      function next() {
+        if (remainingTryCount-- <= 0) return fresh();
+        joinOptions.joinClock.enter("room_search");
+        return askMatchmaker(excludedRoomCodes, releaseSeatHoldId, blockedRoomCodes.length > 0).then(function (answer) {
+          releaseSeatHoldId = null;
+          if (!answer || typeof answer !== "object" || answer.roomCode === null || answer.roomCode === undefined) {
+            if (blockedRoomCodes.length) return tryBlocked();
+            return fresh();
           }
-          room = later.shift();
-          if (!room) return fresh();
-          return connect(room.roomCode, Object.assign({}, joinOptions, { isStrictJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return next(); throw error; });
-        }
-        return next();
-      }, fresh);
+          var roomCode = answer.roomCode;
+          var isNewRoom = answer.isNewRoom === true;
+          var isOpeningRoom = answer.isOpeningRoom === true;
+          var seatHoldId = typeof answer.seatHoldId === "string" && answer.seatHoldId ? answer.seatHoldId : null;
+          releaseSeatHoldId = seatHoldId;
+          return connect(roomCode, Object.assign({}, joinOptions, {
+            avoidBlockedPlayers: !isNewRoom,
+            isStrictJoin: !isNewRoom && !isOpeningRoom,
+            seatHoldId: seatHoldId,
+          })).catch(function (error) {
+            if (error.code === "blocked_player_here") {
+              if (excludedRoomCodes.indexOf(roomCode) === -1) excludedRoomCodes.push(roomCode);
+              blockedRoomCodes.push(roomCode);
+              return next();
+            }
+            if (TRY_ANOTHER.indexOf(error.code) !== -1) {
+              if (excludedRoomCodes.indexOf(roomCode) === -1) excludedRoomCodes.push(roomCode);
+              return next();
+            }
+            throw error;
+          });
+        }, function (error) {
+          if (error && MATCHMAKER_FATAL.indexOf(error.code) !== -1) throw error;
+          if (blockedRoomCodes.length) return tryBlocked();
+          return fresh();
+        });
+      }
+      return next();
     }
     return timedJoin(linked ? joinSourceFromPage() : "quick_join", function (clock) {
       joinOptions.joinClock = clock;
-      if (!linked) return busiest();
+      if (!linked) return matchmake();
       // The linked room first. When it can't take the player, the page says why (isPageJoin) while quick join finds them another room.
       isLinkedRoomTried = true;
-      return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage(), isStrictJoin: true, isPageJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return busiest(); throw error; });
+      return connect(linked, Object.assign({}, joinOptions, { joinSource: joinSourceFromPage(), isStrictJoin: true, isPageJoin: true })).catch(function (error) { if (TRY_ANOTHER.indexOf(error.code) !== -1) return matchmake(); throw error; });
     });
   }
 

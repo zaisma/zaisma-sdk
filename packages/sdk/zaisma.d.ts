@@ -1364,10 +1364,10 @@ declare namespace Zaisma {
   type Region = "AF" | "AN" | "AS" | "EU" | "NA" | "OC" | "SA";
 
   /**
-   * What {@link Rooms.quickJoin} takes: joinRoom's options but roomCode, isSpectator, serverUrl and transport
-   * (it finds Zaisma rooms), and region.
+   * What {@link Rooms.quickJoin} takes: joinRoom's options but roomCode and isSpectator, plus region.
+   * Pass serverUrl (and optional transport) to quick-join rooms on your own server.
    */
-  interface QuickJoinOptions extends Omit<JoinOptions, "roomCode" | "isSpectator" | "serverUrl" | "transport"> {
+  interface QuickJoinOptions extends Omit<JoinOptions, "roomCode" | "isSpectator"> {
     /** Look for a room in this region only, like "EU", as in {@link RoomList.regions}. */
     region?: Region;
     /** Look for a room with these labels, like { Mode: "Classic" }; a new room gets them. */
@@ -1432,14 +1432,17 @@ declare namespace Zaisma {
      */
     list(listOptions?: ListOptions): Promise<RoomList>;
     /**
-     * Drop the player into a match: the room their link points to if it has space, otherwise a listed
-     * room with space (the fastest by its measured ping first, then nearby and busy), otherwise a new room. When the linked room can't take them,
-     * its Zaisma page says why while they land in another. Rooms with someone the player
-     * blocked come after the others, and before a new room; the linked room is the player's own choice.
+     * Drop the player into a match: the room their link points to if it has space, otherwise a room
+     * assigned by the matchmaker (closest region and busiest room with space first, filling the next
+     * room together when a crowd arrives at once), otherwise a new room. Pass serverUrl to quick-join
+     * rooms on your own server too. When the linked room can't take them, its Zaisma page says why
+     * while they land in another. Rooms with someone the player blocked come after the others, and
+     * before a new room; the linked room is the player's own choice.
      *
      * @example
      * const room = await Zaisma.rooms.quickJoin();
      * Zaisma.rooms.quickJoin({ region: "EU", labels: { Mode: "Classic" } });   // a room like that with space, else a new one with those labels
+     * Zaisma.rooms.quickJoin({ serverUrl: "wss://play.example.com" });          // quick join on your own server
      */
     quickJoin(quickJoinOptions?: QuickJoinOptions): Promise<Room>;
   }

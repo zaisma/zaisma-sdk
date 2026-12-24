@@ -2062,7 +2062,7 @@ export async function startLocalPlay(givenOptions) {
         const waiting = state.purchases.filter((purchase) => purchase.playerId === claims.sub && !purchase.isHandled);
         return reply(200, { purchases: await Promise.all(waiting.map(purchaseFor)) });
       }
-      const requestMatch = /^\/v1\/requests\/([a-z0-9-]{1,40})$/.exec(path);
+      const requestMatch = /^\/v1\/(?:requests|quick-join)\/([a-z0-9-]{1,40})$/.exec(path);
       if (requestMatch && request.method === "POST") {
         if (!isGameOrigin(origin)) return fail(403, "bad_origin", "Not allowed from here.");
         const chunks = [];

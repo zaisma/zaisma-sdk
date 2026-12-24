@@ -526,9 +526,12 @@ export interface GameServer<S = any> {
   /**
    * Build what every room shares outside its state, once in each copy of the game server and before any room runs in
    * it: maps and navigation from data files, a WebAssembly engine. Keep it in the game server's own variables. When
-   * Cloudflare moves a room to a fresh copy, this runs there while the room still plays in the old one, so players
-   * don't wait for it. It can't be async, and has a start's CPU: stay under about 1 second. Requests and schedules
-   * don't wait for it, so onRequest must not rely on it. On your own server it runs once, before the first room.
+   * Cloudflare moves a room to a fresh copy, this runs there while the room still plays in the old one. The two often
+   * share a thread, so write it as a generator (*prepareCopy) that yields between pieces of about 10 ms: the match
+   * goes on at each yield, where one long piece holds it up for all of it. It can't be async, and has a start's CPU:
+   * stay under about 1 second in all. Requests and schedules don't wait for it, so onRequest must not rely on it. On
+   * your own server it runs once, all of it before the first room. A piece that wraps a game server's own prepareCopy
+   * finds server.canRunInPieces true where a generator's pieces are run.
    */
   prepareCopy?(server: Pick<Server, "readDataFile">): void;
   /**
@@ -1685,13 +1688,22 @@ export function newServer(serverParts: Pick<Server, "database" | "secrets" | "ve
   };
 }
 
+/** Runs a prepareCopy written as a generator to its end; any other answer is nothing to run. */
+export function runPieces(prepared: unknown): void {
+  const pieces = prepared as Partial<Iterator<unknown>> | null | undefined;
+  if (typeof pieces !== "object" || pieces === null || typeof pieces.next !== "function") return;
+  while (!pieces.next().done);
+}
+
 /** Game servers whose prepareCopy has run in this process. */
 const preparedGameServers = new WeakSet<object>();
 /** prepareCopy, before a game server's first room here; one that throws is tried again by the next room. */
 function prepareCopyOnce(gameServer: Pick<GameServer, "prepareCopy">, findDataFile: (dataFilePath: string) => ArrayBuffer | null): void {
   if (typeof gameServer.prepareCopy !== "function" || preparedGameServers.has(gameServer)) return;
-  const prepared: unknown = gameServer.prepareCopy({ readDataFile: (path) => checks.readDataFile(path, findDataFile, "server.readDataFile") });
-  if (isPromise(prepared)) throw new GameServerError("bad_handler_answer", "prepareCopy", "prepareCopy is async, so rooms would start before it's done.", "Do its work without waiting: read data files with server.readDataFile and start WebAssembly with new WebAssembly.Instance.");
+  const server = { canRunInPieces: true, readDataFile: (path: string) => checks.readDataFile(path, findDataFile, "server.readDataFile") };
+  const prepared: unknown = gameServer.prepareCopy(server);
+  if (isPromise(prepared) || typeof (prepared as { [Symbol.asyncIterator]?: unknown } | undefined)?.[Symbol.asyncIterator] === "function") throw new GameServerError("bad_handler_answer", "prepareCopy", "prepareCopy is async, so rooms would start before it's done.", "Do its work without waiting: read data files with server.readDataFile and start WebAssembly with new WebAssembly.Instance.");
+  runPieces(prepared);
   preparedGameServers.add(gameServer);
 }
 

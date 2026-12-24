@@ -978,7 +978,9 @@
     this._isFastLaneOff = false;
     // What this connection uses now: "webtransport" once the fast lane opens, else "websocket".
     this.transport = "websocket";
-    this._pass = setup.pass;
+    // The player's pass, once it's here, and the connection opened while it was on its way ({ socket, isOpen }), or null.
+    this._pass = null;
+    this._ahead = null;
     // Off Zaisma: the hello carries the playerToken Zaisma.setUpOffZaisma holds now, so a reconnect uses a refreshed one.
     this._isOffZaisma = setup.isOffZaisma === true;
     this._made = { isListed: this.isListed, friendJoinsEnabled: setup.friendJoinsEnabled === false ? false : undefined, name: setup.name, labels: setup.labels };
@@ -1322,6 +1324,34 @@
   };
 
   /**
+   * Where the room's connection goes. From a tester link, Zaisma rooms hear which one, so its players leave when it's turned off;
+   * and how the player came, for joins the rooms' front door turns away before any room hears them.
+   */
+  Room.prototype._address = function () {
+    if (this._serverUrl || this._isOffZaisma) return this._url;
+    return this._url + "?join_source=" + this._joinSource + "&page_kind=" + pageKind() + (config.tester ? "&tester=" + config.tester : "") + (this._isStrictJoin ? "&strict_join=1" : "");
+  };
+  /**
+   * Opens a Zaisma room's connection before the player's pass is here: the room takes it once its game server runs, and the hello
+   * goes when the pass is in. A browser driven by a script mostly gets no pass, so it starts no room ahead.
+   */
+  Room.prototype._connectAhead = function () {
+    if (this._serverUrl || this._isOffZaisma || navigator.webdriver) return;
+    var room = this;
+    var ahead = this._ahead = { socket: new WebSocket(this._address()), isOpen: false };
+    ahead.socket.binaryType = "arraybuffer";
+    ahead.socket.onopen = function () { ahead.isOpen = true; };
+    // Refused, or its time to say hello ran out: the join opens a connection of its own, which says why.
+    ahead.socket.onclose = function () { if (room._ahead === ahead) room._ahead = null; };
+  };
+  Room.prototype._letGoAhead = function () {
+    var ahead = this._ahead;
+    this._ahead = null;
+    if (!ahead) return;
+    ahead.socket.onopen = ahead.socket.onclose = null;
+    try { ahead.socket.close(); } catch (error) { /* fine */ }
+  };
+  /**
    * Connect and say hello. Beside (isBeside), the connection that's open stays in use until this one opens and takes over;
    * if that one answers first, it stays and this one is let go.
    */
@@ -1381,10 +1411,8 @@
       socket.send("ping");
     };
     var isFastLane = Boolean(this._fastLaneUrl && !this._isFastLaneOff && typeof WebTransport === "function");
-    // From a tester link, Zaisma rooms hear which one, so its players leave when it's turned off.
-    // And how the player came, for joins the rooms' front door turns away before any room hears them.
     var isZaismaRoom = !this._serverUrl && !this._isOffZaisma;
-    var address = this._url + (isZaismaRoom ? "?join_source=" + this._joinSource + "&page_kind=" + pageKind() + (config.tester ? "&tester=" + config.tester : "") + (this._isStrictJoin ? "&strict_join=1" : "") : "");
+    var address = this._address();
     if (!old) this._isWelcomed = false;
     watch();
     // This connect, so a try that opens after the room moved on (left, moved, connected again) knows it's stale.
@@ -1420,7 +1448,9 @@
         clearTimeout(freshTimer);
       };
       var tryOnce = function () {
-        var socket = new WebSocket(address);
+        var ahead = room._ahead;
+        room._ahead = null;
+        var socket = ahead ? ahead.socket : new WebSocket(address);
         socket.binaryType = "arraybuffer";
         tries.push(socket);
         socket.onopen = function () {
@@ -1438,6 +1468,8 @@
           stopTimers();
           closed(event);
         };
+        // It opened while the pass was on its way: said as soon as this try is the room's.
+        if (ahead && ahead.isOpen) Promise.resolve().then(function () { if (socket.onopen) socket.onopen(); });
         return socket;
       };
       var isOpening = function () { return !isChosen && !room._done && room._attempt === attempt; };
@@ -3438,13 +3470,15 @@
       // The pass is in: anything still waited for is the room's code.
       if (passReady) passReady.then(function () { if (joinClock._stepName === "browser_check" || joinClock._stepName === "player_pass") joinClock.enter("room_search"); }, function () { /* the join says why */ });
     }
-    // Off Zaisma there's no pass: the hello carries the playerToken instead.
-    return Promise.all([roomCodeReady, passReady]).then(function (ready) {
+    // Only the hello carries the pass, so the room's connection opens while the pass is on its way: the browser's check and the start of
+    // the room's game server pass together, not one after the other. Off Zaisma there's no pass: the hello carries the playerToken instead.
+    var room = null;
+    var isGivenUp = false;
+    var roomReady = roomCodeReady.then(function (readyRoomCode) {
       var base = (serverUrl || config.rooms).replace(/^http/, "ws");
-      var path = "/v1/rooms/" + (isOffZaisma ? offZaisma.gameSlug : config.game) + "/" + ready[0];
-      var room = new Room({
-        roomCode: ready[0],
-        pass: isOffZaisma ? null : ready[1].pass,
+      var path = "/v1/rooms/" + (isOffZaisma ? offZaisma.gameSlug : config.game) + "/" + readyRoomCode;
+      room = new Room({
+        roomCode: readyRoomCode,
         isOffZaisma: isOffZaisma,
         url: base + path,
         // The fast lane reaches only the game's own secure servers: Zaisma's rooms take the WebSocket, whatever transport says.
@@ -3470,6 +3504,10 @@
       room._joinClock = joinClock;
       room._avoidsBlockedPlayers = joinOptions.avoidBlockedPlayers === true;
       room._isQuickJoin = joinOptions.isQuickJoin === true;
+      if (!isGivenUp) room._connectAhead();
+    });
+    return Promise.all([roomReady, passReady]).then(function (ready) {
+      room._pass = isOffZaisma ? null : ready[1].pass;
       joined.push(room);
       // Tell the Zaisma page the room code, so its Invite button and address bar point here.
       room._sayRoomToPage();
@@ -3482,6 +3520,10 @@
         try { sessionStorage.removeItem(passKey); } catch (storageError) { /* fine */ }
         return connect(room.roomCode, Object.assign({}, joinOptions, { joinStartedAtMs: joinStartedAtMs, priorTryCount: room._helloCount }), true);
       });
+    }, function (error) {
+      isGivenUp = true;
+      if (room) room._letGoAhead();
+      throw error;
     });
   }
 

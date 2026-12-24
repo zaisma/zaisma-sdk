@@ -15,7 +15,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
-import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
+import { CALL_STOP_CPU_DURATION_MS, CALL_STOPPED_TEXT, CPU_WARNING_DURATION_MS, CPU_WARNING_PCT, FAILURE_COUNT, FAILURE_WINDOW_MS, GAME_SERVER_LIMITS, GAME_SERVER_STOPPED_TEXT, GROUPED_TICK_COUNT, LONG_PIECE_CPU_DURATION_MS, MEMORY_WARNING_SIZE_BYTES, OVER_BUDGET_CALL_COUNT, OVER_BUDGET_WINDOW_MS, overBudgetText } from "../src/internal.ts";
 
 /** Handlers whose call starts a copy or a room's game server: prepareCopy, setup and onRestored, and the first join and a real-time room's first tick after the last two. */
 const START_HANDLER_NAMES = new Set(["prepareCopy", "setup", "onRestored"]);
@@ -191,7 +191,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     unjoinedStates.add(state);
   };
   const placeOf = (key) => {
-    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failureCount: 0, hasEnded: false, roomReference: null, numbers: emptyNumbers() });
+    if (!places.has(key)) places.set(key, { tickCount: 0, tickDurationMs: 0, tickGroupStartedAtMs: nowMs(), overBudgetAtMs: [], failedAtMs: [], hasEnded: false, roomReference: null, numbers: emptyNumbers() });
     return places.get(key);
   };
   const roomOf = (handlerArguments) => handlerArguments.find((given) => given !== null && typeof given === "object" && typeof given.roomCode === "string" && typeof given.end === "function") ?? null;
@@ -217,7 +217,9 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
   const stopped = (place, room) => {
     print("error", `Zaisma: ${CALL_STOPPED_TEXT}`);
     place.numbers.stoppedCount++;
-    if (++place.failureCount >= FAILURE_COUNT && room && !place.hasEnded) end(place, room);
+    const atMs = nowMs();
+    place.failedAtMs = [...place.failedAtMs.filter((earlierAtMs) => atMs - earlierAtMs < FAILURE_WINDOW_MS), atMs];
+    if (place.failedAtMs.length >= FAILURE_COUNT && room && !place.hasEnded) end(place, room);
   };
   // Whether the log said a call came near its CPU yet: once, as Zaisma tells a version's developer once.
   let isCpuWarned = false;
@@ -268,6 +270,18 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
     if (durationMs > CALL_STOP_CPU_DURATION_MS) stopped(place, room);
     else if (durationMs > GAME_SERVER_LIMITS.maximumCallCpuDurationMs) overBudget(place, room);
   };
+  /** Runs a prepareCopy written as a generator to its end, and says so once when it held everything up in one go. */
+  const prepared = (answer, startedAtCpuMs) => {
+    const isInPieces = typeof answer?.next === "function" && typeof answer[Symbol.iterator] === "function";
+    let longestPieceMs = 0;
+    let pieceStartedAtCpuMs = startedAtCpuMs;
+    for (let isDone = false; !isDone; pieceStartedAtCpuMs = cpuMs()) {
+      isDone = !isInPieces || Boolean(answer.next().done);
+      longestPieceMs = Math.max(longestPieceMs, cpuMs() - pieceStartedAtCpuMs);
+    }
+    if (longestPieceMs >= LONG_PIECE_CPU_DURATION_MS) print("warn", longPieceText(longestPieceMs, isInPieces));
+    return isInPieces ? undefined : answer;
+  };
   const held = {};
   for (const name of Object.keys(gameServer)) {
     const given = gameServer[name];
@@ -284,7 +298,7 @@ export function heldToZaismaLimits(gameServer, { print, onStart = () => {}, nowM
       const cpuStartedAtMs = cpuMs();
       let answer;
       try {
-        answer = given.apply(gameServer, handlerArguments);
+        answer = name === "prepareCopy" ? prepared(given.apply(gameServer, handlerArguments), cpuStartedAtMs) : given.apply(gameServer, handlerArguments);
       } catch (error) {
         measured(name, handlerArguments, isStart || isFirstAfterStart, cpuMs() - cpuStartedAtMs);
         throw error;

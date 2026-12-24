@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.55.1
+
+- Self-hosted real-time rooms support the second lane for latest-only updates alongside Zaisma's rooms, and drop stale out-of-order client latest-only inputs before they reach the game server.
+
 ## 2.55.0
 
 - A room that stops without warning brings its match back about a second behind instead of five: real-time rooms save their state every second unless stateSaveIntervalSec says otherwise, less often for a very big state.

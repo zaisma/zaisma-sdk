@@ -2290,6 +2290,8 @@ export class RoomCore<S = any> {
   private readonly stateSkippedPlayerIds = new Set<string>();
   /** Latest-only messages waiting for each backed-up player, by "<kind>:<latestKey>", least recently replaced first. */
   private readonly latestSlots = new Map<string, Map<string, Outgoing>>();
+  /** Highest seen client-to-server latest-only sequence per player and slot ID, so a late TCP retransmit on one lane never overwrites a newer input from the other. */
+  private readonly clientLaneSeqs = new Map<string, Map<number, number>>();
   private readonly now: () => number;
   private readonly onGameServerError: ((error: unknown) => void) | null;
   /** The game server's own code threw, or answered what a handler can't: to whoever asked to hear of it, or else the logs, where its developer reads it. */
@@ -3268,6 +3270,7 @@ export class RoomCore<S = any> {
     }
     // Back within the grace: nobody heard they were gone, so nobody hears they're back.
     this.dropped.delete(player.id);
+    this.clientLaneSeqs.delete(player.id);
     this.players.set(player.id, player);
     this.remember(player.id);
     this.presence.set(player.id, newPresence(this.now(), joinOptions.clientIdle === undefined ? (this.presence.get(player.id)?.clientIdle ?? {}) : clientIdle(joinOptions.clientIdle), resumeAsk !== null));
@@ -3440,6 +3443,7 @@ export class RoomCore<S = any> {
     this.chatSentAtMs.delete(playerId);
     this.recentChats.delete(playerId);
     this.latestSlots.delete(playerId);
+    this.clientLaneSeqs.delete(playerId);
     this.stateSkippedPlayerIds.delete(playerId);
     this.fullCopyPlayerIds.delete(playerId);
     this.kept.delete(playerId);
@@ -3685,9 +3689,11 @@ export class RoomCore<S = any> {
         return this.kept.get(playerId) === "hidden" ? this.back(playerId) : null;
       case "back":
         return this.back(playerId);
-      case "message":
+      case "message": {
+        if (typeof message.lk === "number" && typeof message.ls === "number" && !this.acceptClientLaneSeq(playerId, message.lk, message.ls)) return null;
         this.input(() => this.server.onMessage?.(this.state, player!, this.api, message.data), "onMessage");
         return null;
+      }
       case "messages":
         if (!this.takeCombined(playerId, (message.data as unknown[]).length)) return "too_fast";
         // Several messages the player's game sent at once, in one frame: each reaches onMessage in order, as if sent alone.
@@ -3737,7 +3743,18 @@ export class RoomCore<S = any> {
     if (!this.server.onBytes) return "bad_message";
     const presence = this.presence.get(playerId);
     if (presence) presence.seenAtMs = this.now();
-    this.input(() => this.server.onBytes!(this.state, player!, this.api, bytes), "onBytes");
+    let payload = bytes;
+    if (bytes.length >= 5 && bytes[0] === 0xff && bytes[1] === 0x5a && bytes[2] === 0x4c && bytes[3] === 0x02) {
+      if (bytes[4] === 0) {
+        payload = bytes.subarray(5);
+      } else if (bytes[4] === 1 && bytes.length >= 10) {
+        const slotId = 256 + bytes[5]!;
+        const seq = ((bytes[6]! << 24) | (bytes[7]! << 16) | (bytes[8]! << 8) | bytes[9]!) >>> 0;
+        if (!this.acceptClientLaneSeq(playerId, slotId, seq)) return null;
+        payload = bytes.subarray(10);
+      }
+    }
+    this.input(() => this.server.onBytes!(this.state, player!, this.api, payload), "onBytes");
     return null;
   }
 
@@ -4417,7 +4434,20 @@ export class RoomCore<S = any> {
     this.resumes.clear();
     this.presence.clear();
     this.latestSlots.clear();
+    this.clientLaneSeqs.clear();
     this.stateSkippedPlayerIds.clear();
+  }
+
+  /** Accepts a sequenced client-to-server latest-only frame only if it is newer than any already received for that slot. */
+  private acceptClientLaneSeq(playerId: string, slotId: number, seq: number): boolean {
+    if (!Number.isInteger(slotId) || !Number.isInteger(seq) || seq <= 0) return true;
+    let seqs = this.clientLaneSeqs.get(playerId);
+    if (!seqs) this.clientLaneSeqs.set(playerId, (seqs = new Map()));
+    const last = seqs.get(slotId) ?? 0;
+    if (seq <= last) return false;
+    if (seqs.size >= 128 && !seqs.has(slotId)) seqs.delete(seqs.keys().next().value!);
+    seqs.set(slotId, seq);
+    return true;
   }
 
   /** The players as every player's game lists them, with why each isn't playing. */

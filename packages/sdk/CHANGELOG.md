@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.35.3
+
+- Real-time rooms over WebSockets open a second lane for latest-only updates so a single lost packet on weak mobile or busy Wi-Fi connections no longer stalls the room, while keeping reliable messages and ordering intact.
+
 ## 1.35.2
 
 - Upkeep: nothing a game needs to change.

@@ -987,6 +987,20 @@
     this._isFastLaneOff = false;
     // What this connection uses now: "webtransport" once the fast lane opens, else "websocket".
     this.transport = "websocket";
+    // Second WebSocket lane for latest-only updates on ticking WebSocket rooms, so one lost TCP packet never stalls play.
+    this._laneWs = null;
+    this._laneToken = null;
+    this._laneOrigin = null;
+    this._laneGeneration = 0;
+    this._laneReady = false;
+    this._laneFlip = false;
+    this._laneTimer = null;
+    this._laneHeardAtMs = 0;
+    this._worldHeardAtMs = 0;
+    this._lastLaneMessageSeq = 0;
+    this._lastLaneBytesSeq = 0;
+    this._laneSlotIds = new Map();
+    this._laneSendSeqs = new Map();
     // The player's pass, once it's here, and the connection opened while it was on its way ({ socket, isOpen }), or null.
     this._pass = null;
     this._ahead = null;
@@ -1503,7 +1517,7 @@
     }
     function opened() {
       room.transport = isFastLane ? "webtransport" : "websocket";
-      room._pingAtMs = room._pongAtMs = room._heardAtMs = Date.now();
+      room._pingAtMs = room._pongAtMs = room._heardAtMs = room._worldHeardAtMs = Date.now();
       room._probeIntervalSec = null;
       var hello = { type: "hello", protocolVersionNumber: PROTOCOL_VERSION_NUMBER, canStayConnectedOnVersionSwitch: true, room: room._made, joinData: room._joinData, idleTimeoutSec: room._clientIdle.idleTimeoutSec, idleCheckEnabled: room._clientIdle.idleCheckEnabled };
       if (room._isOffZaisma) hello.playerToken = offZaisma.playerToken;
@@ -1561,25 +1575,76 @@
         room._setConnectionStatus("open");
         if (room._isQuiet) room._heardAgain();
       }
-      if (!isPong) room._quality.heard(Date.now() - room._heardAtMs);
-      room._heardAtMs = Date.now();
       // While it's quiet, a word proves nothing about what was put on it: that count stays until its pong.
       if (!room._isQuiet) room._unheardFrameCount = 0;
-      if (isPong) { room._pongAtMs = Date.now(); return; }
+      if (isPong) { room._heardAtMs = Date.now(); room._pongAtMs = Date.now(); return; }
       // The room's beat (it has nothing else to say right now), and its word that it rests or runs again.
-      if (event.data === "beat") { room._isResting = false; return; }
-      if (event.data === "rest") { room._isResting = true; return; }
+      if (event.data === "beat") { var beatNowMs = Date.now(); room._quality.heard(beatNowMs - (room._worldHeardAtMs || room._heardAtMs)); room._heardAtMs = room._worldHeardAtMs = beatNowMs; room._isResting = false; return; }
+      if (event.data === "rest") { var restNowMs = Date.now(); room._quality.heard(restNowMs - (room._worldHeardAtMs || room._heardAtMs)); room._heardAtMs = room._worldHeardAtMs = restNowMs; room._isResting = true; return; }
       // A game frame, counted on the stay; but for a datagram, which can be lost, so neither side counts it.
       if (typeof event.data !== "string") {
         if (event.isDatagram !== true) room._receivedFrameCount++;
-        room._bytes(event.data);
+        var nowBytesMs = Date.now();
+        room._heardAtMs = nowBytesMs;
+        var incoming = event.data;
+        if (room._laneToken && incoming.byteLength >= 5) {
+          var view = new Uint8Array(incoming);
+          if (view[0] === 0xff && view[1] === 0x5a && view[2] === 0x4c && view[3] === 0x02) {
+            if (view[4] === 0) {
+              incoming = incoming.slice(5);
+            } else if (view[4] === 1 && incoming.byteLength >= 9) {
+              var seq = ((view[5] << 24) | (view[6] << 16) | (view[7] << 8) | view[8]) >>> 0;
+              if (room._laneReady && room._laneHeardAtMs > 0 && nowBytesMs - room._laneHeardAtMs > 10000) room._openLane(room._laneToken, room._laneOrigin);
+              if (seq <= room._lastLaneBytesSeq) return;
+              room._lastLaneBytesSeq = seq;
+              incoming = incoming.slice(9);
+            }
+          }
+        }
+        room._quality.heard(nowBytesMs - (room._worldHeardAtMs || nowBytesMs));
+        room._worldHeardAtMs = nowBytesMs;
+        room._bytes(incoming);
         return;
       }
       var message;
       try { message = JSON.parse(event.data); } catch (error) { return; }
+      if (message.type === "message") {
+        if (event.isDatagram !== true) room._receivedFrameCount++;
+        var nowMsgMs = Date.now();
+        room._heardAtMs = nowMsgMs;
+        if (typeof message.l === "number") {
+          if (room._laneReady && room._laneHeardAtMs > 0 && nowMsgMs - room._laneHeardAtMs > 10000) room._openLane(room._laneToken, room._laneOrigin);
+          if (message.l <= room._lastLaneMessageSeq) return;
+          room._lastLaneMessageSeq = message.l;
+        }
+        room._quality.heard(nowMsgMs - (room._worldHeardAtMs || nowMsgMs));
+        room._worldHeardAtMs = nowMsgMs;
+        room._emit("message", message.data, typeof message.fromPlayerId === "string" ? message.fromPlayerId : null);
+        return;
+      }
+      var nowCtrlMs = Date.now();
+      room._quality.heard(nowCtrlMs - (room._worldHeardAtMs || room._heardAtMs));
+      room._heardAtMs = room._worldHeardAtMs = nowCtrlMs;
+      if (message.type === "lane_ready") {
+        if (typeof message.token === "string") {
+          room._lastLaneMessageSeq = 0;
+          room._lastLaneBytesSeq = 0;
+          room._laneSlotIds = new Map();
+          room._laneSendSeqs = new Map();
+          room._openLane(message.token, typeof message.origin === "string" ? message.origin : null);
+        }
+        return;
+      }
       if (message.type === "probe") {
         room._probe(message);
       } else if (message.type === "welcome") {
+        room._closeLane();
+        room._laneToken = null;
+        room._laneOrigin = null;
+        room._lastLaneMessageSeq = 0;
+        room._lastLaneBytesSeq = 0;
+        room._laneSlotIds = new Map();
+        room._laneSendSeqs = new Map();
         var wasAway = room._away;
         var wasComing = room._coming;
         var wasRejoining = room._rejoining === true;
@@ -1667,9 +1732,6 @@
       } else if (message.type === "friend_request") {
         // Someone here sent this player a friend request, or accepted theirs: the Zaisma page looks now (never who).
         if (onZaismaPage()) window.parent.postMessage({ type: "zaisma:friend-requests" }, config.site);
-      } else if (message.type === "message") {
-        if (event.isDatagram !== true) room._receivedFrameCount++;
-        room._emit("message", message.data, typeof message.fromPlayerId === "string" ? message.fromPlayerId : null);
       } else if (message.type === "chat" || message.type === "chat_sent" || message.type === "chat_stopped" || (message.type === "error" && typeof message.chatNumber === "number")) {
         room._chatAnswer(message);
       } else if (message.type === "typing") {
@@ -1755,6 +1817,7 @@
         return;
       }
       attempt.isSettled = true;
+      room._closeLane();
       // The match switched to a new version: its files changed, so the page reloads the game at it, back into this room.
       if (event.code === VERSION_UPDATE_CLOSE_CODE && room._isReloadingForVersion && config.site && window.parent !== window) {
         notePageReloadingForVersion();
@@ -2092,8 +2155,8 @@
     if (latestKey !== null) {
       var slotKey = "message:" + latestKey;
       if (this._isUnchanged(slotKey, payload)) return true;
-      // On the fast lane a latest-only send goes as a datagram, which is never held for a frame.
-      if (isCombined && !this._ws.sendDatagram) this._putInOutbox(dataText, latestKey);
+      // On the fast lane or with a second lane open, a latest-only send goes straight there instead of waiting in the combined outbox.
+      if (isCombined && !this._ws.sendDatagram && !this._hasOpenLane()) this._putInOutbox(dataText, latestKey);
       else this._sendLatest(slotKey, payload);
     } else if (isCombined) this._putInOutbox(dataText, null);
     else this._sendReliable(payload);
@@ -2248,8 +2311,22 @@
     if (latestKey !== null) {
       if (this._isUnchanged("bytes:" + latestKey, copy)) return true;
       this._sendLatest("bytes:" + latestKey, copy);
-    } else this._sendReliable(copy);
+    } else this._sendReliable(this._escapePlainBytes(copy));
     return true;
+  };
+  /** Escapes the rare plain binary frame that starts with the lane magic prefix so the room never mistakes it for a sequenced lane frame. */
+  Room.prototype._escapePlainBytes = function (buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 4 || buffer.byteLength + 5 > MAXIMUM_SEND_SIZE_BYTES) return buffer;
+    var view = new Uint8Array(buffer);
+    if (view[0] !== 0xff || view[1] !== 0x5a || view[2] !== 0x4c || view[3] !== 0x02) return buffer;
+    var escaped = new Uint8Array(5 + buffer.byteLength);
+    escaped[0] = 0xff;
+    escaped[1] = 0x5a;
+    escaped[2] = 0x4c;
+    escaped[3] = 0x02;
+    escaped[4] = 0;
+    escaped.set(view, 5);
+    return escaped.buffer;
   };
 
   /** The error for a send over 16 KB, in the room's own words (too_big). */
@@ -2318,6 +2395,92 @@
     return given.latestKey;
   }
 
+  /** Whether the second WebSocket lane is open and ready for latest-only updates. */
+  Room.prototype._hasOpenLane = function () {
+    return Boolean(this._laneReady && this._laneWs && this._laneWs.readyState === 1);
+  };
+  /** Closes any open second lane and cancels its reconnect timer. */
+  Room.prototype._closeLane = function () {
+    this._laneGeneration++;
+    if (this._laneTimer !== null) {
+      clearTimeout(this._laneTimer);
+      this._laneTimer = null;
+    }
+    this._laneReady = false;
+    var lane = this._laneWs;
+    this._laneWs = null;
+    if (!lane) return;
+    lane.onopen = lane.onmessage = lane.onclose = lane.onerror = null;
+    try { lane.close(1000, "Closed"); } catch (error) { /* already closed */ }
+  };
+  /** Opens a second WebSocket to the same room for latest-only updates, so a single lost TCP packet never stalls play. */
+  Room.prototype._openLane = function (token, origin) {
+    this._closeLane();
+    this._laneToken = token;
+    this._laneOrigin = origin && /^wss?:\/\/[^/?#]+$/.test(origin) ? origin : null;
+    var generation = ++this._laneGeneration;
+    if (this._done || this.isSpectator || this.transport === "webtransport" || !token || !this.me) return;
+    var room = this;
+    var base = this._address();
+    if (this._laneOrigin) base = base.replace(/^wss?:\/\/[^/?#]+/, this._laneOrigin);
+    var laneUrl = base + (base.indexOf("?") === -1 ? "?lane=2" : "&lane=2");
+    var laneWs;
+    try {
+      laneWs = new WebSocket(laneUrl);
+      laneWs.binaryType = "arraybuffer";
+    } catch (error) {
+      return;
+    }
+    this._laneWs = laneWs;
+    laneWs.onopen = function () {
+      if (room._laneWs !== laneWs || room._done) return;
+      try { laneWs.send(JSON.stringify({ type: "lane", playerId: room.me.id, token: token })); } catch (error) { /* closed */ }
+    };
+    laneWs.onmessage = function (event) {
+      if (room._laneWs !== laneWs || room._done) return;
+      if (typeof event.data !== "string") {
+        var view = new Uint8Array(event.data);
+        if (view.length < 9 || view[0] !== 0xff || view[1] !== 0x5a || view[2] !== 0x4c || view[3] !== 0x02 || view[4] !== 1) return;
+        var seq = ((view[5] << 24) | (view[6] << 16) | (view[7] << 8) | view[8]) >>> 0;
+        var nowLaneBytesMs = Date.now();
+        room._laneHeardAtMs = nowLaneBytesMs;
+        if (seq <= room._lastLaneBytesSeq) return;
+        room._lastLaneBytesSeq = seq;
+        room._quality.heard(nowLaneBytesMs - (room._worldHeardAtMs || nowLaneBytesMs));
+        room._worldHeardAtMs = nowLaneBytesMs;
+        room._bytes(event.data.slice(9));
+        return;
+      }
+      var msg;
+      try { msg = JSON.parse(event.data); } catch (error) { return; }
+      if (msg.type === "lane_open") {
+        room._laneReady = true;
+        room._laneHeardAtMs = Date.now();
+        return;
+      }
+      if (msg.type === "message" && typeof msg.l === "number") {
+        var nowLaneMsgMs = Date.now();
+        room._laneHeardAtMs = nowLaneMsgMs;
+        if (msg.l <= room._lastLaneMessageSeq) return;
+        room._lastLaneMessageSeq = msg.l;
+        room._quality.heard(nowLaneMsgMs - (room._worldHeardAtMs || nowLaneMsgMs));
+        room._worldHeardAtMs = nowLaneMsgMs;
+        room._emit("message", msg.data, typeof msg.fromPlayerId === "string" ? msg.fromPlayerId : null);
+      }
+    };
+    laneWs.onclose = laneWs.onerror = function () {
+      if (room._laneWs !== laneWs) return;
+      room._laneWs = null;
+      room._laneReady = false;
+      if (room._done || room.connectionStatus !== "open" || room._laneGeneration !== generation || room._laneTimer !== null) return;
+      var savedOrigin = room._laneOrigin;
+      room._laneTimer = setTimeout(function () {
+        room._laneTimer = null;
+        if (!room._done && room.connectionStatus === "open" && room._laneGeneration === generation) room._openLane(token, savedOrigin);
+      }, 2000);
+    };
+  };
+
   /** A latest-only send: now, after anything still waiting, or into its slot while the socket is backed up. */
   Room.prototype._sendLatest = function (slotKey, payload) {
     this._flushOutbox(true);
@@ -2327,14 +2490,68 @@
       this._sentAtMs = Date.now();
       return;
     }
+    if (this._canSend() && !this._queue.length && this._hasOpenLane()) {
+      var taggedPayload = this._tagLatestForLane(slotKey, payload);
+      if (taggedPayload !== null) {
+        this._laneFlip = !this._laneFlip;
+        var useLane = this._laneFlip ? this._laneWs.bufferedAmount < BACKED_UP_SIZE_BYTES : this._ws.bufferedAmount >= BACKED_UP_SIZE_BYTES && this._laneWs.bufferedAmount < BACKED_UP_SIZE_BYTES;
+        if (useLane) {
+          this._sendWaiting();
+          this._laneWs.send(taggedPayload);
+          this._spendPace(1);
+          this._sentAtMs = Date.now();
+          return;
+        }
+        if (!(this._ws.bufferedAmount >= BACKED_UP_SIZE_BYTES)) {
+          this._sendWaiting();
+          this._put(taggedPayload, null);
+          this._spendPace(1);
+          this._sentAtMs = Date.now();
+          return;
+        }
+      }
+    }
     if (this._canSend() && !this._queue.length && !(this._ws.bufferedAmount >= BACKED_UP_SIZE_BYTES)) {
       this._sendWaiting();
-      this._put(payload, null);
+      this._put(this._escapePlainBytes(payload), null);
       this._spendPace(1);
       this._sentAtMs = Date.now();
       return;
     }
-    this._slotLatest(slotKey, payload);
+    this._slotLatest(slotKey, this._escapePlainBytes(payload));
+  };
+  /** Tags a client-to-server latest-only send with a per-slot monotonic sequence so a late TCP retransmit on one lane never overwrites a newer send on the other. */
+  Room.prototype._tagLatestForLane = function (slotKey, payload) {
+    var slotId = this._laneSlotIds.get(slotKey);
+    if (slotId === undefined) {
+      if (this._laneSlotIds.size >= 256) return null;
+      slotId = this._laneSlotIds.size;
+      this._laneSlotIds.set(slotKey, slotId);
+    }
+    var seq = (this._laneSendSeqs.get(slotId) || 0) + 1;
+    if (typeof payload === "string") {
+      if (!payload.endsWith("}") || utf8SizeOf(payload) + 32 > MAXIMUM_SEND_SIZE_BYTES) return null;
+      this._laneSendSeqs.set(slotId, seq);
+      return payload.slice(0, -1) + ',"lk":' + slotId + ',"ls":' + seq + "}";
+    }
+    if (payload instanceof ArrayBuffer) {
+      if (payload.byteLength + 10 > MAXIMUM_SEND_SIZE_BYTES) return null;
+      this._laneSendSeqs.set(slotId, seq);
+      var out = new Uint8Array(10 + payload.byteLength);
+      out[0] = 0xff;
+      out[1] = 0x5a;
+      out[2] = 0x4c;
+      out[3] = 0x02;
+      out[4] = 1;
+      out[5] = slotId & 255;
+      out[6] = (seq >>> 24) & 255;
+      out[7] = (seq >>> 16) & 255;
+      out[8] = (seq >>> 8) & 255;
+      out[9] = seq & 255;
+      out.set(new Uint8Array(payload), 10);
+      return out.buffer;
+    }
+    return null;
   };
   /** A latest-only send into its slot, to go once the socket drains: the slot keeps only the newest. */
   Room.prototype._slotLatest = function (slotKey, payload) {
@@ -3430,6 +3647,7 @@
     clearTimeout(this._retryTimer);
     this._retryTimer = null;
     if (this._attempt && this._attempt.cancel) this._attempt.cancel();
+    this._closeLane();
     if (this._ws) this._ws.close(1000, "Left");
   };
 
@@ -4748,6 +4966,7 @@
   // The room this tab last left and when it joined it, for its own room lists, and for the Zaisma page's (zaisma:left).
   var recent = null;
   function left(room) {
+    room._closeLane();
     if (ownRoom && room._serverUrl === ownRoom.serverUrl && room.roomCode === ownRoom.roomCode) setOwnRoom(null).catch(function () { /* fine: it drops off by itself */ });
     if (room._joinedAtMs) recent = { roomCode: room.roomCode, leftAtMs: Date.now(), joinedAtMs: room._joinedAtMs };
     room._joinedAtMs = 0;

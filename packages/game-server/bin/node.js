@@ -22,6 +22,7 @@
 // With --webtransport-port, --certificate-path and --certificate-key-path, it also serves the fast lane:
 // WebTransport on that UDP port, for games that join with transport: "webtransport" (bin/fast-lane.js).
 import { WebSocketServer } from "ws";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
@@ -327,6 +328,70 @@ export function startServer(options) {
     const saved = start ? null : readSaved(code);
     const toldRestore = saved ? (roomStates?.takeToldRestore(code) ?? null) : null;
     const sockets = new Map();
+    const lanes = new Map();
+    const laneTokens = new Map();
+    const laneSeqs = new Map();
+    const closeLane = (id, keepSeq = false) => {
+      if (!keepSeq) laneSeqs.delete(id);
+      const lane = lanes.get(id);
+      lanes.delete(id);
+      if (lane) {
+        try { lane.close(1000, "Closed"); } catch { /* already closed */ }
+      }
+    };
+    const sendTextOut = (id, text, delivery) => {
+      const ws = sockets.get(id);
+      if (!ws) return false;
+      if (delivery === "latest_only" && text.startsWith('{"type":"message",') && text.endsWith("}")) {
+        const lane = lanes.get(id);
+        if (lane) {
+          let seqs = laneSeqs.get(id);
+          if (!seqs) laneSeqs.set(id, (seqs = { message: 0, bytes: 0 }));
+          const tagged = `${text.slice(0, -1)},"l":${++seqs.message}}`;
+          ws.send(tagged, { delivery });
+          try { lane.send(tagged); } catch { /* second lane closed */ }
+          return false;
+        }
+      }
+      return ws.send(text, { delivery }) === true;
+    };
+    const sendBytesOut = (id, frame, delivery) => {
+      const ws = sockets.get(id);
+      if (!ws) return false;
+      if (delivery === "latest_only") {
+        const lane = lanes.get(id);
+        if (lane) {
+          let seqs = laneSeqs.get(id);
+          if (!seqs) laneSeqs.set(id, (seqs = { message: 0, bytes: 0 }));
+          const seq = ++seqs.bytes;
+          const tagged = new Uint8Array(9 + frame.length);
+          tagged[0] = 0xff;
+          tagged[1] = 0x5a;
+          tagged[2] = 0x4c;
+          tagged[3] = 0x02;
+          tagged[4] = 1;
+          tagged[5] = (seq >>> 24) & 255;
+          tagged[6] = (seq >>> 16) & 255;
+          tagged[7] = (seq >>> 8) & 255;
+          tagged[8] = seq & 255;
+          tagged.set(frame, 9);
+          ws.send(tagged, { binary: true, delivery });
+          try { lane.send(tagged, { binary: true }); } catch { /* second lane closed */ }
+          return false;
+        }
+      }
+      if (laneTokens.has(id) && frame.length >= 4 && frame[0] === 0xff && frame[1] === 0x5a && frame[2] === 0x4c && frame[3] === 0x02) {
+        const escaped = new Uint8Array(5 + frame.length);
+        escaped[0] = 0xff;
+        escaped[1] = 0x5a;
+        escaped[2] = 0x4c;
+        escaped[3] = 0x02;
+        escaped[4] = 0;
+        escaped.set(frame, 5);
+        return ws.send(escaped, { binary: true, delivery }) === true;
+      }
+      return ws.send(frame, { binary: true, delivery }) === true;
+    };
     /** Tells a player's game to go to another room. One whose connection is gone right now hears it from the room when they're back. */
     const tellMove = (id, next) => {
       const ws = sockets.get(id);
@@ -356,12 +421,14 @@ export function startServer(options) {
         noteWalkAway: (player, reason) =>
           console.log(reason === "idle" ? `Room ${code}: ${player.name} didn't answer "Still there?" in time, so they're away (idle). Join with idleTimeoutSec or idleCheckEnabled: false for players who don't press keys.` : `Room ${code}: ${player.name}'s game was hidden too long, so they're away (hidden).`),
         applyAvailableVersion: (versionAvailable) => benchVersions.switchRoom(code, versionAvailable),
-        // delivery reaches a fast-lane socket, which sends latest-only ones as datagrams; ws doesn't read it.
+        // delivery reaches a fast-lane socket, which sends latest-only ones as datagrams; ws sends tagged copies on the second lane when open.
         // A fast-lane socket answers true for one it sent as a datagram, which the room then doesn't count on the player's stay.
-        send: (id, text, delivery) => sockets.get(id)?.send(text, { delivery }) === true,
-        sendBytes: (id, frame, delivery) => sockets.get(id)?.send(frame, { binary: true, delivery }) === true,
+        send: sendTextOut,
+        sendBytes: sendBytesOut,
         isBackedUp: (id) => (sockets.get(id)?.bufferedAmount ?? 0) >= BACKED_UP_SIZE_BYTES,
         close: (id, code, reason) => {
+          closeLane(id);
+          laneTokens.delete(id);
           const ws = sockets.get(id);
           ws?.close(code, reason);
           // A connection too far behind: its close frame would wait behind the backlog it can't read, so free it now (the game sees 1006 and reconnects).
@@ -397,7 +464,7 @@ export function startServer(options) {
     // savedStateKey: what the room last saved (its state and its match's players), so an unchanged one isn't written again.
     // seatedAtMs: when each player came into this room on their own, for the game's one-room rule (the oldest seat closes first).
     // joinedAtMs: when each player and spectator joined, for server.getRoom; createdAtMs: when the room started here, for listRooms.
-    room = { core, sockets, joinedAtMs: new Map(), createdAtMs: Date.now(), passes: new Map(), passTexts: new Map(), seatedAtMs: new Map(), timer: null, probeTimer: null, waiting: false, savedStateKey: saved ? stateKeyOf(saved.stateJson, saved.matchPlayers, saved.savedRoom.isKept === true) : null, hasReportedStateSize: false };
+    room = { core, sockets, lanes, laneTokens, laneSeqs, closeLane, joinedAtMs: new Map(), createdAtMs: Date.now(), passes: new Map(), passTexts: new Map(), seatedAtMs: new Map(), timer: null, probeTimer: null, waiting: false, savedStateKey: saved ? stateKeyOf(saved.stateJson, saved.matchPlayers, saved.savedRoom.isKept === true) : null, hasReportedStateSize: false };
     rooms.set(code, room);
     return room;
   }
@@ -471,6 +538,7 @@ export function startServer(options) {
     if (answer.keptRoomRestore && room) {
       stopTimers(room);
       rooms.delete(code);
+      for (const ws of room.lanes.values()) ws.terminate();
       for (const ws of room.sockets.values()) ws.terminate();
     }
     return answer;
@@ -596,6 +664,8 @@ export function startServer(options) {
       .sort(([, first], [, second]) => (first.seatedAtMs.get(playerId) ?? 0) - (second.seatedAtMs.get(playerId) ?? 0));
     for (const [otherCode, other] of others.slice(0, Math.max(0, others.length - (room.core.maximumRoomCountPerPlayer - 1)))) {
       const ws = other.sockets.get(playerId);
+      other.closeLane(playerId);
+      other.laneTokens.delete(playerId);
       other.sockets.delete(playerId);
       other.seatedAtMs.delete(playerId);
       other.core.leave(playerId, "left");
@@ -732,6 +802,7 @@ export function startServer(options) {
       this.switchedFrom.set(code, room.benchVersionId ?? this.versionIdOf(1));
       stopTimers(room);
       rooms.delete(code);
+      for (const ws of room.lanes.values()) ws.close(1000, "Updating");
       for (const ws of room.sockets.values()) ws.close(VERSION_UPDATE_CLOSE_CODE, "Updating");
       console.log(`Room ${code} switched to ${room.core.versionUpdate.versionId}: its players reconnect${room.core.versionUpdate.isReloading ? ", their games reloading," : ""} and it carries on from its save through onRestored.`);
     },
@@ -786,7 +857,8 @@ export function startServer(options) {
 
   /** A player's connection to /v1/rooms/<game>/<code>: a ws WebSocket, or a fast-lane socket with the same surface. */
   function connected(ws, url, origin) {
-    const address = /^\/v1\/rooms\/([a-z0-9-]{1,40})\/([A-Z0-9]{6})$/.exec(url);
+    const pathname = url.split("?")[0] ?? "";
+    const address = /^\/v1\/rooms\/([a-z0-9-]{1,40})\/([A-Z0-9]{6})$/.exec(pathname);
     // What the player's side said of this join (the hello's joinReport): the way in, how long it took and how many tries.
     let joinReport = readJoinReport(null);
     const refuse = (code, message) => {
@@ -802,7 +874,8 @@ export function startServer(options) {
     if (typeof definition.setup !== "function") return refuse("game_unavailable", "This game server has no setup(), so it runs no rooms: it only answers requests, runs on schedules or takes webhooks.");
     const code = address[2];
     let playerId = null;
-    const helloTimer = setTimeout(() => playerId || refuse("no_hello"), HELLO_MS);
+    let lanePlayerId = null;
+    const helloTimer = setTimeout(() => (playerId || lanePlayerId) || refuse("no_hello"), HELLO_MS);
     ws.zaismaSeenAtMs = Date.now();
 
     const onMessage = async (received, isBinary, isDatagram) => {
@@ -812,6 +885,14 @@ export function startServer(options) {
       ws.zaismaSeenAtMs = Date.now();
       // Games ping every 25 seconds or so, so a connection that stops answering can be dropped.
       if (text === "ping") return ws.send("pong");
+      if (lanePlayerId) {
+        const room = rooms.get(code);
+        if (!room || room.lanes.get(lanePlayerId) !== ws || !room.sockets.has(lanePlayerId)) return ws.close(1000, "Gone");
+        const errorCode = text === null ? room.core.receiveBytes(lanePlayerId, binaryBytes(received), true) : room.core.receive(lanePlayerId, text, true);
+        if (errorCode) room.sockets.get(lanePlayerId)?.send(errorMessage(errorCode));
+        pace(code, room);
+        return;
+      }
       if (playerId) {
         const room = rooms.get(code);
         // Replaced by the same player's newer connection: what this one still brings, the player's game sends again on that
@@ -825,6 +906,31 @@ export function startServer(options) {
         if (errorCode) ws.send(errorMessage(errorCode));
         if (room) pace(code, room);
         return;
+      }
+      if (text !== null && text.length < 256 && text.includes('"lane"')) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && typeof parsed === "object" && parsed.type === "lane") {
+            const targetId = parsed.playerId;
+            const token = parsed.token;
+            const room = rooms.get(code);
+            const expectedToken = room?.laneTokens.get(targetId);
+            const isMatchingToken = typeof expectedToken === "string" && typeof token === "string" && expectedToken.length > 0 && Buffer.byteLength(expectedToken) === Buffer.byteLength(token) && timingSafeEqual(Buffer.from(expectedToken), Buffer.from(token));
+            if (!room || typeof targetId !== "string" || !isMatchingToken || !room.sockets.has(targetId)) {
+              clearTimeout(helloTimer);
+              return ws.close(REMOVED_CLOSE_CODE, "bad_lane");
+            }
+            clearTimeout(helloTimer);
+            room.closeLane(targetId, true);
+            if (!room.laneSeqs.has(targetId)) room.laneSeqs.set(targetId, { message: 0, bytes: 0 });
+            room.lanes.set(targetId, ws);
+            lanePlayerId = targetId;
+            ws.send(JSON.stringify({ type: "lane_open" }));
+            return;
+          }
+        } catch {
+          // Falls through to hello's normal rejection.
+        }
       }
       let pass;
       let playerToken;
@@ -870,6 +976,8 @@ export function startServer(options) {
         closeIfEmpty(code, room);
         return refuse(admitted.code, admitted.message);
       }
+      room.closeLane(player.id);
+      room.laneTokens.delete(player.id);
       room.sockets.get(player.id)?.close(REMOVED_CLOSE_CODE, "Joined from somewhere else");
       room.sockets.set(player.id, ws);
       // Blocks between accounts come in their passes: this player's and those of everyone the room remembers.
@@ -906,6 +1014,16 @@ export function startServer(options) {
         closeIfEmpty(code, room);
         return refuse(joined.code, joined.message);
       }
+      if (!isSpectator && definition.ticksPerSec && ws.datagramWriter === undefined) {
+        const laneToken = randomUUID();
+        room.laneTokens.set(player.id, laneToken);
+        room.laneSeqs.set(player.id, { message: 0, bytes: 0 });
+        try {
+          ws.send(JSON.stringify({ type: "lane_ready", token: laneToken }));
+        } catch {
+          // Closed already.
+        }
+      }
       if (!isSpectator) noteJoin(reliability, `${code} ${player.id}`, joinReport, isComeback, Date.now());
       playerId = player.id;
       room.joinedAtMs.set(player.id, Date.now());
@@ -928,7 +1046,13 @@ export function startServer(options) {
     ws.on("close", (closeCode) => {
       clearTimeout(helloTimer);
       const room = rooms.get(code);
+      if (lanePlayerId) {
+        if (room && room.lanes.get(lanePlayerId) === ws) room.lanes.delete(lanePlayerId);
+        return;
+      }
       if (!room || !playerId || room.sockets.get(playerId) !== ws) return;
+      room.closeLane(playerId);
+      room.laneTokens.delete(playerId);
       room.sockets.delete(playerId);
       const hasLeft = closeCode === 1000 || closeCode === 1001;
       if (hasLeft) noteLeft(reliability, `${code} ${playerId}`);

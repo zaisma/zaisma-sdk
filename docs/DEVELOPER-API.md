@@ -2708,8 +2708,8 @@ A minute after a version passes the scan, Zaisma has opened it in headless Chrom
 | `missing_file_at_start` | The game asked for a file that isn't in the version while starting. |
 | `blocked_at_start` | An address the game loaded or connected to was blocked while starting. |
 | `needs_webgl` | The check's Chrome can't draw with WebGL at all (no graphics card and no software stand-in) and the game drew nothing by the click, so it couldn't judge how the game starts; the check waits 10 more seconds, then stops, and leaves out `error_at_start` and `no_frame_drawn`, which would be about its Chrome, not the game. Check the preview in a browser. |
-| `needs_webgpu` | The game asked for WebGPU and the check's Chrome has no GPU, so it couldn't judge how the game starts; the check waits 10 more seconds for a WebGL fallback to draw, then stops instead of waiting out the run, and leaves out `error_at_start` and `no_frame_drawn`. Check the preview in a browser with WebGPU. |
-| `no_frame_drawn` | Nothing was drawn in 120 seconds, even after a click. A game that waits for something only a player does is fine. |
+| `needs_webgpu` | The game asked for WebGPU and the check's Chrome has no GPU, so it couldn't judge how the game starts; the check waits 10 more seconds for a WebGL fallback to draw (60 once the game has opened WebGL on a canvas in its page), then stops instead of waiting out the run, and leaves out `error_at_start` and `no_frame_drawn`. Check the preview in a browser with WebGPU. |
+| `no_frame_drawn` | Nothing was drawn in 120 seconds, even after a click. An online game is let into a stand-in room with nobody else in it, and hears nothing from its own server code. A game that waits for something only a player does is fine. |
 | `big_download_at_start` | Players download 200 MB or more before the first frame. |
 | `long_freeze_at_start` | The page froze for 2 seconds or more in one go while starting. |
 | `phone_cant_reach` | A game on `@zaisma/input` has actions nothing on a phone presses: no touch button, offered button or prompt. The preview says the same to you as you play it. |

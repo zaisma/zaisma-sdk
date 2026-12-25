@@ -104,9 +104,26 @@ export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.
     return bestM;
   }
 
+  /** A rival driver for a kart that has none: one a player drove, or the grid's own. */
+  function rivalDriverFor(kart) {
+    const rivalNumber = kart.rivalIndex ?? kart.slotIndex;
+    const laneShareNumber = ((rivalNumber % 3) - 1) * 0.55 + (kart.slotIndex % 2 ? 0.14 : -0.14);
+    return createRivalDriver({ level, lane: laneShareNumber, seed: seed * 13 + rivalNumber });
+  }
+
+  /** Hands a kart whose player has gone to a rival, who drives it on from where it is. The physics seat is the caller's to change. */
+  function handToRival(kart) {
+    kart.isPerson = false;
+    kart.playerId = null;
+    kart.driver ??= rivalDriverFor(kart);
+  }
+
   /** Resets all 8 karts onto the grid as fixed bodies and seats every human and rival bot. */
   function setupGrid(physics, { ownCharacterId = null, humanSeats = [] } = {}) {
-    // Unseat existing characters first so grid reset is clean.
+    // Everyone out of the last race's karts first: a seat still taken would keep its new driver out.
+    for (const characterId of [...karts.map((kart) => botCharacterId(kart.slotIndex)), ...humanSeats.map((entry) => entry.characterId)]) {
+      if (physics.characterState(characterId)) physics.seatCharacter(characterId, null);
+    }
     for (const kart of karts) {
       const slot = gridSlot(kart.slotIndex);
       physics.setBody(kart.bodyId, {
@@ -133,11 +150,7 @@ export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.
           physics.addCharacter(botId, { positionM: { x: slot.x, y: KART.gridHeightM + 0.3, z: slot.z } });
         }
         physics.seatCharacter(botId, kart.bodyId, 0);
-        if (!kart.driver) {
-          const rIdx = kart.rivalIndex ?? kart.slotIndex;
-          const laneShareNumber = ((rIdx % 3) - 1) * 0.55 + (kart.slotIndex % 2 ? 0.14 : -0.14);
-          kart.driver = createRivalDriver({ level, lane: laneShareNumber, seed: seed * 13 + rIdx });
-        }
+        kart.driver ??= rivalDriverFor(kart);
       }
     }
   }
@@ -277,6 +290,8 @@ export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.
     for (const kart of karts) {
       const drawn = readDrawnBody(kart.bodyId);
       if (drawn) syncKartFromBody(kart, drawn);
+      // Held on the grid, a kart stands: online its body still tells the speed it had as the last race ended.
+      if (stage === "lights") Object.assign(kart, { forwardMPerSec: 0, sidewaysMPerSec: 0, speedMPerSec: 0 });
     }
   }
 
@@ -306,6 +321,13 @@ export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.
     if (typeof given.clockSec === "number") clockSec = given.clockSec;
     if (Array.isArray(given.order) && given.order.length === karts.length) places = [...given.order];
     if (prevStage === "lights" && stage === "racing") events.push({ kind: "go" });
+    // A race started again: every kart is back on the grid, not where the last race left it on the line.
+    if (prevStage !== "lights" && stage === "lights") {
+      for (const kart of karts) {
+        const slot = gridSlot(kart.slotIndex);
+        kart.place = placeOn(slot.x, slot.z);
+      }
+    }
     if (Array.isArray(given.karts)) {
       for (const entry of given.karts) {
         const kart = karts[entry.slotIndex];
@@ -344,6 +366,7 @@ export function createRaceJudge({ level = "club", seed = 1, personSlots = [RACE.
     placeOf,
     order: () => [...places],
     setupGrid,
+    handToRival,
     stepAuthority,
     syncDrawn,
     snapshot,

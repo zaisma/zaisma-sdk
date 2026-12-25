@@ -15,6 +15,12 @@ const events = eventsKind({ eventNames: EVENT_NAMES });
 const FIGHT_ROOM_PLAYER_COUNT = 4;
 /** The courtyard tells where everyone is this often, milliseconds. */
 const COURTYARD_TOLD_GAP_MS = 100;
+/** With nobody moving, where everyone is is told this often, milliseconds. */
+const SAME_COURTYARD_TOLD_GAP_MS = 1000;
+/** Someone just paired is on the way to their fight: still here, they aren't paired again for this long, milliseconds. */
+const PAIRED_AGAIN_GAP_MS = 10_000;
+/** What each courtyard was last told, so the same word isn't sent ten times a second. */
+const courtyardTold = new WeakMap();
 
 const isCourtyard = (room) => room.labels?.Room === COURTYARD_LABELS.Room;
 
@@ -42,22 +48,33 @@ function runCourtyard(state, room) {
   const here = new Set(room.players.filter((player) => room.awayReason(player.id) === null).map((player) => player.id));
   for (const playerId of Object.keys(state.wheres)) if (!room.players.some((player) => player.id === playerId)) delete state.wheres[playerId];
   state.duelQueue = state.duelQueue.filter((playerId) => here.has(playerId));
-  while (state.duelQueue.length >= 2) {
-    const playerIds = state.duelQueue.splice(0, 2);
+  const nowMs = room.serverTimeMs();
+  state.pairedAtMs ??= {};
+  for (const [playerId, atMs] of Object.entries(state.pairedAtMs)) if (nowMs - atMs >= PAIRED_AGAIN_GAP_MS || !room.players.some((player) => player.id === playerId)) delete state.pairedAtMs[playerId];
+  // A game whose connection stalled as it was paired says its ring again before it hears of the fight.
+  const waitingIds = state.duelQueue.filter((playerId) => state.pairedAtMs[playerId] === undefined);
+  while (waitingIds.length >= 2) {
+    const playerIds = waitingIds.splice(0, 2);
+    state.duelQueue = state.duelQueue.filter((playerId) => !playerIds.includes(playerId));
+    for (const playerId of playerIds) state.pairedAtMs[playerId] = nowMs;
     room.reserve({ playerIds, setupData: { isDuel: true } });
   }
-  const nowMs = room.serverTimeMs();
   if (nowMs - state.toldMs < COURTYARD_TOLD_GAP_MS) return;
-  state.toldMs = nowMs;
   const walkers = Object.entries(state.wheres).map(([playerId, where]) => ({ playerId, ...where }));
-  events.onServer(state, room).broadcast(COURTYARD_EVENT_NAME, { walkers, duelWaitingCount: state.duelQueue.length });
+  const told = { walkers, duelWaitingCount: waitingIds.length };
+  // Someone who just came in hears where everyone is at once, moving or not.
+  const key = JSON.stringify([told, room.players.map((player) => player.id)]);
+  if (key === courtyardTold.get(state) && nowMs - state.toldMs < SAME_COURTYARD_TOLD_GAP_MS) return;
+  courtyardTold.set(state, key);
+  state.toldMs = nowMs;
+  events.onServer(state, room).broadcast(COURTYARD_EVENT_NAME, told);
 }
 
 export default defineNetServer({
   kinds: [motion, events],
   ticksPerSec: 30,
   maximumPlayerCount: 24,
-  setup: () => ({ fight: null, toldMs: 0, intents: {}, wheres: {}, duelQueue: [] }),
+  setup: () => ({ fight: null, toldMs: 0, intents: {}, wheres: {}, duelQueue: [], pairedAtMs: {} }),
   // Two fight and two watch in a fight room; the courtyard takes everyone up to the room's most.
   canJoin(state, player, room) {
     if (isCourtyard(room) || room.players.length < FIGHT_ROOM_PLAYER_COUNT) return true;

@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.55.7
+
+- A relay room's host can clear the room's name again: room.setInfo({ name: null }) was refused as bad_message.
+- On your own server, a player whose connection closed while they were still being let in takes no seat: before, they stayed in the room as a player who wasn't there, and the room never closed.
+- Sounds a game draws ahead of time (OfflineAudioContext) are heard at the player's volume once, and aren't silent when sound was off as the game loaded.
+
 ## 2.55.6
 
 - Upkeep: nothing a game needs to change.

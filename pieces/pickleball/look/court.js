@@ -201,8 +201,8 @@ function buildMembers(scene) {
   const color = new THREE.Color();
   people.forEach((person, index) => {
     turning.setFromAxisAngle(new THREE.Vector3(0, 1, 0), person.turn);
-    const scaleNumber = (person.isStanding ? 1.25 : 0.92) + random() * 0.16;
-    scaling.set(scaleNumber, scaleNumber, scaleNumber);
+    person.sizeNumber = (person.isStanding ? 1.25 : 0.92) + random() * 0.16;
+    scaling.setScalar(person.sizeNumber);
     placing.compose(new THREE.Vector3(person.x, person.y, person.z), turning, scaling);
     crowdBodies.setMatrixAt(index, placing);
     crowdHeads.setMatrixAt(index, placing);
@@ -239,7 +239,7 @@ export async function buildCourt({ scene, parts }) {
   const bob = new Float32Array(crowd.people.length);
   const placing = new THREE.Matrix4();
   const turning = new THREE.Quaternion();
-  const scaling = new THREE.Vector3(1, 1, 1);
+  const scaling = new THREE.Vector3();
   const spot = new THREE.Vector3();
   let cheerSec = 0;
   return {
@@ -259,7 +259,7 @@ export async function buildCourt({ scene, parts }) {
         const liftM = cheerSec > 0 ? Math.abs(Math.sin(nowSec * 11 + index)) * bob[index] : 0;
         turning.setFromAxisAngle(new THREE.Vector3(0, 1, 0), person.turn);
         spot.set(person.x, person.y + liftM, person.z);
-        placing.compose(spot, turning, scaling);
+        placing.compose(spot, turning, scaling.setScalar(person.sizeNumber));
         crowd.crowdBodies.setMatrixAt(index, placing);
         crowd.crowdHeads.setMatrixAt(index, placing);
       });

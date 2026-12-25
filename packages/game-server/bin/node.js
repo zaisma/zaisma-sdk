@@ -60,6 +60,10 @@ const KEEP_EMPTY_MS = 24 * 3600 * 1000;
 const ROOM_STATE_SWEEP_MS = 3600 * 1000;
 /** A player whose socket holds this much not yet sent is backed up: state sync skips them, and latest-only messages wait. */
 const BACKED_UP_SIZE_BYTES = ROOM_TUNING.backedUpSizeBytes;
+/** How long a stopping server waits for handlers still running before it saves its rooms. */
+const CLOSE_HANDLER_WAIT_MS = 5000;
+/** The longest an empty room waits for handlers still running before it goes without them, as long as a handler has on Zaisma: one that never finishes would hold its code for good. */
+const EMPTY_HANDLER_WAIT_MS = 60_000;
 /** How often rooms with something waiting for a backed-up player check whether they caught up. */
 const CATCH_UP_MS = 50;
 
@@ -567,7 +571,7 @@ export function startServer(options) {
     // savedStateKey: what the room last saved (its state and its match's players), so an unchanged one isn't written again.
     // seatedAtMs: when each player came into this room on their own, for the game's one-room rule (the oldest seat closes first).
     // joinedAtMs: when each player and spectator joined, for server.getRoom; createdAtMs: when the room started here, for listRooms.
-    room = { core, sockets, lanes, laneTokens, laneSeqs, closeLane, joinedAtMs: new Map(), createdAtMs: Date.now(), passes: new Map(), passTexts: new Map(), seatedAtMs: new Map(), timer: null, probeTimer: null, waiting: false, savedStateKey: saved ? stateKeyOf(saved.stateJson, saved.matchPlayers, saved.savedRoom.isKept === true) : null, hasReportedStateSize: false };
+    room = { core, sockets, lanes, laneTokens, laneSeqs, closeLane, joinedAtMs: new Map(), createdAtMs: Date.now(), passes: new Map(), passTexts: new Map(), seatedAtMs: new Map(), timer: null, probeTimer: null, waiting: false, savedStateKey: saved ? stateKeyOf(saved.stateJson, saved.matchPlayers, saved.savedRoom) : null, hasReportedStateSize: false };
     rooms.set(code, room);
     return room;
   }
@@ -680,8 +684,8 @@ export function startServer(options) {
   }
 
   /**
-   * Save a room's state, the players in its match and the room, when its state changed (or it was kept or
-   * unkept). Ended rooms have nothing to come back to. isSavedEmpty: saved as the room emptied.
+   * Save a room's state, the players in its match and the room, when any of them changed (its game server closed
+   * it or gave it a name, say). Ended rooms have nothing to come back to. isSavedEmpty: saved as the room emptied.
    */
   function saveRoom(code, room, isSavedEmpty = false) {
     if (!roomStates || room.core.ended) return;
@@ -694,10 +698,11 @@ export function startServer(options) {
       return console.error(`Couldn't save room ${code}'s state:`, error);
     }
     const matchPlayers = [...room.core.players.values()];
-    const stateKey = stateJson === undefined ? null : stateKeyOf(stateJson, matchPlayers, room.core.isKept);
-    if (stateKey === null) return;
+    if (stateJson === undefined) return;
+    const savedRoom = room.core.saved;
+    const stateKey = stateKeyOf(stateJson, matchPlayers, savedRoom);
     if (stateKey === room.savedStateKey) {
-      if (isSavedEmpty) roomStates.markEmpty(code, room.core.saved, matchPlayers);
+      if (isSavedEmpty) roomStates.markEmpty(code, savedRoom, matchPlayers);
       return;
     }
     if (Buffer.byteLength(stateJson) > ROOM_LIMITS.maximumSavedStateSizeBytes) {
@@ -706,7 +711,7 @@ export function startServer(options) {
       return;
     }
     try {
-      roomStates.write(code, { stateJson, matchPlayers, savedRoom: room.core.saved, savedAtMs: nowMs, isSavedEmpty });
+      roomStates.write(code, { stateJson, matchPlayers, savedRoom, savedAtMs: nowMs, isSavedEmpty });
       room.savedStateKey = stateKey;
       room.stateSaveIntervalMs = stateSaveIntervalMsOf(definition.stateSaveIntervalSec, { saveDurationMs: Date.now() - nowMs });
     } catch (error) {
@@ -839,16 +844,37 @@ export function startServer(options) {
 
   // A room with nobody connected stays while players whose connection dropped have time to come back, and while it holds seats.
   // One that empties keeps its saved state for a day (a kept one until it ends); one that ended keeps none.
-  function closeIfEmpty(code, room) {
+  function closeIfEmpty(code, room, hasWaitedOut = false) {
     // One whose tasks still run goes once they're done (taskFinished), so what they answer is in its last save.
     if (!room.core.ended && room.core.hasTasks) return;
-    if (rooms.get(code) !== room || room.waiting || (!room.core.ended && (room.sockets.size > 0 || room.core.heldSeatCount > 0 || room.core.nextReconnectDeadlineMs() !== null))) return;
+    if (isStopping || rooms.get(code) !== room || room.waiting || (!room.core.ended && (room.sockets.size > 0 || room.core.heldSeatCount > 0 || room.core.nextReconnectDeadlineMs() !== null))) return;
+    // Its game server is still busy (an onLeave waiting on its database, say): it goes once that's done, so its last save has it.
+    if (!room.core.ended && !room.core.isSettled && !hasWaitedOut) {
+      // One wait at a time, however often the room is looked at meanwhile.
+      if (room.isWaitingToClose) return;
+      room.isWaitingToClose = true;
+      let waitTimer;
+      const waitedOut = new Promise((resolve) => {
+        waitTimer = setTimeout(resolve, EMPTY_HANDLER_WAIT_MS, true);
+        waitTimer.unref?.();
+      });
+      return void Promise.race([room.core.settled().then(() => false), waitedOut]).then((isWaitedOut) => {
+        clearTimeout(waitTimer);
+        room.isWaitingToClose = false;
+        closeIfEmpty(code, room, isWaitedOut);
+      });
+    }
     stopTimers(room);
     rooms.delete(code);
     syncMatchmaker(code, room);
+    if (room.core.ended) forgetSaved(code);
+    else saveRoom(code, room, true);
+  }
+
+  /** A room that ended has nothing to come back to: its saved state goes. */
+  function forgetSaved(code) {
     try {
-      if (room.core.ended) roomStates?.remove(code);
-      else saveRoom(code, room, true);
+      roomStates?.remove(code);
     } catch (error) {
       console.error(`Couldn't update room ${code}'s saved state:`, error);
     }
@@ -984,6 +1010,8 @@ export function startServer(options) {
     const code = address[2];
     let playerId = null;
     let lanePlayerId = null;
+    // Whether the connection closed: one that closes while its hello is still being checked takes no seat, since nothing would free it.
+    let isClosed = false;
     const helloTimer = setTimeout(() => (playerId || lanePlayerId) || refuse("no_hello"), HELLO_MS);
     ws.zaismaSeenAtMs = Date.now();
 
@@ -1083,6 +1111,7 @@ export function startServer(options) {
       }
       const checked = await playerFrom({ pass, playerToken, origin, hasPlaceFor: (playerId) => rooms.get(code)?.core.hasPlaceFor(playerId) === true });
       if (checked.code) return refuseHello(checked.code, checked.message);
+      if (isClosed) return void (seatHoldId && matchmaker.releaseSeatHold(seatHoldId));
       const { player, claims } = checked;
       clearTimeout(helloTimer);
       // The bench's scripted players (opened through its API) don't press keys: "Still there?" stays off for them unless their game asks for it.
@@ -1117,6 +1146,11 @@ export function startServer(options) {
       }
       // The room went while canJoin decided (its last player left, say): the SDK tries again at once, and the room comes back from its save.
       if (rooms.get(code) !== room) return refuseHello("busy");
+      if (isClosed) {
+        closeIfEmpty(code, room);
+        if (seatHoldId) matchmaker.releaseSeatHold(seatHoldId);
+        return;
+      }
       room.closeLane(player.id);
       room.laneTokens.delete(player.id);
       room.sockets.get(player.id)?.close(REMOVED_CLOSE_CODE, "Joined from somewhere else");
@@ -1189,6 +1223,7 @@ export function startServer(options) {
 
     // Closed on purpose (1000, or 1001 as a page goes away), or lost: then the room holds the seat a while.
     ws.on("close", (closeCode) => {
+      isClosed = true;
       clearTimeout(helloTimer);
       const room = rooms.get(code);
       if (lanePlayerId) {
@@ -1218,29 +1253,38 @@ export function startServer(options) {
   }
 
   // Every room saves as the server stops, so a clean restart loses nothing.
-  const close = () =>
-    new Promise((done) => {
-      clearInterval(sweeper);
-      clearInterval(catcher);
-      schedules.stop();
-      for (const [code, room] of rooms) {
-        stopTimers(room);
-        saveRoom(code, room);
-      }
-      isStopping = true;
-      // Players' games hear a restart (1012) and reconnect, to the same room once this server is back.
-      for (const ws of wss.clients) ws.close(1012, "Server restarting");
-      setTimeout(() => {
-        for (const ws of wss.clients) ws.terminate();
-      }, 2000).unref?.();
-      void fastLaneReady.then((fastLane) => {
-        if (!fastLane) return;
-        for (const socket of fastLane.sockets) socket.close(1012, "Server restarting");
-        setTimeout(() => fastLane.close(), 2000).unref?.();
-      }, () => {});
+  const close = async () => {
+    clearInterval(sweeper);
+    clearInterval(catcher);
+    schedules.stop();
+    for (const room of rooms.values()) stopTimers(room);
+    isStopping = true;
+    // A handler still waiting (on its database, say) has a moment to finish, so what it changes is saved too.
+    const busyRooms = [...rooms.values()].filter((room) => !room.core.ended && !room.core.isSettled);
+    if (busyRooms.length) {
+      let waitTimer;
+      await Promise.race([Promise.all(busyRooms.map((room) => room.core.settled())), new Promise((resolve) => (waitTimer = setTimeout(resolve, CLOSE_HANDLER_WAIT_MS)))]);
+      clearTimeout(waitTimer);
+    }
+    for (const [code, room] of rooms) {
+      if (!room.core.ended) saveRoom(code, room, room.sockets.size === 0 && room.core.players.size === 0);
+      else forgetSaved(code);
+    }
+    // Players' games hear a restart (1012) and reconnect, to the same room once this server is back.
+    for (const ws of wss.clients) ws.close(1012, "Server restarting");
+    setTimeout(() => {
+      for (const ws of wss.clients) ws.terminate();
+    }, 2000).unref?.();
+    void fastLaneReady.then((fastLane) => {
+      if (!fastLane) return;
+      for (const socket of fastLane.sockets) socket.close(1012, "Server restarting");
+      setTimeout(() => fastLane.close(), 2000).unref?.();
+    }, () => {});
+    await new Promise((done) => {
       wss.close(() => httpServer.close(() => done()));
       httpServer.closeAllConnections?.();
     });
+  };
   const running = { close, httpServer, fastLaneReady: fastLaneReady.then(() => undefined) };
   // The local bench's sends to rooms (POST /bench/api/room-messages), as the developer API sends them: local-play-runner.js reaches it.
   const developerReach = roomReachFrom(null, "developer");
@@ -1269,14 +1313,14 @@ const LOCAL_BENCH_VERSION_UPDATE = Symbol.for("zaisma.localBenchVersionUpdate");
 /** Where the local bench's runner names a scripted player, whose idle check stays off: never part of what startServer answers. */
 const LOCAL_BENCH_IDLE_OFF = Symbol.for("zaisma.localBenchIdleOff");
 
-/** A saved state's key: its JSON, who was in the match and whether the room is kept, since any of them changing is worth a save. */
 /** Whether a room's labels hold every label given (null: every room does). */
 function hasLabels(roomLabels, labels) {
   return !labels || Object.entries(labels).every(([labelName, labelValue]) => roomLabels[labelName] === labelValue);
 }
 
-function stateKeyOf(stateJson, matchPlayers, isKept) {
-  return `${isKept ? "kept " : ""}${matchPlayers.map((player) => player.id).join(" ")}\n${stateJson}`;
+/** A saved state's key: its JSON, who was in the match and the room's own settings, since any of them changing is worth a save. */
+function stateKeyOf(stateJson, matchPlayers, savedRoom) {
+  return `${matchPlayers.map((player) => player.id).join(" ")}\n${JSON.stringify(savedRoom)}\n${stateJson}`;
 }
 
 /** How long this server holds a purchase while its hook runs, as Zaisma rooms do; and how long it remembers one it handled. */

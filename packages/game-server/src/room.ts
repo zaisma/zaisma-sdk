@@ -1998,7 +1998,8 @@ const ASKED_ROOM = fieldsOf({
   isListed: yesOrNo,
   isOpen: yesOrNo,
   friendJoinsEnabled: yesOrNo,
-  name: textUpTo(1000),
+  // null clears them (room.setInfo).
+  name: orNothing(textUpTo(1000)),
   labels: gameData(4 * 1024),
 });
 const PLAYER_ID_SHAPE = textUpTo(80);
@@ -3064,6 +3065,11 @@ export class RoomCore<S = any> {
   /** How many game server handlers this room has started. */
   get handlerStartCount(): number {
     return this.startedCount;
+  }
+
+  /** Whether every handler this room started has finished: false while one waits on its database, say. settled() resolves once it's so. */
+  get isSettled(): boolean {
+    return this.waitingCount === 0 && this.purchaseDeliveries.size === 0;
   }
 
   /** Whether the game server only queues players' input for its next call (a real-time game in a sandbox), so input starts no handler. */

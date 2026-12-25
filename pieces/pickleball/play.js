@@ -176,13 +176,20 @@ export async function startStadium({ mount, onFrame = () => {} }) {
 
   /** The match on show: the rally, and each side's drawn player. */
   let match = null;
+  /** Counts the matches shown, so one whose players took longer to dress never takes the place of a later one. */
+  let showingNumber = 0;
   const hitView = createHitView({ scene, camera, setting: HIT_VIEW, ballRadiusM: BALL.radiusM * BALL_DRAWN_SCALE_NUMBER, clampXM: (xM) => Math.max(-HIT_CAMERA_HALF_ACROSS_M, Math.min(HIT_CAMERA_HALF_ACROSS_M, xM)), backZM: FENCE_HALF_LENGTH_M + CAMERA_PAST_FENCE_M });
   /** Each look, dressed once and kept, by all it's made of. */
   const keyOf = (look) => JSON.stringify([look.title, look.settings, look.eyesName, look.hairName, look.worn ?? null]);
   const dressed = new Map();
   async function drawnFor(look) {
     const key = keyOf(look);
-    if (!dressed.has(key)) dressed.set(key, dress(look));
+    if (!dressed.has(key)) {
+      const dressing = dress(look);
+      dressed.set(key, dressing);
+      // One that couldn't be dressed is tried again next time, and never stands in a later match's way.
+      dressing.catch(() => dressed.delete(key));
+    }
     return dressed.get(key);
   }
   async function dress(look) {
@@ -605,8 +612,13 @@ export async function startStadium({ mount, onFrame = () => {} }) {
      * (behind the near player) or "tv" (two players on one screen). Dresses both before it settles.
      */
     async showMatch(rally, looks, cameraKind, bodiesOf = [], { canBendTime = true } = {}) {
+      showingNumber += 1;
+      const thisShowingNumber = showingNumber;
       const drawn = await Promise.all(looks.map(drawnFor));
+      // Another match was shown while these players were being dressed: it stays.
+      if (thisShowingNumber !== showingNumber) return;
       await showOnly(drawn);
+      if (thisShowingNumber !== showingNumber) return;
       hitView.clear();
       match = { rally, drawn, cameraKind, bodiesOf, canBendTime };
       stadium.showNearFence(false);

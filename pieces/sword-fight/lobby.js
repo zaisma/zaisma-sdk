@@ -141,6 +141,13 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
   let lastFrameMs = null;
   let sentWhereMs = -Infinity;
   let toldRingName = null;
+  // The game server takes a player who drops out or goes away from the duel ring's line: once back, it's told
+  // again, standing in the ring or not (undefined is neither).
+  const forgetToldRing = () => {
+    toldRingName = undefined;
+  };
+  room?.on("connectionStatus", forgetToldRing);
+  room?.on("away", forgetToldRing);
   /** Which ring the player stands in, and for how long. */
   let standing = { ringName: null, forSec: 0, isTold: false };
   let waitingText = "";
@@ -209,7 +216,7 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
     }
     // The duel ring tells the game server at once while the player stands in it, and not after they step out.
     const serverRingName = ringName === "duel" && standing.forSec >= RING_HOLD_DURATION_SEC && isReady() ? "duel" : null;
-    if (words && serverRingName !== toldRingName) {
+    if (words && !room.awayReason && serverRingName !== toldRingName) {
       toldRingName = serverRingName;
       words.send(RING_EVENT_NAME, { ringName: serverRingName });
     }
@@ -253,7 +260,11 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
         let hashNumber = 0;
         for (const character of playerId) hashNumber = (hashNumber * 31 + character.charCodeAt(0)) >>> 0;
         walkerBody(WALKER_LOOK_NAMES[hashNumber % WALKER_LOOK_NAMES.length]).then((body) => {
-          if (isStopped || !walkers.has(playerId)) return body.dispose();
+          // Gone again while being dressed (or back since, and dressed anew): this body leaves the courtyard too.
+          if (isStopped || walkers.get(playerId) !== walker) {
+            scene.remove(body.object);
+            return body.dispose();
+          }
           walker.body = body;
         });
         const name = room.players.find((player) => player.id === playerId)?.name ?? "";
@@ -304,6 +315,8 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
     /** Stops drawing and takes the courtyard out of the page. The room is the caller's to leave. */
     stop() {
       isStopped = true;
+      room?.off("connectionStatus", forgetToldRing);
+      room?.off("away", forgetToldRing);
       view.dispose?.();
       // The mouse is the sword again.
       controls.input.settings.set({ mouseLookMode: "off" });

@@ -295,7 +295,12 @@ async function startGame(sides, partners = null, { isWarmUp = false } = {}) {
     : sides;
   match = { sides: teams, players, entry: { sides, partners }, isDoubles: Boolean(partners), isWarmUp, rally, rallyWinners: [], firstServerSide: 0 };
   const isTv = sides.every((side) => side.hand);
-  await stadium.showMatch(rally, await looksOf(players), isTv ? "tv" : "near", players.map((player) => () => player.hand?.lastPlayer ?? null));
+  const thisMatchNumber = matchNumber;
+  const looks = await looksOf(players);
+  // Another game took its place while its players were being dressed (whoever a warm-up waited for came).
+  if (matchNumber !== thisMatchNumber) return;
+  await stadium.showMatch(rally, looks, isTv ? "tv" : "near", players.map((player) => () => player.hand?.lastPlayer ?? null));
+  if (matchNumber !== thisMatchNumber) return;
   gameMenu.settings.set({ menuButtonEnabled: true });
   playGame();
 }
@@ -448,6 +453,7 @@ async function openOnline(joinRoom, { phoneSeatIndex, hand, seatCount, controlle
 
 /** Everyone online as their own Zaisma avatar; an empty seat waits in its seat's look. */
 async function wearAvatars() {
+  if (!onlineMatch) return;
   const { room, game, wornIds } = onlineMatch;
   await Promise.all(match.players.map(async (player, index) => {
     const playerId = game.seatIds()[player.seatIndex];

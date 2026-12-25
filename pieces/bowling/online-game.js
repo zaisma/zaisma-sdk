@@ -2,7 +2,7 @@
 // everyone, the others' throws watched as their games send them, a moment behind. The turns and the score are the
 // judge's. With no server code, the host's game is the judge too.
 import { createNet, eventsKind } from "./pieces/@zaisma/net/index.js";
-import { EVENT_NAMES, GAME_EVENT_NAME, LOOK_EVENT_NAME, LOOK_GAP_MS, START_EVENT_NAME, THROWN_EVENT_NAME, TOLD_GAP_MS, createLaneJudge, readLook, readTold, wireLook } from "./online.js";
+import { EVENT_NAMES, GAME_EVENT_NAME, LOOK_EVENT_NAME, LOOK_GAP_MS, MOVED_PINS_DURATION_MS, START_EVENT_NAME, STILL_PINS_GAP_MS, THROWN_EVENT_NAME, TOLD_GAP_MS, createLaneJudge, readLook, readTold, wireLook } from "./online.js";
 
 /** Another bowler's throw is drawn this far behind the room's clock, milliseconds: their newest word has always arrived. */
 const OTHERS_BEHIND_MS = 110;
@@ -19,10 +19,14 @@ export function openOnlineLane({ room, authorityKind = "server", onTold = () => 
   const judge = net.authorityKind === "host" ? createLaneJudge() : null;
   let told = null;
   let lookSentMs = -Infinity;
+  /** The pins as this player's looks last had them: as words, when they last changed, and when they were last sent. */
+  const sentPins = { key: "", changedMs: -Infinity, sentMs: -Infinity };
   let toldMs = -Infinity;
   /** The looks heard from the bowler up, newest last; cleared when the turn moves on. */
   const heardLooks = [];
   let heardFromId = null;
+  /** The bowler up's pins, as they last came. */
+  let heardPins = null;
 
   function takeTold(given) {
     const upIdBefore = told?.upIndex === null || !told ? null : told.bowlerIds[told.upIndex];
@@ -64,10 +68,15 @@ export function openOnlineLane({ room, authorityKind = "server", onTold = () => 
     if (!told || told.upIndex === null || told.bowlerIds[told.upIndex] !== fromPlayerId || fromPlayerId === net.myPlayerId) return;
     const look = readLook(payload);
     if (!look) return;
-    if (heardFromId !== fromPlayerId) heardLooks.length = 0;
+    if (heardFromId !== fromPlayerId) {
+      heardLooks.length = 0;
+      heardPins = null;
+    }
     heardFromId = fromPlayerId;
     if (heardLooks.length && look.atMs <= heardLooks[heardLooks.length - 1].atMs) return;
-    heardLooks.push(look);
+    heardPins = look.pins ?? heardPins;
+    if (!heardPins) return;
+    heardLooks.push({ ...look, pins: heardPins });
     if (heardLooks.length > KEPT_LOOK_COUNT) heardLooks.shift();
   });
 
@@ -95,7 +104,12 @@ export function openOnlineLane({ room, authorityKind = "server", onTold = () => 
       const nowMs = room.serverTimeMs();
       if (nowMs - lookSentMs < LOOK_GAP_MS) return;
       lookSentMs = nowMs;
-      words.send(LOOK_EVENT_NAME, wireLook({ ...look, atMs: nowMs }), { delivery: "latest_only" });
+      const wired = wireLook({ ...look, atMs: nowMs });
+      const key = JSON.stringify(wired.pins);
+      if (key !== sentPins.key) Object.assign(sentPins, { key, changedMs: nowMs });
+      if (nowMs - sentPins.changedMs > MOVED_PINS_DURATION_MS && nowMs - sentPins.sentMs < STILL_PINS_GAP_MS) wired.pins = null;
+      else sentPins.sentMs = nowMs;
+      words.send(LOOK_EVENT_NAME, wired, { delivery: "latest_only" });
     },
     /**
      * The bowler up's lane, a moment ago: their two looks either side of then, and the share of the way between them.

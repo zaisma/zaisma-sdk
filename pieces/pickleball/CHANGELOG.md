@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.1
+
+- A game online, singles or doubles, starts again when a player who left comes back; before, it waited forever. A player found while the warm-up is still loading no longer has the warm-up played on in their match, a second phone in a seat gets its button names, and the members keep their own sizes when they cheer.
+
 ## 1.2.0
 
 - A swing in time always meets the ball: your player steps and stretches to it, and short swings in a small room count in full. Serves land, the camera settles before the ball arrives, a ring shows when to swing, and everyone plays as their own Zaisma avatar.

@@ -177,6 +177,32 @@ function readControls(deltaSec) {
   return current.hand.read(null, [], deltaSec);
 }
 
+/**
+ * Online, the game server says which kart is this player's, and anyone in the room can start another race: the camera,
+ * the map and the numbers go with it.
+ */
+function followOnlineRace() {
+  const { race, drivers } = current;
+  const youIndex = youIndexOf();
+  const isDone = race.stage() === "done";
+  const isStartedAgain = current.isRaceDone === true && !isDone;
+  current.isRaceDone = isDone;
+  if (youIndex === current.youIndex && !isStartedAgain) return;
+  if (isStartedAgain) return showRacing();
+  current.youIndex = youIndex;
+  circuit.showRace(race, drivers, youIndex);
+  drawMap(drivers);
+}
+/** The camera back on this player's kart, the numbers and the map back and the standings gone: a race is on. */
+function showRacing() {
+  const { race, drivers } = current;
+  current.youIndex = youIndexOf();
+  circuit.showRace(race, drivers, current.youIndex);
+  drawMap(drivers);
+  show(null);
+  for (const element of Object.values(hud)) element.hidden = false;
+}
+
 let lastLitCount = 0;
 let hasCoachedDrift = false;
 /** Each frame, before the circuit draws: the race moved on, its moments heard and shown, the numbers updated. */
@@ -188,6 +214,7 @@ function stepRace(deltaSec) {
   if (controls.isGasOnItsOwn && race.stage() === "lights") controls = { ...controls, gasShare: 0 };
   current.lastControls = controls;
   if ((!isPaused || current.online) && race.stage() !== "done") race.step(deltaSec, [controls]);
+  if (current.online) followOnlineRace();
   circuit.setControls([controls]);
   const karts = kartsOf(race);
   const you = karts[youIndexOf()];
@@ -354,12 +381,16 @@ async function startOnlineRace(joinRoom) {
 /** The race over: the standings, after a moment watching the winner. */
 async function finishRace() {
   const { race, drivers } = current;
+  // Heard late, in a page that was out of sight: the room is in its next race already.
+  if (current.online && race.stage() !== "done") return showRacing();
   const karts = kartsOf(race);
   const youIndex = youIndexOf();
   for (const element of Object.values(hud)) element.hidden = true;
   lightsPanel.hidden = true;
   sound.quiet();
   await wait(1800);
+  // Left meanwhile, or another race started in the room: these standings are over.
+  if (current?.race !== race || race.stage() !== "done") return;
   const place = race.placeOf(youIndex);
   document.getElementById("result-title").textContent = place === 1 ? "Winner!" : `${place}${ordinalOf(place)} place`;
   const table = document.getElementById("standings");

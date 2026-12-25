@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.196.5
+
+- zaisma pieces sync runs (it answered that it was one word too many); zaisma rooms shows each room's labels; an upload of very many files waits and carries on when Zaisma asks it to slow down, instead of stopping; zaisma links says when a link waits for your account to be established, where it said undefined; zaisma kept-rooms says until when a deleted world can come back.
+- The skill's error list says where API keys are made (Developer settings) and which picture kind a listed game needs (gallery_picture).
+
 ## 0.196.4
 
 - Upkeep: nothing a game needs to change.

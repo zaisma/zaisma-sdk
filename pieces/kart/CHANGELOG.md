@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.2
+
+- Online: the camera and the map follow your own kart, not the first player's; racing again takes everyone from the standings back to the race; a player who leaves has a rival drive on, where their kart stood still on the track; and after someone left, the next race seats everyone properly, where one kart had two drivers and went half as fast. At the standings a room sends a tenth of the messages. The phone in a seat a new player took gets its button names, and a rival's engine stops when a player takes its kart.
+
 ## 1.1.1
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

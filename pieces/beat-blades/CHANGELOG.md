@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.6
+
+- Playing again right after a song no longer stops the new song two seconds in, a song waits with the menu open while the page is out of sight, and only the last two songs stay in memory (each is about 60 MB). A song list that failed to load is asked for again, and a phone taking another's seat is set up too.
+
 ## 1.1.5
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

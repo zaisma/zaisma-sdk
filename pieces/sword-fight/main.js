@@ -119,10 +119,16 @@ function heard(event) {
   }
   if (event.eventKind === "round_over" && state.phaseName !== "match_over") showBanner(event.winnerFighterIndex === null ? "Both fall" : versusSeat ? `Round to ${names[event.winnerFighterIndex]}` : event.winnerFighterIndex === myIndex ? "Round to you" : `Round to ${names[1 - myIndex]}`, 2400);
   if (event.eventKind === "match_over" && versusSeat) {
-    setTimeout(() => finishVersus(event.winnerFighterIndex), 2200);
+    afterMatch(() => finishVersus(event.winnerFighterIndex));
     return;
   }
-  if (event.eventKind === "match_over") setTimeout(() => finishMatch(event.winnerFighterIndex === myIndex), 2200);
+  if (event.eventKind === "match_over") afterMatch(() => finishMatch(event.winnerFighterIndex === myIndex));
+}
+
+/** Shows a match's result once its last blow has been seen, unless its fight has been left by then. */
+function afterMatch(showResult) {
+  const ended = fighting;
+  setTimeout(() => fighting === ended && isInFight && showResult(), 2200);
 }
 
 let wasFighting = false;

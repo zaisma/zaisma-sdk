@@ -445,6 +445,8 @@ export function listenToPhones() {
     /** Tells each phone that hasn't heard yet what its buttons do. */
     tellControls() {
       for (const seat of link.seats()) {
+        // A phone that has gone is forgotten: the next one in its seat is told too.
+        if (!seat.is_connected) told.delete(seat.seat_index);
         if (!seat.is_connected || told.has(seat.seat_index)) continue;
         if (link.send(seat.seat_index, "control", controlsByMode[mode])) told.add(seat.seat_index);
       }

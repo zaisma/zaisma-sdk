@@ -209,7 +209,12 @@ function titleBlades() {
 // ---- Songs: a tracklist, each song's shape at a glance, the chosen one big ----
 const charts = new Map();
 async function chartOf(song) {
-  if (!charts.has(song.name)) charts.set(song.name, fetch(chartUrlOf(song)).then((response) => response.json()));
+  if (!charts.has(song.name)) {
+    const reading = fetch(chartUrlOf(song)).then((response) => response.json());
+    charts.set(song.name, reading);
+    // One that didn't come is asked for again next time.
+    reading.catch(() => charts.delete(song.name));
+  }
   return charts.get(song.name);
 }
 const BEST_KEY = "zaisma_beat_blades_best";
@@ -339,6 +344,8 @@ async function playSong(song, blades, options = {}) {
   } else setHint(matchMedia("(pointer: coarse)").matches ? "Swipe through the targets the way their arrows point" : "Swing the mouse through the targets the way their arrows point", 5000);
   drawHud(true);
   sound.startSong(songUrlOf(song), -LEAD_IN_SEC);
+  // Out of sight before it was ready: it waits for the player, as one already playing does.
+  if (document.hidden) gameMenu.open("menu");
 }
 
 function pause() {
@@ -516,7 +523,8 @@ async function finishSong(isFinished) {
   phones.showPointer();
   sound.done(isFinished);
   if (!isFinished) sound.stopSong();
-  else setTimeout(() => sound.stopSong(), 2500);
+  // Unless a song has started again by then: that one plays on.
+  else setTimeout(() => current === null && sound.stopSong(), 2500);
   await wait(isFinished ? 900 : 300);
   const rank = isFinished ? rankOf(run) : null;
   if (rank && !finished.autopilot) keepBest(song, run, rank);
@@ -703,6 +711,10 @@ try {
     label.onpointerleave = () => stage.pointAtChoice(null);
   }
   openTitle();
+  // Out of sight, no picture is drawn but the song would go on: it waits, with the menu open to go back in.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && current && !current.isPaused) gameMenu.open("menu");
+  });
   document.getElementById("start").onclick = start;
   for (const button of document.querySelectorAll(".settings-open")) button.onclick = () => gameMenu.open("settings");
   document.getElementById("songs-back").onclick = () => {

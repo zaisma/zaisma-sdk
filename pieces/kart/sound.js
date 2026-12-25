@@ -76,8 +76,13 @@ export function createSound() {
         piece.set(ownIds.wind, { inputs: { speed_m_per_sec: speedMPerSec * 1.4 } });
       }
       for (const kart of karts) {
-        if (kart === own || kart.isPerson) continue;
         let id = rivalEngineIds.get(kart);
+        if (kart === own || kart.isPerson) {
+          // A player took this rival's kart: its engine isn't left running where it was.
+          if (id) piece.stop(id, { fadeSec: 0.6 });
+          rivalEngineIds.delete(kart);
+          continue;
+        }
         if (!id) {
           id = piece.play("engine_motorbike", { positionM: placeOf(kart), inputs: { speed_m_per_sec: 0, load_pct: 40 }, volumePct: 45, pitchPct: 104 + (kart.rivalIndex ?? 0) * 4 });
           rivalEngineIds.set(kart, id);

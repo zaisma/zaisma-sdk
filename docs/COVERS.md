@@ -139,7 +139,7 @@ A title that only names the game tends to read best. Tags like [UPDATE] or NEW, 
 Pictures show as soon as image matching has checked them for known abuse material (`add_image`, then `get_game`), and new words at once. Nothing judges their style. What does apply to every picture, title and description:
 
 - **No fake rewards.** Nothing promising free Robux, V-Bucks, gift cards or cash. A title or description with those words is refused when you send it (`fake_reward_words`, quoting them); a picture with them is taken down when a player reports it and a person at Zaisma agrees.
-- **The content rules.** Covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting. The [content rules](https://zaisma.com/content-rules) say the rest.
+- **The content rules.** Covers, share pictures and gallery pictures are seen by everyone, signed out too, so no lifelike gore on them, whatever the game's age setting. The [content rules](https://zaisma.com/legal/content-rules) say the rest.
 - **Screenshot means a capture.** A picture tagged Screenshot that isn't one can be reported, and an upheld report counts against your account's standing.
 
 A new developer's game reaches home, All games, browse and search engines once real players have played it for a few quiet days (`is_waiting_for_zaisma_lists`). Characters, logos and names that belong to someone else aren't checked: Zaisma acts on them only when the owner sends a notice. If a person's decision looks wrong, `message_zaisma` with the `game_slug`; a person's decision stands.

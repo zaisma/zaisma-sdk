@@ -581,7 +581,12 @@ function buildScreens(scene) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const font = (sizePx, weightNumber = 900) => `italic ${weightNumber} ${sizePx}px ui-rounded, 'SF Pro Rounded', Nunito, system-ui, sans-serif`;
+  let shownKey = null;
   function show({ rows = [], bannerText = null } = {}) {
+    // What's on the screens already isn't drawn, or sent to the graphics chip, again.
+    const key = JSON.stringify([rows, bannerText]);
+    if (key === shownKey) return;
+    shownKey = key;
     const widthPx = canvas.width;
     const heightPx = canvas.height;
     const sky = canvasContext.createLinearGradient(0, 0, 0, heightPx);

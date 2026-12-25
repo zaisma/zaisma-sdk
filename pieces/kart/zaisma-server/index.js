@@ -10,6 +10,8 @@ const RACE_STATE_EVENT_NAME = "race_state";
 const START_RACE_EVENT_NAME = "start_race";
 const EVENT_NAMES = [RACE_STATE_EVENT_NAME, START_RACE_EVENT_NAME];
 const STATE_BROADCAST_GAP_MS = 100;
+/** With nothing new (everyone at the standings), where the race stands is told this often, milliseconds. */
+const SAME_STATE_BROADCAST_GAP_MS = 2000;
 
 const world = createCircuitWorld(definePhysicsWorld);
 const drivers = createKartDrivers(defineCharacterKind);
@@ -17,6 +19,8 @@ const physics = physicsKind(world, { characters: drivers });
 const events = eventsKind({ eventNames: EVENT_NAMES });
 
 const judges = new WeakMap();
+/** What each judge's race was last told as, so the same word isn't sent ten times a second. */
+const toldByJudge = new WeakMap();
 
 function startNewRace(state, phys, room, level = "club") {
   state.seed = (state.seed ?? 0) + 1;
@@ -48,8 +52,7 @@ function syncPlayers(state, phys, room) {
       const botId = botCharacterId(kart.slotIndex);
       if (!phys.characterState(botId)) phys.addCharacter(botId, { positionM: { x: kart.x, y: kart.y + 0.3, z: kart.z } });
       phys.seatCharacter(botId, kart.bodyId, 0);
-      kart.isPerson = false;
-      kart.playerId = null;
+      judge.handToRival(kart);
     }
   }
   // Seat newly joined players into open bot slots.
@@ -106,7 +109,11 @@ export default defineNetServer({
     const nowMs = room.serverTimeMs();
     const hasEvents = judge.takeEvents().length > 0;
     if (!hasEvents && nowMs - state.toldMs < STATE_BROADCAST_GAP_MS) return;
+    const snapshot = judge.snapshot();
+    const told = JSON.stringify(snapshot);
+    if (!hasEvents && told === toldByJudge.get(judge) && nowMs - state.toldMs < SAME_STATE_BROADCAST_GAP_MS) return;
+    toldByJudge.set(judge, told);
     state.toldMs = nowMs;
-    events.onServer(state, room).broadcast(RACE_STATE_EVENT_NAME, judge.snapshot());
+    events.onServer(state, room).broadcast(RACE_STATE_EVENT_NAME, snapshot);
   },
 });

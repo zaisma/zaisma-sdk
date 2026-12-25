@@ -628,7 +628,7 @@ const COMMANDS = {
   help: { about: "This help; with --json, every command, flag, exit code and error code", arguments: [], flags: {} },
 };
 /** Commands with a second word, like zaisma forum post. */
-const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "check", "publish", "search", "get", "collection", "collections"], clip: ["remove"], trailer: ["start", "remove"], "key-art-video": ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
+const SUBCOMMANDS = { rules: ["new", "build"], pieces: ["add", "update", "remove", "connect", "newer", "diff", "sync", "check", "publish", "search", "get", "collection", "collections"], clip: ["remove"], trailer: ["start", "remove"], "key-art-video": ["remove"], picture: ["remove"], links: ["set", "remove"], forum: ["post", "message", "reply"], database: ["query", "batch", "export", "import", "restore", "undo-restore"], saves: ["get", "change", "replace", "reset", "copies", "copy", "restore"], secrets: ["set", "delete"], items: ["set", "remove"], "kept-rooms": ["delete", "bring-back", "erase-now", "restore", "undo-restore", "restores", "restore-all", "restore-all-status", "undo-restore-all"] };
 /** Flags every command takes. */
 const GLOBAL_FLAGS = {
   json: { hasValue: false, about: "Print the API's answer as JSON, as-is (on failure its { error }), and nothing else" },
@@ -864,6 +864,12 @@ async function api(method, path, body, { isRetried = method === "GET" || method 
     }
     if (response) {
       answer = await response.json().catch(() => null);
+      // Sending many small files on a fast connection can pass the calls a minute takes: it carries on by itself after the wait Zaisma names.
+      if (canRetry && attemptIndex < RETRY_COUNT && answer?.error?.code === "slow_down" && answer.error.retry_after_sec > 0) {
+        console.error(`${answer.error.message} Carrying on in ${answer.error.retry_after_sec} s…`);
+        await sleep(answer.error.retry_after_sec * RETRY_FIRST_DELAY_MS);
+        continue;
+      }
       if (answer?.error) throw new CommandError(answer.error, EXIT_CODES.failed.exitCode);
       if (!answer && RETRIED_STATUSES.has(response.status)) lostReason = `Zaisma answered ${response.status}`;
       else if (!answer && response.ok) lostReason = "the answer was cut off";
@@ -2564,7 +2570,7 @@ async function ownServers(values, flags) {
 }
 
 /** Who a link opens for, in words (who_can_open). */
-const LINK_AUDIENCE_WORDS = { everyone: "opens for everyone", signed_in_adults: "opens for signed-in adults", nobody: "opens for nobody" };
+const LINK_AUDIENCE_WORDS = { everyone: "opens for everyone", signed_in_adults: "opens for signed-in adults", waiting_for_standing: "opens for nobody yet: for signed-in adults once your account is established (get_access's standing says how)", nobody: "opens for nobody" };
 
 /**
  * A game's registered links (links on the game), as the MCP's get_game and update_game: the API takes
@@ -2702,7 +2708,7 @@ async function liveRooms(values) {
   if (isJson) return printJson(answer);
   if (!answer.rooms.length) console.log(`No live rooms on Zaisma right now.`);
   for (const room of answer.rooms) {
-    const labels = Object.entries(room.labels).map(([labelName, labelValue]) => `${labelName}: ${labelValue}`).join(", ");
+    const labels = room.labels.map((label) => `${label.label_name}: ${label.label_value}`).join(", ");
     console.log(`${room.room_code}  ${(room.name ?? "").padEnd(24)} ${`${room.player_count}/${room.maximum_player_count}`.padStart(7)} players${room.spectator_count ? `, ${room.spectator_count} watching` : ""}${room.is_kept ? ", kept" : ""}${labels ? `  ${labels}` : ""}`);
   }
   if (answer.next_cursor) console.log(`${answer.room_count} rooms in all; --json, or list_rooms with cursor, gives the rest.`);
@@ -2714,7 +2720,7 @@ async function keptRooms(command, values) {
     const answer = await api("GET", `/games/${values.slug}/kept-rooms`);
     if (isJson) return printJson(answer);
     if (!answer.kept_rooms.length) console.log(`No kept rooms. A game server keeps one with room.setKept(true).`);
-    for (const keptRoom of answer.kept_rooms) console.log(`${keptRoom.room_code}  ${(keptRoom.name ?? "").padEnd(24)} ${sizeText(keptRoom.saved_size_bytes).padStart(9)}  played ${keptRoom.erases_at ? `waiting, erased ${when(keptRoom.erases_at)}  ` : ""}${keptRoom.last_played_at ? when(keptRoom.last_played_at) : "never"}`);
+    for (const keptRoom of answer.kept_rooms) console.log(`${keptRoom.room_code}  ${(keptRoom.name ?? "").padEnd(24)} ${sizeText(keptRoom.saved_size_bytes).padStart(9)}  ${keptRoom.erases_at ? `deleted, can come back until ${when(keptRoom.erases_at)}  ` : ""}played ${keptRoom.last_played_at ? when(keptRoom.last_played_at) : "never"}`);
     console.log(`Storage: ${sizeText(answer.storage_size_bytes)} of the ${sizeText(answer.maximum_storage_size_bytes)} a game can keep (database and kept rooms).`);
     if (answer.deleted_kept_rooms.length) console.log(`Deleted, and can come back from their last copy: ${answer.deleted_kept_rooms.map((deleted) => `${deleted.room_code} until ${when(deleted.bring_back_ends_at)}`).join(", ")}`);
     return;

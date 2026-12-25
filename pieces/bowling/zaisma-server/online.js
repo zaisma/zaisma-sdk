@@ -19,6 +19,9 @@ export const GAME_EVENT_NAME = "game";
 export const EVENT_NAMES = [LOOK_EVENT_NAME, THROWN_EVENT_NAME, START_EVENT_NAME, GAME_EVENT_NAME];
 /** The bowler's game says how the lane looks this often, milliseconds: 20 a second. */
 export const LOOK_GAP_MS = 50;
+/** The pins are most of a look: while none moves they come this often, milliseconds, and for this long after the last one did. */
+export const STILL_PINS_GAP_MS = 500;
+export const MOVED_PINS_DURATION_MS = 200;
 /** Where the game stands is told this often with nothing new, milliseconds, for a game that missed a word. */
 export const TOLD_GAP_MS = 2000;
 /** Up to four bowlers on the lane; a room takes no one else. */
@@ -43,7 +46,7 @@ const short = (number, placeCount = 3) => Math.round(number * 10 ** placeCount) 
 /**
  * How the lane looks, as the bowler's game sends it, or null for anything else: { atMs, stage, bowlerM, armWay,
  * walkSpeedMPerSec, isSwinging, curvePct, ballM, ballTurn, isBallRolling, isInGutter, pins } where pins is ten
- * { positionM, turn }.
+ * { positionM, turn }, or null while they stand where the last look with pins had them.
  */
 export function readLook(look) {
   if (look === null || typeof look !== "object" || !isNumber(look.atMs) || !THROW_STAGES.includes(look.stage)) return null;
@@ -52,10 +55,13 @@ export function readLook(look) {
   const armWay = readPlace(look.armWay, 1.01);
   const ballM = readPlace(look.ballM, 40);
   const ballTurn = readTurn(look.ballTurn);
-  if (!bowlerM || !armWay || !ballM || !ballTurn || !Array.isArray(look.pins) || look.pins.length !== PIN_COUNT) return null;
+  if (!bowlerM || !armWay || !ballM || !ballTurn) return null;
+  const read = { atMs: look.atMs, stage: look.stage, bowlerM, armWay, walkSpeedMPerSec: look.walkSpeedMPerSec, isSwinging: look.isSwinging, curvePct: look.curvePct, ballM, ballTurn, isBallRolling: look.isBallRolling, isInGutter: look.isInGutter };
+  if (look.pins === null) return { ...read, pins: null };
+  if (!Array.isArray(look.pins) || look.pins.length !== PIN_COUNT) return null;
   const pins = look.pins.map((pin) => (pin && typeof pin === "object" ? { positionM: readPlace(pin.positionM, 40), turn: readTurn(pin.turn) } : null));
   if (pins.some((pin) => !pin || !pin.positionM || !pin.turn)) return null;
-  return { atMs: look.atMs, stage: look.stage, bowlerM, armWay, walkSpeedMPerSec: look.walkSpeedMPerSec, isSwinging: look.isSwinging, curvePct: look.curvePct, ballM, ballTurn, isBallRolling: look.isBallRolling, isInGutter: look.isInGutter, pins };
+  return { ...read, pins };
 }
 
 /** A look kept to a millimetre's step, for the wire. */

@@ -681,6 +681,7 @@ const otherIdOf = ({ online, room }) => online.otherId() ?? room.players.find((p
 
 /** The other player online as their own Zaisma avatar; until they come, their seat's look waits. */
 async function wearFriendsAvatar() {
+  if (!friend) return;
   const playerId = otherIdOf(friend);
   if (playerId === null || friend.wornId === playerId) return;
   friend.wornId = playerId;
@@ -721,6 +722,8 @@ function onFriendTold(told, mySeatIndex) {
   drawFriendPanel();
   drawBoard();
   const after = scoreMatch(match.points);
+  // Another match in the same room counts its points from none again.
+  friend.shownPointCount = Math.min(friend.shownPointCount, match.points.length);
   if (match.points.length > friend.shownPointCount) {
     friend.shownPointCount = match.points.length;
     if (after.winnerSide === null && after.games[0] + after.games[1] !== before.games[0] + before.games[1]) {

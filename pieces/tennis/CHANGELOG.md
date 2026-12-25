@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.1
+
+- A match between two rooms starts again when a friend who left comes back; before, it waited forever. Game calls show in a rematch, a second phone in a seat gets its button names, a player who couldn't be dressed no longer stops every later match, and the big screens are drawn only when they change.
+
 ## 1.3.0
 
 - A swing in time always meets the ball: your player steps and stretches to it, and short swings in a small room count in full. Serves land, the camera settles before the ball arrives, a ring shows when to swing, and everyone plays as their own Zaisma avatar.

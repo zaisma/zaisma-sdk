@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.5
+
+- Friends watching a throw get the pins only as they move: less than half the data while the bowler aims, and the lane looks the same. A phone taking another's seat gets its button names.
+
 ## 1.2.4
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

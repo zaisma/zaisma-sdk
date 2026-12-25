@@ -201,13 +201,20 @@ export async function startStadium({ mount }) {
 
   /** The match on show: the rally, and each side's drawn player. */
   let match = null;
+  /** Counts the matches shown, so one whose players took longer to dress never takes the place of a later one. */
+  let showingNumber = 0;
   const hitView = createHitView({ scene, camera, setting: HIT_VIEW, ballRadiusM: BALL.radiusM * BALL_DRAWN_SCALE_NUMBER, clampXM: (xM) => clampCameraX(xM), backZM: BACK_WALL_M - CAMERA_WALL_ROOM_M });
   /** Each look, dressed once and kept, by all it's made of. */
   const keyOf = (look) => JSON.stringify([look.title, look.settings, look.eyesName, look.hairName, look.worn ?? null]);
   const dressed = new Map();
   async function drawnFor(look) {
     const key = keyOf(look);
-    if (!dressed.has(key)) dressed.set(key, dress(look));
+    if (!dressed.has(key)) {
+      const dressing = dress(look);
+      dressed.set(key, dressing);
+      // One that couldn't be dressed is tried again next time, and never stands in a later match's way.
+      dressing.catch(() => dressed.delete(key));
+    }
     return dressed.get(key);
   }
   async function dress(look) {
@@ -657,8 +664,13 @@ export async function startStadium({ mount }) {
      * (behind the near player) or "tv" (two players on one screen). Dresses both before it settles.
      */
     async showMatch(rally, looks, cameraKind, { isTimeBent = false } = {}) {
+      showingNumber += 1;
+      const thisShowingNumber = showingNumber;
       const drawn = await Promise.all(looks.map(drawnFor));
+      // Another match was shown while these players were being dressed: it stays.
+      if (thisShowingNumber !== showingNumber) return;
       await showOnly(drawn);
+      if (thisShowingNumber !== showingNumber) return;
       hitView.clear();
       match = { rally, drawn, cameraKind, isTimeBent };
       celebratedSide = null;
@@ -687,6 +699,7 @@ export async function startStadium({ mount }) {
     },
     /** Back to the stadium with no match on: the camera circles it. */
     leaveMatch() {
+      showingNumber += 1;
       match = null;
       celebratedSide = null;
       stopCelebrations();

@@ -8,6 +8,8 @@ const query = new URLSearchParams(location.search);
 const isMuted = !query.has("sound") && (query.has("mute") || navigator.webdriver === true);
 /** How loud the song plays against the cuts, 0 to 1. */
 const SONG_VOLUME_SHARE_NUMBER = 0.82;
+/** How many songs stay decoded: the one playing or chosen, and the one before it. */
+const KEPT_SONG_COUNT = 2;
 
 export function createSound() {
   const piece = createSoundPiece({ settings: { soundEnabled: !isMuted }, libraries: ["starter"] });
@@ -27,6 +29,10 @@ export function createSound() {
   requestAnimationFrame(tick);
 
   const decoded = new Map();
+  /** The songs being read and decoded now, by their address: one asked for twice is read once. */
+  const decoding = new Map();
+  /** The songs asked for last, newest last: only these are kept decoded, as each takes about 60 MB. */
+  let askedUrls = [];
   let previewSource = null;
   let previewGain = null;
   let latestPreviewNumber = 0;
@@ -69,11 +75,18 @@ export function createSound() {
     piece,
     /** Reads and decodes a song ahead of playing it. Answers whether it's ready; without sound it needs nothing. */
     async load(url) {
+      askedUrls = [...askedUrls.filter((askedUrl) => askedUrl !== url), url].slice(-KEPT_SONG_COUNT);
+      for (const keptUrl of [...decoded.keys()]) if (!askedUrls.includes(keptUrl)) decoded.delete(keptUrl);
       if (decoded.has(url)) return true;
       const audioContext = piece.audioContext;
       if (!audioContext) return true;
-      const bytes = await (await fetch(url)).arrayBuffer();
-      decoded.set(url, await audioContext.decodeAudioData(bytes));
+      if (!decoding.has(url)) {
+        const reading = fetch(url).then((response) => response.arrayBuffer()).then((bytes) => audioContext.decodeAudioData(bytes));
+        decoding.set(url, reading.finally(() => decoding.delete(url)));
+      }
+      const buffer = await decoding.get(url);
+      // Others were asked for since: this one isn't kept.
+      if (askedUrls.includes(url)) decoded.set(url, buffer);
       return true;
     },
     /** Plays a song from atSec (negative: its start waits that long). */

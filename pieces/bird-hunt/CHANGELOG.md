@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.5
+
+- A phone taking the seat of one that left gets its button names.
+
 ## 1.0.4
 
 - Accepts @zaisma/lighting 7 alongside prior versions.

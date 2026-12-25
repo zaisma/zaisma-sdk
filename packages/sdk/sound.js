@@ -45,15 +45,18 @@
       gains.push({ audioContext: audioContext, gain: gain });
       return gain;
     };
+    // A game drawing a sound ahead of time (an OfflineAudioContext) plays it through its speakers later, where the player's volume counts: once.
+    var OfflineContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    var isSpeakers = function (target) { return target instanceof Destination && !(OfflineContext && target.context instanceof OfflineContext); };
     Node.prototype.connect = function (target) {
-      if (target instanceof Destination && this !== target.context.__zaismaGain) {
+      if (isSpeakers(target) && this !== target.context.__zaismaGain) {
         var rest = Array.prototype.slice.call(arguments, 1);
         return connect.apply(this, [gainOf(target.context)].concat(rest));
       }
       return connect.apply(this, arguments);
     };
     Node.prototype.disconnect = function (target) {
-      if (target instanceof Destination && target.context.__zaismaGain && this !== target.context.__zaismaGain) {
+      if (isSpeakers(target) && target.context.__zaismaGain && this !== target.context.__zaismaGain) {
         var rest = Array.prototype.slice.call(arguments, 1);
         return disconnect.apply(this, [target.context.__zaismaGain].concat(rest));
       }

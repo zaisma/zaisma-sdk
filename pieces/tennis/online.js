@@ -241,6 +241,8 @@ export function createMatchJudge() {
       const others = presentIds.filter((playerId) => !seated.includes(playerId));
       for (let seatIndex = 0; seatIndex < SEAT_COUNT; seatIndex += 1) if (seated[seatIndex] === null && others.length > 0) seated[seatIndex] = others.shift();
       if (seated[0] === seatIds[0] && seated[1] === seatIds[1]) return false;
+      // Whoever was playing is still on the court: they stay ready, so the game starts again once the empty seat is taken.
+      if (isMatchOn && !isMatchOver) readyIds = seatIds.filter((playerId) => playerId !== null && seated.includes(playerId));
       seatIds = seated;
       resetMatch();
       return true;
@@ -281,7 +283,7 @@ export function createMatchJudge() {
       return { seatIds: [...seatIds], pointNumber, isPointOn, serverSeatIndex: serve.serverSide, courtSide: serve.courtSide, isSecondServe: serve.isSecondServe, pointWinnerSeats: [...pointWinnerSeats], call, isMatchOver, readyIds: [...readyIds] };
     },
     kept() {
-      return { seatIds: [...seatIds], pointWinnerSeats: [...pointWinnerSeats], isMatchOn, isMatchOver, pointNumber };
+      return { seatIds: [...seatIds], pointWinnerSeats: [...pointWinnerSeats], isMatchOn, isMatchOver, pointNumber, readyIds: [...readyIds] };
     },
     restore(kept) {
       if (kept === null || typeof kept !== "object" || !Array.isArray(kept.seatIds) || kept.seatIds.length !== SEAT_COUNT || !Array.isArray(kept.pointWinnerSeats)) return false;
@@ -290,6 +292,8 @@ export function createMatchJudge() {
       isMatchOn = kept.isMatchOn === true;
       isMatchOver = kept.isMatchOver === true;
       pointNumber = isNumber(kept.pointNumber) ? kept.pointNumber : 0;
+      // A game kept by an older game server names nobody ready.
+      readyIds = Array.isArray(kept.readyIds) ? kept.readyIds.filter((playerId) => seatIds.includes(playerId)) : [];
       serve = { ...serve, isSecondServe: false };
       // A point under way when the judge was lost is played again.
       nextServeAtMs = isMatchOn && !isMatchOver ? -Infinity : null;

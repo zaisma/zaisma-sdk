@@ -19060,6 +19060,8 @@ html[data-couch-view] .chart { --focus: var(--run); }
    the gap under it. */
 /* Its large icon rises beside Close; on a short screen, with no icon, its title stays below Close. */
 @media not (max-height: 30em) { .pane-parts:has(> .pane-body .confirm-body) > .pane-head { margin-bottom: calc(var(--pad-pane) - var(--pad-frame) - var(--control-height-small) - var(--gap-block-block)); } }
+/* The face shares the head's row and comes after it, so Close lies over it: every press on Close lands on Close. */
+.pane-parts:has(> .pane-body .confirm-body) > .pane-head > .pane-head-end { position: relative; z-index: 1; }
 /* What it asks and why, apart from the way to answer it: a block's gap between them. */
 .confirm-body [id$="-reason"] { margin-bottom: calc(var(--gap-block-block) - var(--gap-control-stack)); }
 /* What went wrong is a warning, never the runner's orange. */

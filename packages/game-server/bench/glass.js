@@ -20261,6 +20261,9 @@ html:has(.game-hero) .backdrop.is-sky { background: var(--sky-night); }
   .game-hero-words { padding-bottom: calc(var(--pad-frame) * 2); }
   .game-hero-words h1 { font-size: clamp(2.5rem, 12vw, 3.25rem); }
   .game-hero-line { font-size: 1rem; }
+  /* Over key art, the words keep to the lower part, so the face in its upper part stays clear: the logo at the home card's size, two lines under it. */
+  .game-hero.has-art .game-hero-words h1 .game-logo { --logo-width: 17rem; --logo-height: 8rem; }
+  .game-hero.has-art .game-hero-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 }
 @media ${SCREEN_QUERIES.phoneSideways} {
   /* Every game's first screen the same height, the next block peeking under it. */

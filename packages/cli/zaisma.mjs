@@ -3151,8 +3151,11 @@ async function hintSkill() {
   await mkdir(dirname(stampPath), { recursive: true }).then(() => writeFile(stampPath, new Date().toISOString())).catch(() => {});
 }
 
-/** A piece's file from Zaisma's marketplace, as bytes: an error answers as the API's errors do, a key's say over fetching among them. */
-async function pieceFileBytes(name, pieceVersion, filePath) {
+/**
+ * A piece's file from Zaisma's marketplace, as bytes: an error answers as the API's errors do, a key's say over fetching among them.
+ * A piece of many files passes the calls a minute takes: it carries on by itself after the wait Zaisma names.
+ */
+async function pieceFileBytes(name, pieceVersion, filePath, attemptIndex = 0) {
   let response;
   try {
     response = await fetch(`${API}/api/dev/pieces/${encodeURIComponent(name)}/versions/${encodeURIComponent(pieceVersion)}/file?path=${encodeURIComponent(filePath)}`, { headers: { authorization: `Bearer ${KEY}`, "x-zaisma-client": "cli", "user-agent": `zaisma-cli/${CLI_VERSION}` } });
@@ -3161,6 +3164,11 @@ async function pieceFileBytes(name, pieceVersion, filePath) {
   }
   if (!response.ok) {
     const answer = await response.json().catch(() => null);
+    if (attemptIndex < RETRY_COUNT && answer?.error?.code === "slow_down" && answer.error.retry_after_sec > 0) {
+      console.error(`${answer.error.message} Carrying on in ${answer.error.retry_after_sec} s…`);
+      await sleep(answer.error.retry_after_sec * RETRY_FIRST_DELAY_MS);
+      return pieceFileBytes(name, pieceVersion, filePath, attemptIndex + 1);
+    }
     throw new CommandError(answer?.error ?? { code: "unexpected_answer", message: `Zaisma answered ${response.status} for ${filePath}.`, field: null, fix: "Run it again in a minute.", retry_after_sec: 60 }, EXIT_CODES.failed.exitCode);
   }
   return Buffer.from(await response.arrayBuffer());

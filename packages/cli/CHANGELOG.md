@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.196.6
+
+- pieces add and pieces update carry on by themselves when a piece has more files than the calls a minute takes, where they stopped with slow_down.
+
 ## 0.196.5
 
 - zaisma pieces sync runs (it answered that it was one word too many); zaisma rooms shows each room's labels; an upload of very many files waits and carries on when Zaisma asks it to slow down, instead of stopping; zaisma links says when a link waits for your account to be established, where it said undefined; zaisma kept-rooms says until when a deleted world can come back.

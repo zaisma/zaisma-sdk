@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.197.0
+
+- A big update can have its own page: `zaisma picture <file>... --game <slug> --kind update_picture` sends its pictures and `zaisma update-clip <file> --game <slug>` its clip, then your AI's set_update_page makes it.
+
 ## 0.196.7
 
 - Upkeep: nothing a game needs to change.

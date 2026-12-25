@@ -6,7 +6,7 @@
  */
 
 /** The kinds a game's page and cards show. A shader's textures go with zaisma shader. */
-export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "achievement_art"];
+export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "achievement_art", "update_picture"];
 
 export const PICTURE_LIMITS = {
   maximumSizeBytes: 10 * 1024 * 1024,
@@ -33,6 +33,7 @@ export const PICTURE_KIND_SIZES = {
   background: { shapeWords: "landscape, 1.3 to 2.4 times as wide as tall", bestWidthPx: 3840, bestHeightPx: 2160, minimumLongSidePx: 1600, minimumShortSidePx: 667 },
   phone_background: { shapeWords: "portrait, 1.6 to 2.4 times as tall as wide", bestWidthPx: 1440, bestHeightPx: 3120, minimumLongSidePx: 1600, minimumShortSidePx: 667 },
   trailer_thumbnail: { shapeWords: "the trailer's own shape, 16:9 shows best", bestWidthPx: 1920, bestHeightPx: 1080, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
+  update_picture: { shapeWords: "landscape, 16:9 shows best", bestWidthPx: 3840, bestHeightPx: 2160, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
   achievement_art: { shapeWords: "as wide as it is tall", bestWidthPx: 512, bestHeightPx: 512, minimumLongSidePx: 256, minimumShortSidePx: 256 },
 };
 
@@ -133,10 +134,10 @@ export function checkPicture(bytes, kind, { isSmall = false, isScreenshot = fals
   if (!isBackground && (Math.max(widthPx, heightPx) < sizes.minimumLongSidePx || Math.min(widthPx, heightPx) < sizes.minimumShortSidePx)) {
     return refused("bad_image_dimensions", `The ${named} is ${widthPx} by ${heightPx} px, too small to show sharp.`, `Make it bigger: a ${named} is ${pictureSizeWords(kind, isSmall)}.`, "file", picture);
   }
-  if (kind === "key_art" || kind === "tall_key_art") {
-    const sideRatioNumber = kind === "key_art" ? widthPx / heightPx : heightPx / widthPx;
+  if (kind === "key_art" || kind === "tall_key_art" || kind === "update_picture") {
+    const sideRatioNumber = kind === "tall_key_art" ? heightPx / widthPx : widthPx / heightPx;
     if (sideRatioNumber < PICTURE_LIMITS.minimumWideBackgroundRatio || sideRatioNumber > PICTURE_LIMITS.maximumWideBackgroundRatio) {
-      return refused("bad_key_art_shape", `The ${named} is ${widthPx} by ${heightPx} px.`, `Make it ${pictureSizeWords(kind)}; ${kind === "key_art" ? "a portrait one is kind tall_key_art" : "a landscape one is kind key_art"}.`, "file", picture);
+      return refused("bad_key_art_shape", `The ${named} is ${widthPx} by ${heightPx} px.`, `Make it ${pictureSizeWords(kind)}${kind === "key_art" ? "; a portrait one is kind tall_key_art" : kind === "tall_key_art" ? "; a landscape one is kind key_art" : ""}.`, "file", picture);
     }
   }
   if (isBackground) {

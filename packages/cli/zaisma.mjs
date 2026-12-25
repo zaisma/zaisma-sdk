@@ -351,8 +351,8 @@ const COMMANDS = {
     arguments: [{ name: "file", isList: true }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
-      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background, trailer_thumbnail or achievement_art" },
-      focus: { hasValue: true, placeholder: "<x,y>", about: "Kind key_art or tall_key_art: the point every crop keeps, as percents from the left and top, like 60,40" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background, trailer_thumbnail, achievement_art or update_picture (for a big update's page)" },
+      focus: { hasValue: true, placeholder: "<x,y>", about: "Kind key_art, tall_key_art or update_picture: the point every crop keeps, as percents from the left and top, like 60,40" },
       small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
       screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },
       show: { hasValue: false, about: "Kind background or phone_background: show it on the game page once it passes" },
@@ -361,6 +361,11 @@ const COMMANDS = {
   "picture remove": { about: "Remove one of a game's pictures by its id (zaisma versions <slug> --json lists them)", arguments: [{ name: "image_id" }], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "key-art-video": {
     about: "Send a game's key art video: up to 30 silent seconds that loop over its key art, on home and on its page, in the trailer's place there. An MP4 (H.264), 1920 by 1080 shows best, up to 40 MB, with no words on it",
+    arguments: [{ name: "file" }],
+    flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game it's for" } },
+  },
+  "update-clip": {
+    about: "Send the clip for a big update's page: up to 30 seconds of what's new, silent over the update's art until a player opens it with its sound. An MP4 (H.264), 1920 by 1080 shows best, up to 40 MB. It answers the id set_update_page takes as update_clip_id",
     arguments: [{ name: "file" }],
     flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game it's for" } },
   },
@@ -1427,6 +1432,15 @@ async function keyArtVideo(command, values, flags) {
   const answer = await api("PUT", `/games/${flags.game}/key-art-video`, new Uint8Array(videoBytes));
   if (isJson) return printAnswer(answer);
   console.log(`${answer.review_message}\n${answer.key_art_video.review_status === "approved" ? "PASS" : "WAITING"}`);
+  return EXIT_CODES.done;
+}
+
+/** zaisma update-clip <file.mp4> --game <slug>. */
+async function updateClip(values, flags) {
+  const clipBytes = await readFile(values.file).catch(() => refuse("not_a_file", { message: `${values.file} can't be read.`, field: "file", fix: "Give the clip's MP4 file." }));
+  const answer = await api("PUT", `/games/${flags.game}/update-clips`, new Uint8Array(clipBytes));
+  if (isJson) return printAnswer(answer);
+  console.log(`${answer.update_clip.id}\n${answer.review_message}\n${answer.update_clip.review_status === "approved" ? "PASS" : "WAITING"}`);
   return EXIT_CODES.done;
 }
 
@@ -2954,6 +2968,7 @@ async function run({ command, values, flags, globalFlags, rest }) {
   }
   if (command === "check") return checkFolder(values, flags);
   if (command === "key-art-video" || command === "key-art-video remove") return keyArtVideo(command, values, flags);
+  if (command === "update-clip") return updateClip(values, flags);
   if (command === "clip" || command === "clip remove") return clip(command, values, flags);
   if (command === "trailer" || command === "trailer start" || command === "trailer remove") return trailer(command, values, flags);
   if (command === "picture" || command === "picture remove") return picture(command, values, flags);

@@ -2,7 +2,7 @@
   "statement_version_number": 3,
   "name": "@zaisma/sword-fight",
   "title": "Motion starter: sword fight",
-  "piece_version": "1.6.2",
+  "piece_version": "1.7.0",
   "kind": "template",
   "standard": "@zaisma/standard",
   "summary": "A whole sword fight to start a Motion game from: the phone is the sword, and the camera sees the player step in, out and aside. A courtyard to pick a fight in, a ladder of five rivals, duels the game server pairs and a friend's room from a link, with parries, guard breaks and heavy cuts. Mouse, keys and touch stand in. Every Motion piece wired together, its look in one folder to swap.",
@@ -23,10 +23,15 @@
     "pointer.js",
     "hud.js",
     "achievements.js",
+    "sound.js",
     "moving.js",
     "look/arena.js",
     "look/clash.js",
     "look/fighters.js",
+    "sounds/library.js",
+    "sounds/library.json",
+    "sounds/sounds/temple/temple_bell.json",
+    "sounds/sounds/temple/temple_drum.json",
     "zaisma-server/index.js",
     "zaisma-server/fight.js",
     "zaisma-server/online.js",
@@ -85,6 +90,11 @@
     },
     {
       "name": "@zaisma/skeleton",
+      "version_range": "^1.8.0",
+      "kind": "piece"
+    },
+    {
+      "name": "@zaisma/sound",
       "version_range": "^1.8.0",
       "kind": "piece"
     },

@@ -461,6 +461,8 @@ function createTrail(scene, color) {
  * near fighter's alone: with two, each fighter is seen over their own shoulder, and the near player's mouse sword
  * points within their own view.
  *
+ * sound (sound.js) plays the fight, heard over the near fighter's shoulder; null leaves it silent.
+ *
  * With isManual a frame runs only when advance(deltaSec) is called: a test's own clock. While
  * isPaused the fighters stand at their marks and the rules wait (setPaused changes it): for a title screen. With isBehind
  * its picture is drawn under what the page shows already, so the next fight readies while the last plays on, until
@@ -468,7 +470,7 @@ function createTrail(scene, color) {
  *
  * Answers { currentFight, state, advance, setRival, camera, lighting, stop, whenSmooth, bringForward }.
  */
-export async function startFight({ mount, players, pointer, controls = null, rival = null, versus = null, views = null, online = null, isManual = false, isPaused = false, isBehind = false, onChange = () => {}, onEvent = () => {}, random = Math.random }) {
+export async function startFight({ mount, players, pointer, controls = null, rival = null, versus = null, views = null, online = null, sound = null, isManual = false, isPaused = false, isBehind = false, onChange = () => {}, onEvent = () => {}, random = Math.random }) {
   listenForAway();
   const net = online ? createNet(online.room, { authorityKind: online.authorityKind ?? "server", ticksPerSec: 30 }) : null;
   const motion = net ? net.use(motionKind(fightMotion)) : null;
@@ -593,6 +595,8 @@ export async function startFight({ mount, players, pointer, controls = null, riv
   const baseM = new THREE.Vector3();
   const tipM = new THREE.Vector3();
   const lastTipsM = fighters.map(() => null);
+  const fightSound = sound?.createFightSound() ?? null;
+  if (!isBehind) sound?.listenFrom(camera);
 
   const state = () => ({
     phaseName: fight.phaseName,
@@ -857,7 +861,9 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       const held = fit.held[drawn.handSide] ?? fit.held.right ?? fit.held.left;
       const isDisarmed = (fighter.disarmedForSec ?? 0) > 0;
       drawn.sword.visible = held !== null && !isDisarmed;
+      const wasFlying = drawn.flight?.isLying === false;
       flySword(drawn, isDisarmed, worldDeltaSec);
+      if (wasFlying && drawn.flight?.isLying) fightSound?.swordFell(drawn.flyingSword.position);
       drawn.ghostSword.visible = false;
       if (held && !isDisarmed) {
         // The sword is where the rules have it: on the other's blade while stopped there (with the hand's own sword
@@ -919,6 +925,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     for (const event of happened) {
       rivalMind?.heard(event, 1);
       const placeM = event.positionM ? { x: event.positionM[0], y: event.positionM[1], z: event.positionM[2] } : null;
+      fightSound?.happened(event, placeM);
       if (event.eventKind === "hit" && event.strikeKind !== "cut") {
         // A slap with the flat, or a flick with no swing behind it: a thud and a buzz, no cut.
         feel.clash({ seatIndexes: [fighters[event.byFighterIndex].seatIndex, fighters[event.fighterIndex].seatIndex].filter((seatIndex) => seatIndex !== null) });
@@ -968,6 +975,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
       const speedMPerSec = lastTipsM[fighterIndex] && deltaSec > 0 ? tipM.distanceTo(lastTipsM[fighterIndex]) / deltaSec : 0;
       lastTipsM[fighterIndex] = tipM.clone();
       drawn.trail.add(baseM, tipM, drawn.sword.visible ? speedMPerSec : 0);
+      if (!isPaused) fightSound?.fighter(fighterIndex, { tipM: drawn.sword.visible ? tipM : null, tipSpeedMPerSec: speedMPerSec, isPressed: Boolean(fighter.stoppedHeld), placeM: drawn.body.object.position }, deltaSec);
       const edge = drawn.sword.userData.edgeMaterial;
       const windupShareNumber = fighterIndex === 1 ? rivalMind?.windupShare ?? null : null;
       const chargeShareNumber = Math.min(1, (fighter.chargedForSec ?? 0) / settings.heavyChargeDurationSec);
@@ -1080,6 +1088,7 @@ export async function startFight({ mount, players, pointer, controls = null, riv
     whenSmooth: () => lighting.engine.whenSmooth(),
     /** Puts a fight readied behind (isBehind) in front, once what was over it has stopped. */
     bringForward() {
+      sound?.listenFrom(camera);
       canvas.style.cssText = CANVAS_STYLE;
     },
     /** Stops drawing and takes the picture out of the page, for the next fight to take its place. */

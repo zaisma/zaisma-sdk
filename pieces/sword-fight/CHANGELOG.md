@@ -1,5 +1,9 @@
 # Changes
 
+## 1.7.0
+
+- The sword fight has sound: rain in the courtyard, blades that swing, clash, slide and cut by how hard, wet steps, and the temple's drum and bell.
+
 ## 1.6.2
 
 - A player whose connection drops while waiting in the duel ring is paired again once back, where they waited for good before. Leaving in the two seconds after a fight is won no longer breaks the courtyard or puts the result over the next fight, a walker who leaves while being dressed leaves no body behind, and a courtyard where nobody moves is told once a second, not ten times.

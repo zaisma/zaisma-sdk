@@ -72,12 +72,12 @@ function createTag(overlay, className, html) {
 
 /**
  * Opens the courtyard in mount. room is the courtyard's room, or null to walk it alone (the ladder only); controls
- * (controls.js) give the walk; lookName dresses the player's walker. onRing(ringName) is told when the player has
+ * (controls.js) give the walk; sound (sound.js) plays everyone's steps; lookName dresses the player's walker. onRing(ringName) is told when the player has
  * stood in a ring long enough: "ladder", "friend" or "duel". isReady() says whether the player may fight now (their
  * phone and camera are still there): the duel ring asks the game server to pair them only then, and the room's "move"
  * follows, which main.js takes. Answers { whenSmooth, setWaiting(text), stop }.
  */
-export async function startLobby({ mount, room, controls, lookName = "hero", onRing = () => {}, isReady = () => true }) {
+export async function startLobby({ mount, room, controls, sound = null, lookName = "hero", onRing = () => {}, isReady = () => true }) {
   const net = room ? createNet(room, { authorityKind: "server", ticksPerSec: 30 }) : null;
   if (net) net.use(motionKind(fightMotion));
   const words = net ? net.use(eventsKind({ eventNames: EVENT_NAMES })) : null;
@@ -90,6 +90,7 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
   mount.append(overlay);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 200);
+  sound?.listenFrom(camera);
   const lighting = await createLighting({ canvas, scene });
   lighting.settings.set(ARENA_LIGHTING);
   const arena = buildArena({ scene, lighting });
@@ -202,6 +203,8 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
     walker.body.object.rotation.y = walker.yawRad;
     walker.body.playMovement({ speedMPerSec: walker.speedMPerSec });
     walker.body.update(deltaSec);
+    walker.hearSteps ??= sound?.createWalkSound();
+    walker.hearSteps?.(walker.body, walker.speedMPerSec);
   }
 
   function checkRings(deltaSec) {
@@ -222,6 +225,7 @@ export async function startLobby({ mount, room, controls, lookName = "hero", onR
     }
     if (ringName && standing.forSec >= RING_HOLD_DURATION_SEC && !standing.isTold) {
       standing.isTold = true;
+      sound?.drum(70);
       onRing(ringName);
     }
     const waitLine = ringName === "duel" && standing.forSec >= RING_HOLD_DURATION_SEC ? "Waiting for a rival" : waitingText;

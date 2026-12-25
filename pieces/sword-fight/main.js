@@ -8,6 +8,7 @@
 // each over their own fighter's shoulder, the guest's half holding their card until they press to fight.
 import { CAMERA_PLACE, startFight } from "./play.js";
 import { startLobby } from "./lobby.js";
+import { createSound } from "./sound.js";
 import { COURTYARD_LABELS } from "./online.js";
 import { createPointerSword } from "./pointer.js";
 import { createControls, createGuestControls } from "./controls.js";
@@ -32,6 +33,10 @@ const players = () => (motion ? motion.players({ lead_ms: 16 }) : []);
 if (motion) motion.open({ maximum_person_count: 1, camera_enabled: false });
 const pointer = createPointerSword(mount);
 const controls = createControls();
+const sound = createSound();
+document.addEventListener("click", (event) => {
+  if (event.target.closest?.("button")) sound.click();
+});
 /** The couch's split screen: the first player's view, and a guest's beside it with their card until they press. */
 const splitScreen = createSplitScreen({ couch: controls.couch, element: mount, joinActionName: "join", hasLeadPlayer: true, leadInput: controls.input, hooks: { seatPlaying: (seat) => guestPressed(seat) } });
 /** The guest's seat while a duel at the screen is on. */
@@ -153,6 +158,7 @@ async function showRivalCard() {
     return step;
   }));
   show("card");
+  sound.drum(55);
   hideSides();
   await wait(2800);
   show(null);
@@ -174,6 +180,7 @@ async function startRival() {
   leaveButton.hidden = false;
   setPhoneCursor(false);
   fighting.setPaused(false);
+  sound.drum(100);
   showBanner("Round 1", 1200);
 }
 
@@ -218,6 +225,7 @@ async function openVersus(seat) {
   let next = null;
   next = await startFight({
     mount,
+    sound,
     players,
     pointer,
     controls,
@@ -260,6 +268,7 @@ function startVersus() {
   names = [splitScreen.nameOf(null), splitScreen.nameOf(versusSeat.seatIndex)];
   showSides(fighting.state(), names);
   fighting.setPaused(false);
+  sound.drum(100);
   showBanner("Round 1", 1200);
 }
 
@@ -292,7 +301,7 @@ requestAnimationFrame(watchCouch);
 async function openFight(given) {
   closeLobby();
   fighting?.stop();
-  fighting = await startFight({ mount, players, pointer, controls, onChange: changed, onEvent: heard, ...given });
+  fighting = await startFight({ mount, players, pointer, controls, sound, onChange: changed, onEvent: heard, ...given });
   await fighting.whenSmooth();
 }
 
@@ -409,7 +418,7 @@ async function openCourtyard(givenRoom = null) {
     }
   }
   const room = courtyardRoom;
-  lobby = await startLobby({ mount, room, controls, onRing: pickRing, isReady });
+  lobby = await startLobby({ mount, room, controls, sound, onRing: pickRing, isReady });
   gear.hidden = playKind !== "motion";
   // The duel ring paired this player with another: the game server made them a fight room.
   room?.on("move", async (move) => {
@@ -454,7 +463,7 @@ async function pickRing(ringName) {
 
 try {
   // The title stands over the temple with the first rival waiting.
-  fighting = await startFight({ mount, players, pointer, controls, rival: RIVALS[rivalIndex], isPaused: true, onChange: changed, onEvent: heard });
+  fighting = await startFight({ mount, players, pointer, controls, sound, rival: RIVALS[rivalIndex], isPaused: true, onChange: changed, onEvent: heard });
   await fighting.whenSmooth();
   hideSides();
   document.getElementById("title-line").textContent = holdLine;
@@ -474,7 +483,7 @@ try {
     if (isReady()) goLinked();
     else openWarmUp(goLinked);
   } else if (query.has("rival")) startRival();
-  window.__fight = { fighting: () => fighting, lobby: () => lobby, pointer, controls, splitScreen, RIVALS, CAMERA_PLACE, heardEvents, openCourtyard, openWarmUp, pickRing, guide: () => guide };
+  window.__fight = { fighting: () => fighting, lobby: () => lobby, sound, pointer, controls, splitScreen, RIVALS, CAMERA_PLACE, heardEvents, openCourtyard, openWarmUp, pickRing, guide: () => guide };
 } catch (error) {
   show("loading");
   screens.loading.textContent = error.message;

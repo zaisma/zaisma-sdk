@@ -1,0 +1,16 @@
+{
+  "name": "temple_bell",
+  "family_name": "temple",
+  "moment": "A fight is over: the temple's great bell, struck once with a hanging beam",
+  "stages": [
+    { "name": "strike", "start_sec": 0, "duration_sec": 0.12, "what": "a wooden beam meets a tonne of bronze: soft and heavy", "expect": { "audible_by_sec": 0.02 } },
+    { "name": "hum", "start_sec": 0.12, "duration_sec": 4.4, "what": "a low hum that beats slowly as it dies", "expect": { "is_falling": true } }
+  ],
+  "intent": { "is": ["a temple bell across a wet yard at night", "low, slow and grave"], "is_not": ["a church bell", "a doorbell", "a gong being crashed"] },
+  "play": { "group_name": "world", "duration_sec": 5, "loudness_db": -19, "maximum_voice_count": 2, "priority_level": 8, "echo_send_pct": 60, "pitch_variation_pct": 0, "volume_variation_pct": 0 },
+  "layers": [
+    { "name": "hum", "role_kind": "body", "block_kind": "modes", "frequency_hz": 98, "ratios": [1, 1.006, 2.02, 2.034, 2.92, 4.06, 5.35], "volumes_pct": [62, 46, 58, 34, 30, 15, 7], "decay_sec": [3.2, 2.9, 2.1, 1.9, 1.1, 0.6, 0.3] },
+    { "name": "beam", "role_kind": "attack", "block_kind": "thump", "start_frequency_hz": 170, "end_frequency_hz": 88, "drop_sec": 0.04, "envelope_pct": { "strike": { "attack_sec": 0.004, "decay_sec": 0.13, "peak": 52 } } },
+    { "name": "wood", "role_kind": "attack", "block_kind": "noise", "color_kind": "pink", "filter_kind": "lowpass", "frequency_hz": 900, "envelope_pct": { "strike": { "attack_sec": 0.003, "decay_sec": 0.04, "peak": 34 } } }
+  ]
+}

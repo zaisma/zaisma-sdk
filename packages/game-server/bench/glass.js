@@ -10508,8 +10508,9 @@ html.is-playing .connection-mark, html.is-console .connection-mark { --glass-sho
   .game-grid .layout-grid.item-cover .cover-art { grid-column: 1; grid-row: 1; }
   .game-grid .layout-grid.item-cover .cover-plate { grid-column: 2; grid-row: 1; }
   .game-grid .layout-grid.item-cover .cover-pitch { display: none; }
-  /* Two across, a cover alone has no name to put beside it: it stays the whole card, its note under it. */
-  .game-grid .layout-grid.item-cover.is-at-least-two-across .cover.is-art-alone > .cover-glass { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  /* Two across, a cover alone has no name to put beside it: it stays the whole card, its note under it.
+     Never align-items: stretch here: Safari folds stretched 16:9 art to nothing. */
+  .game-grid .layout-grid.item-cover.is-at-least-two-across .cover.is-art-alone > .cover-glass { grid-template-columns: minmax(0, 1fr); align-items: normal; }
   .game-grid .layout-grid.item-cover.is-at-least-two-across .cover.is-art-alone .cover-plate { grid-column: 1; grid-row: 2; }
 }
 /* Phone, sideways: three across, the lead one of them, so a screen's height shows a line and a half. */

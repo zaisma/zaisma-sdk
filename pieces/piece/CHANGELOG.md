@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.4
+
+- The message for a piece made with something that isn't an object is written in plain letters, so the file takes half the memory where it's loaded.
+
 ## 1.5.3
 
 - noteGraphicsWork says what a piece's own passes take the graphics card, so the frame ledger counts them and the picture's size leaves room for them.

@@ -210,7 +210,7 @@ export function openHooks(statement, givenHooks = {}) {
  */
 export function openPiece(statement, given = {}) {
   const pieceName = checkedStatement(statement).name;
-  if (!isPlainObject(given)) throw new PieceError(pieceName, "bad_setting", { message: `${pieceName} is made with an object.`, field: null, fix: "Give an object, like { settings: { … }, hooks: { … } }." });
+  if (!isPlainObject(given)) throw new PieceError(pieceName, "bad_setting", { message: `${pieceName} is made with an object.`, field: null, fix: "Give an object, like { settings: {}, hooks: {} }." });
   const settings = openSettings(statement, given.settings ?? {});
   const { hooks, hasHandlers, tell, ask } = openHooks(statement, given.hooks ?? {});
   return {

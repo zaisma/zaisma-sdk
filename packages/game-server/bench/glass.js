@@ -27530,6 +27530,8 @@ const CELLS = ["buy-loading", "buy-card", "buy-pick", "buy-limit", "buy-guest", 
 const DEVELOPER_MISTAKES = ["no_game", "bad_item_name", "no_item", "not_for_sale", "stripe_not_connected", "stripe_cannot_take_payments", "bad_item_count", "bad_game_account_id"];
 // Buy stays unpressable this long after the sheet draws it, so the tap that was meant for the game can't land on it.
 const BUY_HOLD_MS = 700;
+// What a pay call answers when nobody can say here whether the card was charged: Try again checks before it pays (checkPayment).
+const UNSURE_PAYMENT_CODES = ["request_failed", "stripe_unavailable"];
 const SETTLE_TRY_COUNT = 20;
 const SETTLE_WAIT_MS = 1500;
 // The sheet shows once the price is in, so it opens ready; when the answer is slower than this, it shows with "Getting the price".
@@ -27556,6 +27558,8 @@ let isBusy = false;
 let isHeld = false;
 let holdTimer = null;
 let latestPurchase = null;
+// Whether the problem on show may have a payment behind it: Try again then asks how it went (checkPayment) instead of starting a new purchase.
+let isPaymentUnsure = false;
 let ended = { status: "cancelled", purchase: null, error: null };
 // The Wallet card this buy pays with: the default unless Change picked another. Kept across a retry, so Try again uses the same card.
 let chosenCardId = null;
@@ -27916,6 +27920,7 @@ byId("buy-ask-parent").querySelector("button").addEventListener("click", async (
 
 function problem(problemTitle, problemText) {
   moment = "problem";
+  isPaymentUnsure = false;
   busy(false);
   byId("buy-problem").querySelector(".state-title").textContent = problemTitle;
   byId("buy-problem").querySelector(".state-text").textContent = problemText;
@@ -28086,9 +28091,13 @@ async function paid(answer) {
     if (answer.error.code === "account_needed") { busy(false); zaismaLayers.say({ cardId: "buy-signed-out" }); return; }
     // The connection went while paying: whether it went through isn't known here, so the sheet stays and says so too.
     if (answer.error.code === "request_failed") zaismaLayers.say({ cardId: "buy-unreachable" });
+    // Paid already, or being paid: how that went is the answer, never a second payment.
+    if (answer.error.code === "already_paying" || answer.error.code === "already_paid") { waiting("Checking the payment"); return settle(); }
     if (answer.error.code === "payment_declined") return declined(answer.error.message);
     if (answer.error.code === "spend_limit_reached" || answer.error.code === "parent_limit_reached" || answer.error.code === "guest_limit_reached") return refused(answer.error);
-    return problem("Couldn't buy it", answer.error.message);
+    problem("Couldn't buy it", answer.error.message);
+    isPaymentUnsure = UNSURE_PAYMENT_CODES.includes(answer.error.code);
+    return;
   }
   if (answer.purchase) latestPurchase = answer.purchase;
   if (answer.status === "completed") return bought(answer.purchase);
@@ -28131,6 +28140,29 @@ async function settle() {
   ended.status = "failed";
   ended.purchase = latestPurchase;
   problem("Still waiting on the payment", "If it goes through, the game gets it on its own. You'll get a receipt by email.");
+  isPaymentUnsure = true;
+}
+
+// Try again after a payment nobody heard the end of: Zaisma is asked how this purchase stands first, and a purchase still open is paid
+// again as itself (Stripe charges one purchase once), so the first payment going through after all is never a second charge.
+async function checkPayment() {
+  const asked = asking;
+  waiting("Checking the payment");
+  const answer = await call("/api/buy/purchases/" + sale.purchase_id, null, "GET");
+  if (asking !== asked) return;
+  if (answer.is_account_offered) isAccountOffered = true;
+  if (answer.error && UNSURE_PAYMENT_CODES.includes(answer.error.code)) {
+    problem("Couldn't check the payment", answer.error.message);
+    isPaymentUnsure = true;
+    return;
+  }
+  if (answer.purchase && answer.purchase.purchase_status === "completed") return bought(answer.purchase);
+  if (!answer.purchase || answer.purchase.purchase_status !== "pending") return start();
+  latestPurchase = answer.purchase;
+  if (isWalletPayment) return settle();
+  if (isGuestSale()) return enterGuestCard();
+  if (needsConfirm()) return askToConfirm();
+  pay();
 }
 
 function declined(message) {
@@ -28370,7 +28402,7 @@ go.addEventListener("click", () => {
   if (isBusy || isHeld) return;
   if (moment === "ready") return buyWithSavedCard();
   if (moment === "card") return isGuestSale() ? payGuestCard() : saveCard();
-  if (moment === "problem") return start();
+  if (moment === "problem") return isPaymentUnsure ? checkPayment() : start();
 });
 // Enter in a field is Buy, never the sheet's first button (Cancel).
 buySheet.addEventListener("keydown", (event) => {

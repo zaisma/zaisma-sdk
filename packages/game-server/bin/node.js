@@ -1115,6 +1115,8 @@ export function startServer(options) {
         closeIfEmpty(code, room);
         return refuseHello(admitted.code, admitted.message, rooms.get(code) === room ? room : null);
       }
+      // The room went while canJoin decided (its last player left, say): the SDK tries again at once, and the room comes back from its save.
+      if (rooms.get(code) !== room) return refuseHello("busy");
       room.closeLane(player.id);
       room.laneTokens.delete(player.id);
       room.sockets.get(player.id)?.close(REMOVED_CLOSE_CODE, "Joined from somewhere else");

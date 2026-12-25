@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.196.7
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.196.6
 
 - pieces add and pieces update carry on by themselves when a piece has more files than the calls a minute takes, where they stopped with slow_down.

@@ -18,7 +18,7 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 
 ### Tall key art (optional)
 
-**Make it at** 1440 by 2560 px (1.3 to 2.4 times as tall as wide), at least 1200 tall. The same world made for a phone held upright. Keep your subject in its top half: your logo and Play cover the bottom. Without it, phones show the wide one, cropped round its point.
+**Make it at** 1440 by 2560 px (1.3 to 2.4 times as tall as wide), at least 1200 tall. The same world made for a phone held upright. Keep your subject in its top half: your logo and Play cover the bottom. An upright phone shows it with no video over it. Without it, phones show the wide one, cropped round its point.
 
 - **Home's big card, the game page and loading:** the whole card or screen on a phone, not shown on a big screen.
 
@@ -72,6 +72,13 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 - **Game page, the row under it:** 92 px on a phone, 139 to 156 px on a big screen.
 - **The light box, pressed:** the screen's width on a phone, up to 960 px on a big screen.
 - **Home, the featured game, after its cover and video:** 240 to 310 px on a phone, 880 to 1070 px on a big screen.
+
+### Key art video
+
+**Make it at** 1920 by 1080 px MP4 (H.264), up to 30 seconds and 40 MB. Optional: a short silent video that loops over your key art, on home's large cards and behind your game page's first screen. No words on it, and nothing where your logo and Play sit, in its bottom left. Without one, your trailer plays there. A phone held upright shows your tall key art instead, when you have one.
+
+- **Home, the large cards:** the card's width, its middle on a phone, 880 to 1070 px on a big screen.
+- **Your game page's first screen:** the screen's height, its middle on a phone, the window's width on a big screen.
 
 ### Trailer
 

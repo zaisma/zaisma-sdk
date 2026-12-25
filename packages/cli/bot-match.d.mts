@@ -46,7 +46,12 @@ export interface BotMatch {
   slowest_call?: { handler_name: string; cpu_duration_ms: number } | null;
   problems: BotMatchProblem[];
 }
-export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; shownPlayerCount?: number; conditionsOf?: ((botPlayerIndex: number) => ConnectionConditions) | null; say: (line: string) => void }): Promise<BotMatch>;
+/** For play-long: a script in every frame before the game, and what reads the first player's game while the match runs. */
+export interface LongPlayHooks {
+  newDocumentSourceOf(gameSiteUrl: string): string;
+  watch(match: { askPage(expression: string): Promise<unknown[]>; sendToGame(method: string, parameters?: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | null>; endsAtMs: number }): Promise<void>;
+}
+export function runBotMatch(given: { benchUrl: string; botPlayerCount: number; matchDurationSec: number; chromePath: string; shownPlayerCount?: number; conditionsOf?: ((botPlayerIndex: number) => ConnectionConditions) | null; longPlay?: LongPlayHooks | null; say: (line: string) => void }): Promise<BotMatch>;
 export function gameServerStartError(benchUrl: string): Promise<string | null>;
 export function problemsOf(botPlayers: BotPlayer[], options?: { hasRooms?: boolean }): BotMatchProblem[];
 export function botMatchLines(match: BotMatch): string[];

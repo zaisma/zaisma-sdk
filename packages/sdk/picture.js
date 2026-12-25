@@ -42,9 +42,16 @@
     return best;
   }
 
+  /** A canvas of Zaisma's own, set apart so what the game keeps (performance.js) never counts it. */
+  function makeOwnCanvas() {
+    var canvas = document.createElement("canvas");
+    canvas.isZaismaCanvas = true;
+    return canvas;
+  }
+
   // A canvas that's all one color (a title screen drawn in HTML over it, a game still loading) shows nothing worth sending.
   function blank(canvas, minimumLightnessRangeByte) {
-    var small = document.createElement("canvas");
+    var small = makeOwnCanvas();
     small.width = 32;
     small.height = 18;
     var canvasContext = small.getContext("2d");
@@ -65,7 +72,7 @@
       if (!from) return null;
       var longestSidePixelCount = Math.max(from.width, from.height);
       var shrunkSidePixelCount = Math.min(longestSidePixelCount, MAXIMUM_SIDE_PIXEL_COUNT);
-      var to = document.createElement("canvas");
+      var to = makeOwnCanvas();
       to.width = Math.max(1, Math.round((from.width * shrunkSidePixelCount) / longestSidePixelCount));
       to.height = Math.max(1, Math.round((from.height * shrunkSidePixelCount) / longestSidePixelCount));
       var canvasContext = to.getContext("2d");
@@ -86,7 +93,7 @@
       var from = biggestCanvas();
       if (from && from.width > 0 && from.height > 0 && !blank(from, 3)) {
         var scaleNumber = Math.min(1, MAXIMUM_SWITCH_SIDE_PIXEL_COUNT / Math.max(from.width, from.height));
-        var to = document.createElement("canvas");
+        var to = makeOwnCanvas();
         to.width = Math.max(1, Math.round(from.width * scaleNumber));
         to.height = Math.max(1, Math.round(from.height * scaleNumber));
         var canvasContext = to.getContext("2d");

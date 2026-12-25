@@ -30,4 +30,6 @@ Pick the one the game plays best in, and set `screen_orientation`. A landscape g
 
 ## Performance
 
+A phone's browser closes a page that holds too much memory, and the player is back at the start. So free what goes (textures, shapes, sounds, elements, timers), and before publishing run `npx @zaisma/cli play-long` in the game's folder: ten minutes of play on this computer, then what kept growing and the code that made it. Once it's live, `get_stats`' `performance` counts the plays a browser closed and names what was growing, and an alert says so.
+
 A mid-range phone has a fraction of a PC's graphics power and memory. Offer lower settings, or pick them from the screen's size; keep textures compressed (`loading.md`); and test on a real phone, or at least the browser's phone emulation at 320 by 667.

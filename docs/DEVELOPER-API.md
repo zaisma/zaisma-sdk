@@ -951,6 +951,7 @@ A heads-up is never given alongside its own paused or full kind.
 - `game_server_cpu_near`: the live version's game server came near or past its CPU (80% of it or more). `message` is the game server error's own, with how many calls came that close and when last.
   The four about a game server's CPU and memory (these two, `game_server_memory_loop` and `match_ended_over_cpu`) come from `get_stats`' `game_server_errors`, so each reaches your webhooks once a version as `game_server_error_found` (past a day's most errors too) and your inbox, never as `alert_raised`. A new version starts fresh.
 - `saves_over_limit`: players' cloud saves on the live version went past the 5 MB a save holds, so their progress stays only in that browser (see "Limits" under Cloud saves). `message` says how many and the largest; `get_stats`' `over_limit_saves` names what fills them. Raised once per version (an `alert_raised` event and your inbox); after that only the count grows.
+- `browsers_closing_game`, `slows_over_time`, `slow_on_devices`, `version_got_worse`: the live version goes wrong on players' devices. `message` says what happened, on what, what was growing and what usually causes it; `fix` names the calls. When each is raised is under "When a game goes wrong on players' devices". Each reaches your inbox and your webhooks (`alert_raised`) once a version.
 - `closed_to_children`: a person at Zaisma closed the game to children under 13; everyone else can still play it.
 - `reports_open`: player reports from the last 90 days waiting for Zaisma, counted as `GET /games/:slug/reports` counts them.
 - `phone_cant_reach`: the live version's start in Chrome found actions on `@zaisma/input` that nothing on a phone presses: its `performance_check` note of the same code. Zaisma tells this here and on the version, never over the game while it's played.
@@ -1013,12 +1014,34 @@ Each row has `version_id`, `play_count` and:
 - **median_loading_duration_sec**, **slow_tenth_loading_duration_sec:** from the game's page opening to its first draw on a canvas in the page, the same first draw the Chrome check measures (`performance_check.loading_duration_sec` on a version): half the plays drew within the median, and the slowest tenth took the slow tenth or longer. `null` when none drew.
 - **median_frames_per_sec**, **low_tenth_frames_per_sec:** frame rates of the seconds the game was on screen, counted from its own `requestAnimationFrame` frames, so a game that draws from a worker (OffscreenCanvas) or never asks for frames isn't measured (`is_measured: false`, and these are `null`). They're given as the band they fall in (15, 25, 30, 45, 60, 90 or 120; below 15, the rate itself): 60 means 60 to 89, since frame rates gather at screens' refresh rates.
 - **long_frames_per_min:** frames of 50 ms or longer, stutter a player feels, a minute of measured play.
-- **crashed_play_pct**, and crashed plays by what happened first, each play counted once: **error_stop_count** (an uncaught error after which the game asked for no frame for 5 seconds while on screen), **context_lost_count** (a WebGL context on a canvas in the page was lost while on screen, and the game didn't lose it itself with `WEBGL_lose_context`) and **stopped_responding_count** (the game's frame stopped answering for 15 seconds while on screen: frozen or crashed).
+- **crashed_play_pct**, and crashed plays by what happened first, each play counted once: **error_stop_count** (an uncaught error after which the game asked for no frame for 5 seconds while on screen), **context_lost_count** (a WebGL context on a canvas in the page was lost while on screen, and the game didn't lose it itself with `WEBGL_lose_context`), **stopped_responding_count** (the game's frame stopped answering for 15 seconds while on screen: frozen or crashed) and **closed_by_browser_count** (the browser closed the page mid-play; see "When a game goes wrong on players' devices").
 - **median_peak_memory_size_bytes:** the most memory a play used by the time it was first reported, usually its first minute: the JavaScript heap where the browser tells it (Chrome and Edge) plus WebAssembly memory. `null` when no browser told it.
 
 Plays are measured with the same Cloudflare check as counted plays, so faked ones can't skew them: a play's numbers come only with its check's ticket, its load time and crash count once, and it can't report more play than it has been open. Plays through tester and preview links and your own never enter players' `performance` totals. Numbers are kept as totals a day per version and device group, never per play or player.
 
 `own_performance` in the stats answer measures your own plays, your preview links and your tester links — apart from players' `performance` totals and shown only to you, with no 20-play floor. Each row in `rows` covers a `(version_id, audience_kind, browser_name, os_name, device_kind, graphics_family)` group (`audience_kind` is `developer`, `tester`, `preview` or `invited`, an account you invited), with the same loading, frame rate, stutter, crash and memory numbers plus engine frame-split averages when the game runs on `@zaisma/engine`: `graphics_kind`, `engine_version`, `average_picture_scale_pct`, `smallest_picture_scale_pct`, `average_processor_duration_ms`, `average_graphics_duration_ms`, `world_graphics_duration_ms`, `lighting_graphics_duration_ms`, `finishing_graphics_duration_ms`, `game_own_duration_ms`, `worst_freeze_ms`, `worst_freeze_cause`, `slowest_part` and `memory_clean_ups_per_min` (`null` when not measured).
+
+### When a game goes wrong on players' devices
+
+A phone's browser closes a page that holds too much memory: Safari reloads it and the player is back on the game's page. `performance` counts those apart, says whether the game gets worse as it's played, and names what it kept piling up, for players' plays and your own testing alike.
+
+- **`closed_by_browser_count`:** plays the browser closed, seen as the same tab opening again within seconds of its last word in the middle of play. A player's own reload, leaving, closing the tab or a phone clearing a tab in the background isn't one. Browsers never say why: memory is by far the likeliest, and that's all Zaisma claims.
+- **`play_changes`:** plays that lasted 5, 10, 20 and 40 minutes, their first third against their last: `early_frames_per_sec`, `late_frames_per_sec`, long frames a minute, and `slowed_play_count`, the plays clearly worse late than early and still getting worse. A game that only moved somewhere heavier isn't one.
+- **`growing_things`:** what the game made and never let go of, on average over the plays it kept growing in: `textures`, `mesh_buffers`, `canvases`, `pictures`, `sounds`, `sound_nodes`, `page_elements`, `timers`, `script_memory` (Chrome and Edge) and `webassembly_memory` (a Unity, Godot or Unreal game's own). Counted in the game's page whatever its engine, with no code in the game. Canvases, sounds and script memory are read right after the browser clears up what was dropped, so throwaway ones never look like growth. `closed_play_count` is how many of those plays the browser closed.
+- **`script_errors`:** errors the game didn't catch and carried on after, by `error_name` and `error_place` (`js/world.js:120:9`). Their words are never kept from a player's play, since they can hold what a player typed.
+
+You hear without looking. Once a version for each, in your inbox, as an alert and as an `alert_raised` webhook, with what happened, what was growing and what to do:
+
+| Alert | When, for players' plays of the live version |
+| --- | --- |
+| `browsers_closing_game` | Browsers closed at least 5% of 10 or more plays (3 at least), or 2% once that's 20 plays |
+| `slows_over_time` | At least 40% of 20 or more plays that reached the same mark had slowed by then, to 80% or less of their early frame rate together |
+| `slow_on_devices` | Half of play is under 30 frames a second on a kind of device (a system, and on computers the graphics chip's maker) with 30 or more plays and a fifth of all of them |
+| `version_got_worse` | On the kinds of device both were played on, 50 or more plays each, it crashes at least three times as often (and 5 points more), runs at three quarters of the frame rate or less, or takes half as long again to load (and 3 seconds more) than the version before. Roll back first |
+
+In your own plays, tester and preview links one play is enough: the browser closed it, or it lasted 8 minutes and clearly slowed. `get_testing_play` then has `growing_things`, `kept_things` in each sample, and `kept_places`: where in your code the things still kept were made. A game that runs well hears nothing. `performance_measuring_enabled` off means none of this is measured.
+
+To find it before players do, play it long on your own computer ("Play it long before publishing", below).
 
 ### Where players stop
 
@@ -1026,7 +1049,7 @@ Plays are measured with the same Cloudflare check as counted plays, so faked one
 
 - **`steps`:** how many visits got as far as each: `page_opened`, `play_pressed`, `game_drawn` (`null` while `performance_measuring_enabled` is off), `one_minute_played` and `ten_minutes_played`, time counted with the tab in front. The biggest fall from one to the next is where to look first.
 - **`splits`:** the same steps by `device_kind`, by `arrival_source` (where the visit came from) and by `room_link` (a friend's link or the game's page). A part shows once it has 20 visits.
-- **`ends`:** what was happening as visits ended, by `end_moment`: `before_play`, `loading`, `joining_room`, `playing`, `reconnecting` or `game_stopped` (it crashed or stopped answering). Leaving while loading, joining or reconnecting is a problem, not a choice.
+- **`ends`:** what was happening as visits ended, by `end_moment`: `before_play`, `loading`, `joining_room`, `playing`, `reconnecting`, `game_stopped` (it crashed or stopped answering) or `closed_by_browser` (the browser closed the page, most often for memory). Leaving while loading, joining or reconnecting is a problem, not a choice.
 - **`play_lengths`** and **`median_play_duration_sec`:** how long visits last: how many were still playing at each length.
 - **`milestones`:** the moments your game names, each with how many visits reached it, the play time it took, and `last_reached_play_count`, the visits that ended there:
 
@@ -1042,7 +1065,7 @@ Plays in testing are also kept one at a time, for 90 days: your testers are told
 | Call | What it does |
 | --- | --- |
 | `GET /games/:slug/testing-plays?cursor=` | `list_testing_plays`: newest first, 50 at a time (`next_cursor` continues): `testing_plays`, each with its version, device, length, `end_moment`, loading and join times, frame rate, freezes, lost connections and errors. |
-| `GET /games/:slug/testing-plays/:testing_play_id` | `get_testing_play`: one play from start to end: its `events` in order and a sample of how it ran every half minute in `samples`. |
+| `GET /games/:slug/testing-plays/:testing_play_id` | `get_testing_play`: one play from start to end: its `events` in order, a sample of how it ran every half minute in `samples` (with what it held then, `kept_things`), `play_change`, `growing_things`, and `kept_places`, where in the code what it still held was made. |
 
 ### Beside the days before
 
@@ -2164,7 +2187,7 @@ Zaisma POSTs an event to your server whenever something happens to your games, s
   - `review_status_changed`: Zaisma held or took down the game, or put it back (`game.review_status` and `game.review_reason` say which and why).
   - `country_blocks_changed`: Zaisma blocked the game for players in one country on a notice under that country's law, or lifted it (`game.country_blocks` says which countries and why).
   - `game_server_error_found`: a new distinct error in the game's own game server (a handler threw or didn't start, or a call ran on too long), once per error per version, never per occurrence, within about 5 minutes. `game_server_error` is the error as `GET /games/:slug/stats` lists it, and `version` the version it happened in. At most 20 a game a day; past that, errors only show in the stats. An error `onWebhook` threw goes only to webhooks with an `endpoint_url`, never back to the game server, so a broken `onWebhook` can't feed itself.
-  - `alert_raised`: one of the game's hosting alerts appeared (see Alerts): `hosting_nearly_paused`, `hosting_budget_nearly_used`, `hosting_paused`, `free_rooms_stopped`, `second_free_allowance_started`, `credit_low`, `database_nearly_full` or `database_full`, within about 5 minutes: each at most once a month, except a pause once per pause, a budget's heads-up once per budget and `credit_low` once per top-up. Or `saves_over_limit`, at once, when the first player's save on a version goes past the limit (`version` is that version), once per version. `alert` is the alert as `alerts` lists it. It covers every alert kind, including ones added later, so switch on `alert.kind`.
+  - `alert_raised`: one of the game's hosting alerts appeared (see Alerts): `hosting_nearly_paused`, `hosting_budget_nearly_used`, `hosting_paused`, `free_rooms_stopped`, `second_free_allowance_started`, `credit_low`, `database_nearly_full` or `database_full`, within about 5 minutes: each at most once a month, except a pause once per pause, a budget's heads-up once per budget and `credit_low` once per top-up. Or `saves_over_limit`, at once, when the first player's save on a version goes past the limit (`version` is that version), once per version. Or `browsers_closing_game`, `slows_over_time`, `slow_on_devices` or `version_got_worse`, once a version each. `alert` is the alert as `alerts` lists it. It covers every alert kind, including ones added later, so switch on `alert.kind`.
   - `security_alert`: one of your own account's security alerts (see Your account's activity): `security_event` is the event as `GET /activity` lists it. About your account, not a game, so `game` is `null`, and it only reaches webhooks for every game (`game_slugs` `null`) at an `endpoint_url`, never one limited to games or a game server.
   - `account_deleted`: a player who played the game, or signed in to one of your sign-in apps, deleted their Zaisma account. `account_deletion` says who (`player_id`): erase what you keep about them. Zaisma erases their rows from the game's own database itself unless `account_deletion.deleted_account_erase_enabled` is `false` (the game's setting; always `false` about a sign-in app). One event per game they played and per sign-in app they used; for a sign-in app, `game` is `null` and `sign_in_app` says which, and it only reaches webhooks for every game (`game_slugs` `null`) at an `endpoint_url`, never one limited to games or a game server.
   - `purchase_completed`: a player bought an item, or you granted one (see Getting purchases to your game). `purchase` is the purchase as `GET /games/:slug/purchases/:purchase_id` answers it, with its `receipt` and `game_account_id`: the record to credit a game's own account from, sent even when no game is open. Sent whatever the game's `purchase_delivery`.
@@ -2259,6 +2282,30 @@ Each of `bot_players`: `player_number` (the bench's), `is_blind` (whether it pla
 | `bot_player_error` | A player's page had an error nothing caught |
 
 Corrections, late inputs and frame times are numbers to read, never a failure. The command's own refusals: `bad_bot_player_count`, `bad_shown_player_count`, `bad_match_duration_sec`, `flag_not_for_bot_match` (`--on-network` and `--no-open` aren't for a match), `no_chrome`, `bench_not_started`, `game_server_not_started` and `bot_match_not_run`.
+
+## Play it long before publishing
+
+Whether a game piles something up the longer it's played, which is what makes a phone's browser close it, before players meet it: `npx @zaisma/cli play-long` in the game's folder. It plays the game for ten minutes in the Chrome on this computer with nobody at the keys, clears up its memory before each reading so what's left is what the game really holds, and says what kept growing, where in the code it was made and how to let go of it. It counts and judges as Zaisma does for players' plays (When a game goes wrong on players' devices, above). It's advice: it needs no key, sends nothing to Zaisma, and nothing about uploading or publishing waits for it.
+
+A game that plays its own player as a bot does; any other is walked, jumped and clicked about by the usual keys, and any Play, Continue or Close button that shows is pressed.
+
+| Flag | What it is |
+| --- | --- |
+| `--play-duration-min` | How long it plays: 4 to 60 minutes, 10 unless given. Longer finds slower growth |
+| `--bot-player-count` | How many players: 1 to 8, 1 unless given. The first is the one measured |
+
+The last line is `PASS` when nothing kept growing and `ADVICE` when something did; the exit code is 0 for both. `--json` answers it as one object:
+
+| Field | What it is |
+| --- | --- |
+| `is_steady` | Whether nothing kept growing, with no `problems` |
+| `play_duration_min`, `bot_player_count` | As asked |
+| `growing_things` | What kept growing, the most first: `{ kept_kind, first_count, last_count, first_size_bytes, last_size_bytes, message, fix, place_texts }`, `place_texts` the code that made it, innermost first |
+| `script_memory_places` | The code that made the script memory added since the first minute and still held, the most first: `{ place_texts, size_bytes }` |
+| `play_change` | Early against late, as in `get_testing_play` |
+| `readings` | Each reading: `at_sec`, `frames_per_sec`, `long_frames_per_min`, `event_listener_count`, `kept_things` |
+| `script_errors` | `{ error_name, error_place, error_count }` |
+| `problems`, `notes` | `{ code, message, fix }` each. Problems: `event_listeners_growing`, `play_slowed`, `game_stopped_answering`, `too_few_readings`, `game_error`. Notes: `played_by_keys`, `drawn_in_software` |
 
 ## Try online play before publishing
 
@@ -2785,6 +2832,7 @@ The files a version needed before its first frame in its run in Chrome are prelo
 | `zaisma check <folder> [--game <slug>] [--screen wide\|phone] [--draw-on-zaisma]` | Check a game's folder before uploading, with no key (its code goes to Zaisma's server for the checks that run only there, and nothing is kept; with `--game` and a key, its own servers count); or draw a shader's folder as the shader check does, in Chrome on this computer, or on Zaisma when there's none | Checking a game, above; `POST /games/:slug/shader-checks` |
 | `zaisma play-locally [folder] [--port <port>] [--game <slug>] [--on-network] [--post-quantum] [--no-open] [--bot-player-count <count> [--match-duration-sec <seconds>] [--shown-player-count <count>]]` | Play the game on this computer with its game server and a test bench: each player on Zaisma's own game page, blocking and buying through it (Zaisma's buy sheet with a test card that's never charged), players made on this computer with an age band and social mode, their friends, blocks, items and refunds set in their details, and a dev bar to add or switch players; with no key and nothing sent, it runs `npx @zaisma/game-server@2 play-locally`. With `--bot-player-count` (1 to 16) it's a bot match instead (Bot matches, below): the game opened as that many players in the Chrome on this computer with nobody at the keys, for `--match-duration-sec` (5 to 600; 60 by default), `--shown-player-count` of them drawn (1 by default) and the rest blind, then what each saw, ending `PASS` or `FAIL` | none |
 | `zaisma try-online [folder] [--bot-player-count <count>] [--match-duration-sec <seconds>] [--connection-kind mixed\|good\|ordinary\|weak_phone\|far_away] [--port <port>] [--game <slug>]` | Before publishing: fill a room on this computer with bots (2 to 16; 8 by default) on the connections players have, for a minute (45 to 600 seconds), and say how it felt to each, what's likely behind anything that didn't feel smooth and what to do (Try online play before publishing, above). Advice only, ending `PASS` or `ADVICE` | none |
+| `zaisma play-long [folder] [--play-duration-min <minutes>] [--bot-player-count <count>] [--port <port>] [--game <slug>]` | Before publishing: play the game for ten minutes (4 to 60) on this computer and say what it keeps piling up, where in the code it's made and how to let go of it (Play it long before publishing, above). Advice only, ending `PASS` or `ADVICE` | none |
 | `zaisma upload <folder> --game <slug> [--patch-notes "…"] [--publish-when-approved [--match-update-mode next_match\|now\|at_once] [--big-update]] [--picture-compression high_quality\|small\|off] [--code-packing on\|off]` | Check, fix what it can, upload a version, sending only new files, and wait for its scan | Uploading versions, above |
 | `zaisma shader <folder> --game <slug> --screen wide\|phone` | Send a shader's folder: each texture as an image of kind `shader_texture` (one the game has already, byte for byte, is used again), waited for until approved, then the shader | `POST /games/:slug/images?kind=shader_texture`, `POST /games/:slug/shaders` |
 | `zaisma clip <file> --game <slug> [--still <picture>]` | Send a clip: the MP4 and its first frame as the still, taken in this computer's Chrome unless `--still` gives it | `PUT /games/:slug/clip` |
@@ -2918,9 +2966,9 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `unknown_shader_file` | A file in a shader's folder isn't one the command reads, or no channel in channels.json names it. |
 | `bad_channels_file` | A shader's channels.json isn't JSON, or isn't an object of the folder's passes, each a list of channels. |
 | `shader_texture_not_approved` | shader, check: a texture sent for the shader was rejected, or still waits for a person, so the shader wasn't sent. |
-| `no_chrome` | check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count, try-online: none to open the players in. |
+| `no_chrome` | check: there's no Chrome on this computer to draw the shader in, and no --game with ZAISMA_KEY to draw it on Zaisma; clip: none to take the still from the clip, and no --still; play-locally --bot-player-count, try-online, play-long: none to open the players in. |
 | `local_chrome_failed` | check: the Chrome on this computer couldn't draw the shader; clip: it couldn't take the clip's first frame. |
-| `game_server_not_run` | play-locally, try-online: npx couldn't run @zaisma/game-server, which runs the game on this computer. |
+| `game_server_not_run` | play-locally, try-online, play-long: npx couldn't run @zaisma/game-server, which runs the game on this computer. |
 | `engine_missing` | rules: the game's folder has no @zaisma/engine with a rules kit, which the rules are written against and built with. |
 | `rules_exist` | rules new: the game already has a rules folder. |
 | `no_rules` | rules build: the game has no rules folder with a Cargo.toml. |
@@ -2928,14 +2976,15 @@ Errors only the command answers with, beside the API's own codes (it also uses `
 | `rust_missing` | rules build: Rust's cargo isn't on this computer. |
 | `rust_target_missing` | rules build: Rust is here without its wasm32-unknown-unknown target. |
 | `rules_not_built` | rules build: the rules didn't compile; the message is the compiler's own words. |
-| `bad_bot_player_count` | play-locally, try-online: --bot-player-count isn't a whole number from 1 (2 for try-online) to 16. |
+| `bad_bot_player_count` | play-locally, try-online, play-long: --bot-player-count isn't a whole number from 1 (2 for try-online) to 16 (8 for play-long). |
+| `bad_play_duration_min` | play-long: --play-duration-min isn't a whole number from 4 to 60. |
 | `bad_connection_kind` | try-online: --connection-kind isn't mixed, good, ordinary, weak_phone or far_away. |
 | `bad_shown_player_count` | play-locally: --shown-player-count isn't a whole number from 0 to --bot-player-count, or came without it. |
 | `bad_match_duration_sec` | play-locally, try-online: --match-duration-sec isn't a whole number from 5 (45 for try-online) to 600, or came to play-locally without --bot-player-count. |
 | `flag_not_for_bot_match` | play-locally: --on-network or --no-open came with --bot-player-count; nothing but the match's own Chrome opens the bench. |
-| `bench_not_started` | play-locally --bot-player-count, try-online: the bench stopped before it was listening. |
-| `game_server_not_started` | play-locally --bot-player-count, try-online: the game server didn't start, so there was no match; message has its own words. |
-| `bot_match_not_run` | play-locally --bot-player-count, try-online: the match couldn't run, in the Chrome on this computer or on the bench. |
+| `bench_not_started` | play-locally --bot-player-count, try-online, play-long: the bench stopped before it was listening. |
+| `game_server_not_started` | play-locally --bot-player-count, try-online, play-long: the game server didn't start, so there was no match; message has its own words. |
+| `bot_match_not_run` | play-locally --bot-player-count, try-online, play-long: the match couldn't run, in the Chrome on this computer or on the bench. |
 | `server_unreachable` | Zaisma couldn't be reached: no connection, or a wrong ZAISMA_API. |
 | `unexpected_answer` | Zaisma answered without JSON, like a page from a network in between. |
 | `skill_not_ours` | skill: a zaisma skill this command didn't install is already in that folder, so nothing was written; field names the folder. |

@@ -142,69 +142,7 @@ void main() {
   vec3 low = min(min(min(north, south), min(east, west)), color), high = max(max(max(north, south), max(east, west)), color);
   vec3 weight = -sqrt(clamp(min(low, 2.0 - high) / max(high, vec3(0.0001)), 0.0, 1.0)) / 7.0;
   zaismaFragColor = vec4(clamp((color + (north + south + east + west) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0), 1.0);
-}`;var PURCHASE_PIN_LIMITS={pinDigitCount:6,maximumFailedTryCount:5,confirmationDurationMin:15,signInMaximumAgeDays:30,dailySpendLimitUsdMinorUnits:1e4};var PIN_PATTERN=new RegExp(`^[0-9]{${PURCHASE_PIN_LIMITS.pinDigitCount}}$`);var MEGABYTE_BYTES=1024*1024;var ASSET_HEAD_SIZE_BYTES=64*1024;var MAXIMUM_WHOLE_GLTF_SIZE_BYTES=16*MEGABYTE_BYTES;var ASSET_NOTE_LIMITS={minimumImageSizeBytes:MEGABYTE_BYTES,minimumImagesSizeBytes:16*MEGABYTE_BYTES,minimumImagesSavedSizeBytes:8*MEGABYTE_BYTES,minimumAudioSizeBytes:8*MEGABYTE_BYTES,minimumModelsSizeBytes:8*MEGABYTE_BYTES,ktx2BytesPerPixel:2/8*(4/3),opusBytesPerSec:12e3};var DEVELOPMENT_BUILD_MARKERS=[{engine:"Godot",marker:"godot.web.template_debug.",fix:"Untick Export With Debug in the export dialog and export again."}];var ASSET_NOTE_CODES={images_could_be_ktx2:{meaning:"PNG, JPEG and WebP textures of a WebGL or WebGPU game that would be much smaller as KTX2.",fix:"Convert them with KTX-Software (toktx --t2 --encode etc1s --genmipmap out.ktx2 in.png) or basisu, and load them with your engine's KTX2 loader (three.js KTX2Loader, Babylon.js and PlayCanvas have one)."},audio_could_be_opus:{meaning:"WAV and AIFF audio that would be much smaller compressed.",fix:"Convert it (ffmpeg -i in.wav -c:a libopus -b:a 96k out.ogg). Safari plays Ogg from 18.4; for older Safari, also ship AAC in .m4a (ffmpeg -i in.wav -c:a aac -b:a 128k out.m4a)."},models_could_be_smaller:{meaning:"glTF models with no mesh compression.",fix:"Compress them with gltfpack (meshoptimizer) and load them with your engine's meshopt decoder (three.js GLTFLoader.setMeshoptDecoder); it usually makes models several times smaller."},development_build:{meaning:"An engine's development or debug build, bigger and slower for players.",fix:DEVELOPMENT_BUILD_MARKERS.map(({engine,fix})=>`${engine}: ${fix}`).join(" ")}};var PERFORMANCE_CHECK_LIMITS={maximumRunDurationSec:120,afterFirstFrameDurationSec:5,clickAfterSec:10,webGpuFallbackDelaySec:10,webGlFirstDrawDelaySec:60,maximumStandInRunDurationSec:60,standInQuietDurationSec:3,standInProgramsQuietDurationSec:5,standInUndrawnQuietDurationSec:12,bigStartDownloadSizeBytes:200*1024**2,longFreezeDurationMs:2e3,maximumErrorNoteCount:5,maximumPreloadFileCount:20,maximumWarmUpSizeBytes:100*1024**2,maximumPhoneWarmUpSizeBytes:10*1e3**2,maximumWarmUpRedirectCount:5e3};var RUN_NOTE_CODES={error_at_start:{meaning:"The game threw an error while starting.",fix:"Open the version's preview in Chrome with the console open; fix the error, then upload again."},missing_file_at_start:{meaning:"The game asked for a file that isn't in the version while starting.",fix:"Upload it, or stop the game asking for it; paths are case-sensitive."},blocked_at_start:{meaning:"An address the game loaded or connected to was blocked while starting.",fix:"Games can only load their own files and connect to Zaisma rooms and their own servers: bundle the file into the upload, or add your server to the game's own servers."},needs_webgpu:{meaning:"The game asked for WebGPU and the check's Chrome has no GPU to give it, so the check couldn't judge how it starts.",fix:"Nothing to fix: open the version's preview in a browser with WebGPU to check it starts. Players without WebGPU can't play it, so a WebGL fallback reaches more of them."},needs_webgl:{meaning:"The check's Chrome can't draw with WebGL (it has no graphics card and no software stand-in), and the game drew nothing, so the check couldn't judge how it starts.",fix:"Nothing to fix: open the version's preview in a browser to check it starts."},no_frame_drawn:{meaning:"Nothing was drawn while the run waited, even after a click.",fix:"Open the version's preview and check it starts; if it waits for something only a player does, that's fine."},big_download_at_start:{meaning:"Players download a lot before the first frame.",fix:"Load what the first minutes need, then the rest while they play (levels, music, high-resolution textures); the SDK's guide on loading in pieces shows how."},long_freeze_at_start:{meaning:"The page froze for a long time in one go while starting.",fix:"Split the work over several frames or move it to a worker (big JSON parses, shader compiles, level generation)."},phone_cant_reach:{meaning:"A game on @zaisma/input has actions nothing on a phone presses.",fix:`Give each a touchLabel, offer it while it can be used (input.offerTouchButton) or press it from a prompt (@zaisma/prompts); one a control of the game's own presses (a pinch, a tap) or a phone plays without says so with touchReachKind "own_control" or "not_needed".`},controller_cant_reach:{meaning:"A game on @zaisma/input has actions nothing on a controller presses.",fix:"Give each its gamepadButtons. An action only a keyboard needs can stay as it is."}};var PERFORMANCE_NOTE_CODES={...RUN_NOTE_CODES,...ASSET_NOTE_CODES};var FIRST_DRAW_WATCH=String.raw`(() => {
-  if (window.__zaismaFirstDraw) return;
-  const state = { firstDrawAtMs: null, drawKind: null, isWebGpuAdapterMissing: false, memories: new Set() };
-  window.__zaismaFirstDraw = state;
-  const restorers = [];
-  // isCanvasKnown: the draw call's context says its canvas; WebGPU's queue and WebGL 1's instancing extension don't.
-  const wrap = (prototype, names, kind, isCanvasKnown = true) => {
-    if (!prototype) return;
-    for (const name of names) {
-      const original = prototype[name];
-      if (typeof original !== "function") continue;
-      prototype[name] = function (...args) {
-        const canvas = this && this.canvas;
-        // Only a canvas in the page counts: engines test what they can do on canvases they never show.
-        if (state.firstDrawAtMs === null && (!isCanvasKnown || (canvas && canvas.isConnected && canvas.width && canvas.height))) {
-          state.firstDrawAtMs = performance.timeOrigin + performance.now();
-          state.drawKind = kind;
-          for (const restore of restorers) restore();
-        }
-        return original.apply(this, args);
-      };
-      restorers.push(() => { prototype[name] = original; });
-    }
-  };
-  wrap(window.WebGLRenderingContext && WebGLRenderingContext.prototype, ["drawArrays", "drawElements"], "webgl");
-  wrap(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype, ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"], "webgl");
-  wrap(window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype, ["drawImage", "fill", "fillRect", "fillText", "putImageData"], "2d");
-  // macroquad and other WebGL 1 engines draw everything instanced, through an extension the page has no global for.
-  const originalGetExtension = window.WebGLRenderingContext && WebGLRenderingContext.prototype.getExtension;
-  if (originalGetExtension) {
-    let isInstancingWrapped = false;
-    WebGLRenderingContext.prototype.getExtension = function (name) {
-      const extension = originalGetExtension.call(this, name);
-      if (extension && !isInstancingWrapped && state.firstDrawAtMs === null && String(name).toLowerCase() === "angle_instanced_arrays") {
-        isInstancingWrapped = true;
-        wrap(Object.getPrototypeOf(extension), ["drawArraysInstancedANGLE", "drawElementsInstancedANGLE"], "webgl", false);
-      }
-      return extension;
-    };
-    restorers.push(() => { WebGLRenderingContext.prototype.getExtension = originalGetExtension; });
-  }
-  wrap(window.GPUQueue && GPUQueue.prototype, ["submit"], "webgpu", false);
-  // A WebGPU game in a browser with no GPU asks for an adapter and gets none: say so, so a check can tell it from a broken game.
-  const originalRequestAdapter = window.GPU && GPU.prototype.requestAdapter;
-  if (originalRequestAdapter) {
-    GPU.prototype.requestAdapter = function (...args) {
-      return originalRequestAdapter.apply(this, args).then((adapter) => { if (!adapter) state.isWebGpuAdapterMissing = true; return adapter; });
-    };
-    restorers.push(() => { GPU.prototype.requestAdapter = originalRequestAdapter; });
-  }
-  if (!window.WebAssembly) return;
-  const keep = (exports) => { for (const value of Object.values(exports || {})) if (value instanceof WebAssembly.Memory) state.memories.add(value); };
-  const OriginalMemory = WebAssembly.Memory;
-  WebAssembly.Memory = function Memory(descriptor) { const memory = new OriginalMemory(descriptor); state.memories.add(memory); return memory; };
-  WebAssembly.Memory.prototype = OriginalMemory.prototype;
-  for (const name of ["instantiate", "instantiateStreaming"]) {
-    const original = WebAssembly[name];
-    if (typeof original !== "function") continue;
-    WebAssembly[name] = function (...args) {
-      return original.apply(this, args).then((made) => { keep((made.instance || made).exports); return made; });
-    };
-  }
-})();`;var LOADING_BUCKETS_SEC=[2,5,10,20,40,80];var FRAME_RATE_BUCKETS=[15,25,30,45,60,90,120];var MEBIBYTE_SIZE_BYTES=1024**2;var MEMORY_BUCKETS_BYTES=[256*MEBIBYTE_SIZE_BYTES,512*MEBIBYTE_SIZE_BYTES,1024*MEBIBYTE_SIZE_BYTES,2048*MEBIBYTE_SIZE_BYTES,4096*MEBIBYTE_SIZE_BYTES];var PLAYER_PERFORMANCE_LIMITS={minimumGroupPlayCount:20,longFrameDurationMs:50,stoppedRespondingAfterSec:15,errorStopAfterSec:5,reportIntervalSec:30,aliveIntervalSec:5,loadingGivenUpAfterSec:120,maximumReportSizeBytes:2048,maximumGameReportSizeBytes:4096,maximumReportedCount:1e4};var MAXIMUM_MEMORY_SIZE_BYTES=64*1024**3;var OTHERS_BEHIND_BUCKETS_MS=[50,80,100,130,160,200,250,300,400,600,1e3];var PULL_BACK_CAUSES=["game_busy","room_paused","late_input","bumped","steps_differ"];var NOTHING_TO_CHANGE="Nothing in your game: their place in the room is held, and they carry on where they were.";var DROP_WORDS={device_slept:{message:"Players lost their connection, most often because they left the tab or their device slept.",fix:NOTHING_TO_CHANGE},network_lost:{message:"Players lost their connection, most often because their device lost its signal.",fix:NOTHING_TO_CHANGE},network_changed:{message:"Players lost their connection, most often because their device changed networks, from Wi-Fi to a phone's line or back.",fix:NOTHING_TO_CHANGE},weak_network:{message:"Players lost their connection, most often after their line went weak or quiet.",fix:`${NOTHING_TO_CHANGE} Sending less helps a weak line: the game's room traffic shows what weighs the most.`},connection_cut:{message:"Players lost their connection, and nothing around it says why.",fix:`${NOTHING_TO_CHANGE} If it stays high, tell Zaisma on the forum.`},game_busy:{message:"Players lost their connection because the game held the browser up for over a second and a half.",fix:"Split what takes long, such as building a level, over many frames."},room_restarted:{message:"Players lost their connection because the room started again.",fix:"Read the game's logs for what stopped it: an error in the game server, or too much memory."},room_busy:{message:"Players lost their connection because the room had more to do than it has time for.",fix:"Do less in each tick, or let fewer players into a room."}};var PING_BUCKETS_MS=[20,40,60,80,100,130,160,200,300,500,1e3];var JITTER_BUCKETS_MS=[2,5,10,20,30,50,100,200,500];var PLAY_QUALITY_LIMITS={minimumSplitPlayCount:20,maximumDropCountPerPlay:30,maximumDurationSec:86400,maximumCountPerPlay:1e5,maximumThingCountPerPlay:12,maximumThingNameCountPerDay:40,maximumListedThingCount:20};var FRAME_PART_BUCKETS_MS=[.1,.25,.5,1,2,3,4,6,8,12,17,25,34,50,100];var FRAME_COST_LIMITS={maximumPartCountPerPlay:24,maximumPartDurationMs:1e4,minimumComparedPlayCount:5,maximumShownEngineVersionCount:6};var PLAY_DURATION_BUCKETS_SEC=[10,30,60,120,300,600,1200,2400,3600];var JOIN_DURATION_BUCKETS_MS=[250,500,1e3,2e3,3e3,5e3,8e3,15e3,3e4];var PLAY_MEASURE_LIMITS={minimumSplitPlayCount:20,maximumMilestoneNameCharacterCount:40,maximumMilestoneCountPerDay:100,maximumMilestoneCountPerPlay:50,maximumPlayDurationSec:86400,maximumJoinDurationMs:6e5,testingPlayKeptDurationDays:90,maximumTestingPlayCountPerDay:500,maximumTimelineEventCount:200,maximumTimelineSampleCount:240,maximumTestingPlaySizeBytes:48*1024,maximumEventTextCharacterCount:300};var PLACE_NAMES=["home","browse","search","game_page","profile","marketplace","forum","developers","dashboard","sign_in","account","bring_your_game","legal","other"];var FROM_PLACE_NAMES=["outside",...PLACE_NAMES];var PLACE_VIEW_BUCKETS_SEC=[2,5,10,20,30,60,120,300,900];var FIRST_PAINT_BUCKETS_MS=[250,500,750,1e3,1500,2e3,3e3,5e3,1e4];var PLACE_PART=String.raw`function placeOf(address) {
+}`;var PURCHASE_PIN_LIMITS={pinDigitCount:6,maximumFailedTryCount:5,confirmationDurationMin:15,signInMaximumAgeDays:30,dailySpendLimitUsdMinorUnits:1e4};var PIN_PATTERN=new RegExp(`^[0-9]{${PURCHASE_PIN_LIMITS.pinDigitCount}}$`);var MEGABYTE_BYTES=1024*1024;var ASSET_HEAD_SIZE_BYTES=64*1024;var MAXIMUM_WHOLE_GLTF_SIZE_BYTES=16*MEGABYTE_BYTES;var ASSET_NOTE_LIMITS={minimumImageSizeBytes:MEGABYTE_BYTES,minimumImagesSizeBytes:16*MEGABYTE_BYTES,minimumImagesSavedSizeBytes:8*MEGABYTE_BYTES,minimumAudioSizeBytes:8*MEGABYTE_BYTES,minimumModelsSizeBytes:8*MEGABYTE_BYTES,ktx2BytesPerPixel:2/8*(4/3),opusBytesPerSec:12e3};var DEVELOPMENT_BUILD_MARKERS=[{engine:"Godot",marker:"godot.web.template_debug.",fix:"Untick Export With Debug in the export dialog and export again."}];var ASSET_NOTE_CODES={images_could_be_ktx2:{meaning:"PNG, JPEG and WebP textures of a WebGL or WebGPU game that would be much smaller as KTX2.",fix:"Convert them with KTX-Software (toktx --t2 --encode etc1s --genmipmap out.ktx2 in.png) or basisu, and load them with your engine's KTX2 loader (three.js KTX2Loader, Babylon.js and PlayCanvas have one)."},audio_could_be_opus:{meaning:"WAV and AIFF audio that would be much smaller compressed.",fix:"Convert it (ffmpeg -i in.wav -c:a libopus -b:a 96k out.ogg). Safari plays Ogg from 18.4; for older Safari, also ship AAC in .m4a (ffmpeg -i in.wav -c:a aac -b:a 128k out.m4a)."},models_could_be_smaller:{meaning:"glTF models with no mesh compression.",fix:"Compress them with gltfpack (meshoptimizer) and load them with your engine's meshopt decoder (three.js GLTFLoader.setMeshoptDecoder); it usually makes models several times smaller."},development_build:{meaning:"An engine's development or debug build, bigger and slower for players.",fix:DEVELOPMENT_BUILD_MARKERS.map(({engine,fix})=>`${engine}: ${fix}`).join(" ")}};var PERFORMANCE_CHECK_LIMITS={maximumRunDurationSec:120,afterFirstFrameDurationSec:5,clickAfterSec:10,webGpuFallbackDelaySec:10,webGlFirstDrawDelaySec:60,maximumStandInRunDurationSec:60,standInQuietDurationSec:3,standInProgramsQuietDurationSec:5,standInUndrawnQuietDurationSec:12,bigStartDownloadSizeBytes:200*1024**2,longFreezeDurationMs:2e3,maximumErrorNoteCount:5,maximumPreloadFileCount:20,maximumWarmUpSizeBytes:100*1024**2,maximumPhoneWarmUpSizeBytes:10*1e3**2,maximumWarmUpRedirectCount:5e3};var RUN_NOTE_CODES={error_at_start:{meaning:"The game threw an error while starting.",fix:"Open the version's preview in Chrome with the console open; fix the error, then upload again."},missing_file_at_start:{meaning:"The game asked for a file that isn't in the version while starting.",fix:"Upload it, or stop the game asking for it; paths are case-sensitive."},blocked_at_start:{meaning:"An address the game loaded or connected to was blocked while starting.",fix:"Games can only load their own files and connect to Zaisma rooms and their own servers: bundle the file into the upload, or add your server to the game's own servers."},needs_webgpu:{meaning:"The game asked for WebGPU and the check's Chrome has no GPU to give it, so the check couldn't judge how it starts.",fix:"Nothing to fix: open the version's preview in a browser with WebGPU to check it starts. Players without WebGPU can't play it, so a WebGL fallback reaches more of them."},needs_webgl:{meaning:"The check's Chrome can't draw with WebGL (it has no graphics card and no software stand-in), and the game drew nothing, so the check couldn't judge how it starts.",fix:"Nothing to fix: open the version's preview in a browser to check it starts."},no_frame_drawn:{meaning:"Nothing was drawn while the run waited, even after a click.",fix:"Open the version's preview and check it starts; if it waits for something only a player does, that's fine."},big_download_at_start:{meaning:"Players download a lot before the first frame.",fix:"Load what the first minutes need, then the rest while they play (levels, music, high-resolution textures); the SDK's guide on loading in pieces shows how."},long_freeze_at_start:{meaning:"The page froze for a long time in one go while starting.",fix:"Split the work over several frames or move it to a worker (big JSON parses, shader compiles, level generation)."},phone_cant_reach:{meaning:"A game on @zaisma/input has actions nothing on a phone presses.",fix:`Give each a touchLabel, offer it while it can be used (input.offerTouchButton) or press it from a prompt (@zaisma/prompts); one a control of the game's own presses (a pinch, a tap) or a phone plays without says so with touchReachKind "own_control" or "not_needed".`},controller_cant_reach:{meaning:"A game on @zaisma/input has actions nothing on a controller presses.",fix:"Give each its gamepadButtons. An action only a keyboard needs can stay as it is."}};var PERFORMANCE_NOTE_CODES={...RUN_NOTE_CODES,...ASSET_NOTE_CODES};var LOADING_BUCKETS_SEC=[2,5,10,20,40,80];var FRAME_RATE_BUCKETS=[15,25,30,45,60,90,120];var MEBIBYTE_SIZE_BYTES=1024**2;var MEMORY_BUCKETS_BYTES=[256*MEBIBYTE_SIZE_BYTES,512*MEBIBYTE_SIZE_BYTES,1024*MEBIBYTE_SIZE_BYTES,2048*MEBIBYTE_SIZE_BYTES,4096*MEBIBYTE_SIZE_BYTES];var PLAYER_PERFORMANCE_LIMITS={minimumGroupPlayCount:20,longFrameDurationMs:50,stoppedRespondingAfterSec:15,errorStopAfterSec:5,reportIntervalSec:30,aliveIntervalSec:5,loadingGivenUpAfterSec:120,maximumReportSizeBytes:2048,maximumGameReportSizeBytes:4096,maximumReportedCount:1e4};var MAXIMUM_MEMORY_SIZE_BYTES=64*1024**3;var OTHERS_BEHIND_BUCKETS_MS=[50,80,100,130,160,200,250,300,400,600,1e3];var PULL_BACK_CAUSES=["game_busy","room_paused","late_input","bumped","steps_differ"];var NOTHING_TO_CHANGE="Nothing in your game: their place in the room is held, and they carry on where they were.";var DROP_WORDS={device_slept:{message:"Players lost their connection, most often because they left the tab or their device slept.",fix:NOTHING_TO_CHANGE},network_lost:{message:"Players lost their connection, most often because their device lost its signal.",fix:NOTHING_TO_CHANGE},network_changed:{message:"Players lost their connection, most often because their device changed networks, from Wi-Fi to a phone's line or back.",fix:NOTHING_TO_CHANGE},weak_network:{message:"Players lost their connection, most often after their line went weak or quiet.",fix:`${NOTHING_TO_CHANGE} Sending less helps a weak line: the game's room traffic shows what weighs the most.`},connection_cut:{message:"Players lost their connection, and nothing around it says why.",fix:`${NOTHING_TO_CHANGE} If it stays high, tell Zaisma on the forum.`},game_busy:{message:"Players lost their connection because the game held the browser up for over a second and a half.",fix:"Split what takes long, such as building a level, over many frames."},room_restarted:{message:"Players lost their connection because the room started again.",fix:"Read the game's logs for what stopped it: an error in the game server, or too much memory."},room_busy:{message:"Players lost their connection because the room had more to do than it has time for.",fix:"Do less in each tick, or let fewer players into a room."}};var PING_BUCKETS_MS=[20,40,60,80,100,130,160,200,300,500,1e3];var JITTER_BUCKETS_MS=[2,5,10,20,30,50,100,200,500];var PLAY_QUALITY_LIMITS={minimumSplitPlayCount:20,maximumDropCountPerPlay:30,maximumDurationSec:86400,maximumCountPerPlay:1e5,maximumThingCountPerPlay:12,maximumThingNameCountPerDay:40,maximumListedThingCount:20};var KEPT_KINDS=["textures","mesh_buffers","canvases","pictures","sounds","sound_nodes","page_elements","timers","script_memory","webassembly_memory"];var MEBIBYTE_SIZE_BYTES2=1024**2;var LEAST_GROWTH={textures:60,mesh_buffers:300,canvases:30,pictures:30,sounds:40,sound_nodes:300,page_elements:500,timers:20,script_memory:80*MEBIBYTE_SIZE_BYTES2,webassembly_memory:80*MEBIBYTE_SIZE_BYTES2};var PLAY_JUDGING_LIMITS={settlingDurationSec:60,minimumJudgedReadingCount:6,minimumJudgedDurationSec:150};var PLAY_COURSE_LIMITS={...PLAY_JUDGING_LIMITS,maximumReadingCount:24,checkpointsMin:[5,10,20,40],maximumScriptErrorCountPerReport:5,maximumScriptErrorCountPerPlay:10,maximumScriptErrorPlaceCountPerDay:100,maximumErrorPlaceCharacterCount:160,maximumKeptPlaceCount:6,maximumPlaceTextCharacterCount:160,maximumPlaceTextCount:4};var FRAME_PART_BUCKETS_MS=[.1,.25,.5,1,2,3,4,6,8,12,17,25,34,50,100];var FRAME_COST_LIMITS={maximumPartCountPerPlay:24,maximumPartDurationMs:1e4,minimumComparedPlayCount:5,maximumShownEngineVersionCount:6};var PLAY_DURATION_BUCKETS_SEC=[10,30,60,120,300,600,1200,2400,3600];var JOIN_DURATION_BUCKETS_MS=[250,500,1e3,2e3,3e3,5e3,8e3,15e3,3e4];var PLAY_MEASURE_LIMITS={minimumSplitPlayCount:20,maximumMilestoneNameCharacterCount:40,maximumMilestoneCountPerDay:100,maximumMilestoneCountPerPlay:50,maximumPlayDurationSec:86400,maximumJoinDurationMs:6e5,testingPlayKeptDurationDays:90,maximumTestingPlayCountPerDay:500,maximumTimelineEventCount:200,maximumTimelineSampleCount:240,maximumTestingPlaySizeBytes:96*1024,maximumEventTextCharacterCount:300};var PLACE_NAMES=["home","browse","search","game_page","profile","marketplace","forum","developers","dashboard","sign_in","account","bring_your_game","legal","other"];var FROM_PLACE_NAMES=["outside",...PLACE_NAMES];var PLACE_VIEW_BUCKETS_SEC=[2,5,10,20,30,60,120,300,900];var FIRST_PAINT_BUCKETS_MS=[250,500,750,1e3,1500,2e3,3e3,5e3,1e4];var PLACE_PART=String.raw`function placeOf(address) {
   var path = address.pathname, query = new URLSearchParams(address.search);
   if (/^\/(admin|design|p|t)(\/|$)/.test(path)) return null;
   if (path === "/") return "home";
@@ -26959,14 +26897,135 @@ const check = () => new Promise((done) => {
   const timer = setTimeout(() => { const index = waiting.indexOf(waiter); if (index >= 0) waiting.splice(index, 1); done(null); }, WAIT_DURATION_MS);
   waiting.push(waiter);
 });
-`;var TICKET_MS=6*36e5;var PLAYING_NOW_WINDOW_MS=6*6e4;var MINIMUM_PLAYING_NOW_PLAYER_COUNT=3;var addedCounts=(column,bucketCount)=>`${column} = json_array(${Array.from({length:bucketCount},(_,i)=>`COALESCE(json_extract(${column}, '$[${i}]'), 0) + COALESCE(json_extract(excluded.${column}, '$[${i}]'), 0)`).join(", ")})`;var OWN_PERFORMANCE_UPSERT_SQL=`INSERT INTO own_performance_days (
+`;var TICKET_LIFE_MS=6*36e5;var CLOSED_WITHIN_MS=8e3;var PLAY_HEALTH_SCRIPT=pageScript("play-health",`window.zaismaPlayHealth = (() => {
+const TESTING = gamePage.own_play_kind || "", MARK = "zaisma:open-play", BEAT = "zaisma:open-play-beat";
+const isOff = gamePage.is_first_draw_measured === false || (() => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } })();
+const number = (v) => (typeof v === "number" && isFinite(v) && v >= 0 ? v : null);
+const KEPT_KINDS = ${JSON.stringify(KEPT_KINDS)}, CHECKPOINTS_MIN = ${JSON.stringify(PLAY_COURSE_LIMITS.checkpointsMin)};
+let pressedAt = 0, visibleSince = 0, visibleMs = 0, aliveAt = 0, versionId = null, graphicsFamily = null, toldCheckpointMin = 0, kept = {}, places = [];
+const readings = [], scriptErrors = new Map(), toldErrors = new Set();
+const playedSec = () => Math.round((visibleMs + (visibleSince ? Date.now() - visibleSince : 0)) / 1000);
+// What each sending script adds to the mark: the ticket and what it hasn't sent (plays.ts), the play's end (play-measures.ts).
+const parts = [];
+const averageOf = (list) => { const known = list.filter((v) => v !== null); return known.length ? Math.round((known.reduce((sum, v) => sum + v, 0) / known.length) * 10) / 10 : null; };
+const lowestOf = (list) => { const known = list.filter((v) => v !== null); return known.length ? Math.min(...known) : null; };
+/** The play so far in at most ${PLAY_COURSE_LIMITS.maximumReadingCount} readings, neighbours put together: the frame rate's average, and the least that was held. */
+const course = () => {
+  if (!readings.length) return null;
+  const size = Math.ceil(readings.length / ${PLAY_COURSE_LIMITS.maximumReadingCount}), groups = [];
+  for (let i = 0; i < readings.length; i += size) groups.push(readings.slice(i, i + size));
+  const keptAmounts = {};
+  for (const kind of KEPT_KINDS) if (readings.some((reading) => reading.kept[kind] !== undefined)) keptAmounts[kind] = groups.map((group) => lowestOf(group.map((reading) => number(reading.kept[kind]))));
+  return { at_secs: groups.map((group) => group[group.length - 1].atSec), frames_per_sec: groups.map((group) => averageOf(group.map((reading) => reading.framesPerSec))), long_frames_per_min: groups.map((group) => averageOf(group.map((reading) => reading.longFramesPerMin))), kept_amounts: keptAmounts };
+};
+const passedCheckpointMin = (sec) => CHECKPOINTS_MIN.filter((mark) => mark * 60 <= sec && mark > toldCheckpointMin).pop() || null;
+const reportOf = (checkpointMin, isCourseTold, errors) => ({ version_id: versionId, device_kind: deviceKind, checkpoint_duration_min: checkpointMin, ...(isCourseTold ? { course: course() } : {}), script_errors: errors });
+const deviceKind = matchMedia("(pointer: coarse)").matches ? (Math.min(screen.width, screen.height) < 600 ? "phone" : "tablet") : "computer";
+addEventListener("message", (e) => {
+  if (isOff || !frame || e.origin !== gameOrigin || e.source !== frame.contentWindow || !e.data) return;
+  const d = e.data;
+  if (d.type === "zaisma:alive") {
+    aliveAt = Date.now();
+    // Where in the code each thing was made: asked for in testing alone, never of a player's game.
+    if (TESTING) { try { frame.contentWindow.postMessage({ type: "zaisma:trace-kept-things" }, gameOrigin); } catch {} }
+  } else if (d.type === "zaisma:play-health") {
+    kept = d.kept_amounts && typeof d.kept_amounts === "object" ? d.kept_amounts : {};
+    places = TESTING && Array.isArray(d.kept_places) ? d.kept_places.slice(0, ${PLAY_COURSE_LIMITS.maximumKeptPlaceCount}) : [];
+    for (const error of Array.isArray(d.script_errors) ? d.script_errors.slice(0, ${PLAY_COURSE_LIMITS.maximumScriptErrorCountPerReport}) : []) {
+      if (!error || typeof error.error_name !== "string" || !number(error.error_count)) continue;
+      const key = error.error_name + " " + error.error_place, known = scriptErrors.get(key);
+      if (known) known.error_count += error.error_count;
+      else if (scriptErrors.size < ${PLAY_COURSE_LIMITS.maximumScriptErrorCountPerReport}) scriptErrors.set(key, { error_name: error.error_name, error_place: typeof error.error_place === "string" ? error.error_place : null, error_count: error.error_count, is_first_in_play: !toldErrors.has(key) });
+    }
+  } else if (d.type === "zaisma:performance") {
+    aliveAt = Date.now();
+    if (typeof d.version_id === "string") versionId = d.version_id;
+    if (typeof d.graphics_family === "string") graphicsFamily = d.graphics_family;
+    const atSec = playedSec(), measuredSec = number(d.measured_duration_sec) || 0;
+    if (!pressedAt || document.hidden || atSec <= (readings.length ? readings[readings.length - 1].atSec : 0)) return;
+    // Under 5 seconds measured say nothing: the game drew only now and then.
+    readings.push({ atSec, framesPerSec: measuredSec >= 5 ? number(d.average_frames_per_sec) : null, longFramesPerMin: measuredSec >= 5 ? Math.round(((number(d.long_frame_count) || 0) * 600) / measuredSec) / 10 : null, kept });
+  }
+});
+
+/* The mark. */
+let markedAt = 0;
+const unmark = () => { markedAt = 0; try { sessionStorage.removeItem(BEAT); sessionStorage.removeItem(MARK); } catch {} };
+const playId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => (byte & 31).toString(32)).join("");
+const mark = () => {
+  if (isOff || !pressedAt || document.hidden || !visibleSince) return;
+  // A game that stopped answering froze: whatever closes the page now isn't the browser's doing.
+  if (aliveAt && Date.now() - aliveAt > 9000) return unmark();
+  try {
+    if (Date.now() - markedAt >= 10000) {
+      markedAt = Date.now();
+      const checkpointMin = passedCheckpointMin(playedSec());
+      sessionStorage.setItem(MARK, JSON.stringify(Object.assign({ play_id: playId, slug: gamePage.slug, played_sec: playedSec(), graphics_family: graphicsFamily, play_health: reportOf(checkpointMin, true, [...scriptErrors.values()]) }, ...parts.map((part) => part()))));
+    }
+    sessionStorage.setItem(BEAT, String(Date.now()));
+  } catch {}
+};
+const shown = () => { if (pressedAt && !visibleSince) visibleSince = Date.now(); if (aliveAt) aliveAt = Date.now(); mark(); };
+const hidden = () => { if (visibleSince) { visibleMs += Date.now() - visibleSince; visibleSince = 0; } unmark(); };
+document.addEventListener("visibilitychange", () => (document.hidden ? hidden() : shown()));
+addEventListener("pagehide", hidden);
+addEventListener("pageshow", (e) => { if (e.persisted) shown(); });
+setInterval(mark, 2000);
+
+/* The page before this one in the tab, if the browser closed it. */
+const tabs = typeof BroadcastChannel === "function" ? new BroadcastChannel(MARK) : null;
+let onAnswer = null;
+if (tabs) tabs.onmessage = (e) => {
+  if (!e.data) return;
+  if (pressedAt && e.data.asked_play_id === playId) tabs.postMessage({ open_play_id: playId });
+  if (onAnswer && typeof e.data.open_play_id === "string") onAnswer(e.data.open_play_id);
+};
+const send = (path, body) => fetch("/api/plays/" + body.slug + path, { method: "POST", body: JSON.stringify(body.told), keepalive: true }).catch(() => null);
+const tellClosed = (left) => {
+  if (left.measure) send("/measure", { slug: left.slug, told: { ...left.measure, play_end: { end_moment: "closed_by_browser", last_milestone_name: left.last_milestone_name || null, play_duration_sec: left.played_sec, is_back: false } } });
+  if (left.testing) send("/testing-play", { slug: left.slug, told: { ...left.testing, closed_by_browser: { play_duration_sec: left.played_sec } } });
+  if (left.ticket) send("", { slug: left.slug, told: { ticket: left.ticket, seconds: left.unsent_sec || 0, is_away: true, performance: { ...left.performance, version_id: left.play_health.version_id, graphics_family: left.graphics_family, crash_kind_counts: { closed_by_browser: 1 } }, play_health: left.play_health } });
+};
+(() => {
+  let left = null, beatAt = 0;
+  try { beatAt = Number(sessionStorage.getItem(BEAT)); left = JSON.parse(sessionStorage.getItem(MARK) || "null"); } catch {}
+  unmark();
+  const goneMs = Date.now() - performance.now() - beatAt;
+  if (isOff || !left || !beatAt || goneMs < -1000 || goneMs > ${CLOSED_WITHIN_MS} || !/^[a-z0-9-]+$/.test(String(left.slug)) || !left.play_health) return;
+  // A copy of a tab carries its mark along: the play it's about is still open there, and says so.
+  let isOpenElsewhere = false;
+  onAnswer = (openPlayId) => { if (openPlayId === left.play_id) isOpenElsewhere = true; };
+  if (tabs) tabs.postMessage({ asked_play_id: left.play_id });
+  setTimeout(() => { onAnswer = null; if (!isOpenElsewhere) tellClosed(left); }, 1500);
+})();
+
+return {
+  playPressed: () => { if (pressedAt) return; pressedAt = Date.now(); if (!document.hidden) visibleSince = Date.now(); mark(); },
+  /** What a sending script adds to the mark, asked each time it's written. */
+  addToMark: (part) => parts.push(part),
+  kept: () => ({ amounts: kept, places }),
+  /** What a player's time report adds: the course at each mark, and the script errors since the last. */
+  report: () => {
+    if (isOff || TESTING) return {};
+    const checkpointMin = passedCheckpointMin(playedSec()), errors = [...scriptErrors.values()];
+    if (!versionId || (!checkpointMin && !errors.length)) return {};
+    const told = reportOf(checkpointMin, Boolean(checkpointMin), errors);
+    if (checkpointMin) toldCheckpointMin = checkpointMin;
+    for (const key of scriptErrors.keys()) toldErrors.add(key);
+    scriptErrors.clear();
+    // The next beat writes the mark afresh, so a page closed after this doesn't tell it twice.
+    markedAt = 0;
+    return { play_health: told };
+  },
+};
+})();`);var TICKET_MS=6*36e5;var PLAYING_NOW_WINDOW_MS=6*6e4;var MINIMUM_PLAYING_NOW_PLAYER_COUNT=3;var addedCounts=(column,bucketCount)=>`${column} = json_array(${Array.from({length:bucketCount},(_,i)=>`COALESCE(json_extract(${column}, '$[${i}]'), 0) + COALESCE(json_extract(excluded.${column}, '$[${i}]'), 0)`).join(", ")})`;var OWN_PERFORMANCE_UPSERT_SQL=`INSERT INTO own_performance_days (
        game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family,
        graphics_kind, engine_version, report_count, measured_duration_sec, frame_rate_seconds, long_frame_count,
        total_picture_scale_pct, smallest_picture_scale_pct, total_processor_duration_ms, total_graphics_duration_ms, graphics_measured_report_count,
        total_world_graphics_duration_ms, total_lighting_graphics_duration_ms, total_finishing_graphics_duration_ms, total_game_own_duration_ms,
        worst_freeze_ms, worst_freeze_cause, slowest_part, total_memory_clean_ups_per_min, memory_measured_report_count,
-       loading_counts, memory_counts, error_stop_count, context_lost_count, stopped_responding_count
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       loading_counts, memory_counts, error_stop_count, context_lost_count, stopped_responding_count, closed_by_browser_count
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (game_id, date, version_id, audience_kind, browser_name, os_name, device_kind, graphics_family) DO UPDATE SET
        graphics_kind = CASE WHEN excluded.graphics_kind != 'unknown' THEN excluded.graphics_kind ELSE graphics_kind END,
        engine_version = CASE WHEN excluded.engine_version != '' THEN excluded.engine_version ELSE engine_version END,
@@ -26992,7 +27051,8 @@ const check = () => new Promise((done) => {
        ${addedCounts("memory_counts",MEMORY_BUCKETS_BYTES.length+1)},
        error_stop_count = error_stop_count + excluded.error_stop_count,
        context_lost_count = context_lost_count + excluded.context_lost_count,
-       stopped_responding_count = stopped_responding_count + excluded.stopped_responding_count`;var PLAY_COUNTER_SCRIPT=pageScript("play-counter",`// The key to player passes the check gives a checked browser in a multiplayer game, for the game to ask for (zaisma:room-key),
+       stopped_responding_count = stopped_responding_count + excluded.stopped_responding_count,
+       closed_by_browser_count = closed_by_browser_count + excluded.closed_by_browser_count`;var PLAY_COUNTER_SCRIPT=pageScript("play-counter",`// The key to player passes the check gives a checked browser in a multiplayer game, for the game to ask for (zaisma:room-key),
 // and whose passes it gives: the signed-in account's, or a guest's. A guest who signs in while playing gets the account's instead.
 let gotKey;
 // A guest who bought in this browser has a lasting guest player ID too, so the game keeps no pass of another guest.
@@ -27061,12 +27121,14 @@ const measuredReport = () => {
   measured = { ...newMeasured(), version_id: report.version_id, graphics_family: report.graphics_family, loading_duration_sec: report.loading_duration_sec, peak_memory_size_bytes: report.peak_memory_size_bytes };
   return JSON.stringify(report).length <= ${PLAYER_PERFORMANCE_LIMITS.maximumReportSizeBytes} ? { performance: report } : {};
 };
+// The play's course and its script errors, with the same checked ticket (play-health.ts).
+const healthReport = () => (window.zaismaPlayHealth ? zaismaPlayHealth.report() : {});
 // Every report says whether the tab is hidden, so "playing now" leaves a game the moment its player does.
 const flush = (away) => {
   if (since) { shown += Date.now() - since; since = document.hidden ? 0 : Date.now(); }
   if (!ticket) return;
   const seconds = Math.floor((shown - sent) / 1000);
-  if (seconds >= 1 || away) { beacon({ ticket, seconds: Math.max(seconds, 0), is_away: Boolean(away), ...measuredReport(), ...pressureReport() }); sent += Math.max(seconds, 0) * 1000; }
+  if (seconds >= 1 || away) { beacon({ ticket, seconds: Math.max(seconds, 0), is_away: Boolean(away), ...measuredReport(), ...pressureReport(), ...healthReport() }); sent += Math.max(seconds, 0) * 1000; }
 };
 const tick = () => {
   // The game frame stopped answering while on screen: frozen or crashed. Once a play.
@@ -27100,6 +27162,8 @@ return () => {
   }
   // The developer's own preview: never counted or kept in this browser's plays, and no check: its key comes with the developer's sign-in.
   if (OWN_PREVIEW) return post({ own_preview: true }).then(gotKey);
+  // If the browser closes the page, the next one in this tab says so on this play's ticket, with what this one hasn't sent.
+  if (window.zaismaPlayHealth && !IS_OWN_PLAY) zaismaPlayHealth.addToMark(() => (ticket ? { ticket, unsent_sec: Math.max(0, Math.floor((onScreen() - sent) / 1000)), performance: measured || newMeasured() } : {}));
   const mine = load()[SLUG] || {};
   const start = { first: mine.first || null, last: mine.last || null, cfirst: mine.cfirst || null, clast: mine.clast || null, cprev: mine.cprev || null, play_mark: mine.play_mark || null };
   save({ ...mine, first: mine.first || day(), last: day() });
@@ -32082,7 +32146,7 @@ ${scriptTags(FRIEND_REQUEST_SCRIPT)}`}var CARD_SHOWN_MS=8e3;var DAY_MS3=864e5;va
     backed_up_duration_ms = backed_up_duration_ms + excluded.backed_up_duration_ms, drop_count = drop_count + excluded.drop_count`;var PLAY_FEEL_UPSERT_SQL=`INSERT INTO play_feel_days (game_id, date, play_kind, play_count, measured_duration_sec, room_pause_count, room_pause_duration_ms, others_behind_counts, pull_back_counts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (game_id, date, play_kind) DO UPDATE SET play_count = play_count + excluded.play_count, measured_duration_sec = measured_duration_sec + excluded.measured_duration_sec, room_pause_count = room_pause_count + excluded.room_pause_count,
     room_pause_duration_ms = room_pause_duration_ms + excluded.room_pause_duration_ms, ${addedCounts("others_behind_counts",OTHERS_BEHIND_BUCKETS_MS.length+1)}, ${addedCounts("pull_back_counts",PULL_BACK_CAUSES.length)}`;var FRAME_PART_BUCKETS_INDEXES=Array.from({length:FRAME_PART_BUCKETS_MS.length+1},(_,i)=>i);var FRAME_COST_UPSERT_SQL=`INSERT INTO frame_cost_days (game_id, date, play_kind, engine_version, device_kind, graphics_kind, graphics_family, part_side, part_name, play_count, duration_total_ms, duration_counts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-  ON CONFLICT (game_id, date, play_kind, engine_version, device_kind, graphics_kind, graphics_family, part_side, part_name) DO UPDATE SET play_count = play_count + 1, duration_total_ms = duration_total_ms + excluded.duration_total_ms, ${addedCounts("duration_counts",FRAME_PART_BUCKETS_MS.length+1)}`;var PLAY_MEASURES_SCRIPT=pageScript("play-measures",`window.zaismaPlayMeasures = (() => {
+  ON CONFLICT (game_id, date, play_kind, engine_version, device_kind, graphics_kind, graphics_family, part_side, part_name) DO UPDATE SET play_count = play_count + 1, duration_total_ms = duration_total_ms + excluded.duration_total_ms, ${addedCounts("duration_counts",FRAME_PART_BUCKETS_MS.length+1)}`;var CLOSED_PLAY_FRESH_MS=3*6e4;var PLAY_MEASURES_SCRIPT=pageScript("play-measures",`window.zaismaPlayMeasures = (() => {
 const api = "/api/plays/" + gamePage.slug, TESTING = gamePage.own_play_kind || "", CAN_TELL_DRAWN = gamePage.is_first_draw_measured !== false;
 const isOff = (() => { try { return localStorage.getItem("zaisma:measuring") === "off"; } catch { return false; } })();
 ${ARRIVAL_SOURCE_PART}
@@ -32091,6 +32155,8 @@ const about = { is_testing: Boolean(TESTING) || gamePage.is_preview === true, is
 const post = (path, body) => {
   if (isOff || window.zaismaIsRedrawing) return;
   const data = JSON.stringify(body);
+  // A long play in testing is past what a browser sends as its page goes: sent the plain way, while it's still open.
+  if (data.length > 60000) return void fetch(api + path, { method: "POST", body: data }).catch(() => null);
   if (!(navigator.sendBeacon && navigator.sendBeacon(api + path, data))) fetch(api + path, { method: "POST", body: data, keepalive: true }).catch(() => null);
 };
 const tell = (moment) => post("/measure", { ...about, ...moment });
@@ -32169,6 +32235,19 @@ const tellFrameCost = () => {
   tell({ frame_cost: { ...rest, graphics_family: graphicsFamily, parts: [...parts.values()].map((part) => ({ ...part, duration_ms: Math.round((part.duration_ms / (part.part_side === "graphics_card" ? graphicsReadings : readings)) * 100) / 100 })) } });
 };
 let versionId = null, graphicsFamily = "unknown", isNew = false, lastFreezeMs = 0, errorCount = 0, sentAt = 0;
+// What the game held at each sample, a list for each kind, and where in its code what's still held was made (play-health.ts).
+const keptAmounts = {};
+let keptPlaces = [];
+const keepHeld = () => {
+  const held = window.zaismaPlayHealth ? zaismaPlayHealth.kept() : { amounts: {}, places: [] };
+  keptPlaces = held.places;
+  for (const kind of ${JSON.stringify(KEPT_KINDS)}) {
+    if (number(held.amounts[kind]) === null && !keptAmounts[kind]) continue;
+    const list = keptAmounts[kind] || (keptAmounts[kind] = new Array(samples.length - 1).fill(null));
+    while (list.length < samples.length - 1) list.push(null);
+    list.push(number(held.amounts[kind]));
+  }
+};
 const sinceOpen = () => Math.round((Date.now() - openedAt) / 100) / 10;
 const event = (kind, given) => {
   if (!TESTING || !pressedAt || events.length >= ${PLAY_MEASURE_LIMITS.maximumTimelineEventCount}) return;
@@ -32180,8 +32259,10 @@ const tellTesting = () => {
   isNew = false;
   sentAt = Date.now();
   post("/testing-play", { testing_play_id: testingId, audience_kind: TESTING, tester_token: gamePage.tester_token || null, preview_token: gamePage.preview_token || null,
-    play: { version_id: versionId, device_kind: about.device_kind, graphics_family: graphicsFamily, play_duration_sec: playedSec(), end_moment: moment(), events, samples } });
+    play: { version_id: versionId, device_kind: about.device_kind, graphics_family: graphicsFamily, play_duration_sec: playedSec(), end_moment: moment(), events, samples, kept_amounts: keptAmounts, kept_places: keptPlaces } });
 };
+// If the browser closes the page, the next one in this tab says how this visit ended, and for a play in testing which one it was.
+if (window.zaismaPlayHealth) zaismaPlayHealth.addToMark(() => ({ measure: about, last_milestone_name: lastMilestone, ...(TESTING ? { testing: { testing_play_id: testingId, audience_kind: TESTING, tester_token: gamePage.tester_token || null, preview_token: gamePage.preview_token || null } } : {}) }));
 // The visit ends as its tab is hidden or left, since a phone may never say more; back in front, that end is taken back.
 const end = () => {
   if (ended) return;
@@ -32276,7 +32357,10 @@ addEventListener("message", (e) => {
     samples.push({ at_sec: sinceOpen(), frames_per_sec: number(d.average_frames_per_sec), long_frame_count: number(d.long_frame_count) || 0, picture_scale_pct: number(split.picture_scale_pct), processor_frame_duration_ms: number(split.processor_frame_duration_ms),
       graphics_frame_duration_ms: number(split.graphics_frame_duration_ms), slowest_part: words(split.slowest_part), memory_size_bytes: number(d.peak_memory_size_bytes), ping_duration_ms: pingMs });
     if (number(split.worst_freeze_ms) > 100 && split.worst_freeze_ms !== lastFreezeMs) { lastFreezeMs = split.worst_freeze_ms; event("freeze", { event_text: words(split.worst_freeze_cause), duration_ms: lastFreezeMs }); }
+    keepHeld();
     isNew = true;
+    // At once: what a play the browser closes said last is what its developer has to go on.
+    tellTesting();
   }
 });
 setInterval(() => {
@@ -32998,7 +33082,7 @@ ${pageData("game-page-data",{device_kind:view.isDeviceKindSet?null:view.deviceKi
 ${isClosed?"":buySheetData({slug:game.slug,tester_token:tester?.token??null,place:"game_page",...buySheetStripe(env),asked:null,opener_origin:null,opened_item_name:isForSale&&fullGamePrice&&url.searchParams.has("buy")?game.full_game_item_name:null})}
 ${isClosed||linkOut?"":html`${phoneSheet({address:phoneAddress(env),maximumSeatCount:PHONE_LINK_LIMITS.maximumSeatCount,scriptPaths:[]})}${phonePointers({id:"phone-pointers",maximumSeatCount:PHONE_LINK_LIMITS.maximumSeatCount})}${phoneAwaySheet({})}${pageData("phone-link-data",{panel_id:null,later_script_paths:[MOTION_REMOTE_SCRIPT,PHONE_SCREEN_SCRIPT,PHONE_POINTER_SCRIPT].map(pageScriptPath)})}${gameCameraData(game)}${gameMotionData()}${motionSetupSheet({gameTitle:game.title,phoneAddress:phoneAddress(env),otherControlsWords:otherControlsWords(game.controls?game.controls.split(","):[])})}`}
 ${saves&&!isClosed?pageData("saves-data",{api:`/api/saves/${game.slug}`,root:gameUrl(env,game.slug),query:frameQuery,frameOrigin:gameOrigin,slug:game.slug,offerAfter:(Number(env.KEEP_OFFER_SECONDS)||300)*1e3,isAccountOfferEnabled:Boolean(game.account_offer_enabled)}):""}
-${isClosed?scriptTags(GAME_PAGE_SCRIPT,GAME_EMBEDDED_SCRIPT):linkOut?scriptTags(GAME_PAGE_SCRIPT,LINK_OUT_SCRIPT,GAME_EMBEDDED_SCRIPT,GAME_GUIDE_SCRIPT):scriptTags(GAME_PAGE_SCRIPT,...hasPlayBar?[PLAY_BAR_SCRIPT]:[],...tester&&!multiplayer||preview&&!isOwnLivePreview?[]:[PLAY_COUNTER_SCRIPT],...view.isOwnGame||tester||preview||view.isInvited||view.isTeamMember?[OWN_PERFORMANCE_SCRIPT]:[],PLAY_MEASURES_SCRIPT,...saves?[SAVES_SCRIPT]:[],...accountRequirement!=="none"&&!isForSale?[ACCOUNT_GATE_SCRIPT]:[],SIGN_IN_WHILE_PLAYING_SCRIPT,...multiplayer?[STILL_THERE_SCRIPT,JOIN_REFUSED_SCRIPT]:[],GAME_LINKS_SCRIPT,DEMO_END_SCRIPT,PASSKEY_SCRIPT,BUY_SHEET_SCRIPT,GAME_EMBEDDED_SCRIPT,GAME_UPDATES_SCRIPT,GAME_GUIDE_SCRIPT,GAME_VIEW_SCRIPT,GAME_REACH_SCRIPT,PHONE_LINK_SCREEN_SCRIPT,PHONE_LINK_BRIDGE_SCRIPT,MOTION_CAMERA_SCRIPT,CAMERA_KEEPER_SCRIPT,MOTION_PLAYERS_SCRIPT,MOTION_SETUP_SCRIPT,GAME_AUTOPLAY_SCRIPT)}`});response.headers.append("Vary","Sec-Fetch-Dest, Sec-Fetch-Site");if(!view.isShownInLists||!view.searchEnginesEnabled||isLinked)response.headers.set("X-Robots-Tag","noindex");return response}var MEASURING_SWITCH_SCRIPT=pageScript("measuring-switch",`(function () {
+${isClosed?scriptTags(GAME_PAGE_SCRIPT,GAME_EMBEDDED_SCRIPT):linkOut?scriptTags(GAME_PAGE_SCRIPT,LINK_OUT_SCRIPT,GAME_EMBEDDED_SCRIPT,GAME_GUIDE_SCRIPT):scriptTags(GAME_PAGE_SCRIPT,...hasPlayBar?[PLAY_BAR_SCRIPT]:[],PLAY_HEALTH_SCRIPT,...tester&&!multiplayer||preview&&!isOwnLivePreview?[]:[PLAY_COUNTER_SCRIPT],...view.isOwnGame||tester||preview||view.isInvited||view.isTeamMember?[OWN_PERFORMANCE_SCRIPT]:[],PLAY_MEASURES_SCRIPT,...saves?[SAVES_SCRIPT]:[],...accountRequirement!=="none"&&!isForSale?[ACCOUNT_GATE_SCRIPT]:[],SIGN_IN_WHILE_PLAYING_SCRIPT,...multiplayer?[STILL_THERE_SCRIPT,JOIN_REFUSED_SCRIPT]:[],GAME_LINKS_SCRIPT,DEMO_END_SCRIPT,PASSKEY_SCRIPT,BUY_SHEET_SCRIPT,GAME_EMBEDDED_SCRIPT,GAME_UPDATES_SCRIPT,GAME_GUIDE_SCRIPT,GAME_VIEW_SCRIPT,GAME_REACH_SCRIPT,PHONE_LINK_SCREEN_SCRIPT,PHONE_LINK_BRIDGE_SCRIPT,MOTION_CAMERA_SCRIPT,CAMERA_KEEPER_SCRIPT,MOTION_PLAYERS_SCRIPT,MOTION_SETUP_SCRIPT,GAME_AUTOPLAY_SCRIPT)}`});response.headers.append("Vary","Sec-Fetch-Dest, Sec-Fetch-Site");if(!view.isShownInLists||!view.searchEnginesEnabled||isLinked)response.headers.set("X-Robots-Tag","noindex");return response}var MEASURING_SWITCH_SCRIPT=pageScript("measuring-switch",`(function () {
   var box = document.getElementById("measuring");
   if (!box) return;
   try { box.checked = localStorage.getItem("zaisma:measuring") !== "off"; } catch (error) { box.disabled = true; }
@@ -33165,6 +33249,7 @@ function takeStart() {
 function play() {
   if (frame) return;
   // Pressed is pressed, whatever still stands before the game: a question, or Cloudflare's check.
+  if (window.zaismaPlayHealth) zaismaPlayHealth.playPressed();
   if (window.zaismaPlayMeasures) zaismaPlayMeasures.playPressed();
   if (window.prepareSaves) prepareSaves();
   const restCover = () => { if (window.zaismaPlayCover) zaismaPlayCover.rest(); };

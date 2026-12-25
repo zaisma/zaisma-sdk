@@ -401,6 +401,38 @@ export function takeWork() {
   return takenWork;
 }
 
+// ---- Graphics work ledger ----
+//
+// A piece that gives the graphics card work of its own (compute passes on the engine's device) is the only one that can
+// time it: the engine times what it draws. What the piece says here is counted beside the engine's own in every frame,
+// so the frame ledger shows it and whatever sizes the picture to the device leaves room for it.
+
+const GRAPHICS_LEDGER_KEY = Symbol.for("zaisma.graphics_ledger");
+/** What a piece said counts for this long: one that stopped working says nothing more. */
+const GRAPHICS_WORK_KEPT_DURATION_MS = 1000;
+
+function graphicsLedger() {
+  return (globalThis[GRAPHICS_LEDGER_KEY] ??= new Map());
+}
+
+/** Says what a piece's own work takes the graphics card a frame, in milliseconds. It counts in every frame until the piece says otherwise, for a second at most. */
+export function noteGraphicsWork(pieceName, frameDurationMs) {
+  const ledger = graphicsLedger();
+  const noted = ledger.get(pieceName);
+  if (noted === undefined) {
+    ledger.set(pieceName, { frameDurationMs, notedMs: nowMs() });
+    return;
+  }
+  noted.frameDurationMs = frameDurationMs;
+  noted.notedMs = nowMs();
+}
+
+/** Calls each(pieceName, frameDurationMs) for every piece that said what its work takes the graphics card, for whoever keeps the page's frames. */
+export function readGraphicsWork(each) {
+  const sinceMs = nowMs() - GRAPHICS_WORK_KEPT_DURATION_MS;
+  graphicsLedger().forEach((noted, pieceName) => each(pieceName, noted.notedMs < sinceMs ? 0 : noted.frameDurationMs));
+}
+
 // ---- Network message ledger ----
 //
 // Room message handling runs outside requestAnimationFrame (on WebSocket arrival), so the frame ledger counts how

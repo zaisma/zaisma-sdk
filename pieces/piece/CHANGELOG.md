@@ -1,5 +1,9 @@
 # Changes
 
+## 1.5.3
+
+- noteGraphicsWork says what a piece's own passes take the graphics card, so the frame ledger counts them and the picture's size leaves room for them.
+
 ## 1.5.2
 
 - Asking the game's clock again in the same frame costs nothing.

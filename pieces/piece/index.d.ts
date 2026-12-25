@@ -289,6 +289,16 @@ export interface TakenWork {
 /** Takes what was counted since the last take, for whoever keeps the page's frames: Zaisma's engine does, once a frame, and answers it in engine.measure(). The answer is the same object at every take, written over by the next. */
 export declare function takeWork(): TakenWork;
 
+/**
+ * Says what a piece's own work takes the graphics card a frame, in milliseconds: for a piece that gives it passes of its
+ * own on the engine's device, which only the piece can time. It counts in every frame until the piece says otherwise,
+ * for a second at most: in engine.measure(), and in what the picture is sized by.
+ */
+export declare function noteGraphicsWork(pieceName: string, frameDurationMs: number): void;
+
+/** Calls each with every piece that said what its work takes the graphics card, for whoever keeps the page's frames: Zaisma's engine does. */
+export declare function readGraphicsWork(each: (pieceName: string, frameDurationMs: number) => void): void;
+
 /** Room message handling counted since the last take. */
 export interface TakenNetworkWork {
   message_duration_ms: number;

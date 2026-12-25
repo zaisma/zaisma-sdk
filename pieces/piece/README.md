@@ -66,6 +66,8 @@ A piece counts the calls a game makes every frame into the page's frame ledger, 
 return countWork("@you/jumper", { settings, hooks, update, dispose }, ["update"]);
 ```
 
+Work a piece gives the graphics card itself (compute passes on the engine's device) only the piece can time: it says what that takes a frame with `noteGraphicsWork("@you/jumper", 1.4)`, in milliseconds, and says it again as it changes, at least once a second.
+
 Time inside a call of another piece counts to that other piece, so each millisecond is counted once. Work that isn't one method (a listener, a timer) goes between `beginWork("@you/jumper")` and `endWork()`, the second in a `finally`.
 
 ## What the cameras see

@@ -16,7 +16,7 @@ import { assetHeadSizes } from "./performance.mjs";
 import { RECORD_PATH } from "./piece-statement.mjs";
 import { PIECE_KINDS, PiecesError, addPiece, addPieces, checkPiece, connectPiece, differingSidesOf, listPieces, recordCollection, readPiece, readRecord, writePieceCopy, newerPieces, newestSatisfying, parseVersion, placeName, readListingPictures, LISTING_FOLDER, readPieceForPublishing, removePiece, syncPieceSides, updatePiece, diffPiece } from "./pieces.mjs";
 import { findChrome, openChrome } from "./chrome.mjs";
-import { PICTURE_KINDS, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
+import { PICTURE_KINDS, MAXIMUM_UPDATE_PICTURE_COUNT, PICTURE_LIMITS, checkPicture } from "./pictures.mjs";
 import { CODE_PACKING_MODES, packCode } from "./code-packing.mjs";
 import { addModelCopies } from "./model-copies.mjs";
 import { PICTURE_COMPRESSION_MODES, compressPictures } from "./picture-compression.mjs";
@@ -1334,12 +1334,15 @@ async function drawInChrome(chromePath, manifest, textures, screen) {
   }
 }
 
+/** The kinds a game has several of; it has one of every other. */
+const LISTED_PICTURE_KINDS = ["gallery_picture", "update_picture"];
+
 /** The game's shown picture of this kind (and size) with the same bytes, or null. Only an approved one can be read back to compare. */
 async function findSamePicture(images, { kind, isSmall, bytes }) {
   const pictureHash = sha256Of(bytes);
   const approved = images.filter((candidate) => candidate.kind === kind && candidate.is_small === isSmall && candidate.review_status === "approved").sort((one, other) => one.created_at.localeCompare(other.created_at));
   // A cover, share picture or background shows only its newest: an older one with the same bytes is sent again, to show.
-  const shown = kind === "gallery_picture" ? approved : approved.slice(-1);
+  const shown = LISTED_PICTURE_KINDS.includes(kind) ? approved : approved.slice(-1);
   for (const image of shown.filter((candidate) => candidate.size_bytes === bytes.length)) {
     const stored = await fetch(image.image_url).then((response) => (response.ok ? response.arrayBuffer() : null)).catch(() => null);
     if (stored && sha256Of(new Uint8Array(stored)) === pictureHash) return image;
@@ -1365,10 +1368,10 @@ async function picture(command, values, flags) {
   const isBackground = kind === "background" || kind === "phone_background";
   if (flags.show && !isBackground) refuse("conflicting_flags", { message: `--show is only for kind background or phone_background, and this is ${kind}.`, field: "show", fix: "Leave --show out: an approved cover, share picture or gallery picture shows by itself." });
   const paths = values.file ?? [];
-  if (paths.length > 1 && kind !== "gallery_picture") refuse("conflicting_flags", { message: `${paths.length} files were given for kind ${kind}, and a game has one ${kind === "square" ? "square cover" : kind.replaceAll("_", " ")}${isSmall ? " in its small size" : ""}.`, field: "file", fix: "Give one file, or several with --kind gallery_picture." });
+  if (paths.length > 1 && !LISTED_PICTURE_KINDS.includes(kind)) refuse("conflicting_flags", { message: `${paths.length} files were given for kind ${kind}, and a game has one ${kind === "square" ? "square cover" : kind.replaceAll("_", " ")}${isSmall ? " in its small size" : ""}.`, field: "file", fix: "Give one file, or several with --kind gallery_picture or update_picture." });
   const focus = flags.focus === undefined ? null : /^(\d{1,2}|100),(\d{1,2}|100)$/.exec(String(flags.focus));
   if (flags.focus !== undefined && !focus) refuse("bad_focus", { message: `--focus ${flags.focus} isn't two whole numbers from 0 to 100.`, field: "focus", fix: "Give the percents from the left and the top, like --focus 60,40." });
-  if (focus && kind !== "key_art" && kind !== "tall_key_art") refuse("conflicting_flags", { message: `--focus is only for kind key_art or tall_key_art, and this is ${kind}.`, field: "focus", fix: "Leave --focus out." });
+  if (focus && kind !== "key_art" && kind !== "tall_key_art" && kind !== "update_picture") refuse("conflicting_flags", { message: `--focus is only for kind key_art, tall_key_art or update_picture, and this is ${kind}.`, field: "focus", fix: "Leave --focus out." });
   // Read and check every file before anything is sent.
   const pictures = [];
   for (const path of paths) {
@@ -1385,6 +1388,12 @@ async function picture(command, values, flags) {
     const keptCount = images.filter((image) => image.kind === "gallery_picture" && image.review_status !== "rejected").length;
     if (keptCount + newPictures.length > PICTURE_LIMITS.maximumGalleryPictureCount) {
       refuse("too_many_gallery_pictures", { message: `${flags.game}'s gallery has ${keptCount} pictures, and ${newPictures.length} more would pass ${PICTURE_LIMITS.maximumGalleryPictureCount}, the most it can have. Nothing was sent.`, field: "file", fix: `Send up to ${Math.max(0, PICTURE_LIMITS.maximumGalleryPictureCount - keptCount)}, or remove one first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
+    }
+  }
+  if (kind === "update_picture") {
+    const keptCount = images.filter((image) => image.kind === "update_picture" && image.review_status !== "rejected").length;
+    if (keptCount + newPictures.length > MAXIMUM_UPDATE_PICTURE_COUNT) {
+      refuse("too_many_update_pictures", { message: `${flags.game} has ${keptCount} update pictures, and ${newPictures.length} more would pass ${MAXIMUM_UPDATE_PICTURE_COUNT}, the most it can keep. Nothing was sent.`, field: "file", fix: `Remove one no update page shows first: zaisma picture remove <image_id> --game ${flags.game}.` }, EXIT_CODES.failed);
     }
   }
   const query = `kind=${kind}${isSmall ? "&is_small=true" : ""}${isScreenshot ? "&is_screenshot=true" : ""}${focus ? `&focus_x_pct=${focus[1]}&focus_y_pct=${focus[2]}` : ""}`;
@@ -1405,7 +1414,7 @@ async function picture(command, values, flags) {
     const answer = await api("POST", `/games/${flags.game}/images?${query}`, each.bytes, { findLanded });
     knownImageIds.add(answer.image.id);
     sent.push({ path: each.path, image: answer.image, review_message: answer.review_message });
-    say(`${each.path} (${each.widthPx} by ${each.heightPx}): ${answer.review_message}`);
+    say(`${each.path} (${each.widthPx} by ${each.heightPx}${kind === "update_picture" ? `, ${answer.image.id}` : ""}): ${answer.review_message}`);
   }
   let background = null;
   const shown = sent.at(-1)?.image;

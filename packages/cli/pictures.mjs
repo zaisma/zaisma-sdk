@@ -6,7 +6,10 @@
  */
 
 /** The kinds a game's page and cards show. A shader's textures go with zaisma shader. */
-export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "achievement_art", "update_picture"];
+export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "update_picture", "achievement_art"];
+
+/** The most pictures a game keeps for its big updates' pages (UPDATE_PAGE_LIMITS). */
+export const MAXIMUM_UPDATE_PICTURE_COUNT = 60;
 
 export const PICTURE_LIMITS = {
   maximumSizeBytes: 10 * 1024 * 1024,

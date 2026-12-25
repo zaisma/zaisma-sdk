@@ -18,6 +18,8 @@
  * A game that holds the mouse and draws its own pointer (@zaisma/input) says when that pointer is in Zaisma's corner and when it's
  * pressed there (zaisma:pointer-corner, with where it is, and zaisma:corner-press): the Z comes down with the pointer drawn over it, and a press opens
  * the guide, as the system's pointer would.
+ * On a phone the page says how far the notch, the clock and the home bar reach into the frame (zaisma:safe-area): env(safe-area-inset-*) reads zero in
+ * a frame, so it's rewritten in the game's own CSS to --zaisma-safe-area-top, -right, -bottom and -left, which hold the real distances.
  * Phones that joined the screen reach the game through window.zaismaPhoneLink, which Zaisma's page holds the link for (phone-link-bridge); a
  * page of the game's own shown on a phone talks back through window.zaismaScreenLink.
  * A camera reaches the game through window.zaismaCamera: Zaisma's page keeps the camera and hands over only movement (camera-keeper).
@@ -612,6 +614,83 @@
 
   // The player's guide key, asked for as the game starts; the page says it again whenever it changes.
   window.parent.postMessage({ type: "zaisma:guide-key-request" }, site);
+
+  // The safe area: how far the notch, the clock and the home bar reach into the game. A browser tells only the page, never a frame, so the page
+  // says it here, and the game's own env(safe-area-inset-*) is rewritten to it wherever its stylesheets use it. A game whose page asks for the whole
+  // screen (viewport-fit=cover, as on any iPhone page) keeps its buttons inside by itself; one that doesn't is given the screen below the notch.
+  var SAFE_AREA_SIDES = ["top", "right", "bottom", "left"];
+  var hasSafeArea = false, safeAreaWatch = null;
+  var withPageSafeArea = function (css) { return css.replace(/env\(\s*safe-area-inset-(top|right|bottom|left)/gi, "var(--zaisma-safe-area-$1"); };
+  var namesSafeArea = function (css) { return Boolean(css) && css.indexOf("safe-area-inset-") !== -1; };
+  var rewriteRules = function (rules) {
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.style && namesSafeArea(rule.style.cssText)) rule.style.cssText = withPageSafeArea(rule.style.cssText);
+      if (rule.cssRules && rule.cssRules.length) rewriteRules(rule.cssRules);
+    }
+  };
+  var rewriteStyleSheets = function (root) {
+    var sheets = Array.prototype.slice.call(root.styleSheets || []).concat(Array.prototype.slice.call(root.adoptedStyleSheets || []));
+    // A stylesheet from another site can't be read: it stays as it is.
+    sheets.forEach(function (sheet) { try { rewriteRules(sheet.cssRules); } catch (error) {} });
+  };
+  // An element placed by its own style, and one whose insides are its own (a shadow root, as Zaisma's pieces draw in).
+  var rewriteElement = function (element) {
+    var css = element.getAttribute("style");
+    if (namesSafeArea(css)) element.setAttribute("style", withPageSafeArea(css));
+    if (element.shadowRoot) watchRoot(element.shadowRoot);
+  };
+  var rewriteInside = function (root) { Array.prototype.forEach.call(root.querySelectorAll("*"), rewriteElement); };
+  // Only on a screen with a notch: what's there, and what the game adds later.
+  var watchedRoots = typeof WeakSet === "function" ? new WeakSet() : null;
+  var watchRoot = function (root) {
+    if (!watchedRoots || watchedRoots.has(root)) return;
+    watchedRoots.add(root);
+    rewriteStyleSheets(root);
+    rewriteInside(root);
+    safeAreaWatch.observe(root, { childList: true, subtree: true });
+  };
+  var useSafeArea = function () {
+    if (safeAreaWatch) return;
+    safeAreaWatch = new MutationObserver(function (changes) {
+      var restyledRoots = [];
+      changes.forEach(function (change) {
+        var hasNewStyles = change.target.nodeName === "STYLE";
+        Array.prototype.forEach.call(change.addedNodes, function (node) {
+          if (node.nodeType !== 1) return;
+          rewriteElement(node);
+          if (node.firstElementChild) rewriteInside(node);
+          if (node.nodeName === "STYLE" || (node.firstElementChild && node.querySelector("style"))) hasNewStyles = true;
+        });
+        var root = hasNewStyles ? change.target.getRootNode() : null;
+        if (root && restyledRoots.indexOf(root) === -1) restyledRoots.push(root);
+      });
+      restyledRoots.forEach(rewriteStyleSheets);
+    });
+    watchRoot(document);
+    document.addEventListener("load", function (event) { if (event.target && event.target.nodeName === "LINK") rewriteStyleSheets(document); }, true);
+    window.addEventListener("load", function () { rewriteStyleSheets(document); });
+  };
+  window.addEventListener("message", function (event) {
+    var message = event.data;
+    if (event.source !== window.parent || event.origin !== site || !message || message.type !== "zaisma:safe-area") return;
+    SAFE_AREA_SIDES.forEach(function (side) {
+      var insetPx = Number(message[side + "Px"]);
+      insetPx = insetPx > 0 && insetPx < 1000 ? insetPx : 0;
+      if (insetPx) hasSafeArea = true;
+      document.documentElement.style.setProperty("--zaisma-safe-area-" + side, insetPx + "px");
+    });
+    if (hasSafeArea) useSafeArea();
+    // The SDK's Zaisma.page.safeArea.
+    window.dispatchEvent(new Event("zaisma:safe-area"));
+  });
+  var askSafeArea = function () {
+    var viewport = document.querySelector('meta[name="viewport"]');
+    var isEdgeToEdge = document.readyState === "loading" ? null : Boolean(viewport && /viewport-fit\s*=\s*cover/i.test(viewport.content));
+    window.parent.postMessage({ type: "zaisma:safe-area-request", isEdgeToEdge: isEdgeToEdge }, site);
+  };
+  askSafeArea();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", askSafeArea);
 
   // The game's pulse: while its page runs, it says so four times a second. A page that stops (a hang, a long freeze) stops it, and Zaisma's page,
   // which runs on beside it, gives the player the keys back (zaisma:pulse in apps/site/src/game-view.ts): the way out never waits on the game.

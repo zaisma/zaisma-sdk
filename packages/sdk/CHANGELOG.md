@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.36.0
+
+- Zaisma.page.safeArea says how far the notch, the clock and the home bar reach into the game, with a safeArea event as the phone turns.
+
 ## 1.35.5
 
 - Upkeep: nothing a game needs to change.

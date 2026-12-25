@@ -123,7 +123,7 @@
   var SAVES_EVENTS = ["conflict", "developerChange"];
   var ITEMS_EVENTS = ["purchase", "refund", "sheetOpen", "sheetClose"];
   var VERSIONS_EVENTS = ["update"];
-  var PAGE_EVENTS = ["coveredBy"];
+  var PAGE_EVENTS = ["coveredBy", "safeArea"];
   var BUY_OPTIONS = ["itemCount", "gameAccountId", "ownedCount"];
   /** The room messages this SDK speaks (zaisma.d.ts: the wire protocol), sent in the hello. */
   var PROTOCOL_VERSION_NUMBER = 1;
@@ -4913,6 +4913,38 @@
     try { sessionStorage.setItem(PAGE_RELOAD_KEY, JSON.stringify({ reason: "version_update", atMs: Date.now(), rooms: pageRooms.slice(), heldKeys: heldKeys.slice(0, 8) })); } catch (error) { /* no storage */ }
   }
 
+  /*
+   * The safe area, for a game that draws its own interface on a canvas: how far the notch, the clock and the home bar reach into the game. On Zaisma the
+   * page says it (game-view.js puts it in --zaisma-safe-area-*); anywhere else it's the browser's own env(safe-area-inset-*).
+   */
+  var safeArea = null, safeAreaRuler = null;
+  function measureSafeArea() {
+    if (!document.documentElement || !document.createElement) return { topPx: 0, rightPx: 0, bottomPx: 0, leftPx: 0 };
+    if (!safeAreaRuler) {
+      safeAreaRuler = document.createElement("div");
+      safeAreaRuler.style.cssText = "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:" + ["top", "right", "bottom", "left"].map(function (side) { return "var(--zaisma-safe-area-" + side + ", env(safe-area-inset-" + side + ", 0px))"; }).join(" ");
+    }
+    if (!safeAreaRuler.isConnected) document.documentElement.appendChild(safeAreaRuler);
+    var ruler = window.getComputedStyle(safeAreaRuler);
+    var sidePx = function (padding) { return Math.round(parseFloat(padding)) || 0; };
+    return { topPx: sidePx(ruler.paddingTop), rightPx: sidePx(ruler.paddingRight), bottomPx: sidePx(ruler.paddingBottom), leftPx: sidePx(ruler.paddingLeft) };
+  }
+  function readSafeArea() {
+    if (!safeArea) {
+      safeArea = measureSafeArea();
+      window.addEventListener("zaisma:safe-area", hearSafeArea);
+      window.addEventListener("resize", hearSafeArea);
+      window.addEventListener("orientationchange", function () { setTimeout(hearSafeArea, 400); });
+    }
+    return safeArea;
+  }
+  function hearSafeArea() {
+    var now = measureSafeArea();
+    if (now.topPx === safeArea.topPx && now.rightPx === safeArea.rightPx && now.bottomPx === safeArea.bottomPx && now.leftPx === safeArea.leftPx) return;
+    safeArea = now;
+    pageEvents._emit("safeArea", Object.assign({}, now));
+  }
+
   var zaismaPage = {
     openPlayerCard: openPlayerCard,
     leave: leave,
@@ -4921,6 +4953,7 @@
     setFeedbackContext: setFeedbackContext,
     on: function (event, listener) {
       pageEvents.on(event, listener);
+      if (event === "safeArea") readSafeArea();
       return zaismaPage;
     },
     off: function (event, listener) {
@@ -4929,6 +4962,7 @@
     },
   };
   Object.defineProperty(zaismaPage, "coveredBy", { enumerable: true, get: function () { return coveredBy; } });
+  Object.defineProperty(zaismaPage, "safeArea", { enumerable: true, get: function () { return Object.assign({}, readSafeArea()); } });
   Object.defineProperty(zaismaPage, "reloadReason", { enumerable: true, value: pageLoad.reloadReason });
   Object.defineProperty(zaismaPage, "previousRoomCodes", { enumerable: true, get: function () { return pageLoad.previousRooms.map(function (each) { return each.roomCode; }); } });
   Object.defineProperty(zaismaPage, "previousRooms", { enumerable: true, get: function () { return pageLoad.previousRooms.map(function (each) { return { roomCode: each.roomCode, labels: JSON.parse(JSON.stringify(each.labels)) }; }); } });

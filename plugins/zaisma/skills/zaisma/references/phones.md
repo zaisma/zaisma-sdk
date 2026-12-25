@@ -16,6 +16,7 @@ Open this when the game should play on phones or tablets. Set what it supports w
 - **Size to the space, not the screen.** The game runs in a frame on its Zaisma page, so size the canvas to `window.innerWidth` and `window.innerHeight` and redraw on `resize`.
 - **Sharp on dense screens.** Size the canvas's drawing buffer by `devicePixelRatio`, capped at 2 or 3 for big 3D games, where a full-density buffer costs too much.
 - **Text that reads.** At least about 14 CSS pixels for anything the player must read.
+- **Clear of the notch.** Put `viewport-fit=cover` in the game's viewport meta and place corner buttons with `max(16px, env(safe-area-inset-top))` and the like: Zaisma fills them in inside its frame. On a canvas, read `Zaisma.page.safeArea` (`topPx`, `rightPx`, `bottomPx`, `leftPx`) and its `safeArea` event. A game without `viewport-fit=cover` starts below the clock instead.
 
 ## Orientation
 

@@ -909,9 +909,29 @@ declare namespace Zaisma {
      * Zaisma.page.setFeedbackContext({ map: "Docks", round: 4, isRanked: true });
      */
     setFeedbackContext(gameContext: FeedbackContext): Promise<void>;
-    /** Listen for "coveredBy": called with the new value each time it changes. A wrong name fails with error.code "unknown_event". */
+    /**
+     * How far the phone's notch, clock and home bar reach into the game from each edge, in CSS pixels; 0 on every side of a screen without them.
+     * For an interface drawn on a canvas: keep its buttons and words at least this far in. In CSS, env(safe-area-inset-top) and the rest already
+     * hold the same distances inside a game on Zaisma. Listen for "safeArea" to hear it change (the phone turned). Read-only.
+     * @example
+     * const place = () => pauseButton.setTop(16 + Zaisma.page.safeArea.topPx);
+     * place();
+     * Zaisma.page.on("safeArea", place);
+     */
+    readonly safeArea: SafeArea;
+    /** Listen for "coveredBy" or "safeArea": called with the new value each time it changes. A wrong name fails with error.code "unknown_event". */
     on(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
+    on(event: "safeArea", listener: (safeArea: SafeArea) => void): Page;
     off(event: "coveredBy", listener: (coveredBy: CoveredBy) => void): Page;
+    off(event: "safeArea", listener: (safeArea: SafeArea) => void): Page;
+  }
+
+  /** How far the phone's notch, clock and home bar reach in from each edge ({@link Page.safeArea}), in CSS pixels. */
+  interface SafeArea {
+    topPx: number;
+    rightPx: number;
+    bottomPx: number;
+    leftPx: number;
   }
 
   /**

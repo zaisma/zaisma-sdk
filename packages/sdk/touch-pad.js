@@ -74,7 +74,7 @@
     layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147482000;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font:600 15px/1 system-ui,-apple-system,sans-serif;";
     if (touchPad.stick_keys && STICK_KEYS[touchPad.stick_keys]) drawStick(STICK_KEYS[touchPad.stick_keys]);
     buttonLayer = document.createElement("div");
-    buttonLayer.style.cssText = "position:absolute;right:max(20px, env(safe-area-inset-right));bottom:max(20px, env(safe-area-inset-bottom));width:0;height:0;transition:opacity .6s ease-out;";
+    buttonLayer.style.cssText = "position:absolute;right:max(20px, var(--zaisma-safe-area-right, env(safe-area-inset-right, 0px)));bottom:max(20px, var(--zaisma-safe-area-bottom, env(safe-area-inset-bottom, 0px)));width:0;height:0;transition:opacity .6s ease-out;";
     touchPad.buttons.forEach(drawButton);
     layer.appendChild(buttonLayer);
     document.body.appendChild(layer);

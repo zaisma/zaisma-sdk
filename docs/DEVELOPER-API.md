@@ -1735,6 +1735,22 @@ Zaisma.page.on("coveredBy", (coveredBy) => {
 });
 ```
 
+### The notch, the clock and the home bar
+
+On a phone, a game keeps its buttons and words clear of the notch, the clock and the home bar the way any web page does, and Zaisma does the rest:
+
+- **In CSS**, ask for the whole screen (`<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`) and use `env(safe-area-inset-top)`, `-right`, `-bottom` and `-left`. Browsers leave those at zero in a frame, so on Zaisma they're filled in for you. In a shadow root, or a style your script changes later, use `var(--zaisma-safe-area-top, env(safe-area-inset-top, 0px))` and the like.
+- **On a canvas**, `Zaisma.page.safeArea` is `{ topPx, rightPx, bottomPx, leftPx }`, how far each reaches in, in CSS pixels, and `Zaisma.page.on("safeArea", listener)` hears it change as the phone turns.
+- **A game that doesn't ask for the whole screen** starts below the clock on a phone held upright, so nothing of it is ever under it.
+
+Zaisma's own pieces (the touch controls of `@zaisma/input`, `@zaisma/game-menu`, `@zaisma/camera`, `@zaisma/tools`) already keep clear.
+
+```js
+const placePause = () => pauseButton.moveTo(16 + Zaisma.page.safeArea.leftPx, 16 + Zaisma.page.safeArea.topPx);
+placePause();
+Zaisma.page.on("safeArea", placePause);
+```
+
 ### The game's calls on Zaisma's page
 
 A game owns everything inside itself, in its own look: its menus, its rooms and codes, muting and kicking. What it can hand to the guide beside it:

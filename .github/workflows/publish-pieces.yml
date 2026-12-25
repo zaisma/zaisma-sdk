@@ -79,11 +79,37 @@ jobs:
         name: Check and publish pieces
         env:
           PIECES_TO_PUBLISH: ${{ steps.plan.outputs.pieces }}
+          NEEDS_WAIT_SEC: "420"
         run: |
           set -euo pipefail
+          held=""
           for piece in $PIECES_TO_PUBLISH; do
+            # A piece that needs another Zaisma piece version npm doesn't have yet (one publishing beside this run) waits for it, and
+            # isn't published when it doesn't come: nobody could install it.
+            if ! PIECE="$piece" node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              import { satisfies } from "./packages/cli/piece-statement.mjs";
+              const inThisRun = process.env.PIECES_TO_PUBLISH.split(" ").filter(Boolean).map((folder) => JSON.parse(readFileSync(`pieces/${folder}/package.json`, "utf8")));
+              const { needs = [] } = JSON.parse(readFileSync(`pieces/${process.env.PIECE}/piece.json`, "utf8"));
+              const missingNeeds = async () => (await Promise.all(needs.filter((need) => need.kind === "piece" && need.name.startsWith("@zaisma/")).map(async (need) => {
+                if (inThisRun.some((other) => other.name === need.name && satisfies(other.version, need.version_range))) return null;
+                const response = await fetch(`https://registry.npmjs.org/${need.name.replace("/", "%2f")}`, { headers: { accept: "application/vnd.npm.install-v1+json" }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+                if (response?.status === 404) return null;
+                const versions = response?.ok ? Object.keys((await response.json()).versions) : [];
+                return versions.some((version) => satisfies(version, need.version_range)) ? null : `${need.name} ${need.version_range}`;
+              }))).filter(Boolean);
+              const deadlineMs = Date.now() + Number(process.env.NEEDS_WAIT_SEC) * 1000;
+              let missing = await missingNeeds();
+              while (missing.length && Date.now() < deadlineMs) {
+                await new Promise((wake) => setTimeout(wake, 15000));
+                missing = await missingNeeds();
+              }
+              if (missing.length) console.log(`::error::pieces/${process.env.PIECE} is not published: npm has no version of ${missing.join(", ")}, which it needs.`);
+              process.exit(missing.length ? 1 : 0);
+            '; then held="$held $piece"; NEEDS_WAIT_SEC=0; continue; fi
             echo "::group::Publishing pieces/$piece"
             node packages/cli/zaisma.mjs pieces check "pieces/$piece"
             (cd "pieces/$piece" && npm pack --dry-run && npm publish --provenance --access public)
             echo "::endgroup::"
           done
+          if [ -n "$held" ]; then echo "Not published:$held. Run this again once npm has what they need."; exit 1; fi

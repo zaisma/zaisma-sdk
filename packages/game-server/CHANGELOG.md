@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 2.55.8
+
+- Upkeep: nothing a game needs to change.
+
 ## 2.55.7
 
 - A relay room's host can clear the room's name again: room.setInfo({ name: null }) was refused as bad_message.

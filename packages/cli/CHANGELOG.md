@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.197.3
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.197.2
 
 - `zaisma picture --kind update_picture` takes several files in one call and a `--focus`, and says each picture's id.

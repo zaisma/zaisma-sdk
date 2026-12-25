@@ -120,6 +120,28 @@ A piece that calls another piece's `update` gives it the time it was given itsel
 
 Where each piece's time comes from: net, character, physics (and physics-party through it), tools and parts' working links step by the steps' time; body (and the skeleton and moves through it), camera, effects, lighting (and the engine's own moving looks it draws), breaking's debris, combat's swings and sound follow what's seen and heard. A game that drives the engine itself, with no lighting, passes the clock's times on: `world.advance(clock.stepTimeMs(nowMs))` and `engine.draw(scene, camera, clock.seenTimeMs(nowMs))`. Bots and the game server's pieces read no clock: a room's pace is the server's.
 
+## The page's language
+
+One language for the whole page, read by every piece. A game with [`@zaisma/language`](../language) says which it is; without it everything stays in English, as written, and nothing is loaded.
+
+A piece with words of its own opens them once. The English is in its code, and each other language is a file loaded only when it's the one in use:
+
+```js
+import { openWords } from "../piece/index.js";
+
+const words = openWords("@studio/shop", {
+  es: () => import("./words/es.js"), // export default { "Buy for {price}": "Comprar por {price}" }
+  lt: () => import("./words/lt.js"),
+}, () => draw()); // called whenever the words are another language's
+
+button.textContent = words.say("Buy for {price}", { price: 40 });
+title.textContent = words.sayGiven(item.title); // a line the game gave, said in the game's own words
+panel.dir = words.directionName; // "rtl" in Arabic and Hebrew
+words.letGo(); // when the piece goes
+```
+
+A game says a piece's line its own way with an entry that ends in the piece's name: `"Buy for {price} || @studio/shop"`. `pageLanguage()` is the page's language itself, for a piece that shows only what the game gives it: `say`, `languageCode`, `directionName` and `onChanged`.
+
 ## In a game
 
 Every piece made this way is changed the same way:

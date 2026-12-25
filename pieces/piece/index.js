@@ -526,6 +526,144 @@ export function seenDistanceM(centerM, radiusM) {
   return hasView ? nearestM : 0;
 }
 
+// ---- The page's language ----
+//
+// One language for the page, read by every piece that shows words. A game with the language piece (@zaisma/language)
+// says which it's in and says its lines; every other piece says its own words in the same one, from a file for each
+// language it has, loaded only once that language is in use. Without the language piece everything stays in English,
+// so a screen never mixes two. One for the page, whatever copies of this file the page holds.
+
+const PAGE_LANGUAGE_KEY = Symbol.for("zaisma.page_language");
+
+/** A line as it's written in English, with its values in it: what's said with no language piece on the page. */
+function plainWords(text, values) {
+  let said = text;
+  if (isPlainObject(text)) said = (typeof values?.count === "number" ? text[new Intl.PluralRules("en").select(values.count)] : undefined) ?? text.other ?? "";
+  said = String(said ?? "");
+  const noteIndex = said.indexOf(" || ");
+  if (noteIndex !== -1) said = said.slice(0, noteIndex);
+  if (!values || !said.includes("{")) return said;
+  return said.replace(/\{([a-z][A-Za-z0-9]*)\}/g, (whole, valueName) => {
+    const given = values[valueName];
+    if (given === undefined || given === null) return whole;
+    return isPlainObject(given) && given.text !== undefined ? plainWords(given.text, given.values) : String(given);
+  });
+}
+
+function createPageLanguage() {
+  /** Whoever says lines in the language in use: the language piece's, or null for English. */
+  let speaker = null;
+  const listeners = new Set();
+  const openedWords = new Set();
+  const page = {
+    get languageCode() {
+      return speaker?.languageCode ?? "en";
+    },
+    get directionName() {
+      return speaker?.directionName ?? "ltr";
+    },
+    /** The languages a player can choose between, and how: for a menu. Null with no language piece on the page. */
+    get choices() {
+      return speaker?.choices ?? null;
+    },
+    /** Says one of the game's own lines (a prompt's text, a page's title) in the language in use. */
+    say(text, values = null) {
+      if (isPlainObject(text) && text.text !== undefined) return speaker ? speaker.say(text) : plainWords(text.text, text.values);
+      return speaker ? speaker.say(text, values) : plainWords(text, values);
+    },
+    onChanged(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    openWords(pieceName, wordLoaders, onChanged = null) {
+      const loadedByCode = new Map();
+      const opened = {
+        words: null,
+        /** Loads the piece's words nearest a language, where it has any. Never fails: a file that didn't load leaves English. */
+        async load(languageCode, bestLanguageOf) {
+          const nearestCode = bestLanguageOf([languageCode], Object.keys(wordLoaders));
+          if (nearestCode === null || loadedByCode.has(nearestCode)) return;
+          try {
+            const loaded = await wordLoaders[nearestCode]();
+            loadedByCode.set(nearestCode, loaded.default ?? loaded);
+          } catch (error) {
+            console.warn(`${pieceName}: its words for "${nearestCode}" didn't load, so it stays in English.`, error);
+          }
+        },
+        settle() {
+          const nearestCode = speaker ? speaker.bestLanguageOf([speaker.languageCode], Object.keys(wordLoaders)) : null;
+          opened.words = nearestCode === null ? null : (loadedByCode.get(nearestCode) ?? null);
+          return nearestCode === null || opened.words !== null;
+        },
+        tell() {
+          if (onChanged) callSafely(pieceName, "drawing in another language", onChanged, []);
+        },
+      };
+      openedWords.add(opened);
+      /** Settles the words it needs now, and tells the piece once they're there. */
+      opened.follow = () => {
+        if (opened.settle()) return false;
+        const followedSpeaker = speaker;
+        void opened.load(speaker.languageCode, speaker.bestLanguageOf).then(() => {
+          if (speaker !== followedSpeaker || !openedWords.has(opened)) return;
+          opened.settle();
+          if (opened.words !== null) opened.tell();
+        });
+        return true;
+      };
+      opened.follow();
+      return {
+        /** Says one of the piece's own lines. */
+        say: (text, values = null) => (speaker ? speaker.sayFrom(opened.words, pieceName, text, values) : plainWords(text, values)),
+        /** Says a line the game gave the piece. */
+        sayGiven: (text, values = null) => page.say(text, values),
+        /** Says a line that's the game's or the piece's own (an action's "Jump"): in the game's words where it has it, else in the piece's. */
+        sayEither: (text, values = null) => (speaker && opened.words !== null && typeof text === "string" && Object.hasOwn(opened.words, text) && !speaker.hasLine(text) ? speaker.sayFrom(opened.words, pieceName, text, values) : page.say(text, values)),
+        get languageCode() {
+          return page.languageCode;
+        },
+        get directionName() {
+          return page.directionName;
+        },
+        get choices() {
+          return page.choices;
+        },
+        letGo() {
+          openedWords.delete(opened);
+        },
+      };
+    },
+    /** For the language piece: every open piece's words for a language, before it's spoken, so a screen changes all at once. */
+    async loadWords(languageCode, bestLanguageOf) {
+      await Promise.all([...openedWords].map((opened) => opened.load(languageCode, bestLanguageOf)));
+    },
+    /** For the language piece: the language in use from now on, or null for English. */
+    speak(nextSpeaker) {
+      speaker = nextSpeaker;
+      for (const opened of [...openedWords]) {
+        opened.follow();
+        opened.tell();
+      }
+      for (const listener of [...listeners]) callSafely("@zaisma/piece", "a listener of the page's language", listener, []);
+    },
+  };
+  return page;
+}
+
+/** The page's one language: which it is, the game's own lines said in it, and word of a change. */
+export function pageLanguage() {
+  return (globalThis[PAGE_LANGUAGE_KEY] ??= createPageLanguage());
+}
+
+/**
+ * Opens a piece's own words: its English lines are in its code, and wordLoaders has a function for each other language that
+ * loads its file ({ lt: () => import("./words/lt.js") }, each exporting { "Resume": "Tęsti" } as its default). Answers
+ * { say, sayGiven, sayEither, languageCode, directionName, choices, letGo }; onChanged is called whenever the words are other ones.
+ */
+export function openWords(pieceName, wordLoaders, onChanged = null) {
+  return pageLanguage().openWords(pieceName, wordLoaders, onChanged);
+}
+
 // ---- The game clock ----
 //
 // One clock for the page, read by every piece: slow motion, a hit-stop, a freeze or a pause is set once here and

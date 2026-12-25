@@ -5490,6 +5490,7 @@
     graphicsMode: ["automatic", "low", "medium", "high", "ultra"], resolutionMode: ["automatic", "fixed"], resolutionPct: [50, 100],
     frameRateMode: ["automatic", "fixed"], maximumFramesPerSec: [30, 240], shadowsMode: ["automatic", "low", "medium", "high", "ultra"], effectsMode: ["automatic", "low", "medium", "high", "ultra"], reflectionsMode: ["automatic", "low", "medium", "high", "ultra"], motionBlurMode: ["automatic", "off", "on"],
     hiddenParts: ["chat", "player_list", "name_tags", "bubbles"],
+    languageCode: "language", voiceLanguageCode: "language",
   };
   var PLAYER_SETTING_NAMES = Object.keys(PLAYER_SETTING_RULES);
   var PLAYER_SETTINGS_ERROR_CODES = ["needs_player_tap", "unknown_option", "bad_player_settings", "request_failed"];
@@ -5516,6 +5517,8 @@
       var isSchemes = Array.isArray(settingValue) && settingValue.length <= 16 && settingValue.every(function (schemeName, index) { return typeof schemeName === "string" && /^[a-z][a-zA-Z0-9]{0,39}$/.test(schemeName) && settingValue.indexOf(schemeName) === index; });
       return isSchemes ? null : "controlSchemeNames takes a list of up to 16 control scheme names in camelCase, each once, the latest the player picked first.";
     }
+    // Only a language, its letters and its place: never a private part, which could hold anything.
+    if (rule === "language") return typeof settingValue === "string" && /^(automatic|[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?)$/.test(settingValue) ? null : name + " takes \"automatic\" or a language's code as browsers name it, like \"lt\", \"pt-BR\" or \"zh-Hans\".";
     if (name === "hiddenParts") {
       var isList = Array.isArray(settingValue) && settingValue.every(function (part, index) { return rule.indexOf(part) !== -1 && settingValue.indexOf(part) === index; });
       return isList ? null : "hiddenParts takes a list of the parts the player hid, each once: " + rule.join(", ") + ".";
@@ -5525,7 +5528,7 @@
   }
   /** A record as Zaisma's page sent it, with every setting there (copied, so a game holds its own). */
   function playerSettingsOf(given) {
-    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, cameraMotionPct: 100, firstPersonFieldOfViewPct: 100, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, frameRateMode: "automatic", maximumFramesPerSec: 60, shadowsMode: "automatic", effectsMode: "automatic", reflectionsMode: "automatic", motionBlurMode: "automatic", hiddenParts: [] };
+    var made = { gameVolumePct: 100, musicVolumePct: 100, effectsVolumePct: 100, voiceVolumePct: 100, talkMode: "open_microphone", otherVoicesEnabled: true, cameraSensitivityPct: 100, invertLookYEnabled: false, shiftLockEnabled: false, cameraMotionPct: 100, firstPersonFieldOfViewPct: 100, keyBindings: {}, toggledActionNames: [], controlSchemeNames: [], gamepadSticksSwappedEnabled: false, rumbleEnabled: true, touchButtonSizePct: 100, touchSidesSwappedEnabled: false, graphicsMode: "automatic", resolutionMode: "automatic", resolutionPct: 100, frameRateMode: "automatic", maximumFramesPerSec: 60, shadowsMode: "automatic", effectsMode: "automatic", reflectionsMode: "automatic", motionBlurMode: "automatic", hiddenParts: [], languageCode: "automatic", voiceLanguageCode: "automatic" };
     PLAYER_SETTING_NAMES.forEach(function (name) {
       if (given && typeof given === "object" && Object.prototype.hasOwnProperty.call(given, name) && playerSettingRefusal(name, given[name]) === null) made[name] = JSON.parse(JSON.stringify(given[name]));
     });

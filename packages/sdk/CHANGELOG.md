@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 1.37.0
+
+- Player settings have languageCode and voiceLanguageCode: the language a player picked in any game's menu, kept for every game.
+
 ## 1.36.0
 
 - Zaisma.page.safeArea says how far the notch, the clock and the home bar reach into the game, with a safeArea event as the phone turns.

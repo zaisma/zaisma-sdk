@@ -325,6 +325,68 @@ export declare function showView(viewKey: unknown, planes: ArrayLike<number>, ey
  */
 export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number): number;
 
+/** A line of a game's words: its text as the game is written, and the values that go in its braces. line() of @zaisma/language makes one. */
+export interface WordLine {
+  text: string | { one?: string; other: string };
+  values?: Record<string, unknown> | null;
+}
+
+/** The languages a player can choose between, for a menu: what @zaisma/language says of the game. */
+export interface LanguageChoices {
+  /** The game's languages, each in its own name ("Lietuvių"). */
+  readonly languages: { languageCode: string; ownName: string }[];
+  readonly languageCode: string;
+  /** Whether the player never chose, so the game follows their device. */
+  readonly isAutomatic: boolean;
+  /** The languages its recorded voices are in: empty for a game with none. */
+  readonly voiceLanguages: { languageCode: string; ownName: string }[];
+  readonly voiceLanguageCode: string | null;
+  readonly isVoiceAutomatic: boolean;
+  /** Changes the game's language and keeps it for the player; "automatic" follows their device again. */
+  chooseLanguage(languageCode: string): Promise<boolean>;
+  chooseVoiceLanguage(languageCode: string): Promise<boolean>;
+}
+
+/**
+ * The page's one language, shared by every piece on it. A game with @zaisma/language says which it is; without it
+ * everything is in English, as written.
+ */
+export interface PageLanguage {
+  readonly languageCode: string;
+  /** Which way it's written: "rtl" for Arabic and Hebrew. */
+  readonly directionName: "ltr" | "rtl";
+  readonly choices: LanguageChoices | null;
+  /** Says one of the game's own lines in the language in use. */
+  say(text: string | WordLine | { one?: string; other: string }, values?: Record<string, unknown> | null): string;
+  /** Calls listener after each change of language; answers what stops it. */
+  onChanged(listener: () => void): () => void;
+}
+export declare function pageLanguage(): PageLanguage;
+
+/** A piece's own words, said in the page's language. */
+export interface OwnWords {
+  /** Says one of the piece's own lines. */
+  say(text: string | { one?: string; other: string }, values?: Record<string, unknown> | null): string;
+  /** Says a line the game gave the piece. */
+  sayGiven(text: string | WordLine, values?: Record<string, unknown> | null): string;
+  /** Says a line that's the game's or the piece's own (an action's "Jump"): in the game's words where it has it, else the piece's. */
+  sayEither(text: string | WordLine, values?: Record<string, unknown> | null): string;
+  readonly languageCode: string;
+  readonly directionName: "ltr" | "rtl";
+  readonly choices: LanguageChoices | null;
+  letGo(): void;
+}
+
+/**
+ * Opens a piece's own words. The English lines are in its code; wordLoaders has a function for each other language that
+ * loads its file, only once that language is in use. onChanged is called whenever the words are another language's.
+ *
+ * @example
+ * const words = openWords("@studio/shop", { es: () => import("./words/es.js"), lt: () => import("./words/lt.js") }, () => draw());
+ * button.textContent = words.say("Buy for {price}", { price: 40 });
+ */
+export declare function openWords(pieceName: string, wordLoaders: Record<string, () => Promise<unknown> | unknown>, onChanged?: (() => void) | null): OwnWords;
+
 
 /** The fastest the game clock runs, in percent: 400. */
 export declare const MAXIMUM_TIME_SCALE_PCT: number;

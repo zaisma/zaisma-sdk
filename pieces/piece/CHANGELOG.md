@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.0
+
+- One language for the whole page: pageLanguage() says which it is and tells pieces when it changes, and openWords() gives a piece words of its own in other languages.
+
 ## 1.5.4
 
 - The message for a piece made with something that isn't an object is written in plain letters, so the file takes half the memory where it's loaded.

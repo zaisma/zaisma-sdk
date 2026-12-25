@@ -1241,6 +1241,10 @@ interface PlayerSettings {
   motionBlurMode: "automatic" | "off" | "on";
   /** What the player hid from the screen: any of "chat", "player_list", "name_tags" and "bubbles". Empty as made. */
   hiddenParts: ("chat" | "player_list" | "name_tags" | "bubbles")[];
+  /** The language the player reads games in: "automatic" (their device's) or a code as browsers name languages, "lt", "pt-BR", "zh-Hans". A game that hasn't got it uses the best it has. "automatic" as made. */
+  languageCode: string;
+  /** The language the player hears recorded voices in, in games that have them: "automatic" (the words' language) or a code. "automatic" as made. */
+  voiceLanguageCode: string;
 }
 ```
 
@@ -2965,8 +2969,9 @@ type RequestErrorCode =
  *   blocker extension, or a network that blocks Cloudflare), or the game isn't played on its zaisma.com page (its files opened at their
  *   own address, or framed by another site). The player turns shields off for zaisma.com and reloads; test online play with
  *   `npx @zaisma/cli play-locally`, which needs no check.
- * - no_online_play_in_preview: no player pass, because the game is a preview of a version players don't have yet, so a test build never
- *   reaches live rooms. Test online play with `npx @zaisma/cli play-locally`, or publish the version and play it through a tester link.
+ * - no_online_play_in_preview: no player pass, because the game is a preview of a version players don't have yet, or a tester link to
+ *   one, so a test build never reaches live rooms. Test online play with `npx @zaisma/cli play-locally`, or publish the version and play
+ *   it through a tester link: on a private game of its own, if players shouldn't have it yet.
  * - unknown_option, unknown_event: a call the SDK doesn't take; the message lists what it does.
  * - bad_game_view: {@link Page.setGameView} was given something other than true or false.
  * - slow_down: too many calls; try again in a minute.

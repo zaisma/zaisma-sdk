@@ -81,6 +81,8 @@ if (distanceM === Infinity) return; // in no camera's view: skip this frame's po
 
 `Infinity` is in no view; `0` is when nothing has said what it sees, so a piece never eases off on a guess. In view isn't seen (a wall may stand between), so what's far can ease off too. The default body works its pose out every frame up close, every third frame past 60 m and six times less often out of view. Whatever draws a game without the engine says its own with `showView(viewKey, planes, eyeM)`.
 
+`nearestEyeM({ x, y, z })` answers where the camera nearest a spot is, or `null`: for what happens to the eye itself, such as going under water.
+
 ## The game clock
 
 One clock for the whole game, read by every piece: slow motion, a hit-stop, a freeze or a pause is set once and physics, characters, animation, effects, sound and the camera all follow.

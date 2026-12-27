@@ -1,5 +1,9 @@
 # Changes
 
+## 1.7.0
+
+- nearestEyeM(toM, into) answers where the camera nearest a place is and which way it looks, as last drawn, for what happens to the eye itself: going under water, or into smoke.
+
 ## 1.6.0
 
 - One language for the whole page: pageLanguage() says which it is and tells pieces when it changes, and openWords() gives a piece words of its own in other languages.

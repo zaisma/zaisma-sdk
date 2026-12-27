@@ -1,19 +1,15 @@
-# Piece 1.6: one language for the whole page
+# Piece 1.7: where the camera is
 
-A game can now be played in the player's own language, and every piece on the page follows it. `@zaisma/language` holds the game's words and says which language the page is in; this foundation is where the other pieces hear it.
+Some of what a piece draws happens to the eye itself: it goes under water, into smoke, behind a wet pane.
 
 ## What changed
 
-- **`pageLanguage()`**, the page's one language: `languageCode`, `directionName` ("rtl" for Arabic and Hebrew), `say(line, values)` for the game's own lines, `choices` for a menu, and `onChanged(listener)`.
-- **`openWords(pieceName, wordLoaders, onChanged)`** gives a piece words of its own. The English lines stay in its code; each other language is one file, loaded only when a player plays in it.
-- **A piece says a game's line too.** `sayGiven` says a text the game handed the piece in the game's words, and `sayEither` falls back to the piece's own.
-
-A game without `@zaisma/language` stays in English and loads nothing new.
+- **`nearestEyeM(toM, into)`** answers where the camera nearest a place is, as last drawn, or null while nothing has said what it sees. `@zaisma/water` uses it to know when somebody's view goes under and comes up again.
 
 ## Taking it
 
-Run `npx @zaisma/cli pieces update @zaisma/piece`. For more languages, add `@zaisma/language`: its README has the whole of it.
+Run `npx @zaisma/cli pieces update @zaisma/piece`.
 
 ## What breaks
 
-Nothing. A newer piece beside an older `@zaisma/piece` speaks English, as before.
+Nothing.

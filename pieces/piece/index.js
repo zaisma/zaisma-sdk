@@ -526,6 +526,24 @@ export function seenDistanceM(centerM, radiusM) {
   return hasView ? nearestM : 0;
 }
 
+/**
+ * Where the camera nearest a spot is, as last drawn, into into ({ x, y, z }), which it answers: for what happens to the eye
+ * itself, going under water or into smoke. Null when nothing has said what it sees.
+ */
+export function nearestEyeM(toM, into = { x: 0, y: 0, z: 0 }) {
+  const sinceMs = nowMs() - VIEW_KEPT_DURATION_MS;
+  let nearestM = Infinity;
+  for (const { eyeM, drawnMs } of views().values()) {
+    const awayM = Math.hypot(toM.x - eyeM.x, toM.y - eyeM.y, toM.z - eyeM.z);
+    if (drawnMs < sinceMs || awayM >= nearestM) continue;
+    nearestM = awayM;
+    into.x = eyeM.x;
+    into.y = eyeM.y;
+    into.z = eyeM.z;
+  }
+  return nearestM === Infinity ? null : into;
+}
+
 // ---- The page's language ----
 //
 // One language for the page, read by every piece that shows words. A game with the language piece (@zaisma/language)

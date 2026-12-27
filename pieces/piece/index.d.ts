@@ -325,6 +325,9 @@ export declare function showView(viewKey: unknown, planes: ArrayLike<number>, ey
  */
 export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number): number;
 
+/** Where the camera nearest a spot is, as last drawn, into into, which it answers; null when nothing has said what it sees. */
+export declare function nearestEyeM(toM: { x: number; y: number; z: number }, into?: { x: number; y: number; z: number }): { x: number; y: number; z: number } | null;
+
 /** A line of a game's words: its text as the game is written, and the values that go in its braces. line() of @zaisma/language makes one. */
 export interface WordLine {
   text: string | { one?: string; other: string };

@@ -75,14 +75,14 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 
 ### Key art video
 
-**Make it at** 1920 by 1080 px MP4 (H.264), up to 30 seconds and 40 MB. Optional: a short silent video that loops over your key art, on home's large cards and behind your game page's first screen. No words on it, and nothing where your logo and Play sit, in its bottom left. Without one, your trailer plays there. A phone held upright shows your tall key art instead, when you have one.
+**Make it at** 1920 by 1080 px MP4 (H.264), up to 30 seconds and 40 MB. Optional: your key art, moving. A silent loop of one calm scene over your key art, on home's stage cards and behind your game page's first screen. Not the trailer or a cut of it. No words on it, and nothing where your logo and Play sit, in its bottom left. Without one, a trailer file of your own stands in there. A phone held upright shows your tall key art instead, when you have one.
 
 - **Home, the large cards:** the card's width, its middle on a phone, 880 to 1070 px on a big screen.
 - **Your game page's first screen:** the screen's height, its middle on a phone, the window's width on a big screen.
 
 ### Trailer
 
-**Make it at** 1920 by 1080 px MP4 (H.264, sound welcome), up to 3 minutes and 95 MB; or a YouTube link. The video your game page opens with: it plays in the gallery's large space as the page opens, muted until the player turns the sound on, with a timeline, sound and full screen: your own video under Zaisma's controls, a YouTube one in YouTube's player with its own. Not the clip or the share picture.
+**Make it at** 1920 by 1080 px MP4 (H.264, sound welcome), up to 3 minutes and 95 MB; or a YouTube link. The video that sells your game, with its sound: Watch trailer beside Play opens it large, and it's first in the gallery: your own video under Zaisma's controls, a YouTube one in YouTube's player. While your game has no key art video, your own also stands in for it, silent until a player turns the sound on, over your key art on home and behind your page's first screen, from the moment you choose. Not the key art video, the clip or the share picture.
 
 - **Game page, first in the gallery:** 236 to 306 px on a phone, 790 to 960 px on a big screen.
 - **The light box, pressed, with its sound:** the screen's width on a phone, up to 960 px on a big screen.

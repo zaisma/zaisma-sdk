@@ -375,7 +375,7 @@ const COMMANDS = {
   },
   "picture remove": { about: "Remove one of a game's pictures by its id (zaisma versions <slug> --json lists them)", arguments: [{ name: "image_id" }], flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game" } } },
   "key-art-video": {
-    about: "Send a game's key art video: up to 30 silent seconds that loop over its key art, on home and on its page, in the trailer's place there. An MP4 (H.264), 1920 by 1080 shows best, up to 40 MB, with no words on it",
+    about: "Send a game's key art video, its key art moving (not its trailer): up to 30 silent seconds that loop on home's stage cards and behind its page's first screen. An MP4 (H.264), 1920 by 1080 shows best, up to 40 MB, with no words on it",
     arguments: [{ name: "file" }],
     flags: { game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game it's for" } },
   },

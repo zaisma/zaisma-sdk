@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.198.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.198.0
 
 - zaisma play-long: before you publish, your game plays for ten minutes on your computer, and it says what kept growing (textures, sounds, page elements, script memory and more), where in your code it was made and how to let go of it. That's what makes a phone's browser close a game.

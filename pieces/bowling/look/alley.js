@@ -672,8 +672,8 @@ export function buildAlley({ scene, lighting }) {
   maskingTexture.wrapS = maskingTexture.wrapT = THREE.ClampToEdgeWrapping;
 
   const materials = {
-    lane: new THREE.MeshStandardMaterial({ map: laneTexture, roughness: 0.12, metalness: 0.02 }),
-    approach: new THREE.MeshStandardMaterial({ map: approachTexture, roughness: 0.2, metalness: 0.02 }),
+    lane: new THREE.MeshStandardMaterial({ map: laneTexture, roughness: 0.03, metalness: 0.02 }),
+    approach: new THREE.MeshStandardMaterial({ map: approachTexture, roughness: 0.03, metalness: 0.02 }),
     gutter: new THREE.MeshStandardMaterial({ color: "#2a2c30", roughness: 0.35, metalness: 0.6, side: THREE.DoubleSide }),
     capping: new THREE.MeshStandardMaterial({ color: "#3a2414", roughness: 0.4 }),
     pit: new THREE.MeshStandardMaterial({ color: "#050403", roughness: 1 }),

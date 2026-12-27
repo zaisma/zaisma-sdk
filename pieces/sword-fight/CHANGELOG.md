@@ -1,5 +1,9 @@
 # Changes
 
+## 1.7.1
+
+- The game's title is Swordplay, in the tab and on the start screen; change it in index.html, as before.
+
 ## 1.7.0
 
 - The sword fight has sound: rain in the courtyard, blades that swing, clash, slide and cut by how hard, wet steps, and the temple's drum and bell.

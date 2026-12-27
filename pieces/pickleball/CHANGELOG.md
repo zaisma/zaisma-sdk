@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.2
+
+- Light bounces between surfaces again, as before lighting 7.1 turned it off by default. It takes about twice the graphics card's work and holds 60 frames a second on a laptop with built-in graphics; for less, take bounceEnabled out of play.js.
+
 ## 1.2.1
 
 - A game online, singles or doubles, starts again when a player who left comes back; before, it waited forever. A player found while the warm-up is still loading no longer has the warm-up played on in their match, a second phone in a seat gets its button names, and the members keep their own sizes when they cheer.

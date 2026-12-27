@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.6
+
+- Light bounces between surfaces again, as before lighting 7.1 turned it off by default. It takes about twice the graphics card's work and holds 60 frames a second on a laptop with built-in graphics; for less, take bounceEnabled out of play.js.
+
 ## 1.0.5
 
 - A phone taking the seat of one that left gets its button names.

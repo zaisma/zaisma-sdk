@@ -138,7 +138,8 @@ export async function startAlley({ mount, sound, onBuzz = () => {} }) {
   canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
   mount.append(canvas);
   const scene = new THREE.Scene();
-  const lighting = await createLighting({ canvas, scene });
+  // Light that bounces, and the mirroring it brings: off by default since lighting 7.1.
+  const lighting = await createLighting({ canvas, scene, settings: { bounceEnabled: true } });
   const engine = lighting.engine;
   const camera = new THREE.PerspectiveCamera(AIM_CAMERA.fieldDeg, 1, 0.05, 80);
   const alley = buildAlley({ scene, lighting });

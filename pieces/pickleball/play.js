@@ -140,7 +140,8 @@ export async function startStadium({ mount, onFrame = () => {} }) {
   canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
   mount.append(canvas);
   const scene = new THREE.Scene();
-  const lighting = await createLighting({ canvas, scene });
+  // Light that bounces, and the mirroring it brings: off by default since lighting 7.1.
+  const lighting = await createLighting({ canvas, scene, settings: { bounceEnabled: true } });
   lighting.settings.set(CLUB_LIGHTING);
   const engine = lighting.engine;
   const parts = createParts({ scene, lighting });

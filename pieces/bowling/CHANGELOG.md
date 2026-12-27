@@ -1,5 +1,9 @@
 # Changes
 
+## 1.2.6
+
+- Light bounces between surfaces again, as before lighting 7.1 turned it off by default, and the lane and approach mirror the room as they did. It takes about twice the graphics card's work and holds 60 frames a second on a laptop with built-in graphics; for less, take bounceEnabled out of play.js.
+
 ## 1.2.5
 
 - Friends watching a throw get the pins only as they move: less than half the data while the bowler aims, and the lane looks the same. A phone taking another's seat gets its button names.

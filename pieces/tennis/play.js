@@ -151,7 +151,8 @@ export async function startStadium({ mount }) {
   mount.append(canvas);
   const scene = new THREE.Scene();
   // The sun, the sky and the shadows: a summer afternoon (look/court.js), drawn by the engine the lighting makes.
-  const lighting = await createLighting({ canvas, scene });
+  // Light that bounces, and the mirroring it brings: off by default since lighting 7.1.
+  const lighting = await createLighting({ canvas, scene, settings: { bounceEnabled: true } });
   lighting.settings.set(COURT_LIGHTING);
   const engine = lighting.engine;
   const camera = new THREE.PerspectiveCamera(NEAR_CAMERA.fieldDeg, 1, 0.05, 220);

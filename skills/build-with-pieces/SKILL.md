@@ -18,8 +18,9 @@ Everything it adds, each a default the developer can switch off by saying so in 
 | Changes pieces only through their settings and hooks, never by copying or editing them (3) | "copy it into the game, I'll own it" |
 | Tells a piece's maker when the piece falls short, as feedback on the marketplace (3) | "don't send feedback" |
 | Builds on the collection's online piece from the start, so friends can join (4) | "solo only", "no online" |
-| Checks the game holds 60 frames a second before it's uploaded, then reads the start check (5) | "skip the speed check" |
-| Checks for newer versions of its pieces and offers to move (6) | "keep pieces where they are" |
+| Looks at each model, pose, effect and menu it makes with Quick View before opening a browser (5) | "don't use Quick View" |
+| Checks the game holds 60 frames a second before it's uploaded, then reads the start check (6) | "skip the speed check" |
+| Checks for newer versions of its pieces and offers to move (7) | "keep pieces where they are" |
 
 When the developer switches one off, skip that step for the rest of the work and don't bring it up again.
 
@@ -60,12 +61,16 @@ Write it yourself only when nothing fits, and say so to the developer in a line.
 
 Unless the developer said the game is solo, build every system on the collection's online piece from the first step, even while it's played alone: online play added later means rewriting what was built. Try it with two players on this computer, with no key or upload: `npx @zaisma/cli play-locally`, then the bench's Add a player.
 
-## 5. Prove it runs smooth before it goes live
+## 5. Look at what you make without a browser
+
+Fetch `@zaisma/quick-view` once (`npx @zaisma/cli pieces get @zaisma/quick-view --to tools/quick-view`), and look at every model, texture, pose, grip, effect and menu as you make it: `node tools/quick-view/look.mjs <thing>`, then open the picture it names. It takes a second or two, shows the thing alone from every side, says what's wrong with it, and needs no screen or graphics card. Its README says how to name the game's own things and shots. Read its `drawn by:` line: a sketch says nothing of the light. Open the game in a browser for how it plays, sounds and runs.
+
+## 6. Prove it runs smooth before it goes live
 
 - **The frame ledger.** In local play, read what each frame costs and who it went to: the engine's `engine.measure()`, or the bench's `GET /bench/api/live/measurements` for an AI. `is_within_target` must hold on the device kinds the game is for: 60 frames a second is the floor. Over it, its rows name the piece, or the game's own code, to look at first. A piece that is the slow one gets feedback (step 3).
 - **The start check.** Upload a version (it stays private until it's published) and read `performance_check` on it (`get_version`): how the game started in Chrome, with a fix for each note. Fix what it finds before publishing.
 
-## 6. Keep pieces current
+## 7. Keep pieces current
 
 - `npx @zaisma/cli pieces newer` says which pieces have a newer version, what holds one back, and what changed. Read a big update's release notes with the developer before moving.
 - Move one piece at a time with `npx @zaisma/cli pieces update <name>`, then run the game again.

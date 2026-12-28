@@ -44,6 +44,9 @@ const PART_FIELDS = ["part_statement_version_number", "name", "part_kind", "stan
 /** The cloth or hair of a part that hangs free of the body, as panels each swinging from a place of its own; a part with none leaves it out. */
 const PANEL_FIELDS = ["pivot_m", "outward_deg", "slope_deg", "length_m"];
 const MAXIMUM_PANEL_COUNT = 16;
+/** What of a part hangs loose and blows in the air (a cape, a scarf's end): everything between two heights on one side of the body; a part with none leaves it out. */
+const LOOSE_FIELDS = ["bone_name", "top_m", "bottom_m", "outward_deg", "spread_deg"];
+const MAXIMUM_LOOSE_COUNT = 4;
 /** The pieces of a part that move by themselves (a propeller, a tail, a wing, a floating orb); a part with none leaves it out. */
 const MOVING_FIELDS = ["motion_kind", "bone_name", "pivot_m", "axis", "cycles_per_min", "start_pct", "turn_deg", "move_m"];
 const MOTION_KINDS = ["spin", "sway"];
@@ -64,7 +67,7 @@ export function readPart(statement) {
   const bad = (field, message, fix) => refuse("bad_part_statement", message, field, fix);
   if (typeof statement !== "object" || statement === null || Array.isArray(statement)) bad(null, "A part's statement is an object.", "Give the part.json's contents, parsed.");
   if (Number.isInteger(statement.part_statement_version_number) && statement.part_statement_version_number > 1) refuse("part_statement_newer", `This part's statement is written in format ${statement.part_statement_version_number}; this body reads format 1.`, "part_statement_version_number", "Move the game to a newer @zaisma/body.");
-  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels" && field !== "moving_parts" && field !== "color_roles" && field !== "is_snug") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}; swing_panels when it has cloth that hangs, moving_parts when it has pieces that move by themselves, color_roles when its colours may change, and is_snug when it's drawn onto what's worn under it.`);
+  for (const field of Object.keys(statement)) if (!PART_FIELDS.includes(field) && field !== "swing_panels" && field !== "moving_parts" && field !== "color_roles" && field !== "is_snug" && field !== "loose_parts") bad(field, `A part's statement has no field "${field}".`, `Its fields are: ${PART_FIELDS.join(", ")}; swing_panels when it has cloth that hangs, loose_parts when some of it blows in the air, moving_parts when it has pieces that move by themselves, color_roles when its colours may change, and is_snug when it's drawn onto what's worn under it.`);
   for (const field of PART_FIELDS) if (!(field in statement)) bad(field, `The part's statement lacks "${field}".`, `Every field is there every time: ${PART_FIELDS.join(", ")}.`);
   const oneOf = (field, choices) => {
     if (!choices.includes(statement[field])) bad(field, `${field} is ${JSON.stringify(statement[field])}.`, `Use one of: ${choices.join(", ")}.`);
@@ -98,6 +101,11 @@ export function readPart(statement) {
     const isPanel = (panel) => typeof panel === "object" && panel !== null && Object.keys(panel).length === PANEL_FIELDS.length && PANEL_FIELDS.every((field) => field in panel) && Array.isArray(panel.pivot_m) && panel.pivot_m.length === 3 && panel.pivot_m.every(isNumber) && PANEL_FIELDS.slice(1).every((field) => isNumber(panel[field])) && panel.length_m > 0;
     if (!Array.isArray(panels) || panels.length > MAXIMUM_PANEL_COUNT || !panels.every(isPanel)) bad("swing_panels", `swing_panels lists up to ${MAXIMUM_PANEL_COUNT} panels, each with ${PANEL_FIELDS.join(", ")}.`, "Leave it out for a part with no cloth that hangs.");
     if (statement.attach_kind !== "skin" && statement.attach_bone_name !== "head") bad("swing_panels", "Only a part attached to the skin or the head has panels that swing.", 'Use attach_kind "skin", or attach_bone_name "head" for hair that hangs.');
+  }
+  if (statement.loose_parts !== undefined) {
+    const isNumber = (given) => typeof given === "number" && Number.isFinite(given);
+    const isLoose = (loose) => typeof loose === "object" && loose !== null && Object.keys(loose).length === LOOSE_FIELDS.length && LOOSE_FIELDS.every((field) => field in loose) && BONES.some((bone) => bone.name === loose.bone_name) && LOOSE_FIELDS.slice(1).every((field) => isNumber(loose[field])) && loose.top_m > loose.bottom_m && loose.spread_deg > 0 && loose.spread_deg <= 360;
+    if (!Array.isArray(statement.loose_parts) || statement.loose_parts.length === 0 || statement.loose_parts.length > MAXIMUM_LOOSE_COUNT || !statement.loose_parts.every(isLoose)) bad("loose_parts", `loose_parts lists up to ${MAXIMUM_LOOSE_COUNT} places the part hangs loose, each with ${LOOSE_FIELDS.join(", ")}.`, "bone_name is what it hangs from (chest for a cape, head for a hat's ribbon), top_m and bottom_m the heights it hangs between, outward_deg the side of the body it hangs on (0 the front, 90 the left, 180 the back) and spread_deg how far round it reaches. Leave it out for a part with nothing loose.");
   }
   if (statement.moving_parts !== undefined) {
     const isNumber = (given) => typeof given === "number" && Number.isFinite(given), isList = (given, count, most) => Array.isArray(given) && given.length === count && given.every((each) => isNumber(each) && Math.abs(each) <= most);

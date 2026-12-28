@@ -219,6 +219,10 @@ export interface AirPoseGiven {
   fallingPct?: number;
   /** How much of a run's split legs it keeps, 0 to 100. Default 0. */
   splitPct?: number;
+  /** How much of it is a short hop, knees barely tucked, 0 to 100. Default 0. */
+  hopPct?: number;
+  /** How much of it is a long leap, one leg reaching ahead, 0 to 100. Default 0. */
+  leapPct?: number;
   /** Whether the left leg is the one ahead. Default true. */
   isLeftAhead?: boolean;
   /** Where it is in its drifting while it hangs, 0 to 100, round and round. Default 0. */
@@ -258,6 +262,35 @@ export type MovementMode = "walk" | "climb" | "swim" | "sit" | "down";
 /** Every MovementMode. */
 export declare const MOVEMENT_MODES: readonly MovementMode[];
 
+/** What touches a mover, in its own axes ([left, up, ahead] in place of { x, y, z }); every field may be left out. The body piece's setSurroundings takes the same in the world's axes. */
+export interface MoverSurroundings {
+  /** How the air blows where it is, metres a second. It leans into a wind and braces in a storm; a breeze bends nothing of it. */
+  airMPerSec?: readonly [number, number, number];
+  /** How far over its feet the water's surface is while it swims, metres on the default body; null where that isn't known. */
+  waterDepthM?: number | null;
+  /** Which way the water's surface faces; null for level. */
+  waterUpM?: readonly [number, number, number] | null;
+  /** How fast the water's surface goes up, below 0 down. */
+  waterRiseMPerSec?: number;
+  /** How far under its feet it would land; null where that isn't known. */
+  groundBelowM?: number | null;
+  /** What draws it or pushes it (a black hole), metres a second a second; null for nothing. */
+  pullMPerSecPerSec?: readonly [number, number, number] | null;
+  /** How deep its feet go through snow, mud and water, metres on the default body. */
+  snowDepthM?: number;
+  mudDepthM?: number;
+  wadeDepthM?: number;
+  /** How steady the game needs its back, head and arms, 0 to 100: 100 while it aims. */
+  steadyPct?: number;
+  /** Whether the view looks out of its own eyes: it braces all the same, its head steady. */
+  isSeenThroughEyes?: boolean;
+}
+
+/** A way of swimming: upright, along the surface, or under it. */
+export type SwimStrokeName = "treading" | "crawl" | "breaststroke" | "backstroke" | "hovering" | "glide" | "dolphin" | "rising" | "sinking";
+/** Every SwimStrokeName. */
+export declare const SWIM_STROKE_NAMES: readonly SwimStrokeName[];
+
 /** How the character is moving, as a game knows it. */
 export interface Movement {
   /**
@@ -286,6 +319,10 @@ export interface Movement {
    * with isBackward).
    */
   moveDirectionDeg?: number;
+  /** Whether its jump was let go early: it's a short hop then, not a long leap. Default false. */
+  isJumpCut?: boolean;
+  /** What touches it now: wind, water, snow, mud, a drop under it. Every move is played as that makes it. Default null: nothing. */
+  surroundings?: MoverSurroundings | null;
 }
 
 /** What the body is doing: standing, walking, jogging, running or in the air, or off its feet on a ladder, in water, on a seat or down. */
@@ -301,6 +338,12 @@ export interface Mover {
   /** The speed the stride is playing at, following the speed given. */
   speedMPerSec: number;
   readonly movementName: MovementName;
+  /** The stroke it swims now and how far round it is, 0 to 100; null out of the water. */
+  readonly swimStroke: { strokeName: SwimStrokeName; strokePct: number } | null;
+  /** How far each arm is up before the face against a storm, 0 to 100. */
+  readonly shieldPct: { left: number; right: number };
+  /** Whether something it stands in bends it now: it's never quite still then. */
+  readonly isBraced: boolean;
   /** Whether it stands on something: false in the air and off its feet. */
   readonly isOnGround: boolean;
   /** Whether it stands on feet that stay where they are (stopped, or turning where it stands) instead of striding. */

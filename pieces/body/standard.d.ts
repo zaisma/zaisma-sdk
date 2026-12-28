@@ -232,6 +232,8 @@ export interface PartStatement {
   color_kind: "hair" | "own";
   /** Cloth that hangs (a skirt, a coat's tails), up to 16 panels; left out for a part with none. Only a "skin" part has them, and hair or a hat on the head. */
   swing_panels?: SwingPanel[];
+  /** What of it hangs loose and blows in the air: a cape, a scarf's ends. Up to four; left out for none. */
+  loose_parts?: LoosePart[];
   /** Whether it's drawn in or let out onto what's worn under it (a belt, a sash, a strap), on every body shape. Left out it stays as made. Not on a "bone" part. */
   is_snug?: boolean;
   /** Pieces that move by themselves (a propeller, a tail, wings, an orb that hovers), up to 8; left out for a part with none. Not on a "spine" part. */
@@ -277,6 +279,19 @@ export interface SwingPanel {
   slope_deg: number;
   /** From the pivot to the hem. */
   length_m: number;
+}
+
+/** A place a part hangs loose: everything of it between two heights on one side of the body blows in the air. */
+export interface LoosePart {
+  /** What it hangs from: chest for a cape, head for a hat's ribbon. */
+  bone_name: BoneName;
+  /** The heights it hangs between, on the body standing in its bind pose, in metres. */
+  top_m: number;
+  bottom_m: number;
+  /** Which side of the body it hangs on: 0 the front, 90 the left, 180 the back. */
+  outward_deg: number;
+  /** How far round the body it reaches. */
+  spread_deg: number;
 }
 
 /**

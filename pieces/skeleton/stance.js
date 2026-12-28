@@ -77,7 +77,7 @@ export function createStance() {
   let settlePerSec = SETTLE_PER_SEC;
   let lastSteppedSide = "right";
 
-  const homeOf = (sideX, measures) => [sideX * measures.stanceAcrossM, measures.stanceForwardM];
+  const homeOf = (sideX, measures) => [sideX * measures.stanceAcrossM, measures.stanceForwardM + sideX * (measures.stanceStaggerM ?? 0)];
   /** A foot rolled onto its heel (pitch below zero) or its front: how high its joint is with that edge on the ground, and how far ahead of where it is lying flat. */
   const rolled = (pitchDeg, measures) => {
     const pitchRad = (pitchDeg * Math.PI) / 180;

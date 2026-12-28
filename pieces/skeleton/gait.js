@@ -17,7 +17,12 @@ import { GIRL_GAIT_VALUES, STANDARD_GAIT_VALUES } from "./gait-standard.js";
 import { CLIMB_CYCLE_M, LADDER_FIRST_RUNG_M, LADDER_RUNG_SPACING_M, climbCycleM, climbPose } from "./climb.js";
 import { createCarryOver } from "./layers.js";
 import { createStance, turnedBack } from "./stance.js";
+import { createFaller } from "./freefall.js";
+import { SWIM_STROKE_NAMES, createSwimmer, mixPoses, strokePose } from "./swim.js";
+import { createBracing } from "./surroundings.js";
 
+/** The strokes a body swims: swim.js. */
+export { SWIM_STROKE_NAMES };
 /** How a body climbs: climb.js. */
 export { CLIMB_CYCLE_M, LADDER_FIRST_RUNG_M, LADDER_RUNG_SPACING_M, climbPose };
 
@@ -485,12 +490,31 @@ function gaitSettingsIdOf(settings) {
   return id;
 }
 
+/** What a stride is changed by where it goes: firm ground in still air changes nothing. */
+const SURE_FOOTING = Object.freeze({ key: "", stepShareNumber: 1, widerM: 0, lowerM: 0, liftM: 0, stickNumber: 0 });
+/** A brace's changes to the stride, in steps, so a gust that swells and dies plays strides already worked out. */
+const FOOTING_STEP_COUNT = 8;
+const footings = new Map();
+function footingOf(brace) {
+  if (!brace?.isBraced) return SURE_FOOTING;
+  const stepBin = Math.round((1 - brace.stepShareNumber) * 24), wideBin = Math.round((brace.widerM / 0.03) * FOOTING_STEP_COUNT), lowBin = Math.round((brace.lowerM / 0.03) * FOOTING_STEP_COUNT);
+  const liftBin = Math.round(brace.liftM / 0.02), stickBin = Math.round(brace.stickNumber * 5);
+  if (stepBin === 0 && wideBin === 0 && lowBin === 0 && liftBin === 0 && stickBin === 0) return SURE_FOOTING;
+  const key = `|${stepBin}|${wideBin}|${lowBin}|${liftBin}|${stickBin}`;
+  let footing = footings.get(key);
+  if (!footing) {
+    footing = Object.freeze({ key, stepShareNumber: 1 - stepBin / 24, widerM: (wideBin * 0.03) / FOOTING_STEP_COUNT, lowerM: (lowBin * 0.03) / FOOTING_STEP_COUNT, liftM: liftBin * 0.02, stickNumber: stickBin / 5 });
+    footings.set(key, footing);
+  }
+  return footing;
+}
+
 /**
  * Everything a stride at one speed is made of: how long its cycle is, how much of it each foot is planted, how
  * far the steps reach, and how much the body swings, each a mix of the walk's and the run's settings for the
  * speed. Cached across speeds and stride angles per measures so crowds reuse resolved gaits cleanly.
  */
-function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
+function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD, footing = SURE_FOOTING) {
   let cache = resolvedGaits.get(measures);
   if (!cache) {
     cache = new Map();
@@ -502,7 +526,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
   const crabBin = Math.round(style.crabDeg);
   const sideBin = Math.round(style.sideNumber * 50);
   const backBin = Math.round(style.backNumber * 50);
-  const cacheKey = `${gaitSettingsIdOf(settings)}|${speedBin}|${crabBin}|${sideBin}|${backBin}`;
+  const cacheKey = `${gaitSettingsIdOf(settings)}|${speedBin}|${crabBin}|${sideBin}|${backBin}${footing.key}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
   const qSpeed = isOwnSpeed ? speedMPerSec : speedBin / 50;
@@ -534,7 +558,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
   const offAheadNumber = Math.max(sideNumber, backNumber);
   const stepShareNumber = (1 - (1 - SIDE_STEP_SHARE_NUMBER) * sideNumber) * (1 - (1 - BACK_STEP_SHARE_NUMBER) * backNumber);
   const rollShareNumber = Math.cos(degrees(crabDeg)) * (1 - 0.5 * backNumber);
-  const cycleDurationSec = stepShareNumber * timeScaleNumber * quickerNumber * Math.exp(mix(Math.log(walkCycleSec), Math.log(runCycleSec), runNumber));
+  const cycleDurationSec = footing.stepShareNumber * stepShareNumber * timeScaleNumber * quickerNumber * Math.exp(mix(Math.log(walkCycleSec), Math.log(runCycleSec), runNumber));
   const walkGroundNumber = clamp(settings.walkGroundSharePct / 100 + 0.1 * (1 - likeSpeedMPerSec / walkSpeed), 0.51, 0.7);
   const runGroundNumber = clamp((settings.runGroundSharePct / 100) * (runSpeed / Math.max(likeSpeedMPerSec, 0.001)) ** 0.3, 0.18, 0.46);
   const strideM = speedMPerSec * cycleDurationSec;
@@ -550,7 +574,7 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     // A walking foot lands ahead of the body; a running one lands almost under it and pushes off far behind,
     // so the legs reach as far back as forward.
     strikeForwardM: measures.stanceForwardM + travelM * (mix(STRIKE_AHEAD_SHARE.walk, mix(STRIKE_AHEAD_SHARE.run, LONG_LEGS_STRIKE_AHEAD_SHARE, longLegsNumber), runNumber) + FLAT_OUT.strikeAheadShareNumber * flatOutNumber),
-    widthM: mix(measures.stanceAcrossM, mix(stepWidthM(settings.walkStepWidthPct, measures), stepWidthM(settings.runStepWidthPct, measures), runNumber), moveNumber),
+    widthM: mix(measures.stanceAcrossM, mix(stepWidthM(settings.walkStepWidthPct, measures), stepWidthM(settings.runStepWidthPct, measures), runNumber), moveNumber) + footing.widerM * legSizeNumber * moveNumber,
     // The toes turn out a little as the body walks, as a person's do, and less as it runs.
     toeOutDeg: mix(STANCE_TOE_OUT_DEG, mix(WALK_TOE_OUT_DEG, RUN_TOE_OUT_DEG, runNumber), moveNumber),
     strikePitchDeg: styled(settings.walkHeelStrikeDeg, settings.runHeelStrikeDeg) * rollShareNumber,
@@ -563,12 +587,15 @@ function gaitAtSpeed(speedMPerSec, settings, measures, style = AHEAD) {
     // The heel stays down late, so the leg behind stays long and reaches back before it bends to push off.
     heelOffNumber: mix(HEEL_OFF_SHARE.walk, HEEL_OFF_SHARE.run, runNumber),
     // Sprinting, the knees drive higher and the feet come through higher under the body.
-    liftM: styled(settings.walkFootLiftM, settings.runFootLiftM) * legSizeNumber * (1 + SPRINT_LIFT_SHARE_NUMBER * sprintNumber + FLAT_OUT.liftShareNumber * flatOutNumber),
+    liftM: (styled(settings.walkFootLiftM, settings.runFootLiftM) * (1 + SPRINT_LIFT_SHARE_NUMBER * sprintNumber + FLAT_OUT.liftShareNumber * flatOutNumber) + footing.liftM * moveNumber) * legSizeNumber,
+    // Stepping over what's deep, the knee may come up past where a run's folds.
+    stepOverM: footing.liftM * moveNumber,
     sprintNumber,
     flatOutNumber,
     // The foot is highest before the middle of its swing: sooner in a run, whose heel kicks up behind.
-    liftPeakNumber: mix(0.42, 0.34, runNumber) + 0.06 * flatOutNumber,
-    hipsDropM: styled(settings.walkHipsDropM, settings.runHipsDropM) * legSizeNumber,
+    // Stuck, a foot comes up late: it pulls, and is free.
+    liftPeakNumber: mix(0.42, 0.34, runNumber) + 0.06 * flatOutNumber + 0.2 * footing.stickNumber,
+    hipsDropM: (styled(settings.walkHipsDropM, settings.runHipsDropM) + footing.lowerM) * legSizeNumber,
     // Walking, the hips are highest over the standing leg; running, lowest there and highest in the air.
     bobM: mix((settings.walkBouncePct / 100) * 0.025 * moveNumber, (-settings.runBouncePct / 100) * 0.035, runNumber) * legSizeNumber,
     // Walking, the hips are highest a little after the body passes over the foot, as the heel lifts to push off.
@@ -720,7 +747,7 @@ function steppingFoot(footPhase, sideX, gait) {
   const pitchDeg = eased(lifting.pitchDeg, landing.pitchDeg, (lifting.pitchDeg - justBefore.pitchDeg) * rateNumber * 0.5, (justAfter.pitchDeg - landing.pitchDeg) * rateNumber, swingNumber);
   const liftNumber = swingNumber / (swingNumber + (gait.liftPeakNumber / (1 - gait.liftPeakNumber)) * (1 - swingNumber));
   // However high the settings lift it, the foot stays well below the hip: the knee folds, never the whole leg.
-  const mostHeightM = measures.standingHipsHeightM + measures.hipJointM[1] - 0.62 * measures.legLengthM;
+  const mostHeightM = measures.standingHipsHeightM + measures.hipJointM[1] - (0.62 - Math.min(0.2, gait.stepOverM)) * measures.legLengthM;
   const liftedM = softBelow(along(1) + gait.liftM * Math.sin(Math.PI * liftNumber) ** 2, Math.max(mostHeightM, measures.ankleHeightM), 0.1 * measures.legLengthM);
   // The whole foot clears the ground on its way through, its tip and its heel too.
   const pitchRad = degrees(pitchDeg);
@@ -795,6 +822,53 @@ const MOST_HIPS_DROP_M = 0.025;
 /** How quickly the hips follow a foot left out of reach, down and back up, so a run never jolts as it lets go of one. */
 const HIPS_DROP_FOLLOW_PER_SEC = 30;
 const HIPS_RISE_FOLLOW_PER_SEC = 18;
+/** Braced, the hips may sink this much further: the knees give under a body leant over. */
+const BRACED_HIPS_DROP_M = 0.045;
+const mostHipsDropM = (brace) => MOST_HIPS_DROP_M + (brace?.isBraced ? BRACED_HIPS_DROP_M : 0);
+/** How much of the way a body leaning from its feet would carry its hips they go, braced. */
+const BRACE_SHIFT_SHARE_NUMBER = 0.62;
+/** An arm up before the face: the elbow high and ahead, the forearm across the brow. */
+const SHIELD_ARM = { down: 38, forward: 84, bend: 112, inward: 0, wrist: 0 };
+/** An arm as a brace has it: held in closer against a wind, and up before the face in a storm. */
+function bracedArm(arm, sideX, brace) {
+  if (!brace?.isBraced) return arm;
+  const { tuckNumber } = brace, shieldNumber = smooth(brace.shieldNumbers[sideX > 0 ? "left" : "right"]);
+  arm.forward = mix(arm.forward, arm.forward * 0.7 + 14, tuckNumber);
+  arm.bend = mix(arm.bend, Math.max(arm.bend, 58), tuckNumber);
+  arm.inward = mix(arm.inward ?? 0, 18, tuckNumber);
+  // Out to the sides for balance through what's deep, and up out of the water.
+  const { balanceNumber, armsUpNumber, flungNumber } = brace;
+  if (flungNumber > 0) {
+    // Flung up and out by a blast, the one across from the free leg higher.
+    arm.down = mix(arm.down, sideX > 0 ? -22 : -4, flungNumber);
+    arm.forward = mix(arm.forward, 22, flungNumber);
+    arm.bend = mix(arm.bend, 62, flungNumber);
+    arm.inward = mix(arm.inward ?? 0, -10, flungNumber);
+  }
+  if (balanceNumber > 0) {
+    arm.down = mix(arm.down, 38, 0.6 * balanceNumber);
+    arm.bend = mix(arm.bend, 48, 0.5 * balanceNumber);
+  }
+  if (armsUpNumber > 0) {
+    arm.down = mix(arm.down, 6, armsUpNumber);
+    arm.forward = mix(arm.forward, 0.6 * arm.forward + 30, armsUpNumber);
+    arm.bend = mix(arm.bend, 74, armsUpNumber);
+    arm.inward = mix(arm.inward ?? 0, 10, armsUpNumber);
+  }
+  if (shieldNumber > 0) for (const name of ["down", "forward", "bend", "inward", "wrist"]) arm[name] = mix(arm[name] ?? 0, SHIELD_ARM[name], shieldNumber * 0.94);
+  return arm;
+}
+/** A brace over a pose that isn't a stride's (in the air, on a ladder, on a seat): its back, head and arms, by shareNumber. Answers a new pose. */
+function bracedPose(pose, brace, shareNumber) {
+  if (!brace.isBraced || shareNumber <= 0) return pose;
+  const lean = turned(aboutZ(degrees(-0.5 * brace.leftDeg * shareNumber)), aboutX(degrees((0.5 * brace.forwardDeg + 0.5 * brace.curlDeg) * shareNumber)));
+  const rotations = { ...pose.rotations };
+  rotations.spine = multiplyRotations(lean, rotations.spine ?? NO_ROTATION);
+  rotations.chest = multiplyRotations(lean, rotations.chest ?? NO_ROTATION);
+  rotations.head = turned(aboutY(degrees(brace.headTurnDeg * shareNumber)), aboutX(degrees(brace.headDownDeg * shareNumber)), rotations.head ?? NO_ROTATION);
+  return { hipsPositionM: pose.hipsPositionM, rotations };
+}
+
 /** How far the hardest landing sinks the hips, on the default body's legs. */
 const LANDING_DEPTH_M = 0.13;
 /** How much of a lean forward or back the hips' place takes, as a share of the way a body leaning from its feet would carry them. */
@@ -819,9 +893,9 @@ function hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, reachNumbe
  * movingPose's pose before its legs are solved: what solvePose takes (description), with the stride's gait. stance
  * (createStance's answer) stands it on feet of its own: where they were left, wherever the body has turned since.
  */
-function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0, leanDeg: sideLeanDeg = 0, forwardLeanDeg = 0, moveDirectionDeg = 0, isBackward, legsYawDeg: legsYawDegGiven, stance = null, settings = STANDARD_GAIT, measures = STANDARD_MEASURES } = {}) {
+function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0, leanDeg: sideLeanDeg = 0, forwardLeanDeg = 0, moveDirectionDeg = 0, isBackward, legsYawDeg: legsYawDegGiven, stance = null, brace = null, settings = STANDARD_GAIT, measures = STANDARD_MEASURES } = {}) {
   const direction = stance ? STRIDE_AHEAD : strideDirection(moveDirectionDeg, isBackward, legsYawDegGiven);
-  const gait = gaitAtSpeed(stance ? 0 : speedMPerSec, settings, measures, direction.style);
+  const gait = gaitAtSpeed(stance ? 0 : speedMPerSec, settings, measures, direction.style, footingOf(brace));
   const strideNumber = stridePct / 100 - Math.floor(stridePct / 100);
   const stillNumber = 1 - gait.moveNumber;
   const breathDeg = wave(idlePct / 100) * settings.idleBreathDeg * stillNumber;
@@ -848,7 +922,7 @@ function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0,
     const handNumber = -sideX * wave(strideNumber - gait.armLag - 0.06);
     // How far the arm is ahead of the body, and how far behind: each nothing on the other side, with a soft corner between.
     const [aheadNumber, behindNumber] = [0.5 * (forearmNumber + Math.sqrt(forearmNumber ** 2 + 0.01)), 0.5 * (-forearmNumber + Math.sqrt(forearmNumber ** 2 + 0.01))];
-    return {
+    return bracedArm({
       // Running, the elbow that drives back stands out from the hip. Sinking, the arms go out and back to catch the balance.
       down: mix(RELAXED_ARM_DOWN_DEG - gait.runNumber * (7 + 9 * behindNumber + OFF_AHEAD_ARM_OUT_DEG * gait.offAheadNumber), 44, dipNumber),
       // The arms hang plumb however far the body leans, and swing about there.
@@ -861,7 +935,7 @@ function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0,
       wrist: mix(9, 14, gait.runNumber) * gait.moveNumber * handNumber * (1 - dipNumber),
       // The shoulders rock with the step against the hips: the one coming forward rises over the leg that swings, the other dips.
       liftDeg: -sideX * gait.shoulderRollDeg * cycle(strideNumber - 0.02) * (1 - dipNumber),
-    };
+    }, sideX, brace);
   };
   let hipsPositionM = [hipsSwayM(strideNumber, gait), hipsHeightM(strideNumber, gait) - LANDING_DEPTH_M * (measures.legSizePct / 100) * dipNumber, measures.hipsForwardM - 0.025 * (measures.legSizePct / 100) * dipNumber];
   let hipsRotation = turned(aboutZ(degrees(-sideLeanDeg)), hipsTurn, aboutX(degrees(13 * dipNumber)));
@@ -892,10 +966,18 @@ function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0,
     hipsRotation = multiplyRotations(aboutX(degrees(forwardLeanDeg)), hipsRotation);
     hipsPositionM = [hipsPositionM[0], hipsPositionM[1], hipsPositionM[2] + LEAN_SHIFT_SHARE_NUMBER * measures.standingHipsHeightM * Math.sin(degrees(forwardLeanDeg))];
   }
+  if (brace?.isBraced) {
+    // Braced against what pushes, from the feet up: the whole body goes over toward it, the hips with it, the feet stay under.
+    hipsRotation = multiplyRotations(turned(aboutZ(degrees(-brace.leftDeg)), aboutX(degrees(brace.forwardDeg))), hipsRotation);
+    const shiftM = BRACE_SHIFT_SHARE_NUMBER * measures.standingHipsHeightM;
+    hipsPositionM = [hipsPositionM[0] + shiftM * Math.sin(degrees(brace.leftDeg)), hipsPositionM[1], hipsPositionM[2] + shiftM * Math.sin(degrees(brace.forwardDeg))];
+  }
   // The back leans in the hips' own axes, which the legs have turned.
   const legsRad = degrees(legsYawDeg), spineLean = [wayLeanDeg * Math.cos(legsRad) - wayForwardDeg * Math.sin(legsRad), wayForwardDeg * Math.cos(legsRad) + wayLeanDeg * Math.sin(legsRad)];
+  // Leant into a wind the head still looks where it goes, over the arm, less what it hangs down behind it.
+  const curlDeg = brace?.curlDeg ?? 0, headDownDeg = brace ? brace.headDownDeg - 0.75 * (brace.forwardDeg + brace.curlDeg) : 0;
   const wantedHipsHeightM = hipsPositionM[1];
-  if (stance || forwardLeanDeg !== 0) hipsPositionM = hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, STRIDE_REACH_PCT / 100, MOST_HIPS_DROP_M * (measures.legSizePct / 100));
+  if (stance || forwardLeanDeg !== 0 || brace?.isBraced) hipsPositionM = hipsWithinReach(hipsPositionM, hipsRotation, feet, measures, STRIDE_REACH_PCT / 100, mostHipsDropM(brace) * (measures.legSizePct / 100));
   return {
     gait,
     measures,
@@ -904,10 +986,10 @@ function movingParts({ speedMPerSec = 0, stridePct = 0, idlePct = 0, dipPct = 0,
     description: {
       hipsPositionM,
       hipsRotation,
-      spineRotation: turned(aboutY(degrees(0.4 * trunkYawDeg)), aboutZ(degrees(-0.6 * hipsTiltDeg - 0.55 * spineLean[0])), aboutX(degrees(0.55 * spineLean[1] + 0.35 * leanDeg + 0.67 * breathDeg + 8 * dipNumber))),
-      chestRotation: turned(aboutY(degrees(0.6 * trunkYawDeg)), aboutZ(degrees(-0.3 * hipsTiltDeg - 0.45 * wayLeanDeg)), aboutX(degrees(0.45 * wayForwardDeg + 0.3 * leanDeg + breathDeg + 5 * dipNumber))),
-      neckRotation: aboutX(degrees(-0.4 * leanDeg * headSteadyNumber - 0.5 * forwardLeanDeg * headSteadyNumber)),
-      headRotation: turned(aboutY(degrees(-headSteadyNumber * chestYawDeg + driftDeg)), aboutZ(degrees(-0.1 * hipsTiltDeg * headSteadyNumber + (0.5 * sideLeanDeg + 0.8 * wayLeanDeg) * headSteadyNumber)), aboutX(degrees(-0.8 * wayForwardDeg * headSteadyNumber - 0.6 * leanDeg * headSteadyNumber - 1.3 * breathDeg - 8 * dipNumber))),
+      spineRotation: turned(aboutY(degrees(0.4 * trunkYawDeg)), aboutZ(degrees(-0.6 * hipsTiltDeg - 0.55 * spineLean[0])), aboutX(degrees(0.55 * spineLean[1] + 0.35 * leanDeg + 0.67 * breathDeg + 8 * dipNumber + 0.45 * curlDeg))),
+      chestRotation: turned(aboutY(degrees(0.6 * trunkYawDeg)), aboutZ(degrees(-0.3 * hipsTiltDeg - 0.45 * wayLeanDeg)), aboutX(degrees(0.45 * wayForwardDeg + 0.3 * leanDeg + breathDeg + 5 * dipNumber + 0.55 * curlDeg))),
+      neckRotation: aboutX(degrees(-0.4 * leanDeg * headSteadyNumber - 0.5 * forwardLeanDeg * headSteadyNumber + 0.4 * headDownDeg)),
+      headRotation: turned(aboutY(degrees(-headSteadyNumber * chestYawDeg + driftDeg + (brace?.headTurnDeg ?? 0))), aboutZ(degrees(-0.1 * hipsTiltDeg * headSteadyNumber + (0.5 * sideLeanDeg + 0.8 * wayLeanDeg + 0.6 * (brace?.leftDeg ?? 0)) * headSteadyNumber)), aboutX(degrees(-0.8 * wayForwardDeg * headSteadyNumber - 0.6 * leanDeg * headSteadyNumber - 1.3 * breathDeg - 8 * dipNumber + 0.6 * headDownDeg))),
       arms: { left: arm(1), right: arm(-1) },
       feet,
     },
@@ -935,9 +1017,12 @@ const PLUNGE_FULL_M_PER_SEC = 17;
  * springs up off one leg with the other knee driving, tucks both over the top, and reaches down for the ground as it
  * falls; falling fast, it pitches over, arms and legs going. fallingPct (0 to 100) says how far from rising to falling
  * the pose is, when it isn't the speed's own. splitPct (0 to 100) makes it a running leap, one leg reaching ahead and
- * the other trailing, the left ahead when isLeftAhead; driftPct (0 to 100, round and round) keeps it alive while it hangs.
+ * the other trailing, the left ahead when isLeftAhead. hopPct makes it a hop, both knees tucked quickly up and the arms
+ * kept in; leapPct a leap with all it has, stretched long off the ground, arched open over the top and reaching for the
+ * ground after it (0 to 100 each; at most one of them whole). driftPct (0 to 100, round and round) keeps it alive while it hangs.
  */
-export function airPose({ riseSpeedMPerSec = 0, fallingPct, splitPct = 0, isLeftAhead = true, driftPct = 0, settings = STANDARD_GAIT, measures = STANDARD_MEASURES } = {}) {
+export function airPose({ riseSpeedMPerSec = 0, fallingPct, splitPct = 0, hopPct = 0, leapPct = 0, isLeftAhead = true, driftPct = 0, settings = STANDARD_GAIT, measures = STANDARD_MEASURES } = {}) {
+  const [hopNumber, leapNumber] = [clamp(hopPct / 100, 0, 1), clamp(leapPct / 100, 0, 1)];
   const legSizeNumber = measures.legSizePct / 100;
   const fallingNumber = Number.isFinite(fallingPct) ? clamp(fallingPct / 100, 0, 1) : fallingShare(riseSpeedMPerSec);
   const splitNumber = clamp(splitPct / 100, 0, 1);
@@ -952,9 +1037,16 @@ export function airPose({ riseSpeedMPerSec = 0, fallingPct, splitPct = 0, isLeft
     const pedalNumber = wave(driftPct / 100 + (isLead ? 0 : 0.5)), circleNumber = cycle(driftPct / 100 + (isLead ? 0 : 0.5));
     const stirM = mix(0.01, 0.05, plungeNumber) * fallingNumber;
     // Standing, the knee that leads comes up in front; running, it reaches ahead and the leg that pushed off trails behind, its heel up.
-    const [upM, forwardM, pitchDeg] = isLead
+    let [upM, forwardM, pitchDeg] = isLead
       ? [mix(through(0.13, 0.19, 0.1), through(0.17, 0.17, 0.07), splitNumber), mix(through(0.06, 0.05, 0.06), through(0.15, 0.2, 0.15), splitNumber), mix(through(24, 20, 14), through(12, 4, -4), splitNumber)]
       : [mix(through(0.01, 0.15, 0.048), through(0.05, 0.16, 0.12), splitNumber), mix(through(-0.05, -0.06, -0.05), through(-0.22, -0.23, -0.14), splitNumber), mix(through(48, 42, 24), through(66, 72, 46), splitNumber)];
+    // A hop: both feet snap up under it, close together. A leap: standing, one knee drives and the other leg stays long behind it, then both hang back
+    // from the arch and swing ahead to land; running, the legs open as wide as they go.
+    const hopped = [mix(through(0.1, 0.17, 0.05), isLead ? through(0.14, 0.2, 0.05) : through(0.1, 0.19, 0.1), splitNumber), mix(through(-0.03, 0.02, 0.03), isLead ? through(0.07, 0.06, 0.07) : through(-0.09, -0.04, -0.03), splitNumber), mix(through(40, 26, 8), isLead ? through(18, 10, 4) : through(56, 44, 26), splitNumber)];
+    const leapt = isLead
+      ? [mix(through(0.21, 0.12, 0.09), through(0.22, 0.22, 0.1), splitNumber), mix(through(0.11, -0.05, 0.13), through(0.2, 0.29, 0.23), splitNumber), mix(through(30, 52, -4), through(22, 12, -10), splitNumber)]
+      : [mix(through(-0.03, 0.16, 0.05), through(0.06, 0.2, 0.17), splitNumber), mix(through(-0.09, -0.16, 0.06), through(-0.29, -0.31, -0.2), splitNumber), mix(through(66, 70, 4), through(74, 80, 54), splitNumber)];
+    [upM, forwardM, pitchDeg] = [upM, forwardM, pitchDeg].map((value, index) => value + (hopped[index] - value) * hopNumber + (leapt[index] - value) * leapNumber);
     return { positionM: [sideX * widthM, measures.ankleHeightM + (upM + stirM * pedalNumber) * legSizeNumber, measures.stanceForwardM + (forwardM + stirM * 1.4 * circleNumber - 0.05 * plungeNumber) * legSizeNumber], pitchDeg: pitchDeg + 14 * plungeNumber, outDeg: (STANCE_TOE_OUT_DEG / 2) * (1 - splitNumber) };
   };
   // The arms throw it up, float out over the top, and come up and out for balance as it falls. Running, the arm across
@@ -963,17 +1055,16 @@ export function airPose({ riseSpeedMPerSec = 0, fallingPct, splitPct = 0, isLeft
     const isAhead = sideX !== leadSideX;
     const turnNumber = driftPct / 100 + (sideX > 0 ? 0 : 0.5);
     const [stirDownDeg, stirForwardDeg] = [mix(3, 24, plungeNumber) * fallingNumber * wave(turnNumber), mix(3, 34, plungeNumber) * fallingNumber * cycle(turnNumber)];
-    return {
-      down: mix(through(-30, 2, -10), isAhead ? through(20, 14, 0) : through(36, 14, -8), splitNumber) - 14 * plungeNumber + stirDownDeg,
-      forward: mix(through(30, 6, 2), isAhead ? through(58, 40, 14) : through(-58, -36, -8), splitNumber) + stirForwardDeg,
-      bend: mix(through(44, 30, 34), isAhead ? through(58, 40, 34) : through(62, 40, 32), splitNumber) - 8 * plungeNumber,
-      wrist: through(-14, 6, -16),
-    };
+    const own = [mix(through(-30, 2, -10), isAhead ? through(20, 14, 0) : through(36, 14, -8), splitNumber), mix(through(30, 6, 2), isAhead ? through(58, 40, 14) : through(-58, -36, -8), splitNumber), mix(through(44, 30, 34), isAhead ? through(58, 40, 34) : through(62, 40, 32), splitNumber), through(-14, 6, -16)];
+    const hopped = [mix(through(66, 58, 50), isAhead ? through(66, 62, 52) : through(68, 62, 50), splitNumber), mix(through(26, 14, 8), isAhead ? through(38, 26, 14) : through(-34, -22, -8), splitNumber), mix(through(74, 66, 48), 78, splitNumber), through(0, 4, -10)];
+    const leapt = [mix(through(-58, -24, -22), isAhead ? through(-8, -22, -14) : through(24, -6, -20), splitNumber), mix(through(52, -22, 40), isAhead ? through(86, 58, 26) : through(-66, -52, -16), splitNumber), mix(through(14, 16, 22), isAhead ? through(26, 14, 24) : through(34, 16, 22), splitNumber), through(-20, 14, -22)];
+    const [down, forward, bend, wrist] = own.map((value, index) => value + (hopped[index] - value) * hopNumber + (leapt[index] - value) * leapNumber);
+    return { down: down - 14 * plungeNumber + stirDownDeg, forward: forward + stirForwardDeg, bend: bend - 8 * plungeNumber, wrist };
   };
   const leanDeg = settings.runLeanDeg * splitNumber;
-  const [hipsPitchDeg, spinePitchDeg, chestPitchDeg] = [through(2, 9, 2) + 0.6 * leanDeg + 16 * plungeNumber, through(-6, 7, 0) + 0.25 * leanDeg + 5 * plungeNumber, through(-7, 5, 0) + 0.15 * leanDeg + 3 * plungeNumber];
+  const [hipsPitchDeg, spinePitchDeg, chestPitchDeg] = [through(2, 9, 2) + hopNumber * through(3, 3, 1) + leapNumber * mix(through(-6, -14, 4), through(-2, -6, 2), splitNumber) + 0.6 * leanDeg + 16 * plungeNumber, through(-6, 7, 0) + hopNumber * through(11, 3, 2) + leapNumber * through(-3, -17, 5) + 0.25 * leanDeg + 5 * plungeNumber, through(-7, 5, 0) + hopNumber * through(10, 2, 1) + leapNumber * through(-3, -15, 4) + 0.15 * leanDeg + 3 * plungeNumber];
   // Leaping, the shoulders turn toward the leading leg, the hips against them.
-  const twistDeg = leadSideX * splitNumber * through(14, 9, 3);
+  const twistDeg = leadSideX * splitNumber * through(14, 9, 3) * (1 - 0.5 * hopNumber + 0.7 * leapNumber);
   return solvePose(
     {
       hipsPositionM: [0, measures.standingHipsHeightM + through(0.045, 0.02, 0) * legSizeNumber, measures.hipsForwardM],
@@ -1032,71 +1123,19 @@ function armRotations(sideX, arm) {
   };
 }
 
-/** Between a list of [place, value] keys round a cycle (places 0 to 1, in order), eased from each to the next. */
-function alongKeys(keys, placeNumber) {
-  const wrappedNumber = ((placeNumber % 1) + 1) % 1;
-  for (let keyIndex = 0; keyIndex < keys.length; keyIndex += 1) {
-    const [fromPlace, fromValue] = keys[keyIndex];
-    const [toPlace, toValue] = keys[keyIndex + 1] ?? [keys[0][0] + 1, keys[0][1]];
-    if (wrappedNumber >= fromPlace && wrappedNumber < toPlace) return mix(fromValue, toValue, smooth((wrappedNumber - fromPlace) / (toPlace - fromPlace)));
-  }
-  return keys[0][1];
-}
-
-/** How far an upright body tips forward to swim along a way that rises pitchDeg: almost flat swimming level, upright swimming straight up, head down diving. */
-const swimTipDeg = (pitchDeg) => 90 - pitchDeg - 12 * Math.cos(degrees(pitchDeg));
-
 /**
- * The pose of a character in water. swimPct (0 to 100) is how much it swims: at 0 it treads water upright, its arms
- * sculling and its legs turning under it; at 100 it lies along its way, arms reaching ahead, sweeping out and back
- * and tucking in, legs kicking. pitchDeg is how steeply its way rises (below zero, dives): level it lies almost
- * flat, straight up it stretches upright, straight down it goes head first. strokePct (0 to 100, round and round)
- * is where it is in its stroke.
+ * The pose of a character in water, one moment of a stroke: strokePct (0 to 100, round and round) is where it is in it.
+ * strokeName is one of SWIM_STROKE_NAMES (swim.js); left out, swimPct (0 to 100) says how much it swims, from treading
+ * water upright to a breaststroke. pitchDeg is how steeply its way rises (below zero, dives), and yawDeg how far round
+ * to the body's left it goes. A mover picks the strokes itself and goes from one to another.
  */
-export function swimPose({ swimPct = 0, strokePct = 0, pitchDeg = 0, measures = STANDARD_MEASURES } = {}) {
-  const legSizeNumber = measures.legSizePct / 100;
+export function swimPose({ strokeName, swimPct = 0, strokePct = 0, pitchDeg = 0, yawDeg = 0, measures = STANDARD_MEASURES } = {}) {
+  if (strokeName !== undefined && !SWIM_STROKE_NAMES.includes(strokeName)) throw new SkeletonError("unknown_stroke", `There's no stroke "${strokeName}".`, "strokeName", `Use one of: ${SWIM_STROKE_NAMES.join(", ")}.`);
+  const poseOf = (name) => strokePose({ strokeName: name, strokePct, pitchDeg: clamp(pitchDeg, -90, 90), yawDeg, measures });
+  if (strokeName !== undefined) return poseOf(strokeName);
   const swimNumber = smooth(swimPct / 100);
-  const strokeNumber = strokePct / 100;
-  const tipDeg = mix(8, swimTipDeg(clamp(pitchDeg, -90, 90)), swimNumber);
-  const flatNumber = swimNumber * smooth(tipDeg / 80);
-  const hipsRotation = aboutX(degrees(tipDeg));
-  // Lying along its way, the body's middle sits where the capsule's is: the hips come up and back.
-  const hipsPositionM = [0, mix(measures.standingHipsHeightM, measures.standingHipsHeightM + 0.4 * legSizeNumber, flatNumber) + 0.012 * legSizeNumber * wave(strokeNumber) * (1 - swimNumber), measures.hipsForwardM - 0.2 * legSizeNumber * flatNumber];
-  const kneeForward = rotatePoint(hipsRotation, [0, 0, 1]);
-  const foot = (side, sideX) => {
-    // Treading, the legs turn slowly under the body, one ahead as the other goes back; swimming, they kick quickly, two kicks a stroke.
-    const kickDeg = mix(16 * wave(strokeNumber + (sideX > 0 ? 0 : 0.5)), 20 * wave(2 * strokeNumber + (sideX > 0 ? 0 : 0.5)), swimNumber);
-    const reachM = measures.legLengthM * mix(0.84, 0.95, swimNumber);
-    const hipJoint = add(hipsPositionM, rotatePoint(hipsRotation, measures.offsetsM[`${side}_upper_leg`]));
-    const alongLeg = rotatePoint(aboutX(degrees(-kickDeg - mix(14, 4, swimNumber))), [sideX * mix(0.14, 0.05, swimNumber), -1, 0]);
-    return { positionM: add(hipJoint, rotatePoint(hipsRotation, scale(normalized(alongLeg), reachM))), rotation: multiplyRotations(hipsRotation, aboutX(degrees(mix(22, 48, swimNumber)))), kneeForward };
-  };
-  // The stroke: reaching ahead, sweeping out and back, tucking in by the chest, reaching again.
-  const stroke = {
-    forward: alongKeys([[0, 168], [0.18, 160], [0.5, 62], [0.72, 70]], strokeNumber),
-    down: alongKeys([[0, 86], [0.18, 70], [0.5, 30], [0.72, 82]], strokeNumber),
-    bend: alongKeys([[0, 6], [0.18, 10], [0.5, 38], [0.72, 112]], strokeNumber),
-    inward: alongKeys([[0, 0], [0.5, 0], [0.72, 34]], strokeNumber),
-  };
-  const arm = (sideX) => {
-    const scullNumber = wave(strokeNumber + (sideX > 0 ? 0 : 0.5));
-    return { down: mix(34 + 6 * scullNumber, stroke.down, swimNumber), forward: mix(38 + 14 * scullNumber, stroke.forward, swimNumber), bend: mix(34 - 8 * scullNumber, stroke.bend, swimNumber), inward: mix(10, stroke.inward, swimNumber) };
-  };
-  // Lying flat it lifts its head to look where it goes.
-  const lookUpDeg = -46 * flatNumber;
-  return solvePose(
-    {
-      hipsPositionM,
-      hipsRotation,
-      spineRotation: aboutX(degrees(-6 * flatNumber + 2 * wave(strokeNumber) * swimNumber)),
-      chestRotation: aboutX(degrees(-8 * flatNumber)),
-      neckRotation: aboutX(degrees(0.4 * lookUpDeg)),
-      headRotation: aboutX(degrees(0.6 * lookUpDeg)),
-      arms: { left: arm(1), right: arm(-1) },
-      feet: { left: foot("left", 1), right: foot("right", -1) },
-    },
-    measures,
-  );
+  if (swimNumber <= 0) return poseOf("treading");
+  return swimNumber >= 1 ? poseOf("breaststroke") : mixPoses(poseOf("treading"), poseOf("breaststroke"), swimNumber);
 }
 
 /**
@@ -1194,17 +1233,21 @@ const MOST_TURN_LEAN_DEG = 10;
 const TURN_LEAN_FOLLOW_PER_SEC = 10;
 /** How quickly the body in the air follows from its rising pose into its falling one, however short the top of the jump: about a third of a second. */
 const FALLING_FOLLOW_PER_SEC = 9;
+/** Leaving the ground going up faster than this is a jump, no step down. Risen no more than the first it's a hop, and a whole leap from the second, on the default body's legs. */
+const JUMPED_FROM_M_PER_SEC = 1;
+const [LEAP_FROM_M, LEAP_FULL_M] = [0.4, 0.95];
+const JUMP_KIND_FOLLOW_PER_SEC = 16;
 
 /** The ways a mover moves a body: on its feet and in the air ("walk"), on a ladder, in water, on a seat, and down on the ground. */
 export const MOVEMENT_MODES = Object.freeze(["walk", "climb", "swim", "sit", "down"]);
+/** How much of a brace shows off its feet: a body that hangs on, or sits, has less to give. */
+const BRACED_OFF_FEET_NUMBERS = Object.freeze({ climb: 0.5, sit: 0.7 });
 /** How long a change from one way of moving into another is carried over, and going down. */
 const MODE_CHANGE_DURATION_SEC = 0.22;
 const GOING_DOWN_DURATION_SEC = 0.42;
-/** How long a stroke takes treading water and swimming, how fast counts as swimming, and how quickly the stroke and its tilt follow. */
-const TREAD_STROKE_DURATION_SEC = 1.7;
-const SWIM_STROKE_DURATION_SEC = 1.15;
-const FULL_SWIM_SPEED_M_PER_SEC = 1.4;
-const SWIM_FOLLOW_PER_SEC = 6;
+/** How long it takes to lie out on the air in a long fall, and to come upright to land. */
+const LIES_DOWN_ON_AIR_SEC = 0.5;
+const COMES_UPRIGHT_SEC = 0.3;
 
 /** Slower than the first, on the default body's legs, a body stands on feet that stay where they are; it strides again from the second. */
 const STAND_BELOW_SPEED_M_PER_SEC = 0.12;
@@ -1268,9 +1311,20 @@ function rolledAheadM(pitchDeg, measures) {
   return pivotForwardM + measures.ankleHeightM * Math.sin(degrees(pitchDeg)) - pivotForwardM * Math.cos(degrees(pitchDeg));
 }
 
+/** The measures a braced body's feet stand by: further apart, and one ahead of the other. */
+function braceStanceMeasures(brace, measures) {
+  if (brace.stanceWiderM === 0 && brace.stanceStaggerM === 0) return measures;
+  const legSizeNumber = measures.legSizePct / 100;
+  return { ...measures, stanceAcrossM: measures.stanceAcrossM + brace.stanceWiderM * legSizeNumber, stanceStaggerM: brace.stanceStaggerM * legSizeNumber };
+}
+
 export function createMover(given = {}) {
   const carryOver = createCarryOver();
+  const faller = createFaller();
+  let isLyingOnAir = false, isThrown = false;
   const stance = createStance();
+  const bracing = createBracing();
+  const swimmer = createSwimmer();
   const mover = {
     settings: given.settings ?? STANDARD_GAIT,
     measures: given.measures ?? STANDARD_MEASURES,
@@ -1287,25 +1341,45 @@ export function createMover(given = {}) {
     steppingFootName: null,
     /** The ways of moving this mover plays: what update's movementMode takes. */
     movementModes: MOVEMENT_MODES,
+    /** How far each arm is up before the face against a storm, 0 to 100: { left, right }. */
+    get shieldPct() {
+      const { left, right } = bracing.brace.shieldNumbers;
+      return { left: 100 * left, right: 100 * right };
+    },
+    /** The stroke it swims now and how far round it is, 0 to 100: { strokeName, strokePct }; null out of the water. */
+    get swimStroke() {
+      return mover.movementName === "swim" ? { strokeName: swimmer.strokeName, strokePct: swimmer.strokePct } : null;
+    },
+    /** Whether something it stands in bends it now (surroundings): it's never quite still then. */
+    get isBraced() {
+      return bracing.brace.isBraced;
+    },
     /** Starts over, standing: nothing of how it was moving is kept, so its next pose is shown as it is (a character that respawns). */
     reset() {
       [idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber] = [0, 0, LANDING_DURATION_SEC, 0, 0, true, 0, 0];
-      [lastMovementMode, climbedPct, swimPct, strokePct, swimPitchDeg] = ["walk", 0, 0, 0, 0];
+      [isJumping, risenM, hopNumber, leapNumber] = [false, 0, 0, 0];
+      isThrown = isLyingOnAir = false;
+      faller.reset();
+      [lastMovementMode, climbedPct] = ["walk", 0];
+      swimmer.reset();
       [lastPose, isBackingUp, legsYawDeg, lastVelocityMPerSec, changeLeanDeg, shownChangeLeanDeg] = [null, false, 0, [0, 0], [0, 0], [0, 0]];
       letGoOfGround();
       carryOver.reset();
       stance.reset();
+      bracing.reset();
       Object.assign(mover, { stridePct: 0, speedMPerSec: 0, movementName: "stand", isOnGround: true, isStanding: true, steppingFootName: null });
     },
-    update(deltaSec, { speedMPerSec = 0, isOnGround: isOnGroundGiven = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0, moveDirectionDeg, isBackward = false, movementMode = "walk", isLeftHandHolding = false, isRightHandHolding = false } = {}) {
+    update(deltaSec, { speedMPerSec = 0, isOnGround: isOnGroundGiven = true, riseSpeedMPerSec = 0, turnSpeedDegPerSec = 0, moveDirectionDeg, isBackward = false, movementMode = "walk", isJumpCut = false, isLeftHandHolding = false, isRightHandHolding = false, surroundings = null } = {}) {
       const stepSec = Math.max(0, deltaSec);
-      if (movementMode !== lastMovementMode) {
+      const isInAnotherWay = movementMode !== lastMovementMode;
+      if (isInAnotherWay) {
         carryOver.begin(movementMode === "down" ? GOING_DOWN_DURATION_SEC : MODE_CHANGE_DURATION_SEC);
         // Back on its feet from a seat, a ladder or the water: the legs come down to them carried over with the rest.
         isOffFeetCarried = true;
         lastMovementMode = movementMode;
       }
       idleSec = (idleSec + stepSec) % IDLE_DURATION_SEC;
+      const brace = bracing.update(stepSec, surroundings, { speedMPerSec, isLeftHandBusy: isLeftHandHolding, isRightHandBusy: isRightHandHolding });
       if (movementMode !== "walk") {
         // Off its feet: nothing of the stride plays, and it comes back to its feet as from a small drop.
         let pose;
@@ -1313,14 +1387,18 @@ export function createMover(given = {}) {
           climbedPct = (((climbedPct + (100 * (Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0) * stepSec) / climbCycleM(mover.measures)) % 100) + 100) % 100;
           pose = climbPose({ climbedPct, measures: mover.measures });
         } else if (movementMode === "swim") {
-          const [alongMPerSec, upMPerSec] = [Math.max(0, Number.isFinite(speedMPerSec) ? speedMPerSec : 0), Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0];
-          const swimSpeedMPerSec = Math.hypot(alongMPerSec, upMPerSec);
-          const followNumber = 1 - Math.exp(-stepSec * SWIM_FOLLOW_PER_SEC);
-          swimPct += (100 * smooth(swimSpeedMPerSec / FULL_SWIM_SPEED_M_PER_SEC) - swimPct) * followNumber;
-          // Its tilt follows its way while it has one, and stays as it was while it drifts to a stop.
-          if (swimSpeedMPerSec > 0.25) swimPitchDeg += ((Math.atan2(upMPerSec, alongMPerSec) * 180) / Math.PI - swimPitchDeg) * followNumber;
-          strokePct = (strokePct + (100 * stepSec) / mix(TREAD_STROKE_DURATION_SEC, SWIM_STROKE_DURATION_SEC, swimPct / 100)) % 100;
-          pose = swimPose({ swimPct, strokePct, pitchDeg: swimPitchDeg, measures: mover.measures });
+          if (isInAnotherWay) swimmer.enter(fallSpeedMPerSec);
+          pose = swimmer.update(stepSec, {
+            alongMPerSec: Math.max(0, Number.isFinite(speedMPerSec) ? speedMPerSec : 0),
+            riseMPerSec: Number.isFinite(riseSpeedMPerSec) ? riseSpeedMPerSec : 0,
+            moveDirectionDeg: Number.isFinite(moveDirectionDeg) ? moveDirectionDeg : isBackward ? 180 : 0,
+            turnSpeedDegPerSec: Number.isFinite(turnSpeedDegPerSec) ? turnSpeedDegPerSec : 0,
+            waterDepthM: surroundings?.waterDepthM ?? null,
+            waterUpM: surroundings?.waterUpM ?? null,
+            waterRiseMPerSec: surroundings?.waterRiseMPerSec ?? 0,
+            isSeenThroughEyes: surroundings?.isSeenThroughEyes === true,
+            measures: mover.measures,
+          });
         } else if (movementMode === "sit") {
           pose = holdingPose(sitPose({ idlePct: (100 * idleSec) / IDLE_DURATION_SEC, measures: mover.measures }), { isLeftHandHolding, isRightHandHolding });
         } else if (movementMode === "down") {
@@ -1332,7 +1410,7 @@ export function createMover(given = {}) {
         [lastVelocityMPerSec, changeLeanDeg, shownChangeLeanDeg] = [[0, 0], [0, 0], [0, 0]];
         letGoOfGround();
         stance.reset();
-        lastPose = carryOver.apply(pose, stepSec);
+        lastPose = carryOver.apply(bracedPose(pose, brace, BRACED_OFF_FEET_NUMBERS[movementMode] ?? 0), stepSec);
         return lastPose;
       }
       const isOnGround = isOnGroundGiven;
@@ -1374,6 +1452,9 @@ export function createMover(given = {}) {
       } else if (!isOnGround && mover.isOnGround) {
         airSec = 0;
         fallingNumber = fallingShare(riseSpeedMPerSec);
+        [isJumping, risenM, hopNumber, leapNumber] = [riseSpeedMPerSec > JUMPED_FROM_M_PER_SEC, 0, 0, 0];
+        isThrown = isLyingOnAir = false;
+        faller.reset();
         isLeftAhead = cycle(mover.stridePct / 100) > 0;
         carryOver.begin(TAKE_OFF_DURATION_SEC);
       }
@@ -1405,11 +1486,11 @@ export function createMover(given = {}) {
               carryOver.begin(STOP_DURATION_SEC);
             }
           }
-          const standing = stance.update(stepSec, { travelM, turnDeg, measures });
+          const standing = stance.update(stepSec, { travelM, turnDeg, measures: braceStanceMeasures(brace, measures) });
           const timing = gaitTiming(0, mover.settings, measures);
           // Standing still, the stride waits where the left foot is about to lift, so the first step starts by lifting it.
           mover.stridePct = timing.groundPct;
-          const parts = movingParts({ speedMPerSec: 0, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct: dipPct(), ...leans, stance: standing, settings: mover.settings, measures });
+          const parts = movingParts({ speedMPerSec: 0, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct: dipPct(), ...leans, stance: standing, brace, settings: mover.settings, measures });
           // As striding: the hips come down to a foot left behind, and back up as it steps in, in one curve.
           const [hipsXM, hipsYM, hipsZM] = parts.description.hipsPositionM;
           followDrop(parts.reachDropM, stepSec);
@@ -1447,7 +1528,7 @@ export function createMover(given = {}) {
           if (Math.abs(legsYawDeg) < 0.05 && wantedLegsYawDeg === 0) legsYawDeg = 0;
           const isAhead = directionDeg === 0 && legsYawDeg === 0 && !isBackingUp;
           const direction = isAhead ? STRIDE_AHEAD : strideDirection(directionDeg, isBackingUp, legsYawDeg);
-          const gait = gaitAtSpeed(mover.speedMPerSec, mover.settings, measures, direction.style);
+          const gait = gaitAtSpeed(mover.speedMPerSec, mover.settings, measures, direction.style, footingOf(brace));
           const groundPct = 100 * gait.groundNumber;
           if (mover.isStanding && gait.travelM > 0) {
             // The stride starts where one foot is planted under the body, as it stands, and the other is coming
@@ -1466,7 +1547,7 @@ export function createMover(given = {}) {
             // Backing up, the stride plays backwards: each foot lifts behind, swings forward and lands under, then pushes ahead.
             mover.stridePct = (mover.stridePct + ((isBackingUp ? -100 : 100) * paceNumber * stepSec) / gait.cycleDurationSec + 100) % 100;
           }
-          const parts = movingParts({ speedMPerSec: mover.speedMPerSec, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct: dipPct(), ...leans, moveDirectionDeg: directionDeg, isBackward: isBackingUp, legsYawDeg, settings: mover.settings, measures });
+          const parts = movingParts({ speedMPerSec: mover.speedMPerSec, stridePct: mover.stridePct, idlePct: (100 * idleSec) / IDLE_DURATION_SEC, dipPct: dipPct(), ...leans, moveDirectionDeg: directionDeg, isBackward: isBackingUp, legsYawDeg, brace, settings: mover.settings, measures });
           // A foot the stride has planted stays where it came down, on the ground and not on the body, until the stride
           // lifts it: whatever the body's speed, its turning or the stride's own look do meanwhile, it doesn't slide.
           const { description } = parts;
@@ -1535,7 +1616,7 @@ export function createMover(given = {}) {
           }
           // Where a planted foot is left further behind than the stride has it, the hips come down toward it in one curve and back up:
           // followed at once, they'd drop as it's about to lift and jump up again as it does, at every step.
-          const wantedDropM = parts.reachDropM + description.hipsPositionM[1] - hipsWithinReach(description.hipsPositionM, description.hipsRotation, feet, measures, SWING_FOOT_REACH_NUMBER, MOST_HIPS_DROP_M * (measures.legSizePct / 100))[1];
+          const wantedDropM = parts.reachDropM + description.hipsPositionM[1] - hipsWithinReach(description.hipsPositionM, description.hipsRotation, feet, measures, SWING_FOOT_REACH_NUMBER, mostHipsDropM(brace) * (measures.legSizePct / 100))[1];
           followDrop(wantedDropM, stepSec);
           pose = solvePose({ ...description, feet, hipsPositionM: [description.hipsPositionM[0], description.hipsPositionM[1] + parts.reachDropM - hipsDropM, description.hipsPositionM[2]] }, measures);
           Object.assign(mover, { movementName: gait.moveNumber < 0.5 ? "stand" : gait.runNumber < 0.1 ? "walk" : gait.runNumber < 0.9 ? "jog" : "run", isStanding: false, steppingFootName: null });
@@ -1547,7 +1628,26 @@ export function createMover(given = {}) {
         fallSpeedMPerSec = riseSpeedMPerSec;
         // The arms and legs move from the rising pose to the falling one at their own pace, not as fast as the jump turns over.
         fallingNumber += (fallingShare(riseSpeedMPerSec) - fallingNumber) * (1 - Math.exp(-stepSec * FALLING_FOLLOW_PER_SEC));
-        pose = airPose({ riseSpeedMPerSec, fallingPct: 100 * fallingNumber, splitPct: timing.movePct * mix(0.5, 1, timing.runPct / 100), isLeftAhead, driftPct: ((100 * airSec) / FALL_DRIFT_DURATION_SEC) % 100, settings: mover.settings, measures });
+        // How high it's gone says which jump it is, as it goes: every jump starts as a hop, and one that's held opens out into a leap. Let go of early (isJumpCut), it's a hop however high.
+        // Thrown, it's no jump: nothing of it is tucked or reaching.
+        if (brace.flungNumber > 0.2) isThrown = true;
+        if (isThrown) isJumping = false;
+        else if (!isJumping && riseSpeedMPerSec > JUMPED_FROM_M_PER_SEC) isJumping = true;
+        risenM += (Math.max(0, riseSpeedMPerSec) * stepSec) / sizeNumber;
+        const leapShareNumber = isJumpCut ? 0 : smooth((risenM - LEAP_FROM_M) / (LEAP_FULL_M - LEAP_FROM_M));
+        const jumpFollowNumber = 1 - Math.exp(-stepSec * JUMP_KIND_FOLLOW_PER_SEC);
+        leapNumber += ((isJumping ? leapShareNumber : 0) - leapNumber) * jumpFollowNumber;
+        hopNumber += ((isJumping ? 1 - leapShareNumber : 0) - hopNumber) * jumpFollowNumber;
+        pose = airPose({ hopPct: 100 * hopNumber, leapPct: 100 * leapNumber, riseSpeedMPerSec, fallingPct: 100 * fallingNumber, splitPct: timing.movePct * mix(0.5, 1, timing.runPct / 100), isLeftAhead, driftPct: ((100 * airSec) / FALL_DRIFT_DURATION_SEC) % 100, settings: mover.settings, measures });
+        const isLying = faller.update(stepSec, { fallMPerSec: -riseSpeedMPerSec / sizeNumber, airSec, groundBelowM: Number.isFinite(surroundings?.groundBelowM) ? surroundings.groundBelowM : null, aheadMPerSec: velocityMPerSec[1], leftMPerSec: velocityMPerSec[0], turnSpeedDegPerSec: turnDegPerSec });
+        // Its own eyes would look at the ground rushing up whatever way they're turned: seen through them it falls upright, its arms out.
+        const isLaidOut = isLying && surroundings?.isSeenThroughEyes !== true;
+        if (isLaidOut !== isLyingOnAir) {
+          carryOver.begin(isLaidOut ? LIES_DOWN_ON_AIR_SEC : COMES_UPRIGHT_SEC);
+          isLyingOnAir = isLaidOut;
+        }
+        if (isLaidOut) pose = faller.pose(measures);
+        pose = bracedPose(pose, brace, 0.8);
         Object.assign(mover, { movementName: "air", isStanding: false, steppingFootName: null });
         legsYawDeg = 0;
         letGoOfGround();
@@ -1566,8 +1666,8 @@ export function createMover(given = {}) {
       return pose;
     },
   };
-  let idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber;
-  let lastMovementMode, climbedPct, swimPct, strokePct, swimPitchDeg;
+  let idleSec, airSec, landingSec, landingDepthPct, fallSpeedMPerSec, isLeftAhead, leanDeg, fallingNumber, isJumping, risenM, hopNumber, leapNumber;
+  let lastMovementMode, climbedPct;
   let lastPose, isBackingUp, legsYawDeg, lastVelocityMPerSec, changeLeanDeg, shownChangeLeanDeg;
   let isOffFeetCarried = false;
   // Each foot as last shown on the ground (where it lies flat, in the body's axes, and the way it points), where a

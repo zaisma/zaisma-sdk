@@ -1,5 +1,9 @@
 # Changes
 
+## 1.12.0
+
+- The body feels what touches it: surroundings (wind, water, waves, snow, mud, a pull, a drop under it) shape every move, short hops and long leaps are jumps of their own, nine swimming strokes in place of two, and mover.swimStroke says which.
+
 ## 1.11.0
 
 - Walking, running, sprinting, sidestepping, jumping and falling gone over from the hips out; emotes, live pointing, and layers that hold the feet.

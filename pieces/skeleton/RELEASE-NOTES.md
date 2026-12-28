@@ -1,23 +1,22 @@
-# Skeleton 1.11: a better walk, run and jump, and emotes
+# Skeleton: moves that feel the world
 
-Walking, running, sprinting, sidestepping, jumping and falling are gone over from the hips out, and there are now emotes and live pointing.
+A walk was the same walk in a storm, in deep snow and on a calm day. Now every move answers what touches the body, and swimming and jumping are done over.
 
-![A character at a run, seen in the character workbench](release-notes/running.webp)
+![Running into a storm, from ahead and from behind](release-notes/storm.jpg)
 
-## What changed
+## What's new
 
-- **Every movement again:** the hips and chest turn against each other, the arms bend and swing from the shoulder, and a jump, a fall and a landing each have a shape of their own.
-- **Sidestepping** crosses the feet and turns the hips the way they go.
-- **Long legs run with long strides.** `longLegsNumber` tells a pose how far a model's legs are from the standard ones.
-- **`emotePose`, `isEmoteOver` and `readEmote`** (in `emotes.js`, and in `hands.js` too) play an emote or a held pose from its file.
-- **Pointing** puts an arm and the head to a place the game gives.
-- **A layer can hold the feet** (`feetOffsetM`): they stay where they are while the hips move.
-- **Hands hold a thing inside the fist,** and an arm that reaches bends at the elbow the way an arm does.
+- **`surroundings`** on the gait's `update`: wind, water and its waves, snow, mud, a pull, a drop under the feet. They add up, in every move: it leans into the wind and gets an arm up before its face, lifts its knees through snow, wades with its arms clear, and braces in a long fall. Small things do little; a breeze bends nothing.
+- **Nine swimming strokes** in place of two: treading, a crawl, a breaststroke, a backstroke, and under the surface hovering, a glide, a dolphin kick, rising and sinking. `mover.swimStroke` says which, and how far round it is.
+- **A short hop and a long leap** are jumps of their own: give `isJumpCut` when a jump is let go early.
+- **`steadyPct`** keeps the back, head and arms still while a game aims.
+
+![A crawl along the surface](release-notes/swim.jpg)
 
 ## Taking it
 
-Run `npx @zaisma/cli pieces update @zaisma/skeleton`. Take `@zaisma/body` 6.4 and `@zaisma/character` 7.7 with it for emotes, pointing and holding in a game.
+Run `npx @zaisma/cli pieces update @zaisma/skeleton`. With `@zaisma/body` or `@zaisma/character`, take those too: they tell it what touches the body. On its own, give `surroundings` yourself; without it, walking and running are as they were.
 
 ## What breaks
 
-Nothing in the game's code. Characters move differently from before.
+Nothing. A swimmer moves differently, with no setting to go back.

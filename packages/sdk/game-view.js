@@ -694,5 +694,54 @@
 
   // The game's pulse: while its page runs, it says so four times a second. A page that stops (a hang, a long freeze) stops it, and Zaisma's page,
   // which runs on beside it, gives the player the keys back (zaisma:pulse in apps/site/src/game-view.ts): the way out never waits on the game.
-  setInterval(function () { window.parent.postMessage({ type: "zaisma:pulse" }, site); }, 250);
+  // The first says the page has only begun, so a hang while the game loads is seen too, given longer than one in play. Each says how long the
+  // game's frames take (frameGapMs, null while it draws none).
+  window.parent.postMessage({ type: "zaisma:pulse", isStarting: true, frameGapMs: null }, site);
+  setInterval(function () { window.parent.postMessage({ type: "zaisma:pulse", frameGapMs: frameGapMs() }, site); }, 250);
+
+  // A game too heavy for its device takes the graphics chip, and on some phones the page's own time, from Zaisma's page. While Zaisma's page
+  // asks (zaisma:drawing-hold: a struggling game, with the guide or Leave open), the game's animation frames wait: nothing new is drawn,
+  // its connection, timers and sound go on, and each frame that waited is given once it's let go.
+  var nativeRequest = window.requestAnimationFrame, nativeCancel = window.cancelAnimationFrame;
+  var isDrawingHeld = false, heldFrames = new Map(), givenIds = new Map(), lastFrameAtMs = 0, frameGaps = [];
+  function frameGapMs() {
+    if (!frameGaps.length || document.hidden) return null;
+    var sorted = frameGaps.slice().sort(function (a, b) { return a - b; });
+    return Math.round(sorted[Math.floor(sorted.length / 2)]);
+  }
+  function giveFrame(id, callback) {
+    givenIds.set(id, nativeRequest.call(window, function (frameTimeMs) {
+      givenIds.delete(id);
+      if (isDrawingHeld) { heldFrames.set(id, callback); return; }
+      if (frameTimeMs !== lastFrameAtMs) {
+        if (lastFrameAtMs) { frameGaps.push(frameTimeMs - lastFrameAtMs); if (frameGaps.length > 7) frameGaps.shift(); }
+        lastFrameAtMs = frameTimeMs;
+      }
+      callback(frameTimeMs);
+    }));
+  }
+  if (nativeRequest) {
+    var nextFrameId = 1;
+    window.requestAnimationFrame = function requestAnimationFrame(callback) {
+      if (typeof callback !== "function") return nativeRequest.call(window, callback);
+      var id = nextFrameId++;
+      giveFrame(id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = function cancelAnimationFrame(id) {
+      heldFrames.delete(id);
+      if (givenIds.has(id)) { nativeCancel.call(window, givenIds.get(id)); givenIds.delete(id); }
+    };
+  }
+  document.addEventListener("visibilitychange", function () { lastFrameAtMs = 0; });
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent || event.origin !== site || !event.data || event.data.type !== "zaisma:drawing-hold" || typeof event.data.isHeld !== "boolean") return;
+    if (isDrawingHeld === event.data.isHeld) return;
+    isDrawingHeld = event.data.isHeld;
+    if (isDrawingHeld) return;
+    lastFrameAtMs = 0;
+    var waited = Array.from(heldFrames);
+    heldFrames.clear();
+    waited.forEach(function (each) { giveFrame(each[0], each[1]); });
+  });
 })();

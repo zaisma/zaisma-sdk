@@ -6,7 +6,7 @@
  */
 
 /** The kinds a game's page and cards show. A shader's textures go with zaisma shader. */
-export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "update_picture", "achievement_art"];
+export const PICTURE_KINDS = ["cover", "square", "icon", "key_art", "tall_key_art", "logo", "gallery_picture", "share", "background", "phone_background", "trailer_thumbnail", "update_picture", "achievement_art", "item_picture", "square_item_picture"];
 
 /** The most pictures a game keeps for its big updates' pages (UPDATE_PAGE_LIMITS). */
 export const MAXIMUM_UPDATE_PICTURE_COUNT = 60;
@@ -38,6 +38,8 @@ export const PICTURE_KIND_SIZES = {
   trailer_thumbnail: { shapeWords: "the trailer's own shape, 16:9 shows best", bestWidthPx: 1920, bestHeightPx: 1080, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
   update_picture: { shapeWords: "landscape, 16:9 shows best", bestWidthPx: 3840, bestHeightPx: 2160, minimumLongSidePx: 1280, minimumShortSidePx: 720 },
   achievement_art: { shapeWords: "as wide as it is tall", bestWidthPx: 512, bestHeightPx: 512, minimumLongSidePx: 256, minimumShortSidePx: 256 },
+  item_picture: { shapeWords: "landscape, 16:9 shows best", bestWidthPx: 1280, bestHeightPx: 720, minimumLongSidePx: 640, minimumShortSidePx: 360 },
+  square_item_picture: { shapeWords: "as wide as it is tall", bestWidthPx: 800, bestHeightPx: 800, minimumLongSidePx: 256, minimumShortSidePx: 256 },
 };
 
 /** A cover's and a square cover's small size (is_small), drawn where their card is small. */
@@ -128,6 +130,12 @@ export function checkPicture(bytes, kind, { isSmall = false, isScreenshot = fals
   }
   if (kind === "achievement_art" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
     return refused("not_square", `The achievement art is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.achievement_art.bestWidthPx} by ${PICTURE_KIND_SIZES.achievement_art.bestHeightPx}.`, "file", picture);
+  }
+  if (kind === "square_item_picture" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
+    return refused("not_square", `The square item picture is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.square_item_picture.bestWidthPx} by ${PICTURE_KIND_SIZES.square_item_picture.bestHeightPx}; or send it as kind item_picture.`, "file", picture);
+  }
+  if (kind === "item_picture" && widthPx <= heightPx) {
+    return refused("bad_image_dimensions", `The item picture is ${widthPx} by ${heightPx} px, and it's the wide one.`, `Make it ${pictureSizeWords(kind)}; a square one is kind square_item_picture.`, "file", picture);
   }
   if (kind === "icon" && Math.abs(widthPx - heightPx) > Math.max(widthPx, heightPx) * 0.01) {
     return refused("not_square", `The icon is ${widthPx} by ${heightPx} px.`, `Make it as wide as it is tall, like ${PICTURE_KIND_SIZES.icon.bestWidthPx} by ${PICTURE_KIND_SIZES.icon.bestHeightPx}.`, "file", picture);

@@ -366,7 +366,7 @@ const COMMANDS = {
     arguments: [{ name: "file", isList: true }],
     flags: {
       game: { hasValue: true, isRequired: true, placeholder: "<slug>", about: "The game they're for" },
-      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background, trailer_thumbnail, achievement_art or update_picture (for a big update's page)" },
+      kind: { hasValue: true, isRequired: true, choices: PICTURE_KINDS, about: "key_art, tall_key_art, logo, cover, square, icon, gallery_picture, share, background (wide screens), phone_background, trailer_thumbnail, achievement_art, item_picture and square_item_picture (an item's own, given to it in items set as image_id and square_image_id) or update_picture (for a big update's page)" },
       focus: { hasValue: true, placeholder: "<x,y>", about: "Kind key_art, tall_key_art or update_picture: the point every crop keeps, as percents from the left and top, like 60,40" },
       small: { hasValue: false, about: "Kind cover or square: the small size, drawn where its card is small" },
       screenshot: { hasValue: false, about: "Kind gallery_picture: tag each a screenshot, a capture of the game as it plays" },
@@ -2661,6 +2661,8 @@ async function secrets(command, values) {
 
 /** The fields of an item the file gives and set_item takes. */
 const ITEM_FILE_FIELDS = ["item_name", "title", "description", "item_kind", "item_category", "price_minor_units", "currency_code", "local_prices", "is_on_game_page"];
+/** An item's pictures: a file that leaves one out leaves it as it is. */
+const ITEM_PICTURE_FILE_FIELDS = ["image_id", "square_image_id"];
 
 /** A price as people read it, from minor units, for the list. */
 function itemPriceText(gameItem) {
@@ -2692,8 +2694,8 @@ async function items(command, values) {
     const fileFix = 'Give a JSON list of whole items, like [{ "item_name": "revive", "title": "Revive", "description": "", "item_kind": "consumable", "item_category": "gameplay", "price_minor_units": 199, "currency_code": "usd", "local_prices": [], "is_on_game_page": false }].';
     if (!Array.isArray(wanted) || wanted.some((gameItem) => !gameItem || typeof gameItem !== "object" || typeof gameItem.item_name !== "string")) refuse("bad_item", { message: `${values.file ?? "What was piped in"} isn't a JSON list of items.`, field: "file", fix: fileFix });
     for (const gameItem of wanted) {
-      const unknown = Object.keys(gameItem).find((key) => !ITEM_FILE_FIELDS.includes(key) && !["card_fee_note", "created_at", "updated_at"].includes(key));
-      if (unknown) refuse("unknown_field", { message: `${gameItem.item_name} has ${unknown}, which isn't an item's field.`, field: "file", fix: `An item takes ${ITEM_FILE_FIELDS.join(", ")}.` });
+      const unknown = Object.keys(gameItem).find((key) => ![...ITEM_FILE_FIELDS, ...ITEM_PICTURE_FILE_FIELDS].includes(key) && !["card_fee_note", "image_url", "square_image_url", "created_at", "updated_at"].includes(key));
+      if (unknown) refuse("unknown_field", { message: `${gameItem.item_name} has ${unknown}, which isn't an item's field.`, field: "file", fix: `An item takes ${[...ITEM_FILE_FIELDS, ...ITEM_PICTURE_FILE_FIELDS].join(", ")}.` });
     }
     const names = wanted.map((gameItem) => gameItem.item_name);
     const repeated = names.find((name, i) => names.indexOf(name) !== i);
@@ -2701,14 +2703,14 @@ async function items(command, values) {
     const current = (await api("GET", path)).items;
     // An item file that leaves is_on_game_page out means false, as items set sends it.
     const valueOf = (gameItem, field) => gameItem[field] ?? (field === "is_on_game_page" ? false : null);
-    const same = (gameItem, existing) => ITEM_FILE_FIELDS.every((field) => JSON.stringify(valueOf(gameItem, field)) === JSON.stringify(valueOf(existing, field)));
+    const same = (gameItem, existing) => ITEM_FILE_FIELDS.every((field) => JSON.stringify(valueOf(gameItem, field)) === JSON.stringify(valueOf(existing, field))) && ITEM_PICTURE_FILE_FIELDS.every((field) => !(field in gameItem) || gameItem[field] === (existing[field] ?? null));
     const changed = wanted.filter((gameItem) => { const existing = current.find((other) => other.item_name === gameItem.item_name); return !existing || !same(gameItem, existing); });
     const gone = current.filter((existing) => !names.includes(existing.item_name));
     const setNames = [];
     for (const gameItem of changed) {
       const { item_name: itemName, ...fields } = gameItem;
       for (const field of ITEM_FILE_FIELDS.slice(1)) if (!(field in fields)) fields[field] = field === "local_prices" ? [] : field === "description" ? "" : field === "is_on_game_page" ? false : null;
-      for (const key of ["card_fee_note", "created_at", "updated_at"]) delete fields[key];
+      for (const key of ["card_fee_note", "image_url", "square_image_url", "created_at", "updated_at"]) delete fields[key];
       await api("PUT", `${path}/${encodeURIComponent(itemName)}`, fields);
       setNames.push(itemName);
       say(`Set ${itemName}.`);

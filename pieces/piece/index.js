@@ -505,11 +505,12 @@ export function showView(viewKey, planes, eyeM) {
 /**
  * How far a ball round a spot of the scene (metres) is from the nearest camera that has it in view, as last drawn:
  * Infinity when it's in no camera's view, 0 when nothing has said what it sees (a piece never eases off on a
- * guess). In view isn't seen: a wall may stand between, so what's far in view can ease off too.
+ * guess). In view isn't seen: a wall may stand between, so what's far in view can ease off too. askedMs: what the clock
+ * (performance.now()) says, for whoever asks of hundreds of spots at once and reads it once.
  */
-export function seenDistanceM(centerM, radiusM) {
+export function seenDistanceM(centerM, radiusM, askedMs = nowMs()) {
   const known = views();
-  const sinceMs = nowMs() - VIEW_KEPT_DURATION_MS;
+  const sinceMs = askedMs - VIEW_KEPT_DURATION_MS;
   let hasView = false;
   let nearestM = Infinity;
   for (const [viewKey, view] of known) {

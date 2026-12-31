@@ -323,7 +323,7 @@ export declare function showView(viewKey: unknown, planes: ArrayLike<number>, ey
  * How far a ball round a spot of the scene is from the nearest camera that has it in view, in metres: Infinity
  * when it's in no camera's view, 0 when nothing has said what it sees.
  */
-export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number): number;
+export declare function seenDistanceM(centerM: { x: number; y: number; z: number }, radiusM: number, askedMs?: number): number;
 
 /** Where the camera nearest a spot is, as last drawn, into into, which it answers; null when nothing has said what it sees. */
 export declare function nearestEyeM(toM: { x: number; y: number; z: number }, into?: { x: number; y: number; z: number }): { x: number; y: number; z: number } | null;

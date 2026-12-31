@@ -1,5 +1,9 @@
 # Changes
 
+## 1.7.1
+
+- seenDistanceM takes what the clock says as a third argument, for a piece that asks of hundreds of places in one frame and reads it once.
+
 ## 1.7.0
 
 - nearestEyeM(toM, into) answers where the camera nearest a place is and which way it looks, as last drawn, for what happens to the eye itself: going under water, or into smoke.

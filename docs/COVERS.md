@@ -6,7 +6,7 @@ Give your game two things and Zaisma does the rest: **key art**, your game's own
 
 ## Sizes, and where each shows
 
-What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): every card draws the small one, read at a glance, and the big spaces draw the large one, with room for art. Without a small one, the large one is drawn everywhere.
+What to make each picture and video at, and the widths Zaisma draws it at in each place, on a phone (320 to 430 px wide) and a big screen (1440 to 2560 px wide). A sharp screen has two or three pixels to each of those, which the sizes to make them at allow for. A cover and a square cover each come large and, if you like, small (`add_image` with `is_small`): small cards draw the small one, read at a glance, and bigger ones draw the large one, with room for art. Without a small one, the large one is drawn everywhere.
 
 ### Key art
 
@@ -30,32 +30,34 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 
 ### Cover (large)
 
-**Make it at** 2560 by 1440 px (16:9), at least 1280 by 720. Your game's card, made for you from your key art and logo; send one only to use your own. The large one has room for art.
+**Make it at** 2560 by 1440 px (16:9), at least 1280 by 720. Your game's wide picture, made for you from your key art and logo; send one only to use your own, and send a square cover with it. The large one has room for art.
 
 - **Home, the big cards (when there's no key art or background):** the card's width on a phone, 440 to 1600 px on a big screen.
 - **Game page, first in the gallery (after a trailer):** 236 to 306 px on a phone, 790 to 960 px on a big screen.
 - **Home, This week's cards (when there's no small cover):** 136 to 196 px on a phone, 330 to 410 px on a big screen.
-- **Home and game page rows, Browse (when there's no small cover):** 108 to 314 px on a phone, 183 to 256 px on a big screen.
+- **Game page rows (when there's no small cover):** 108 to 314 px on a phone, 183 to 256 px on a big screen.
 
 ### Cover (small, optional)
 
-**Make it at** 960 by 540 px (16:9, like the large one), at least 640 by 360. Read at a glance: every card draws it (no card is drawn wider than 960 device pixels), and the large cover keeps the big spaces, except a featured game on a screen that isn't sharp, which draws the small one too. Without one, the large cover is drawn on cards too.
+**Make it at** 960 by 540 px (16:9, like the large one), at least 640 by 360. Read at a glance: every wide card draws it (no card is drawn wider than 960 device pixels), and the large cover keeps the big spaces, except a featured game on a screen that isn't sharp, which draws the small one too. Without one, the large cover is drawn on cards too.
 
-- **Home and game page rows, Browse:** 108 to 314 px on a phone, 183 to 256 px on a big screen.
+- **Game page rows:** 108 to 314 px on a phone, 183 to 256 px on a big screen.
 - **Home, This week's cards:** 136 to 196 px on a phone, 330 to 410 px on a big screen.
 
 ### Square cover (large)
 
-**Make it at** 1024 by 1024 px, at least 512 by 512. Where games sit three across, and where a wide cover's name can't be read. Without one, your cover's middle shows.
+**Make it at** 1024 by 1024 px, at least 512 by 512. What players browse by: your game on Browse and in home's rows. Compose it for a square, your subject big and your game's name whole on it, never your wide cover cropped. Made for you from your key art and logo; if you sent your own cover, send this too. Without one, your wide cover shows there whole but small, on its own colors blurred.
 
+- **Browse:** about 105 px in a list, 140 px in a row on a phone, about 180 to 320 px on a big screen.
+- **Home, every row of games:** about 140 to 190 px on a phone, about 180 to 320 px on a big screen.
 - **A player's games and the guide's games, three across:** about 80 to 130 px on a phone, about 100 to 160 px on a big screen.
 - **Small cards: search results, friends playing, a player's card:** 64 px on a phone, 64 px on a big screen.
 
 ### Square cover (small, optional)
 
-**Make it at** 480 by 480 px, at least 256 by 256. Read at a glance at its smallest; drawn wherever the square is needed no wider than 480 device pixels, which is every square card today. Without one, the large square is drawn.
+**Make it at** 480 by 480 px, at least 256 by 256. Read at a glance at its smallest; drawn wherever the square is needed no wider than 480 device pixels, which is most phones and any screen that isn't sharp. Without one, the large square is drawn.
 
-- **Every square card above:** 64 to 130 px on a phone, 64 to 160 px on a big screen.
+- **Every square card above:** 64 to 190 px on a phone, 64 to 320 px on a big screen.
 
 ### Icon (optional)
 
@@ -118,6 +120,8 @@ Whatever the game, from painted PC-scale art to a blocky battleground, great cov
 3. The game's own art and colors.
 4. A simple background, with room around the subject.
 5. Still clear as a small card.
+
+Players browse by square covers, so make the square one with the same care: move the subject and the name to fit it, with the whole name inside.
 
 The page shows them with `emberfall-painted.webp` (painted like a PC store's art: one knight, big, and the name), `brick-brawl-blocky.webp` (a blocky battleground: its fighters, bright colors and a name that reads small), and Zaisma's demo games with real captures and their names: `good-four-in-a-row.webp` (a real board from the game) and `good-arena.webp` (the game's own arena). Let the picture promise the game you'll play. A blocky battleground sells itself with a blocky battle: a real moment from the game, or a scene staged in it, makes better key art than a painting of a game it isn't. These each look like the game they are, on their store pages: [Hades](https://store.steampowered.com/app/1145360/Hades/), [Hollow Knight](https://store.steampowered.com/app/367520/Hollow_Knight/), [Celeste](https://store.steampowered.com/app/504230/Celeste/), [Octopath Traveler](https://store.steampowered.com/app/921570/OCTOPATH_TRAVELER/), [Dead Cells](https://store.steampowered.com/app/588650/Dead_Cells/) and [Balatro](https://store.steampowered.com/app/2379780/Balatro/).
 

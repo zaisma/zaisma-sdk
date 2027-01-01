@@ -35,21 +35,23 @@ What to make each picture and video at, and the widths Zaisma draws it at in eac
 - **Home, the big cards (when there's no key art or background):** the card's width on a phone, 440 to 1600 px on a big screen.
 - **Game page, first in the gallery (after a trailer):** 236 to 306 px on a phone, 790 to 960 px on a big screen.
 - **Home, This week's cards (when there's no small cover):** 136 to 196 px on a phone, 330 to 410 px on a big screen.
+- **Home, every row of games (on a phone, your square cover):** not shown on a phone, about 340 to 620 px on a big screen.
 - **Game page rows (when there's no small cover):** 108 to 314 px on a phone, 183 to 256 px on a big screen.
 
 ### Cover (small, optional)
 
-**Make it at** 960 by 540 px (16:9, like the large one), at least 640 by 360. Read at a glance: every wide card draws it (no card is drawn wider than 960 device pixels), and the large cover keeps the big spaces, except a featured game on a screen that isn't sharp, which draws the small one too. Without one, the large cover is drawn on cards too.
+**Make it at** 960 by 540 px (16:9, like the large one), at least 640 by 360. Read at a glance: every wide card no wider than 960 device pixels draws it, and the large cover keeps the big spaces, except a featured game on a screen that isn't sharp, which draws the small one too. Without one, the large cover is drawn on cards too.
 
+- **Home, every row of games, on a screen that isn't sharp:** not shown on a phone, about 340 to 620 px on a big screen.
 - **Game page rows:** 108 to 314 px on a phone, 183 to 256 px on a big screen.
 - **Home, This week's cards:** 136 to 196 px on a phone, 330 to 410 px on a big screen.
 
 ### Square cover (large)
 
-**Make it at** 1024 by 1024 px, at least 512 by 512. What players browse by: your game on Browse and in home's rows. Compose it for a square, your subject big and your game's name whole on it, never your wide cover cropped. Made for you from your key art and logo; if you sent your own cover, send this too. Without one, your wide cover shows there whole but small, on its own colors blurred.
+**Make it at** 1024 by 1024 px, at least 512 by 512. What players browse by: your game on Browse, and in home's rows on a phone. Compose it for a square, your subject big and your game's name whole on it, never your wide cover cropped. Made for you from your key art and logo; if you sent your own cover, send this too. Without one, your wide cover shows there whole but small, on its own colors blurred.
 
 - **Browse:** about 105 px in a list, 140 px in a row on a phone, about 180 to 320 px on a big screen.
-- **Home, every row of games:** about 140 to 190 px on a phone, about 180 to 320 px on a big screen.
+- **Home, every row of games (on a computer, your wide cover):** about 140 to 190 px on a phone, not shown on a big screen.
 - **A player's games and the guide's games, three across:** about 80 to 130 px on a phone, about 100 to 160 px on a big screen.
 - **Small cards: search results, friends playing, a player's card:** 64 px on a phone, 64 px on a big screen.
 

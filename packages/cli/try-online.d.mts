@@ -6,6 +6,8 @@ export const CONNECTION_KINDS: Record<ConnectionKind, ConnectionConditions>;
 export function connectionKindOf(connectionKind: ConnectionKind | "mixed", botPlayerIndex: number): ConnectionKind;
 export const TRY_ONLINE_LIMITS: { minimumBotPlayerCount: number; maximumBotPlayerCount: number; defaultBotPlayerCount: number; minimumMatchDurationSec: number; maximumMatchDurationSec: number; defaultMatchDurationSec: number };
 
+export const FAIR_COMPUTER_LIMITS: { maximumProcessorFullPct: number; maximumPageLateDurationMs: number };
+
 export interface TriedPlayer {
   player_number: number;
   player_id: string;
@@ -22,6 +24,7 @@ export interface TriedPlayer {
   connection_jump_count: number;
   connection_standstill_count: number;
   drop_count: number;
+  page_late_duration_ms: number | null;
   error_count: number;
   first_error_message: string | null;
 }
@@ -37,6 +40,9 @@ export interface OnlineTry {
   players: TriedPlayer[];
   faults: { fault_kind: PlayFaultKind; player_count: number; message: string; fix: string }[];
   slowest_call: { handler_name: string; cpu_duration_ms: number } | null;
+  is_computer_too_busy: boolean;
+  processor_busy_pct: number | null;
+  processor_full_pct: number | null;
   notes: { code: string; message: string; fix: string }[];
   problems: BotMatchProblem[];
 }

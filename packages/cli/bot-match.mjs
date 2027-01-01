@@ -1,11 +1,12 @@
 // A bot match: the game opened on the local bench as several players with nobody at the keys (play-locally
-// --bot-player-count). Each player is a page of its own in a headless Chrome on this computer, opened through the
+// --bot-player-count). Each player is a page in a headless Chrome of its own on this computer, opened through the
 // bench's API like Add a player, so each is a real player to the room. Before a page's first script runs, the
 // match is left on it as zaismaBotMatch; a game that plays its own player as a bot there (@zaisma/bots'
 // createBotPlayer) writes what it saw back on the same object, and this reads it when the match is over.
 // One player is drawn unless --shown-player-count says otherwise; the rest play blind (the bench's is_blind): the same game, stepping,
 // sending and answering as a drawn one does, with nothing drawn, since the drawing is most of what each more player costs.
 // `zaisma try-online` (try-online.mjs) plays the same match on worse connections and asks how it felt.
+import { cpus } from "node:os";
 import { openChrome } from "./chrome.mjs";
 
 export const BOT_MATCH_LIMITS = {
@@ -62,6 +63,49 @@ const KEEP_ROOM_WORDS_SOURCE = `(() => {
     if (${JSON.stringify(ROOM_WORD_KINDS)}.includes(event.data?.type) && roomWords.length < ${MAXIMUM_ROOM_WORD_COUNT}) roomWords.push({ ...event.data, heardAtMs: Date.now() });
   });
 })();`;
+
+/** Keeps how late a page's frame gets to what's due: a game that's late to its timers hears its room, and answers it, as late. */
+const LATENESS_INTERVAL_MS = 50;
+const KEEP_LATENESS_SOURCE = `(() => {
+  const lateDurationsMs = (globalThis.zaismaLateDurationsMs = []);
+  const lookAgain = () => {
+    const dueAtMs = performance.now() + ${LATENESS_INTERVAL_MS};
+    setTimeout(() => {
+      lateDurationsMs.push(Math.max(0, performance.now() - dueAtMs));
+      lookAgain();
+    }, ${LATENESS_INTERVAL_MS});
+  };
+  lookAgain();
+})();`;
+
+const middleOf = (numbers) => [...numbers].sort((first, second) => first - second)[Math.floor(numbers.length / 2)] ?? null;
+
+/** From this busy, a processor has no room left for what comes due: it waits its turn. */
+const FULL_PROCESSOR_PCT = 90;
+/** Watches how busy the whole computer's processor is, a second at a time: readings holds each second's share, and stop ends it. */
+function watchProcessor() {
+  const timesNow = () => {
+    let idleDurationMs = 0, totalDurationMs = 0;
+    for (const { times } of cpus()) {
+      idleDurationMs += times.idle;
+      totalDurationMs += times.user + times.nice + times.sys + times.idle + times.irq;
+    }
+    return { idleDurationMs, totalDurationMs };
+  };
+  const readings = [];
+  let last = timesNow();
+  const timer = setInterval(() => {
+    const now = timesNow(), totalDurationMs = now.totalDurationMs - last.totalDurationMs;
+    if (totalDurationMs > 0) readings.push(100 * (1 - (now.idleDurationMs - last.idleDurationMs) / totalDurationMs));
+    last = now;
+  }, 1000);
+  return { readings, stop: () => clearInterval(timer) };
+}
+/** How long the players loading gets to be over, seen by the processor having had room for a few seconds, before the match starts all the same. */
+const CALM_WAIT_MS = 30_000;
+const CALM_READING_COUNT = 3;
+/** On worse connections each player gets this long to be in the room before the next one opens: heavy games loading all at once starve each other. */
+const JOIN_WAIT_MS = 15_000;
 
 /** Presses the button that starts a game, if it shows one: most say play, start, join or the like. Answers whether there was one. */
 const PRESS_START_SOURCE = `(() => {
@@ -155,7 +199,9 @@ const slowestCallOf = (room) => (room?.slowest_call_handler_name ? { handler_nam
  * matchDurationSec, chromePath, shownPlayerCount (how many are drawn, the first to join; 1 unless given), say (a line for people),
  * conditionsOf (for try-online: the connection each bot has by its place in the match, as the bench's API takes them. A game with no bot
  * of its own is then played by its keys, everyone is waited for before the match starts, and each bot player has room_words: what its
- * room told the page around the game from then on, and the match slowest_call, { handler_name, cpu_duration_ms } or null),
+ * room told the page around the game from then on, and page_late_duration_ms, how late its page got to what was due, in the middle, or null; and the match
+ * has slowest_call, { handler_name, cpu_duration_ms } or null, processor_busy_pct, how busy the computer's processor was, and processor_full_pct, the share of
+ * the match it had no room left),
  * longPlay (for play-long: { newDocumentSourceOf, watch }. The players without a bot are played by their keys, a start button is pressed again
  * whenever one shows, newDocumentSourceOf(the game site's address) runs in every frame before the game, and watch({ askPage, sendToGame, endsAtMs }) reads the first
  * player's game frame while the match runs) }.
@@ -175,9 +221,10 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
     if (!response.ok || answer === null) throw new Error(`The bench answered ${response.status} to ${method} ${path}${answer?.error?.message ? `: ${answer.error.message}` : "."}`);
     return answer;
   };
-  const chrome = await openChrome(chromePath, "zaisma-bot-match-");
+  const processor = conditionsOf ? watchProcessor() : null;
   const players = [];
-  const sendWithin = (method, parameters, sessionId, timeoutMs = FRAME_ASK_TIMEOUT_MS) => {
+  const chromes = [];
+  const sendWithin = (chrome, method, parameters, sessionId, timeoutMs = FRAME_ASK_TIMEOUT_MS) => {
     let timer;
     return Promise.race([
       chrome.send(method, parameters, sessionId).catch(() => null),
@@ -187,6 +234,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
   try {
     /** Everything a player's page says, from the page itself and every frame inside it (the game's own included). */
     function follow(player, sessionId, isWaitingForDebugger = false) {
+      const { chrome } = player;
       const send = (method, parameters) => chrome.send(method, parameters, sessionId);
       chrome.listen(sessionId, (method, parameters) => {
         if (method === "Runtime.executionContextCreated") player.executionContexts.push({ sessionId, contextId: parameters.context.id });
@@ -209,7 +257,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       return Promise.all([
         send("Page.enable").catch(() => {}),
         send("Runtime.enable").catch(() => {}),
-        send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.zaismaBotMatch = ${JSON.stringify({ bot_player_index: player.botPlayerIndex, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, report: null })};${conditionsOf ? KEEP_ROOM_WORDS_SOURCE : ""}${longPlay ? longPlay.newDocumentSourceOf(bench.game_site_url) : ""}` }).catch(() => {}),
+        send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.zaismaBotMatch = ${JSON.stringify({ bot_player_index: player.botPlayerIndex, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, report: null })};${conditionsOf ? KEEP_ROOM_WORDS_SOURCE + KEEP_LATENESS_SOURCE : ""}${longPlay ? longPlay.newDocumentSourceOf(bench.game_site_url) : ""}` }).catch(() => {}),
         send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {}),
         send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }).catch(() => {}),
         ...(isWaitingForDebugger ? [send("Runtime.runIfWaitingForDebugger").catch(() => {})] : []),
@@ -218,15 +266,18 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
 
     async function open(botPlayerIndex, roomCode) {
       const playerId = botPlayerIds[botPlayerIndex];
+      // A Chrome of its own: in a shared one, every game at the bench's one address takes turns on one main thread, and a window opening holds up the others' pages for seconds.
+      const chrome = await openChrome(chromePath, "zaisma-bot-match-");
+      chromes.push(chrome);
       // A bench from before blind players leaves is_blind out of its answer, and draws them all.
       const opened = await benchApi("POST", "/bench/api/open-players", { player_id: playerId, is_blind: botPlayerIndex >= shownPlayerCount, ...(roomCode ? { room_code: roomCode } : {}) });
-      const player = { botPlayerIndex, playerId, isBlind: opened.is_blind === true, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0, send: null };
+      const player = { chrome, botPlayerIndex, playerId, isBlind: opened.is_blind === true, playerNumber: opened.player_number, executionContexts: [], errorCount: 0, firstErrorMessage: null, consoleErrorCount: 0, send: null };
       players.push(player);
       if (conditionsOf) await benchApi("PUT", `/bench/api/open-players/${player.playerNumber}/conditions`, conditionsOf(botPlayerIndex));
       // A window of its own: a tab behind another is slowed down, and every player must keep its frame rate.
       const { targetId } = await chrome.send("Target.createTarget", { url: "about:blank", newWindow: true });
       const { sessionId } = await chrome.send("Target.attachToTarget", { targetId, flatten: true });
-      player.send = (method, parameters) => sendWithin(method, parameters, sessionId);
+      player.send = (method, parameters) => sendWithin(chrome, method, parameters, sessionId);
       await follow(player, sessionId);
       await chrome.send("Page.navigate", { url: opened.url }, sessionId);
       return player;
@@ -234,7 +285,7 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
 
     /** What an expression answers in each of a player's frames, the game's and the bench's own around it; one that can't be asked is left out. */
     async function askFrames(player, expression) {
-      const evaluated = await Promise.all([...player.executionContexts].map((executionContext) => sendWithin("Runtime.evaluate", { expression, contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId)));
+      const evaluated = await Promise.all([...player.executionContexts].map((executionContext) => sendWithin(player.chrome, "Runtime.evaluate", { expression, contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId)));
       return evaluated.filter((answer) => answer && !answer.exceptionDetails).map((answer) => answer.result?.value ?? null);
     }
     async function reportNow(player) {
@@ -259,6 +310,8 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       if (isPlayedByKeys && waitedMs % 3000 === 2500 && (await reportNow(player)) === null) await pressStart(player);
     };
     say(`Bot match: ${botPlayerCount} player${botPlayerCount === 1 ? "" : "s"}, ${matchDurationSec} s, ${shownPlayerCount >= botPlayerCount ? "each drawn" : `${shownPlayerCount} drawn and the rest blind`}. Opening the first…`);
+    /** Whether a player's game itself is open, past the page that brings their saves back. */
+    const isGameLoaded = async (player) => (await askFrames(player, `location.origin === ${JSON.stringify(bench.game_site_url)} && !location.pathname.includes("/_zaisma/") && document.readyState === "complete"`)).includes(true);
     const first = await open(0, null);
     let roomCode = null;
     if (hasRooms) {
@@ -270,16 +323,21 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
       if (roomCode) say(`It's in room ${roomCode}. Opening the rest…`);
       else say(`It joined no room within ${BOT_MATCH_LIMITS.roomWaitSec} s. Opening the rest all the same…`);
     } else {
-      // No room to wait for, so the first player's game loading is: a second window opened while the first's game frame
-      // is still starting stalls both games' pages in Chrome.
-      const isGameLoaded = async (player) => (await askFrames(player, "location.origin + ' ' + document.readyState")).includes(`${bench.game_site_url} complete`);
+      // No room to wait for, so the first player's game loading is.
       for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !(await isGameLoaded(first)); waitedMs += 250) await sleep(250);
       say("The game runs no rooms (its game server answers requests alone). Opening the rest…");
     }
     for (let botPlayerIndex = 1; botPlayerIndex < botPlayerCount; botPlayerIndex += 1) {
-      await open(botPlayerIndex, roomCode);
+      const player = await open(botPlayerIndex, roomCode);
       await sleep(300);
+      if (!conditionsOf || !roomCode) continue;
+      for (let waitedMs = 0; waitedMs < JOIN_WAIT_MS && (await roomCodeOf(player.playerNumber)) === null; waitedMs += 500) {
+        await pressStartOutside(player, waitedMs);
+        await sleep(500);
+      }
     }
+    // Each Chrome starts cold, so a short match would be over before a player's game had opened.
+    for (let waitedMs = 0; waitedMs < BOT_MATCH_LIMITS.roomWaitSec * 1000 && !(await Promise.all(players.map(isGameLoaded))).every(Boolean); waitedMs += 250) await sleep(250);
     let isOver = false;
     const playing = [];
     if (isPlayedByKeys) {
@@ -294,14 +352,24 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
         if ((await reportNow(player)) !== null) continue;
         playing.push(playByKeys(player.send, { botPlayerIndex: player.botPlayerIndex, pressStart: () => pressStart(player), isPressedAgain: Boolean(longPlay), isOver: () => isOver }).catch(() => {}));
       }
+      if (processor) {
+        processor.readings.length = 0;
+        const isCalm = () => processor.readings.length >= CALM_READING_COUNT && processor.readings.slice(-CALM_READING_COUNT).every((busyPct) => busyPct < FULL_PROCESSOR_PCT);
+        for (let waitedMs = 0; waitedMs < CALM_WAIT_MS && !isCalm(); waitedMs += 250) await sleep(250);
+      }
       await sleep(SETTLE_DURATION_MS);
+      // From here on they're the match's own.
+      if (processor) {
+        processor.readings.length = 0;
+        await Promise.all(players.map((player) => askFrames(player, "void (globalThis.zaismaLateDurationsMs ?? []).splice(0)")));
+      }
     }
     const startedAtMs = Date.now();
     say(`Playing for ${matchDurationSec} s…`);
     if (longPlay) {
       const gameFrameOf = async () => {
         for (const executionContext of [...first.executionContexts]) {
-          const answer = await sendWithin("Runtime.evaluate", { expression: `location.origin === ${JSON.stringify(bench.game_site_url)}`, contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId);
+          const answer = await sendWithin(first.chrome, "Runtime.evaluate", { expression: `location.origin === ${JSON.stringify(bench.game_site_url)}`, contextId: executionContext.contextId, returnByValue: true }, executionContext.sessionId);
           if (answer?.result?.value === true) return executionContext;
         }
         return null;
@@ -310,12 +378,21 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
         askPage: (expression) => askFrames(first, expression),
         sendToGame: async (method, parameters, timeoutMs) => {
           const gameFrame = await gameFrameOf();
-          return gameFrame && sendWithin(method, parameters, gameFrame.sessionId, timeoutMs);
+          return gameFrame && sendWithin(first.chrome, method, parameters, gameFrame.sessionId, timeoutMs);
         },
         endsAtMs: startedAtMs + matchDurationSec * 1000,
       });
     } else await sleep(matchDurationSec * 1000);
     isOver = true;
+    processor?.stop();
+    const busyPcts = processor?.readings.slice() ?? [];
+    // The frame that's latest is the game's own, or as late as it.
+    const pageLateDurationsMs = conditionsOf
+      ? await Promise.all(players.map(async (player) => {
+          const middles = (await askFrames(player, "globalThis.zaismaLateDurationsMs ?? []")).map((lateDurationsMs) => middleOf((Array.isArray(lateDurationsMs) ? lateDurationsMs : []).filter(Number.isFinite))).filter((lateMs) => lateMs !== null);
+          return middles.length ? Math.round(Math.max(...middles)) : null;
+        }))
+      : [];
     await Promise.all(playing);
 
     const openPlayers = (await benchApi("GET", "/bench/api/open-players")).open_players;
@@ -334,15 +411,17 @@ export async function runBotMatch({ benchUrl, botPlayerCount, matchDurationSec, 
         error_count: player.errorCount,
         first_error_message: player.firstErrorMessage,
         console_error_count: player.consoleErrorCount,
-        ...(roomWords ? { room_words: roomWords } : {}),
+        ...(roomWords ? { room_words: roomWords, page_late_duration_ms: pageLateDurationsMs[players.indexOf(player)] } : {}),
       });
     }
     const problems = problemsOf(botPlayers, { hasRooms });
     const roomCodeAtEnd = botPlayers[0]?.room_code ?? null;
-    const slowestCall = conditionsOf ? { slowest_call: slowestCallOf((await benchApi("GET", "/bench/api")).rooms.find((room) => room.room_code === roomCodeAtEnd)) } : {};
-    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, has_rooms: hasRooms, room_code: roomCodeAtEnd, bot_players: botPlayers, ...slowestCall, problems };
+    const shareOf = (amount) => (busyPcts.length ? Math.round(amount / busyPcts.length) : null);
+    const measured = conditionsOf ? { processor_busy_pct: shareOf(busyPcts.reduce((totalPct, busyPct) => totalPct + busyPct, 0)), processor_full_pct: shareOf(100 * busyPcts.filter((busyPct) => busyPct >= FULL_PROCESSOR_PCT).length), slowest_call: slowestCallOf((await benchApi("GET", "/bench/api")).rooms.find((room) => room.room_code === roomCodeAtEnd)) } : {};
+    return { is_ok: problems.length === 0, bot_player_count: botPlayerCount, match_duration_sec: matchDurationSec, has_rooms: hasRooms, room_code: roomCodeAtEnd, bot_players: botPlayers, ...measured, problems };
   } finally {
-    await chrome.close().catch(() => {});
+    processor?.stop();
+    await Promise.all(chromes.map((chrome) => chrome.close().catch(() => {})));
   }
 }
 

@@ -22,6 +22,8 @@ export interface BotPlayer {
   worst_frame_duration_ms: number;
   /** With conditionsOf: what its room told the page around the game, as it came. */
   room_words?: Record<string, unknown>[];
+  /** With conditionsOf: how late its page got to what was due, in the middle; null when it couldn't be asked. */
+  page_late_duration_ms?: number | null;
 }
 /** A connection as the bench's API takes it. */
 export interface ConnectionConditions {
@@ -44,6 +46,9 @@ export interface BotMatch {
   bot_players: BotPlayer[];
   /** With conditionsOf: the game server's call that took the most of its processor. */
   slowest_call?: { handler_name: string; cpu_duration_ms: number } | null;
+  /** With conditionsOf: how busy the computer's processor was, and the share of the match it had no room left. */
+  processor_busy_pct?: number | null;
+  processor_full_pct?: number | null;
   problems: BotMatchProblem[];
 }
 /** For play-long: a script in every frame before the game, and what reads the first player's game while the match runs. */

@@ -2318,6 +2318,8 @@ How a game holds up when it's full and the connections aren't good, before anyon
 
 It's a bot match (above) with nobody drawn. A game that plays its own player as a bot does, which tests what the game is really about; in any other, each player walks, jumps and clicks about by the usual keys (W, A, S, D, the arrows, Space, the mouse), once its start button, if it shows one, has been pressed.
 
+Each player's game runs in a browser of its own, as on a computer of its own, but they share this computer's processor and memory. A heavy game with several players can fill it, and then everything arrives late whatever the connection. The match measures that as it runs: when the computer was too busy to be fair, the first line says so, and the lag it caused isn't blamed on the connection or your game.
+
 | Flag | What it is |
 | --- | --- |
 | `--bot-player-count` | How many players: 2 to 16, 8 unless given. Each runs the whole game on this computer |
@@ -2332,8 +2334,10 @@ The last line is `PASS` when it felt smooth to everyone and `ADVICE` when it did
 | `bot_player_count`, `match_duration_sec`, `connection_kind` | As asked |
 | `has_rooms`, `room_code` | As a bot match's |
 | `judged_player_count`, `smooth_player_count` | Players in the room long enough to say how it felt (30 seconds), and those it felt smooth to |
-| `players` | One for each: `player_number`, `player_id`, `room_code`, `connection_kind`, `has_bot_player`, `fault_kind` (`none` when smooth, `null` when too short to say, or one of Play quality's), `median_ping_duration_ms`, `others_behind_duration_ms` (how late everyone else is shown), `freeze_duration_ms`, `pull_back_count`, `jump_count` and `standstill_count` (of the things the game shares), `connection_jump_count` and `connection_standstill_count` (the part of each the connection caused), `drop_count`, `error_count`, `first_error_message` |
-| `faults` | What kept it from feeling smooth, the most players first: `{ fault_kind, player_count, message, fix }` |
+| `players` | One for each: `player_number`, `player_id`, `room_code`, `connection_kind`, `has_bot_player`, `fault_kind` (`none` when smooth, `null` when too short to say, or one of Play quality's), `median_ping_duration_ms`, `others_behind_duration_ms` (how late everyone else is shown), `freeze_duration_ms`, `pull_back_count`, `jump_count` and `standstill_count` (of the things the game shares), `connection_jump_count` and `connection_standstill_count` (the part of each the connection caused), `drop_count`, `page_late_duration_ms` (how late the player's page got to what was due, in the middle: a few ms on a computer with room for it), `error_count`, `first_error_message` |
+| `faults` | What kept it from feeling smooth, the most players first: `{ fault_kind, player_count, message, fix }`. With `is_computer_too_busy`, only what a busy computer can't cause: players pulled back because the browser and the game server worked out a move differently |
+| `is_computer_too_busy` | Whether the computer was too busy to play that many players fairly: its processor full for over 10% of the match, or a player's page over 30 ms late. A match that felt smooth all the same still counts |
+| `processor_busy_pct`, `processor_full_pct` | How busy the computer's whole processor was on average, and the share of the match it was at least 90% busy; `null` when it couldn't be measured |
 | `slowest_call` | The game server's call that took the most of its processor, `{ handler_name, cpu_duration_ms }`, or `null` |
 | `notes` | What to know of the match itself, each `{ code, message, fix }` (below) |
 | `problems` | What went wrong in it, as a bot match's, and `no_rooms` for a game whose game server runs none |
@@ -2342,6 +2346,7 @@ The last line is `PASS` when it felt smooth to everyone and `ADVICE` when it did
 | --- | --- |
 | `not_judged` | Some players weren't in the room long enough to say how it felt |
 | `only_connection_measured` | The game shares nothing through `@zaisma/net` 3.6 or newer, so nobody can say whether they jumped or were pulled back: only how the connection held |
+| `computer_too_busy` | This computer couldn't play that many players fairly, so the delays, jumps and stops may be its own: try fewer players, or close other programs |
 | `computer_shared` | The game froze, which may be all those games running on one computer: try fewer players |
 | `played_by_keys` | The game has no bot for its own player, so the usual keys were pressed |
 

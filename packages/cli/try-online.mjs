@@ -69,6 +69,16 @@ export function playOfRoomWords(roomWords) {
   return { play, medianPingDurationMs: pingDurationsMs.length ? Math.round(pingDurationsMs[Math.floor(pingDurationsMs.length / 2)]) : null };
 }
 
+/** When a computer is too busy to play every player's part on time, so what they felt is the computer's doing as much as the game's or its room's. */
+export const FAIR_COMPUTER_LIMITS = {
+  /** Its processor with no room left for more than this share of the match. */
+  maximumProcessorFullPct: 10,
+  /** A player's page later than this to what's due, in the middle: everything it hears from the room is as late again. */
+  maximumPageLateDurationMs: 30,
+};
+/** A fault a busy computer doesn't make: the two sides working out a move differently. */
+const isOfTheGameAlone = (faultKind, felt) => faultKind === "pulled_back" && felt.pull_backs[0]?.pull_back_cause === "steps_differ";
+
 const sumOf = (rows, pick) => rows.reduce((totalCount, row) => totalCount + pick(row), 0);
 /** What only says that a game has no bot of its own: its keys were pressed instead. */
 const NO_BOT_PROBLEM_CODES = ["bot_player_not_played"];
@@ -76,7 +86,7 @@ const NO_BOT_PROBLEM_CODES = ["bot_player_not_played"];
 /**
  * A match on these connections, judged: { is_smooth, bot_player_count, match_duration_sec, connection_kind, has_rooms, room_code,
  * judged_player_count, smooth_player_count, players, faults ({ fault_kind, player_count, message, fix }, the most players first),
- * slowest_call, notes ({ code, message, fix }: what to know of the match itself), problems (as a bot match's) }.
+ * slowest_call, is_computer_too_busy, processor_busy_pct, processor_full_pct, notes ({ code, message, fix }: what to know of the match itself), problems (as a bot match's) }.
  */
 export function judgeOnlineTry(match, connectionKind) {
   const tried = match.bot_players.map((botPlayer, i) => ({ botPlayer, kind: connectionKindOf(connectionKind, i), ...playOfRoomWords(botPlayer.room_words ?? []) })).map((each) => ({ ...each, faultKind: playFaultOf(each.play) }));
@@ -87,14 +97,19 @@ export function judgeOnlineTry(match, connectionKind) {
       median_ping_duration_ms: medianPingDurationMs, others_behind_duration_ms: felt.median_others_behind_duration_ms, freeze_duration_ms: Math.round(play.freeze_duration_ms), pull_back_count: sumOf(felt.pull_backs, (pullBack) => pullBack.pull_back_count),
       jump_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.jump_count), standstill_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.standstill_count),
       connection_jump_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.connection_jump_count), connection_standstill_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.connection_standstill_count), drop_count: play.drops.length,
-      error_count: botPlayer.error_count, first_error_message: botPlayer.first_error_message,
+      page_late_duration_ms: botPlayer.page_late_duration_ms ?? null, error_count: botPlayer.error_count, first_error_message: botPlayer.first_error_message,
     };
   });
   const judged = tried.filter(({ faultKind }) => faultKind !== null);
+  const processorFullPct = match.processor_full_pct ?? null, worstPageLateMs = Math.max(0, ...players.map((player) => player.page_late_duration_ms ?? 0));
+  const isProcessorFull = processorFullPct !== null && processorFullPct > FAIR_COMPUTER_LIMITS.maximumProcessorFullPct;
+  const isComputerTooBusy = isProcessorFull || worstPageLateMs > FAIR_COMPUTER_LIMITS.maximumPageLateDurationMs;
   const faults = PLAY_FAULT_KINDS.map((faultKind) => ({ faultKind, atFault: judged.filter((each) => each.faultKind === faultKind) }))
     .filter(({ atFault }) => atFault.length)
     .sort((first, second) => second.atFault.length - first.atFault.length)
-    .map(({ faultKind, atFault }) => ({ fault_kind: faultKind, player_count: atFault.length, ...faultWords(faultKind, feltOf(atFault.map(({ play }) => play))) }));
+    .map(({ faultKind, atFault }) => ({ faultKind, atFault, felt: feltOf(atFault.map(({ play }) => play)) }))
+    .filter(({ faultKind, felt }) => !isComputerTooBusy || isOfTheGameAlone(faultKind, felt))
+    .map(({ faultKind, atFault, felt }) => ({ fault_kind: faultKind, player_count: atFault.length, ...faultWords(faultKind, felt) }));
   const problems = match.problems.filter((problem) => !NO_BOT_PROBLEM_CODES.includes(problem.code));
   if (match.has_rooms === false) problems.push({ code: "no_rooms", message: "The game server runs no rooms, so there's no online play to try.", field: null, fix: "Export setup from the game server, and have the game join a room with Zaisma.joinRoom." });
   const notes = [];
@@ -102,12 +117,21 @@ export function judgeOnlineTry(match, connectionKind) {
   const judgedText = `${SMOOTH_PLAY_LIMITS.minimumJudgedDurationSec} seconds`;
   if (match.has_rooms !== false && judged.length < players.length) note("not_judged", `${players.length - judged.length} of ${players.length} players weren't in the room for ${judgedText}, too little to say how it felt.`, "If they joined late or not at all, the game may wait for a press: have it join as it opens. Otherwise give a longer --match-duration-sec.");
   if (judged.length && judged.every(({ play }) => !play.feel)) note("only_connection_measured", "The game shares nothing through @zaisma/net 3.6 or newer, so this says only how the connection held: not whether anyone was pulled back or anything jumped.", "Share its players and things through @zaisma/net, or update it with npx @zaisma/cli pieces update @zaisma/net, to have that measured here and in the game's stats, with nothing more to add.");
-  if (tried.some(({ play, faultKind }) => faultKind === "game_froze" || play.game_busy_freeze_duration_ms > SMOOTH_PLAY_LIMITS.minimumFrozenDurationMs)) note("computer_shared", `All ${players.length} players' games ran on this computer at once, which may be what froze them: each player has a computer to themselves.`, "Try again with fewer, like --bot-player-count 3. If it still freezes, it's the game.");
+  const isSmoothToAll = judged.length === players.length && judged.every(({ faultKind }) => faultKind === "none");
+  // Smooth on a computer this busy is smooth all the more.
+  if (isComputerTooBusy && !isSmoothToAll) {
+    const fewerPlayerCount = Math.max(TRY_ONLINE_LIMITS.minimumBotPlayerCount, Math.floor(players.length / 2));
+    const fewerText = fewerPlayerCount < players.length ? `Try again with fewer players, like --bot-player-count ${fewerPlayerCount}, or` : "Try again";
+    const measuredText = isProcessorFull ? `its processor was full for ${processorFullPct}% of the match` : `a player's page ran ${worstPageLateMs} ms behind what was due`;
+    note("computer_too_busy", `This computer was too busy to play ${players.length} players fairly: ${measuredText}. The delays, jumps and stops here may be the computer's, not your game's online play or the connection's, so don't look for network trouble from them.`,
+      isProcessorFull ? `${fewerText} with other programs closed or on a faster computer.` : `${fewerText} on a faster computer. If it stays this far behind with two, the game does too much in each frame for this one.`);
+  } else if (tried.some(({ play, faultKind }) => faultKind === "game_froze" || play.game_busy_freeze_duration_ms > SMOOTH_PLAY_LIMITS.minimumFrozenDurationMs)) note("computer_shared", `All ${players.length} players' games ran on this computer at once, which may be what froze them: each player has a computer to themselves.`, "Try again with fewer, like --bot-player-count 3. If it still freezes, it's the game.");
   if (match.has_rooms !== false && tried.some(({ botPlayer }) => !botPlayer.has_bot_player)) note("played_by_keys", "The game has no bot for its own player, so they walked, jumped and clicked about by the usual keys: W, A, S, D, the arrows, Space and the mouse.", "For bots that play the game as it's meant to be, add @zaisma/bots (its README, Bot matches).");
   const smoothCount = judged.filter(({ faultKind }) => faultKind === "none").length;
   return {
     is_smooth: judged.length > 0 && smoothCount === players.length && !problems.length, bot_player_count: match.bot_player_count, match_duration_sec: match.match_duration_sec, connection_kind: connectionKind, has_rooms: match.has_rooms, room_code: match.room_code,
-    judged_player_count: judged.length, smooth_player_count: smoothCount, players, faults, slowest_call: match.slowest_call ?? null, notes, problems,
+    judged_player_count: judged.length, smooth_player_count: smoothCount, players, faults, slowest_call: match.slowest_call ?? null,
+    is_computer_too_busy: isComputerTooBusy, processor_busy_pct: match.processor_busy_pct ?? null, processor_full_pct: processorFullPct, notes, problems,
   };
 }
 
@@ -125,11 +149,14 @@ const timesText = (timesCount) => (timesCount === 1 ? "once" : `${timesCount} ti
 /** The answer as lines for people; the last is PASS (it felt smooth to everyone) or ADVICE. */
 export function onlineTryLines(answer) {
   const lines = [`${answer.bot_player_count} players online for ${answer.match_duration_sec} s${answer.room_code ? `, in room ${answer.room_code}` : ""}:`];
+  const tooBusy = answer.notes.find((each) => each.code === "computer_too_busy");
+  // First, since it's what the rest is read by.
+  if (tooBusy) lines.push(`! ${tooBusy.message} ${tooBusy.fix} (${tooBusy.code})`);
   for (const player of answer.players) {
     const details = [
       player.others_behind_duration_ms !== null ? `others shown ${player.others_behind_duration_ms} ms late` : null,
       player.pull_back_count ? `pulled back ${timesText(player.pull_back_count)}` : null,
-      player.jump_count + player.standstill_count ? `things jumped or stuck ${timesText(player.jump_count + player.standstill_count)}${connectionFaultCount(player) ? `, ${connectionFaultCount(player)} of them by the connection` : ""}` : null,
+      player.jump_count + player.standstill_count ? `things jumped or stuck ${timesText(player.jump_count + player.standstill_count)}${connectionFaultCount(player) && !tooBusy ? `, ${connectionFaultCount(player)} of them by the connection` : ""}` : null,
       player.freeze_duration_ms ? `stood still ${(player.freeze_duration_ms / 1000).toFixed(1)} s in all` : null,
       player.drop_count ? `lost the connection ${timesText(player.drop_count)}` : null,
       player.error_count ? `${player.error_count} error${player.error_count === 1 ? "" : "s"}` : null,
@@ -142,7 +169,7 @@ export function onlineTryLines(answer) {
     lines.push(`! ${fault.player_count} of ${answer.judged_player_count}: ${fault.message}${slowestCall} ${fault.fix} (${fault.fault_kind})`);
   }
   for (const problem of answer.problems) lines.push(`! ${problem.message} ${problem.fix} (${problem.code})`);
-  for (const each of answer.notes) lines.push(`· ${each.message} ${each.fix} (${each.code})`);
+  for (const each of answer.notes) if (each !== tooBusy) lines.push(`· ${each.message} ${each.fix} (${each.code})`);
   lines.push(answer.is_smooth ? "PASS" : "ADVICE");
   return lines;
 }

@@ -32407,10 +32407,12 @@ const addFeel = (told) => {
   for (const cause of PULL_BACK_CAUSES) feel.pull_back_counts[cause] += number((told.pullBackCounts || {})[cause]) || 0;
   for (const sharedThing of Array.isArray(told.things) ? told.things.slice(0, 40) : []) {
     if (!sharedThing || typeof sharedThing.thingName !== "string" || !/^[a-z][a-z0-9_]{0,39}$/.test(sharedThing.thingName) || (!feel.things.has(sharedThing.thingName) && feel.things.size >= 40)) continue;
-    const kept = feel.things.get(sharedThing.thingName) || { thing_name: sharedThing.thingName, shown_duration_ms: 0, jump_count: 0, standstill_count: 0 };
+    const kept = feel.things.get(sharedThing.thingName) || { thing_name: sharedThing.thingName, shown_duration_ms: 0, jump_count: 0, standstill_count: 0, connection_jump_count: 0, connection_standstill_count: 0 };
     kept.shown_duration_ms += number(sharedThing.shownDurationMs) || 0;
     kept.jump_count += number(sharedThing.jumpCount) || 0;
     kept.standstill_count += number(sharedThing.standstillCount) || 0;
+    kept.connection_jump_count += number(sharedThing.connectionJumpCount) || 0;
+    kept.connection_standstill_count += number(sharedThing.connectionStandstillCount) || 0;
     feel.things.set(sharedThing.thingName, kept);
   }
 };

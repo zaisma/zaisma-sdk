@@ -93,8 +93,10 @@ function thingWords({ shared_things: things }) {
   const faultCount = (sharedThing) => sharedThing.jump_count + sharedThing.standstill_count;
   // The few that are most of it: a kind with a quarter as many as the worst is worth its name, one with a handful isn't.
   const atFault = things.filter((sharedThing) => faultCount(sharedThing) > 0 && faultCount(sharedThing) * 4 >= faultCount(things[0])).slice(0, 3);
+  const connectionFaultCount = (sharedThing) => sharedThing.connection_jump_count + sharedThing.connection_standstill_count;
   const names = namesOf(atFault.map((sharedThing) => ({ player: "other players", bot: "bots" })[sharedThing.thing_name] ?? sharedThing.thing_name.replace(/_/g, " ")));
   const jumpCount = sumOf(atFault, (sharedThing) => sharedThing.jump_count), standstillCount = sumOf(atFault, (sharedThing) => sharedThing.standstill_count);
+  if (sumOf(atFault, connectionFaultCount) * 2 > jumpCount + standstillCount) return { message: `Things jumped or stood still, most of all: ${names}. Most of it came right after the player's line lost or held up what the room sent.`, fix: "Send less, which helps a weak line the most: the game's room traffic shows what weighs the most." };
   return standstillCount > jumpCount
     ? { message: `Things stood still and then caught up, most of all: ${names}. The room has more to say than fits, so some of it waits its turn.`, fix: "Share fewer moving things, say far ones less often, or let each snapshot hold more." }
     : { message: `Things jumped from place to place, most of all: ${names}. Your game server likely sets where they are instead of moving them there.`, fix: "Move them in the shared step. Where you mean to put one somewhere else, say it's a teleport, so nobody sees it fly there." };
@@ -134,10 +136,13 @@ export function addCounted(feel, counted) {
   }
   for (const countedThing of counted.things) {
     let sharedThing = added.things.find((each) => each.thing_name === countedThing.thingName);
-    if (!sharedThing) added.things.push((sharedThing = { thing_name: countedThing.thingName, shown_duration_sec: 0, jump_count: 0, standstill_count: 0 }));
+    if (!sharedThing) added.things.push((sharedThing = { thing_name: countedThing.thingName, shown_duration_sec: 0, jump_count: 0, standstill_count: 0, connection_jump_count: 0, connection_standstill_count: 0 }));
     sharedThing.shown_duration_sec += countedThing.shownDurationMs / 1000;
     sharedThing.jump_count += countedThing.jumpCount;
     sharedThing.standstill_count += countedThing.standstillCount;
+    // An online core from before 3.9 doesn't say them.
+    sharedThing.connection_jump_count += countedThing.connectionJumpCount ?? 0;
+    sharedThing.connection_standstill_count += countedThing.connectionStandstillCount ?? 0;
   }
   return added;
 }
@@ -147,8 +152,11 @@ export function feltOf(plays) {
   const feels = plays.flatMap(({ feel }) => (feel ? [feel] : []));
   const things = new Map();
   for (const sharedThing of feels.flatMap((feel) => feel.things)) {
-    const added = things.get(sharedThing.thing_name) ?? { thing_name: sharedThing.thing_name, jump_count: 0, standstill_count: 0 };
-    things.set(sharedThing.thing_name, { ...added, jump_count: added.jump_count + sharedThing.jump_count, standstill_count: added.standstill_count + sharedThing.standstill_count });
+    const added = things.get(sharedThing.thing_name) ?? { thing_name: sharedThing.thing_name, jump_count: 0, standstill_count: 0, connection_jump_count: 0, connection_standstill_count: 0 };
+    things.set(sharedThing.thing_name, {
+      ...added, jump_count: added.jump_count + sharedThing.jump_count, standstill_count: added.standstill_count + sharedThing.standstill_count,
+      connection_jump_count: added.connection_jump_count + sharedThing.connection_jump_count, connection_standstill_count: added.connection_standstill_count + sharedThing.connection_standstill_count,
+    });
   }
   const dropCauses = [...new Set(plays.flatMap(({ drops }) => drops.map((drop) => drop.drop_cause)))];
   const roomPauseCount = sumOf(feels, (feel) => feel.room_pause_count);

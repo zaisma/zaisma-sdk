@@ -34,6 +34,9 @@ export interface SharedThing {
   jump_count: number;
   /** Times one was drawn standing for a quarter of a second or more while the room moved it on. */
   standstill_count: number;
+  /** Of each, those right after the player's connection lost or held up what the room sent. */
+  connection_jump_count: number;
+  connection_standstill_count: number;
 }
 
 /** What the online core counted of how play felt. */
@@ -61,7 +64,7 @@ export function playFaultOf(play: JudgedPlay): PlayFaultKind | "none" | null;
 /** What a fault's words are made from, added up over the visits, each list the most at fault first. */
 export interface Felt {
   pull_backs: { pull_back_cause: PullBackCause; pull_back_count: number }[];
-  shared_things: { thing_name: string; jump_count: number; standstill_count: number }[];
+  shared_things: { thing_name: string; jump_count: number; standstill_count: number; connection_jump_count: number; connection_standstill_count: number }[];
   median_others_behind_duration_ms: number | null;
   average_room_pause_duration_ms: number | null;
   drops: { drop_cause: PlayDropCause; drop_count: number }[];
@@ -75,7 +78,7 @@ export interface CountedFeel {
   roomPauseDurationMs: number;
   pullBackCounts: Partial<Record<PullBackCause, number>>;
   othersBehindDurationsMs: number[];
-  things: { thingName: string; shownDurationMs: number; jumpCount: number; standstillCount: number }[];
+  things: { thingName: string; shownDurationMs: number; jumpCount: number; standstillCount: number; connectionJumpCount?: number; connectionStandstillCount?: number }[];
 }
 export function addCounted(feel: PlayFeel | null, counted: CountedFeel | null): PlayFeel | null;
 export function feltOf(plays: readonly JudgedPlay[]): Felt;

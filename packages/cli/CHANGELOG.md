@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.199.0
+
+- try-online says how many of the jumps and standstills came of the connection (connection_jump_count, connection_standstill_count).
+
 ## 0.198.6
 
 - Upkeep: nothing a game needs to change.

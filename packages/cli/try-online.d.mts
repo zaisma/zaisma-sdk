@@ -19,6 +19,8 @@ export interface TriedPlayer {
   pull_back_count: number;
   jump_count: number;
   standstill_count: number;
+  connection_jump_count: number;
+  connection_standstill_count: number;
   drop_count: number;
   error_count: number;
   first_error_message: string | null;

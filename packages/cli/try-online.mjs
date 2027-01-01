@@ -39,7 +39,7 @@ function readCounted(feel) {
     pullBackCounts: Object.fromEntries(Object.entries(isRecord(feel.pullBackCounts) ? feel.pullBackCounts : {}).map(([cause, pullBackCount]) => [cause, numberOf(pullBackCount)])),
     othersBehindDurationsMs: listOf(feel.othersBehindDurationsMs).map(numberOf),
     things: listOf(feel.things).filter((sharedThing) => isRecord(sharedThing) && THING_NAME_PATTERN.test(String(sharedThing.thingName)))
-      .map((sharedThing) => ({ thingName: sharedThing.thingName, shownDurationMs: numberOf(sharedThing.shownDurationMs), jumpCount: numberOf(sharedThing.jumpCount), standstillCount: numberOf(sharedThing.standstillCount) })),
+      .map((sharedThing) => ({ thingName: sharedThing.thingName, shownDurationMs: numberOf(sharedThing.shownDurationMs), jumpCount: numberOf(sharedThing.jumpCount), standstillCount: numberOf(sharedThing.standstillCount), connectionJumpCount: numberOf(sharedThing.connectionJumpCount), connectionStandstillCount: numberOf(sharedThing.connectionStandstillCount) })),
   };
 }
 
@@ -85,7 +85,8 @@ export function judgeOnlineTry(match, connectionKind) {
     return {
       player_number: botPlayer.player_number, player_id: botPlayer.player_id, room_code: botPlayer.room_code, connection_kind: kind, has_bot_player: botPlayer.has_bot_player, fault_kind: faultKind,
       median_ping_duration_ms: medianPingDurationMs, others_behind_duration_ms: felt.median_others_behind_duration_ms, freeze_duration_ms: Math.round(play.freeze_duration_ms), pull_back_count: sumOf(felt.pull_backs, (pullBack) => pullBack.pull_back_count),
-      jump_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.jump_count), standstill_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.standstill_count), drop_count: play.drops.length,
+      jump_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.jump_count), standstill_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.standstill_count),
+      connection_jump_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.connection_jump_count), connection_standstill_count: sumOf(felt.shared_things, (sharedThing) => sharedThing.connection_standstill_count), drop_count: play.drops.length,
       error_count: botPlayer.error_count, first_error_message: botPlayer.first_error_message,
     };
   });
@@ -118,6 +119,7 @@ export async function tryOnline({ benchUrl, botPlayerCount, matchDurationSec, co
 
 const CONNECTION_WORDS = { good: "a good connection", ordinary: "an ordinary connection", weak_phone: "a weak phone connection", far_away: "far away" };
 const FAULT_WORDS = { dropped: "lost the connection", room_paused: "the room paused", network_froze: "stood still", game_froze: "the game froze", pulled_back: "pulled back", things_jumped: "things jumped", shown_late: "others shown late" };
+const connectionFaultCount = (player) => player.connection_jump_count + player.connection_standstill_count;
 const timesText = (timesCount) => (timesCount === 1 ? "once" : `${timesCount} times`);
 
 /** The answer as lines for people; the last is PASS (it felt smooth to everyone) or ADVICE. */
@@ -127,7 +129,7 @@ export function onlineTryLines(answer) {
     const details = [
       player.others_behind_duration_ms !== null ? `others shown ${player.others_behind_duration_ms} ms late` : null,
       player.pull_back_count ? `pulled back ${timesText(player.pull_back_count)}` : null,
-      player.jump_count + player.standstill_count ? `things jumped or stuck ${timesText(player.jump_count + player.standstill_count)}` : null,
+      player.jump_count + player.standstill_count ? `things jumped or stuck ${timesText(player.jump_count + player.standstill_count)}${connectionFaultCount(player) ? `, ${connectionFaultCount(player)} of them by the connection` : ""}` : null,
       player.freeze_duration_ms ? `stood still ${(player.freeze_duration_ms / 1000).toFixed(1)} s in all` : null,
       player.drop_count ? `lost the connection ${timesText(player.drop_count)}` : null,
       player.error_count ? `${player.error_count} error${player.error_count === 1 ? "" : "s"}` : null,

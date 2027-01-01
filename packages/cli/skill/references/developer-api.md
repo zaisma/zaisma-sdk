@@ -1090,7 +1090,7 @@ Plays in testing are also kept one at a time, for 90 days: your testers are told
 A game that shares its things through the online core (`@zaisma/net`, `is_feel_measured`), on Zaisma's rooms or on your own server, also gets what's behind the last three:
 
 - **`pull_backs_per_min` and `pull_backs`:** how often a player's own character was put back by 15 cm or more, by `pull_back_cause`: `steps_differ` (the browser and the game server worked out the same move differently: the game's own code), `late_input`, `bumped`, `room_paused`, `game_busy`.
-- **`shared_things`:** every kind of thing the game shares by its `thing_name` (what you call it, or `player` and `bot`), with `jump_count`, `standstill_count` and `faults_per_hour`. What a game draws only for looks on each screen is no fault and isn't counted.
+- **`shared_things`:** every kind of thing the game shares by its `thing_name` (what you call it, or `player` and `bot`), with `jump_count`, `standstill_count` and `faults_per_hour`. `connection_jump_count` and `connection_standstill_count` are the part of each that came right after the player's connection lost or held up what the room sent (from `@zaisma/net` 3.9); the rest are the game's own to fix. What a game draws only for looks on each screen is no fault and isn't counted.
 - **`median_others_behind_duration_ms`:** how far behind the room everyone else is drawn, and `room_pause_count`, times the room itself stood still.
 
 The numbers under them, for every game:
@@ -2332,7 +2332,7 @@ The last line is `PASS` when it felt smooth to everyone and `ADVICE` when it did
 | `bot_player_count`, `match_duration_sec`, `connection_kind` | As asked |
 | `has_rooms`, `room_code` | As a bot match's |
 | `judged_player_count`, `smooth_player_count` | Players in the room long enough to say how it felt (30 seconds), and those it felt smooth to |
-| `players` | One for each: `player_number`, `player_id`, `room_code`, `connection_kind`, `has_bot_player`, `fault_kind` (`none` when smooth, `null` when too short to say, or one of Play quality's), `median_ping_duration_ms`, `others_behind_duration_ms` (how late everyone else is shown), `freeze_duration_ms`, `pull_back_count`, `jump_count` and `standstill_count` (of the things the game shares), `drop_count`, `error_count`, `first_error_message` |
+| `players` | One for each: `player_number`, `player_id`, `room_code`, `connection_kind`, `has_bot_player`, `fault_kind` (`none` when smooth, `null` when too short to say, or one of Play quality's), `median_ping_duration_ms`, `others_behind_duration_ms` (how late everyone else is shown), `freeze_duration_ms`, `pull_back_count`, `jump_count` and `standstill_count` (of the things the game shares), `connection_jump_count` and `connection_standstill_count` (the part of each the connection caused), `drop_count`, `error_count`, `first_error_message` |
 | `faults` | What kept it from feeling smooth, the most players first: `{ fault_kind, player_count, message, fix }` |
 | `slowest_call` | The game server's call that took the most of its processor, `{ handler_name, cpu_duration_ms }`, or `null` |
 | `notes` | What to know of the match itself, each `{ code, message, fix }` (below) |

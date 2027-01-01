@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Every version keeps what games already call working.
 
+## 0.200.1
+
+- Upkeep: nothing a game needs to change.
+
 ## 0.200.0
 
 - try-online gives each player's game a browser of its own, so heavy games no longer hold each other up and read as lag. When the computer is still too busy to play that many players fairly, it says so (is_computer_too_busy, and the note computer_too_busy) instead of blaming the connection.
